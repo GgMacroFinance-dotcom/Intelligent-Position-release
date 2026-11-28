@@ -465,6 +465,7 @@ pub async fn save_schedule(app: &App, spec: ScheduleSpec) -> Result<Vec<Schedule
         Ok(())
     })
     .await?;
+    app.runtime.publish(RuntimeEvent::SchedulesChanged);
     crate::schedule::views(app).await
 }
 
@@ -481,6 +482,7 @@ pub async fn set_schedule_enabled(app: &App, id: &str, enabled: bool) -> Result<
         Ok(())
     })
     .await?;
+    app.runtime.publish(RuntimeEvent::SchedulesChanged);
     crate::schedule::views(app).await
 }
 
@@ -498,6 +500,7 @@ pub async fn delete_schedule(app: &App, id: &str) -> Result<Vec<ScheduleView>, S
         Ok(())
     })
     .await?;
+    app.runtime.publish(RuntimeEvent::SchedulesChanged);
     crate::schedule::views(app).await
 }
 

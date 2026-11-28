@@ -482,18 +482,8 @@ pub struct CorrectionView {
     pub applied_ms: Option<i64>,
 }
 
-/// `list_reports` 的一项。
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-pub struct ReportInfo {
-    pub agent_id: AgentId,
-    /// 相对员工工作目录的路径，形如 `reports/2026-11-16-cpi.md`。
-    pub path: String,
-    #[ts(type = "number")]
-    pub bytes: u64,
-    #[ts(type = "number")]
-    pub modified_ms: i64,
-}
+/// `list_reports` 的一项；定义在运行时里，`reports_changed` 事件也用它（D-52）。
+pub use ip_runtime::ReportInfo;
 
 /// `who_am_i` 的回复。
 #[derive(Clone, Debug, Serialize, TS)]

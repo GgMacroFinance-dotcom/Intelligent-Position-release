@@ -2,7 +2,7 @@
 import type { AgentId } from "./AgentId";
 
 /**
- * `list_reports` 的一项。
+ * 员工写的一份报告（`list_reports` 的一项，`reports_changed` 事件里也有）。
  */
 export type ReportInfo = { agent_id: AgentId, 
 /**
