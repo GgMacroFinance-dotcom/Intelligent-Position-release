@@ -12,6 +12,7 @@
 
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
 import '../../protocol/models.dart';
 import '../../star_map.dart';
 
@@ -109,7 +110,9 @@ class CreateBotDraft {
       'create_role': {
         'id': roleId,
         'name': (newRoleName ?? '').trim().isEmpty ? roleId : newRoleName!.trim(),
-        'description': (newRoleDescription ?? '').trim().isEmpty ? '${name.trim()}的岗位职责说明' : newRoleDescription!.trim(),
+        'description': (newRoleDescription ?? '').trim().isEmpty
+            ? tr('{name}的岗位职责说明', {'name': name.trim()})
+            : newRoleDescription!.trim(),
         'model': {
           'default': modelDefault.trim().isEmpty ? 'openai/gpt-6-luna' : modelDefault.trim(),
           if ((modelEscalate ?? '').trim().isNotEmpty) 'escalate': modelEscalate!.trim(),

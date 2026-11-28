@@ -6,6 +6,8 @@
 //       切换「概况 / 在做什么 / 高级」，去掉重复的大头像块，把垂直空间留给高密度信息卡片。
 //   - 删掉顶天立地的硬竖线与灰色拖拽横杠；按住三栏顶栏空白区往下拉仍可流畅收起窗口。
 
+import '../../l10n/l10n.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -57,7 +59,7 @@ List<AgentThread> agentThreads(AppState state, StarMap map, String agentId) {
     final preview = s?.preview?.trim();
     out[id] = (
       threadId: id,
-      title: (preview != null && preview.isNotEmpty) ? preview : (title ?? '对话'),
+      title: (preview != null && preview.isNotEmpty) ? preview : (title ?? tr('对话')),
       atMs: s?.lastAtMs ?? atMs,
       count: s?.messageCount ?? 0,
       waiting: waitingThreads.contains(id),
@@ -264,28 +266,30 @@ class _CenterHeader extends StatelessWidget {
     if (b != null) {
       final chief = b == map.chief;
       final isLocal = state.isLocalBot(b.agent.id);
-      final role = chief ? '幕僚长' : (b.agent.role == 'demo' ? '演示星球' : roleNameFor(state.allRoles, b.agent.role));
+      final role = chief
+          ? tr('幕僚长')
+          : (b.agent.role == 'demo' ? tr('演示星球') : roleNameFor(state.allRoles, b.agent.role));
       name = b.agent.name;
       subtitle = '$role · ${b.celestial.name}';
       statusBadge = pendingCompletion != null
-          ? ('已完成 · 待审批', const Color(0xFFB4690E))
+          ? (tr('已完成 · 待审批'), const Color(0xFFB4690E))
           : isLocal
-          ? ('本地新建', const Color(0xFF1F63C6))
+          ? (tr('本地新建'), const Color(0xFF1F63C6))
           : b.working
-          ? ('正在处理', s.warning)
-          : ('在线', const Color(0xFF1A9E38));
+          ? (tr('正在处理'), s.warning)
+          : (tr('在线'), const Color(0xFF1A9E38));
     } else if (!state.connected) {
-      name = '幕僚长';
-      subtitle = '太阳';
+      name = tr('幕僚长');
+      subtitle = tr('太阳');
       statusBadge = switch (state.status) {
-        _ when state.rejected != null => ('被拒绝', s.danger),
-        ConnStatus.connecting => ('连接中', s.warning),
-        _ => ('未连接', s.inkSecondary),
+        _ when state.rejected != null => (tr('被拒绝'), s.danger),
+        ConnStatus.connecting => (tr('连接中'), s.warning),
+        _ => (tr('未连接'), s.inkSecondary),
       };
     } else {
-      name = '幕僚长（空位）';
-      subtitle = '太阳';
-      statusBadge = ('未配置', s.inkSecondary);
+      name = tr('幕僚长（空位）');
+      subtitle = tr('太阳');
+      statusBadge = (tr('未配置'), s.inkSecondary);
     }
 
     return SizedBox(
@@ -339,7 +343,7 @@ class _CenterHeader extends StatelessWidget {
             const SizedBox(width: 8),
             GlassIconButton(
               icon: detailOpen ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-              tooltip: detailOpen ? '收起员工详情' : '展开员工详情',
+              tooltip: detailOpen ? tr('收起员工详情') : tr('展开员工详情'),
               active: detailOpen,
               onPressed: onToggleDetail,
             ),
@@ -375,7 +379,7 @@ class _CompletionApprovalBannerState extends State<_CompletionApprovalBanner> {
       await AppScope.read(context)
           .decideCompletionApproval(widget.item, decision, note: (note?.isEmpty ?? true) ? null : note);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '审批操作失败：$e');
+      if (mounted) showError(context, tr('审批操作失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -414,13 +418,13 @@ class _CompletionApprovalBannerState extends State<_CompletionApprovalBanner> {
                         color: const Color(0x24D97706),
                         borderRadius: BorderRadius.circular(999),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(Icons.task_alt_rounded, size: 12, color: Color(0xFFB45309)),
                           SizedBox(width: 4),
                           Text(
-                            '已完成 · 待审批',
+                            tr('已完成 · 待审批'),
                             style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
                           ),
                         ],
@@ -428,7 +432,7 @@ class _CompletionApprovalBannerState extends State<_CompletionApprovalBanner> {
                     ),
                     if (item.source == CompletionSource.localDemo) ...[
                       const SizedBox(width: 6),
-                      Text('本地演示', style: TextStyle(fontSize: 10.5, color: s.inkTertiary)),
+                      Text(tr('本地演示'), style: TextStyle(fontSize: 10.5, color: s.inkTertiary)),
                     ],
                   ],
                 ),
@@ -461,7 +465,7 @@ class _CompletionApprovalBannerState extends State<_CompletionApprovalBanner> {
             ),
             child: _busy == CompletionDecision.reject
                 ? SizedBox.square(dimension: 13, child: CircularProgressIndicator(strokeWidth: 2, color: s.ink))
-                : const Text('打回修改', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                : Text(tr('打回修改'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
           ),
           const SizedBox(width: 8),
           FilledButton(
@@ -478,7 +482,7 @@ class _CompletionApprovalBannerState extends State<_CompletionApprovalBanner> {
                     dimension: 13,
                     child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                   )
-                : const Text('审批通过', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                : Text(tr('审批通过'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
           ),
         ],
       ),
@@ -509,14 +513,16 @@ class _DemoApprovalBody extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  hasPending ? '${body.agent.name} 的交付物正在等待审批' : '${body.agent.name}（演示星球）',
+                  hasPending
+                      ? tr('{agentName} 的交付物正在等待审批', {'agentName': body.agent.name})
+                      : tr('{agentName}（演示星球）', {'agentName': body.agent.name}),
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: s.ink),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   hasPending
-                      ? '点上方「审批通过」会让星球解除手动固定并飞回自动轨道；点「打回修改」会让它飞回活跃轨道继续处理，同时左上角待办会实时同步。'
-                      : '可在左侧底部直接调节重要度或一键复位，收起窗口（点空白蓝天或按 Esc）即可在天穹上看到星球大小变化，也支持悬停滚轮直接缩放。',
+                      ? tr('点上方「审批通过」会让星球解除手动固定并飞回自动轨道；点「打回修改」会让它飞回活跃轨道继续处理，同时左上角待办会实时同步。')
+                      : tr('可在左侧底部直接调节重要度或一键复位，收起窗口（点空白蓝天或按 Esc）即可在天穹上看到星球大小变化，也支持悬停滚轮直接缩放。'),
                   style: TextStyle(fontSize: 12, color: s.inkSecondary, height: 1.55),
                 ),
               ],
@@ -569,25 +575,29 @@ class _LocalBotBody extends StatelessWidget {
                         color: const Color(0x141F63C6),
                         borderRadius: BorderRadius.circular(999),
                       ),
-                      child: const Text(
-                        '本地新建',
+                      child: Text(
+                        tr('本地新建'),
                         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF1F63C6)),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
-                _kv(s, '员工 ID', record.agent.id),
-                _kv(s, '所属岗位', r == null ? record.agent.role : '${r.displayName}（${r.id}）'),
-                if (r != null) _kv(s, '模型', r.escalateModel == null ? r.model : '${r.model} → ${r.escalateModel}'),
-                if (r?.budgetPerDayUsd case final b?) _kv(s, '每日预算', usd(b)),
-                _kv(s, '沙箱工具', record.tools ? '已开启（shell / 文件读写）' : '已关闭'),
-                if (record.workspace != null) _kv(s, '工作目录', record.workspace!),
+                _kv(s, tr('员工 ID'), record.agent.id),
+                _kv(
+                  s,
+                  tr('所属岗位'),
+                  r == null ? record.agent.role : tr('{name}（{id}）', {'name': r.displayName, 'id': r.id}),
+                ),
+                if (r != null) _kv(s, tr('模型'), r.escalateModel == null ? r.model : '${r.model} → ${r.escalateModel}'),
+                if (r?.budgetPerDayUsd case final b?) _kv(s, tr('每日预算'), usd(b)),
+                _kv(s, tr('沙箱工具'), record.tools ? tr('已开启（shell / 文件读写）') : tr('已关闭')),
+                if (record.workspace != null) _kv(s, tr('工作目录'), record.workspace!),
                 const SizedBox(height: 10),
                 Text(
                   hasPending
-                      ? '当前处于演示待审批态，可点上方「审批通过」或「打回修改」体验完整闭环。'
-                      : '这个 Bot 只建在本机，主机上没有，所以还不能和它对话：新建时没连上主机、这台设备是“日常”权限，或者主机太旧。连上主机并给这台设备“管理”权限后新建的 Bot 会建在主机上。',
+                      ? tr('当前处于演示待审批态，可点上方「审批通过」或「打回修改」体验完整闭环。')
+                      : tr('这个 Bot 只建在本机，主机上没有，所以还不能和它对话：新建时没连上主机、这台设备是“日常”权限，或者主机太旧。连上主机并给这台设备“管理”权限后新建的 Bot 会建在主机上。'),
                   style: TextStyle(fontSize: 11.5, color: s.inkSecondary, height: 1.55),
                 ),
                 const SizedBox(height: 14),
@@ -606,7 +616,7 @@ class _LocalBotBody extends StatelessWidget {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                       icon: const Icon(Icons.delete_outline_rounded, size: 15),
-                      label: const Text('移除此本地 Bot', style: TextStyle(fontSize: 12.5)),
+                      label: Text(tr('移除此本地 Bot'), style: TextStyle(fontSize: 12.5)),
                     ),
                   ],
                 ),
@@ -638,21 +648,21 @@ class _EmptyChatArea extends StatelessWidget {
     if (disconnected) {
       if (state.rejected != null) {
         icon = Icons.lock_outline;
-        title = '连接被主机拒绝';
+        title = tr('连接被主机拒绝');
         detail = state.rejected!.message;
       } else if (state.status == ConnStatus.connecting) {
         icon = Icons.sync;
-        title = '正在连接主机…';
-        detail = host.isEmpty ? '正在尝试连接，连上后就能和幕僚长对话。' : '正在连接 $host，连上后就能和幕僚长对话。';
+        title = tr('正在连接主机…');
+        detail = host.isEmpty ? tr('正在尝试连接，连上后就能和幕僚长对话。') : tr('正在连接 {host}，连上后就能和幕僚长对话。', {'host': host});
       } else {
         icon = Icons.cloud_off_outlined;
-        title = '未连接主机';
-        detail = host.isEmpty ? '还没有连上主机，先在设置里检查连接。' : '当前无法连上 $host，连上后就能和幕僚长对话。';
+        title = tr('未连接主机');
+        detail = host.isEmpty ? tr('还没有连上主机，先在设置里检查连接。') : tr('当前无法连上 {host}，连上后就能和幕僚长对话。', {'host': host});
       }
     } else {
       icon = Icons.wb_sunny_outlined;
-      title = '还没有配置幕僚长';
-      detail = '在主机的 ip.yaml 里给协调岗位写上 coordinator: true（并给它配一位员工），重启主机后就能在这里直接对话。';
+      title = tr('还没有配置幕僚长');
+      detail = tr('在主机的 ip.yaml 里给协调岗位写上 coordinator: true（并给它配一位员工），重启主机后就能在这里直接对话。');
     }
 
     return Column(
@@ -693,7 +703,7 @@ class _EmptyChatArea extends StatelessWidget {
                     if (!disconnected && map.routingWaiting > 0) ...[
                       const SizedBox(height: 10),
                       Text(
-                        '有 ${map.routingWaiting} 条消息等你分派，在“待办”里。',
+                        tr('有 {routingWaiting} 条消息等你分派，在“待办”里。', {'routingWaiting': map.routingWaiting}),
                         style: TextStyle(fontSize: 12.5, color: s.warning),
                       ),
                     ],
@@ -703,7 +713,7 @@ class _EmptyChatArea extends StatelessWidget {
                         key: const ValueKey('agent-open-settings'),
                         onPressed: () => showSettings(context, tab: SettingsTab.general),
                         icon: const Icon(Icons.settings_outlined, size: 16),
-                        label: const Text('前往连接设置'),
+                        label: Text(tr('前往连接设置')),
                       ),
                     ],
                   ],
@@ -727,7 +737,7 @@ class _EmptyChatArea extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    disconnected ? '连接主机后即可发消息…' : '配置幕僚长后即可发消息…',
+                    disconnected ? tr('连接主机后即可发消息…') : tr('配置幕僚长后即可发消息…'),
                     style: TextStyle(fontSize: 13.5, color: s.inkTertiary),
                   ),
                 ),
@@ -838,7 +848,9 @@ class _AgentThreads extends StatelessWidget {
       ),
     );
 
-    final emptyHint = b != null ? '还没有和${b.agent.name}的对话。' : (state.connected ? '配置幕僚长后会显示这里的对话。' : '连接主机后会显示这里的对话。');
+    final emptyHint = b != null
+        ? tr('还没有和{agentName}的对话。', {'agentName': b.agent.name})
+        : (state.connected ? tr('配置幕僚长后会显示这里的对话。') : tr('连接主机后会显示这里的对话。'));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -855,7 +867,7 @@ class _AgentThreads extends StatelessWidget {
                   GlassIconButton(
                     key: const ValueKey('agent-new-chat'),
                     icon: Icons.add_rounded,
-                    tooltip: '新对话',
+                    tooltip: tr('新对话'),
                     iconSize: 16,
                     active: newSelected,
                     onPressed: b == null ? null : () => onNewChat(b.agent.id),
@@ -874,7 +886,7 @@ class _AgentThreads extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 6, 12, 6),
           child: Text(
-            '${b?.agent.name ?? '幕僚长'}的对话',
+            tr('{name}的对话', {'name': b?.agent.name ?? tr('幕僚长')}),
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: s.inkTertiary, letterSpacing: 0.3),
           ),
@@ -894,12 +906,12 @@ class _AgentThreads extends StatelessWidget {
                         title: t.title,
                         subtitle: [
                           if (t.atMs > 0) formatTime(t.atMs),
-                          if (t.count > 0) '${t.count} 条',
+                          if (t.count > 0) tr('{count} 条', {'count': t.count}),
                         ].join(' · ').ifEmptyNull,
                         selected: state.threadId == t.threadId,
                         trailing: t.waiting
                             ? Tooltip(
-                                message: '等你处理',
+                                message: tr('等你处理'),
                                 child: Container(
                                   width: 6.5,
                                   height: 6.5,
@@ -971,7 +983,7 @@ class _SidebarImportanceControl extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  '重要度',
+                  tr('重要度'),
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: s.inkSecondary),
                 ),
                 const SizedBox(width: 6),
@@ -995,10 +1007,10 @@ class _SidebarImportanceControl extends StatelessWidget {
                 const Spacer(),
                 Tooltip(
                   message: isManual
-                      ? '恢复按任务与预算自动计算的大小'
+                      ? tr('恢复按任务与预算自动计算的大小')
                       : state.importanceOnHost
-                      ? '当前为自动大小；模型端点满了时主机按 50% 排队'
-                      : '当前为自动大小',
+                      ? tr('当前为自动大小；模型端点满了时主机按 50% 排队')
+                      : tr('当前为自动大小'),
                   child: InkWell(
                     key: ValueKey('agent-importance-reset-$id'),
                     onTap: isManual ? () => state.resetManualImportance(id) : null,
@@ -1016,7 +1028,7 @@ class _SidebarImportanceControl extends StatelessWidget {
                           ),
                           const SizedBox(width: 2),
                           Text(
-                            isManual ? '复位' : '自动',
+                            isManual ? tr('复位') : tr('自动'),
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: isManual ? FontWeight.w600 : FontWeight.w500,
@@ -1036,7 +1048,7 @@ class _SidebarImportanceControl extends StatelessWidget {
                 _ImportanceStepButton(
                   key: ValueKey('agent-importance-dec-$id'),
                   icon: Icons.remove_rounded,
-                  tooltip: '调小星球（降低重要度）',
+                  tooltip: tr('调小星球（降低重要度）'),
                   onTap: value > 0.001 ? () => setTo(value - _step) : null,
                 ),
                 Expanded(
@@ -1061,7 +1073,7 @@ class _SidebarImportanceControl extends StatelessWidget {
                 _ImportanceStepButton(
                   key: ValueKey('agent-importance-inc-$id'),
                   icon: Icons.add_rounded,
-                  tooltip: '放大星球（提高重要度）',
+                  tooltip: tr('放大星球（提高重要度）'),
                   onTap: value < 0.999 ? () => setTo(value + _step) : null,
                 ),
               ],
@@ -1069,7 +1081,11 @@ class _SidebarImportanceControl extends StatelessWidget {
             if (queued != null) ...[
               const SizedBox(height: 3),
               Text(
-                '在排队：${queued.snapshot.source} 满了，排第 ${queued.entry.rank} 位 · ${queued.entry.reason}',
+                tr('在排队：{source} 满了，排第 {rank} 位 · {reason}', {
+                  'source': queued.snapshot.source,
+                  'rank': queued.entry.rank,
+                  'reason': queued.entry.reason,
+                }),
                 key: ValueKey('agent-importance-queue-$id'),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -1122,10 +1138,10 @@ class SidebarConnectionFoot extends StatelessWidget {
     final state = AppScope.of(context);
     final s = Shell.of(context);
     final (String label, Color color) = switch (state.status) {
-      _ when state.rejected != null => ('被拒绝', s.danger),
-      ConnStatus.open => ('已连接', const Color(0xFF28C840)),
-      ConnStatus.connecting => ('连接中', s.warning),
-      ConnStatus.closed => ('未连接', s.danger),
+      _ when state.rejected != null => (tr('被拒绝'), s.danger),
+      ConnStatus.open => (tr('已连接'), const Color(0xFF28C840)),
+      ConnStatus.connecting => (tr('连接中'), s.warning),
+      ConnStatus.closed => (tr('未连接'), s.danger),
     };
     final host = state.host?.address.origin.host ?? '';
     return Padding(
@@ -1157,7 +1173,7 @@ class SidebarConnectionFoot extends StatelessWidget {
                   ),
                 ),
                 Tooltip(
-                  message: '连接与设置',
+                  message: tr('连接与设置'),
                   child: Icon(Icons.tune_rounded, size: 14, color: s.inkTertiary),
                 ),
               ],
@@ -1175,8 +1191,11 @@ enum _DetailTab {
   doing('在做什么'),
   advanced('高级');
 
-  const _DetailTab(this.label);
-  final String label;
+  const _DetailTab(this._label);
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
 }
 
 /// 右栏：Apple Inspector 检查器（顶栏 Segmented Control 与左/中两栏对齐同一水平中线）。
@@ -1225,7 +1244,7 @@ class _AgentDetailState extends State<_AgentDetail> {
                   _ModelBox(roleId: b.agent.role),
                 ],
               )
-            : _card(s, [_kv(s, '模型', '—'), _kv(s, '今天岗位花费', '—'), _kv(s, '今日缓存命中', '—')]),
+            : _card(s, [_kv(s, tr('模型'), '—'), _kv(s, tr('今天岗位花费'), '—'), _kv(s, tr('今日缓存命中'), '—')]),
       ),
       _DetailTab.doing => _Doing(body: b, onOpenThread: widget.onOpenThread),
       _DetailTab.advanced => _Advanced(roleId: b?.agent.role, agentId: b?.agent.id),
@@ -1298,9 +1317,9 @@ extension on String {
 }
 
 String _cacheHitText(Usage? u) {
-  if (u == null || u.promptTokens == 0) return '还没有调用';
+  if (u == null || u.promptTokens == 0) return tr('还没有调用');
   final rate = (100 * u.cachedTokens / u.promptTokens).round();
-  return '$rate%（${u.cachedTokens} / ${u.promptTokens}）';
+  return tr('{rate}%（{cached} / {prompt}）', {'rate': rate, 'cached': u.cachedTokens, 'prompt': u.promptTokens});
 }
 
 /// 概况里这位员工 / 岗位相关的定时任务（仅“管理”权限可见，可立即运行）。
@@ -1358,7 +1377,7 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
       await state.client.setScheduleEnabled(sc.id, enabled: enabled);
       await _load();
     } on RequestError catch (e) {
-      if (mounted) showError(context, '没改成：$e');
+      if (mounted) showError(context, tr('没改成：{e}', {'e': e}));
     }
   }
 
@@ -1376,7 +1395,7 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
       if (!mounted) return;
       widget.onOpenThread(r.message.threadId);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '运行失败：$e');
+      if (mounted) showError(context, tr('运行失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _running.remove(sc.id));
     }
@@ -1389,7 +1408,7 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
     final s = Shell.of(context);
     return _card(s, [
       Text(
-        '定时任务',
+        tr('定时任务'),
         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: s.inkTertiary, letterSpacing: 0.3),
       ),
       const SizedBox(height: 6),
@@ -1411,9 +1430,9 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
                     ),
                     Text(
                       !sc.enabled
-                          ? '${sc.cron} · 已停用'
+                          ? tr('{cron} · 已停用', {'cron': sc.cron})
                           : sc.nextRunMs != null
-                          ? '${sc.cron} · 下次 ${formatTime(sc.nextRunMs!)}'
+                          ? tr('{cron} · 下次 {time}', {'cron': sc.cron, 'time': formatTime(sc.nextRunMs!)})
                           : sc.cron,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1433,7 +1452,7 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
               ),
               IconButton(
                 key: ValueKey('agent-schedule-edit-${sc.id}'),
-                tooltip: '编辑',
+                tooltip: tr('编辑'),
                 visualDensity: VisualDensity.compact,
                 iconSize: 15,
                 onPressed: () => _edit(sc),
@@ -1446,7 +1465,7 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
                 onPressed: _running.contains(sc.id) ? null : () => _runNow(sc),
-                child: Text(_running.contains(sc.id) ? '运行中…' : '立即运行', style: const TextStyle(fontSize: 11.5)),
+                child: Text(_running.contains(sc.id) ? tr('运行中…') : tr('立即运行'), style: const TextStyle(fontSize: 11.5)),
               ),
             ],
           ),
@@ -1473,17 +1492,17 @@ class _ModelBox extends StatelessWidget {
     final tokens = state.spend?.tokens[roleId];
     return _card(s, [
       Text(
-        '模型与算力',
+        tr('模型与算力'),
         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: s.inkTertiary, letterSpacing: 0.3),
       ),
       const SizedBox(height: 5),
-      _kv(s, '模型', r.escalateModel == null ? r.model : '${r.model} → ${r.escalateModel}'),
-      _kv(s, '今天岗位花费', spent == null ? '—' : (budget == null ? usd(spent) : '${usd(spent)} / ${usd(budget)}')),
+      _kv(s, tr('模型'), r.escalateModel == null ? r.model : '${r.model} → ${r.escalateModel}'),
+      _kv(s, tr('今天岗位花费'), spent == null ? '—' : (budget == null ? usd(spent) : '${usd(spent)} / ${usd(budget)}')),
       if (over)
         Padding(
           padding: const EdgeInsets.only(top: 2, bottom: 2),
           child: Text(
-            '已用满，UTC 0 点后恢复',
+            tr('已用满，UTC 0 点后恢复'),
             textAlign: TextAlign.right,
             style: TextStyle(fontSize: 11, color: s.danger, fontWeight: FontWeight.w600),
           ),
@@ -1501,7 +1520,7 @@ class _ModelBox extends StatelessWidget {
             ),
           ),
         ),
-      _kv(s, '今日缓存命中', _cacheHitText(tokens)),
+      _kv(s, tr('今日缓存命中'), _cacheHitText(tokens)),
     ]);
   }
 }
@@ -1526,7 +1545,7 @@ class _DoingState extends State<_Doing> {
     try {
       await AppScope.read(context).updateTask(t, status);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '改状态失败：$e');
+      if (mounted) showError(context, tr('改状态失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _saving.remove(t.id));
     }
@@ -1556,11 +1575,11 @@ class _DoingState extends State<_Doing> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(10, 4, 12, 12),
         children: [
-          _card(s, [_kv(s, '现在', state.connected ? '空位' : '未连接')]),
-          heading('手上的任务'),
-          _card(s, [Text('暂无。', style: TextStyle(fontSize: 12, color: s.inkTertiary))]),
-          heading('最近报告'),
-          _card(s, [Text('暂无。', style: TextStyle(fontSize: 12, color: s.inkTertiary))]),
+          _card(s, [_kv(s, tr('现在'), state.connected ? tr('空位') : tr('未连接'))]),
+          heading(tr('手上的任务')),
+          _card(s, [Text(tr('暂无。'), style: TextStyle(fontSize: 12, color: s.inkTertiary))]),
+          heading(tr('最近报告')),
+          _card(s, [Text(tr('暂无。'), style: TextStyle(fontSize: 12, color: s.inkTertiary))]),
         ],
       );
     }
@@ -1635,12 +1654,15 @@ class _DoingState extends State<_Doing> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(10, 4, 12, 12),
       children: [
-        _card(s, [_kv(s, '现在', b.working ? '正在处理一轮' : '空闲'), if (failure != null) _kv(s, '上一轮失败', failure)]),
+        _card(s, [
+          _kv(s, tr('现在'), b.working ? tr('正在处理一轮') : tr('空闲')),
+          if (failure != null) _kv(s, tr('上一轮失败'), failure),
+        ]),
         // 主机估的进度和依据（F-24）；旧主机没有。
         if (state.progress case final board? when showsHeadBar(board.of(id)))
           _card(s, [ProgressDetails(progress: board.of(id)!, board: board, ink: s.ink)]),
         heading(
-          '手上的任务',
+          tr('手上的任务'),
           trailing: TextButton.icon(
             key: const ValueKey('agent-new-task'),
             style: TextButton.styleFrom(
@@ -1649,20 +1671,20 @@ class _DoingState extends State<_Doing> {
             ),
             onPressed: state.connected ? () => showNewTask(context, initialAssignee: id) : null,
             icon: const Icon(Icons.add_rounded, size: 14),
-            label: const Text('新建', style: TextStyle(fontSize: 11.5)),
+            label: Text(tr('新建'), style: TextStyle(fontSize: 11.5)),
           ),
         ),
         if (mine.isEmpty)
-          _card(s, [Text('没有。', style: TextStyle(fontSize: 12, color: s.inkTertiary))])
+          _card(s, [Text(tr('没有。'), style: TextStyle(fontSize: 12, color: s.inkTertiary))])
         else
           _card(s, [for (final t in mine.take(20)) taskRow(t)]),
         if (sent.isNotEmpty) ...[
-          heading('派给别人、还没结束的'),
+          heading(tr('派给别人、还没结束的')),
           _card(s, [for (final t in sent) taskRow(t)]),
         ],
-        heading('最近报告'),
+        heading(tr('最近报告')),
         if (reports.isEmpty)
-          _card(s, [Text('还没有报告。', style: TextStyle(fontSize: 12, color: s.inkTertiary))])
+          _card(s, [Text(tr('还没有报告。'), style: TextStyle(fontSize: 12, color: s.inkTertiary))])
         else
           _card(s, [
             for (final r in reports)
@@ -1731,28 +1753,28 @@ class _Advanced extends StatelessWidget {
                     key: const ValueKey('advanced-edit-role'),
                     onPressed: () => showRoleEditor(context, hostRole),
                     icon: const Icon(Icons.tune_rounded, size: 16),
-                    label: const Text('编辑岗位'),
+                    label: Text(tr('编辑岗位')),
                   ),
                 if (hostAgent != null)
                   TextButton.icon(
                     key: const ValueKey('advanced-edit-agent'),
                     onPressed: () => showAgentEditor(context, hostAgent),
                     icon: const Icon(Icons.badge_outlined, size: 16),
-                    label: const Text('编辑员工'),
+                    label: Text(tr('编辑员工')),
                   ),
               ],
             ),
           ]),
         _card(s, [
-          _kv(s, '岗位', r?.displayName ?? roleId ?? '幕僚长'),
-          _kv(s, '模型', r?.model ?? '—'),
-          if (r?.escalateModel case final m?) _kv(s, '难题升级到', m),
-          _kv(s, '每天预算', r?.budgetPerDayUsd == null ? '—' : usd(r!.budgetPerDayUsd!)),
+          _kv(s, tr('岗位'), r?.displayName ?? roleId ?? tr('幕僚长')),
+          _kv(s, tr('模型'), r?.model ?? '—'),
+          if (r?.escalateModel case final m?) _kv(s, tr('难题升级到'), m),
+          _kv(s, tr('每天预算'), r?.budgetPerDayUsd == null ? '—' : usd(r!.budgetPerDayUsd!)),
         ]),
         if (r != null && r.description.trim().isNotEmpty)
           _card(s, [
             Text(
-              '岗位说明',
+              tr('岗位说明'),
               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: s.inkTertiary, letterSpacing: 0.3),
             ),
             const SizedBox(height: 6),
@@ -1767,7 +1789,7 @@ class _Advanced extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '岗位记忆',
+                      tr('岗位记忆'),
                       style: TextStyle(fontSize: 12.5, color: s.ink, fontWeight: FontWeight.w500),
                     ),
                   ),
@@ -1780,9 +1802,8 @@ class _Advanced extends StatelessWidget {
           padding: const EdgeInsets.only(top: 6, left: 6, right: 6),
           child: Text(
             canEdit
-                ? '在这里改的岗位和员工存在主机上，不写回 ip.yaml；改了会重启相关的员工，他们有人在干活时主机会拒绝。'
-                : '名字、岗位说明、模型、预算和能用的工具写在主机的 ip.yaml 里，改了重启主机生效；'
-                      '这台设备有“管理”权限时也能在这里在线改。',
+                ? tr('在这里改的岗位和员工存在主机上，不写回 ip.yaml；改了会重启相关的员工，他们有人在干活时主机会拒绝。')
+                : tr('名字、岗位说明、模型、预算和能用的工具写在主机的 ip.yaml 里，改了重启主机生效；这台设备有“管理”权限时也能在这里在线改。'),
             style: TextStyle(fontSize: 11.5, color: s.inkTertiary, height: 1.5),
           ),
         ),

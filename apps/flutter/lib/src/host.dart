@@ -1,5 +1,7 @@
 // 主机地址的规整和信任规则（docs/ip/apps-plan.md 4.1、9.3）。
 
+import 'l10n/l10n.dart';
+
 /// 一台主机的地址：只留 `scheme://主机[:端口]`，主机名小写，默认端口省略。
 class HostAddress {
   HostAddress._(this.origin);
@@ -10,23 +12,23 @@ class HostAddress {
   /// 解析人填的地址。没写协议时按 `https://` 算；只认 http、https，不能带路径、查询、片段或用户名。
   factory HostAddress.parse(String input) {
     var text = input.trim();
-    if (text.isEmpty) throw const FormatException('请填主机地址，例如 https://ip.example.com');
+    if (text.isEmpty) throw FormatException(tr('请填主机地址，例如 https://ip.example.com'));
     if (!text.contains('://')) text = 'https://$text';
     final Uri uri;
     try {
       uri = Uri.parse(text);
     } on FormatException {
-      throw FormatException('$input 不是网址，例如 https://ip.example.com');
+      throw FormatException(tr('{input} 不是网址，例如 https://ip.example.com', {'input': input}));
     }
     final scheme = uri.scheme.toLowerCase();
     if (scheme != 'http' && scheme != 'https') {
-      throw const FormatException('主机地址要以 https:// 或 http:// 开头');
+      throw FormatException(tr('主机地址要以 https:// 或 http:// 开头'));
     }
-    if (uri.host.isEmpty) throw FormatException('$input 缺少主机名');
+    if (uri.host.isEmpty) throw FormatException(tr('{input} 缺少主机名', {'input': input}));
     final extra =
         (uri.path.isNotEmpty && uri.path != '/') || uri.hasQuery || uri.hasFragment || uri.userInfo.isNotEmpty;
     if (extra) {
-      throw const FormatException('主机地址只写到域名和端口，例如 https://ip.example.com');
+      throw FormatException(tr('主机地址只写到域名和端口，例如 https://ip.example.com'));
     }
     final defaultPort = scheme == 'https' ? 443 : 80;
     final port = uri.hasPort && uri.port != defaultPort ? uri.port : null;

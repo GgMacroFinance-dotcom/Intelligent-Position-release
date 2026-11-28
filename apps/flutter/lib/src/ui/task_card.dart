@@ -3,31 +3,40 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../l10n/l10n.dart';
 import '../protocol/client.dart';
 import '../protocol/models.dart';
 import 'common.dart';
 
 /// 任务状态的中文名，和控制台一样。
 /// 人能选的任务状态。
-const taskStatusText = {'open': '待开始', 'in_progress': '进行中', 'blocked': '受阻', 'done': '已完成', 'cancelled': '已取消'};
+Map<String, String> get taskStatusText => {
+  'open': tr('待开始'),
+  'in_progress': tr('进行中'),
+  'blocked': tr('受阻'),
+  'done': tr('已完成'),
+  'cancelled': tr('已取消'),
+};
 
 /// 任务状态的中文名，含只由主机设置的“待验收”（m2-spec D-41）。
-String taskStatusLabel(String status) => taskStatusText[status] ?? (status == 'pending_approval' ? '待验收' : status);
+String taskStatusLabel(String status) => taskStatusText[status] ?? (status == 'pending_approval' ? tr('待验收') : status);
 
 /// 谁负责、谁派的、什么时候更新的。
 String taskMeta(AppState state, Task t) {
   final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? '—');
-  final by = t.createdByName ?? (t.createdByAgent != null ? state.agentName(t.createdByAgent!) : '系统');
+  final by = t.createdByName ?? (t.createdByAgent != null ? state.agentName(t.createdByAgent!) : tr('系统'));
   final due = t.dueMs;
   final dueText = due == null
       ? ''
-      : ' · ${t.isOpen && due < DateTime.now().millisecondsSinceEpoch ? '已过期' : '截止'} ${formatTime(due)}';
-  return '$who · 由 $by 派 · ${formatTime(t.updatedAtMs)}$dueText';
+      : (t.isOpen && due < DateTime.now().millisecondsSinceEpoch
+            ? tr(' · 已过期 {time}', {'time': formatTime(due)})
+            : tr(' · 截止 {time}', {'time': formatTime(due)}));
+  return tr('{who} · 由 {by} 派 · {time}', {'who': who, 'by': by, 'time': formatTime(t.updatedAtMs)}) + dueText;
 }
 
 /// 执行对话、派活对话的跳转按钮。
 List<Widget> threadLinks(Task t, void Function(String threadId) onOpenThread) => [
-  for (final (id, label) in [(t.threadId, '执行对话'), (t.originThreadId, '派活对话')])
+  for (final (id, label) in [(t.threadId, tr('执行对话')), (t.originThreadId, tr('派活对话'))])
     if (id != null)
       TextButton(
         style: TextButton.styleFrom(
@@ -59,7 +68,7 @@ class _TaskCardState extends State<TaskCard> {
     try {
       await AppScope.read(context).updateTask(widget.task, status);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '改状态失败：$e');
+      if (mounted) showError(context, tr('改状态失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -84,7 +93,7 @@ class _TaskCardState extends State<TaskCard> {
             Text(taskMeta(state, t), style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor)),
             if (t.result case final r? when r.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text(t.status == 'blocked' ? '受阻原因' : '结果', style: theme.textTheme.labelMedium),
+              Text(t.status == 'blocked' ? tr('受阻原因') : tr('结果'), style: theme.textTheme.labelMedium),
               MessageMarkdown(r, reportHint: t.assignee),
             ],
             const SizedBox(height: 4),
@@ -92,7 +101,7 @@ class _TaskCardState extends State<TaskCard> {
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 4,
               children: [
-                Text('状态', style: muted),
+                Text(tr('状态'), style: muted),
                 DropdownButton<String>(
                   // 等验收（pending_approval）只由主机设置，不在可选项里：显示成提示，选“已完成”或“进行中”等于通过或打回。
                   value: taskStatusText.containsKey(t.status) ? t.status : null,

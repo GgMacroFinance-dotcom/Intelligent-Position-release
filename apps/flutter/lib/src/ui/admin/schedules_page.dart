@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../protocol/client.dart';
 import '../../protocol/models.dart';
 import '../common.dart';
@@ -37,7 +38,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
         _error = null;
       });
     } on RequestError catch (e) {
-      if (mounted) setState(() => _error = '读不到定时任务：$e');
+      if (mounted) setState(() => _error = tr('读不到定时任务：{e}', {'e': e}));
     }
   }
 
@@ -55,7 +56,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
       final list = await client.setScheduleEnabled(s.id, enabled: enabled);
       if (mounted) setState(() => _schedules = list);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '没改成：$e');
+      if (mounted) showError(context, tr('没改成：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _toggling.remove(s.id));
     }
@@ -70,12 +71,12 @@ class _SchedulesPageState extends State<SchedulesPage> {
       await _load();
       messenger.showSnackBar(
         SnackBar(
-          content: Text('「${s.description.isEmpty ? s.id : s.description}」已发出'),
-          action: SnackBarAction(label: '打开对话', onPressed: () => state.openThreadFromAnywhere(r.message.threadId)),
+          content: Text(tr('「{name}」已发出', {'name': s.description.isEmpty ? s.id : s.description})),
+          action: SnackBarAction(label: tr('打开对话'), onPressed: () => state.openThreadFromAnywhere(r.message.threadId)),
         ),
       );
     } on RequestError catch (e) {
-      if (mounted) showError(context, '运行失败：$e');
+      if (mounted) showError(context, tr('运行失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _running.remove(s.id));
     }
@@ -96,7 +97,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
           key: const ValueKey('schedule-new'),
           onPressed: state.connected ? () => _edit() : null,
           icon: const Icon(Icons.add),
-          label: const Text('新建定时任务'),
+          label: Text(tr('新建定时任务')),
         ),
       ),
     );
@@ -104,7 +105,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
       return ListView(
         children: [
           newButton,
-          const Padding(padding: EdgeInsets.all(16), child: Text('还没有定时任务。可以在这里新建，也可以写在主机 ip.yaml 的 schedules 下。')),
+          Padding(padding: EdgeInsets.all(16), child: Text(tr('还没有定时任务。可以在这里新建，也可以写在主机 ip.yaml 的 schedules 下。'))),
         ],
       );
     }
@@ -121,8 +122,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
             return Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                '在这里新建和改的定时任务存在主机上，不写回 ip.yaml；ip.yaml 里的也能在这里改、停用、删除。'
-                '立即运行不影响原定的下次运行。',
+                tr('在这里新建和改的定时任务存在主机上，不写回 ip.yaml；ip.yaml 里的也能在这里改、停用、删除。立即运行不影响原定的下次运行。'),
                 style: theme.textTheme.bodySmall,
               ),
             );
@@ -130,11 +130,11 @@ class _SchedulesPageState extends State<SchedulesPage> {
           final s = list[i];
           final to = s.to;
           final target = to == null
-              ? '按路由规则'
+              ? tr('按路由规则')
               : [
                   state.roleName(to.role),
                   if (to.agent != null) state.agentName(to.agent!),
-                  if (to.escalate) '升级模型',
+                  if (to.escalate) tr('升级模型'),
                 ].join(' · ');
           final last = s.lastRun;
           return Padding(
@@ -150,23 +150,32 @@ class _SchedulesPageState extends State<SchedulesPage> {
                     children: [
                       Text(s.description.isEmpty ? s.id : s.description, style: theme.textTheme.titleSmall),
                       Text(s.text, maxLines: 3, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
-                      Text('${s.cron}（UTC${s.utcOffset}）· 发给 $target', style: theme.textTheme.bodySmall),
+                      Text(
+                        tr('{cron}（UTC{utcOffset}）· 发给 {target}', {
+                          'cron': s.cron,
+                          'utcOffset': s.utcOffset,
+                          'target': target,
+                        }),
+                        style: theme.textTheme.bodySmall,
+                      ),
                       Text(
                         !s.enabled
-                            ? '已停用'
+                            ? tr('已停用')
                             : s.nextRunMs != null
-                            ? '下次 ${formatTime(s.nextRunMs!)}'
-                            : '不会再运行',
+                            ? tr('下次 {time}', {'time': formatTime(s.nextRunMs!)})
+                            : tr('不会再运行'),
                         style: theme.textTheme.bodySmall,
                       ),
                       if (last == null)
-                        Text('还没运行过', style: theme.textTheme.bodySmall)
+                        Text(tr('还没运行过'), style: theme.textTheme.bodySmall)
                       else
                         Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              '上次 ${formatTime(last.atMs)} ${last.ok ? '成功' : '失败：${last.detail}'}',
+                              last.ok
+                                  ? tr('上次 {time} 成功', {'time': formatTime(last.atMs)})
+                                  : tr('上次 {time} 失败：{detail}', {'time': formatTime(last.atMs), 'detail': last.detail}),
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: last.ok ? null : theme.colorScheme.error,
                               ),
@@ -174,7 +183,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
                             if (last.threadId != null)
                               TextButton(
                                 onPressed: () => state.openThreadFromAnywhere(last.threadId!),
-                                child: const Text('对话'),
+                                child: Text(tr('对话')),
                               ),
                           ],
                         ),
@@ -195,7 +204,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
                         ),
                         IconButton(
                           key: ValueKey('schedule-edit-${s.id}'),
-                          tooltip: '编辑',
+                          tooltip: tr('编辑'),
                           onPressed: state.connected ? () => _edit(existing: s) : null,
                           icon: const Icon(Icons.edit_outlined),
                         ),
@@ -203,7 +212,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
                     ),
                     OutlinedButton(
                       onPressed: _running.contains(s.id) || !state.connected ? null : () => _runNow(s),
-                      child: Text(_running.contains(s.id) ? '运行中…' : '立即运行'),
+                      child: Text(_running.contains(s.id) ? tr('运行中…') : tr('立即运行')),
                     ),
                   ],
                 ),

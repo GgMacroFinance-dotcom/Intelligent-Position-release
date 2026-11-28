@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'src/app_state.dart';
 import 'src/desktop/autostart.dart';
 import 'src/desktop/shell.dart';
+import 'src/l10n/l10n.dart';
 import 'src/notifications.dart';
 import 'src/push/lock_push.dart';
 import 'src/qr/scanner.dart';
@@ -30,6 +31,8 @@ void main() {
     },
   );
   runApp(IpApp(state: state));
+  // 上次选的界面语言（设置“外观”里换），读到以后界面跟着换。
+  unawaited(loadLanguage(SystemSecretStore()));
   state.init();
   // 桌面：关窗口留在托盘、托盘显示待办数、开机启动（F-17）。
   if (isDesktop) {
@@ -65,10 +68,19 @@ class _IpAppState extends State<IpApp> {
       onResume: widget.state.resumed,
       onStateChange: (s) => widget.state.setForeground(s == AppLifecycleState.resumed),
     );
+    appLanguage.addListener(_languageChanged);
+  }
+
+  /// 换了界面语言：tr() 不经 BuildContext，所以整棵树标脏重建一遍，打开着的面板不关。
+  void _languageChanged() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) rebuildAll(context);
+    });
   }
 
   @override
   void dispose() {
+    appLanguage.removeListener(_languageChanged);
     _lifecycle.dispose();
     super.dispose();
   }
@@ -78,16 +90,17 @@ class _IpAppState extends State<IpApp> {
     return AppScope(
       state: widget.state,
       // 设计重构第一步：照 dusk bot 的浅色和深色（lib/src/ui/shell/tokens.dart）。设置里能选跟随系统、浅色、深色。
-      child: ValueListenableBuilder(
-        valueListenable: themeChoice,
-        builder: (context, mode, _) => MaterialApp(
+      // 界面语言（lib/src/l10n/）：设置“外观”里能选中文、English。
+      child: ListenableBuilder(
+        listenable: Listenable.merge([themeChoice, appLanguage]),
+        builder: (context, _) => MaterialApp(
           title: 'intelligent-position',
           debugShowCheckedModeBanner: false,
           theme: shellTheme(Brightness.light),
           darkTheme: shellTheme(Brightness.dark),
-          themeMode: mode,
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: const [Locale('zh', 'CN')],
+          themeMode: themeChoice.value,
+          locale: appLanguage.value.locale,
+          supportedLocales: [for (final l in AppLanguage.values) l.locale],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: const _Root(),
         ),

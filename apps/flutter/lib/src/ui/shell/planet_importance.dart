@@ -31,6 +31,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
 import '../../star_map.dart' show BotBody;
 
 /// 轨道上单颗员工星球的最小/最大逻辑球径（太阳为 50px，放大到顶 48px 仍克制在太阳之下）。
@@ -118,9 +119,12 @@ enum PriorityTier {
   /// 后台顺延（< 20%）：资源充足时照常运行，冲突时优先让位于大星球。
   deferred('紧张时退让');
 
-  const PriorityTier(this.label);
+  const PriorityTier(this._label);
 
-  final String label;
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
 
   static PriorityTier fromImportance(double importance) {
     final v = importance.clamp(0.0, 1.0);

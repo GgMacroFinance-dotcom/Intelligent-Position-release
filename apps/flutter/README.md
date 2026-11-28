@@ -95,6 +95,7 @@ cd ../apps/flutter && dart run tool/gen_protocol.dart
 | `lib/src/notifications.dart` | 系统通知：弹、按标签撤、点开回调（F-16） |
 | `lib/src/push/lock_push.dart` | 锁屏推送（F-21）：向推送中转登记、`subscribe_push`、令牌变了换地址、开关；原生那一半：Android 在 `android/app/src/main/kotlin/dev/intelligent_position/ip_app/`（`IpPush.kt` 收 FCM、存密钥、弹通知，`WebPushCrypto.kt` 解密）；iPhone 在 `ios/`（`Runner/IpPush.swift` 要 APNs 令牌、方法通道、点通知，`Shared/` 是 App 和通知扩展共用的解密、钥匙串、通知改写，`NotificationService/` 是通知扩展） |
 | `lib/src/desktop/` | 桌面的托盘和窗口（`shell.dart`）、开机启动（`autostart.dart`）（F-17）；只开一个、`--hidden` 在 `linux/runner/`、`windows/runner/` 里，macOS 的开机启动在 `macos/Runner/MainFlutterWindow.swift` |
+| `lib/src/l10n/` | 界面语言（F-26）：`l10n.dart` 的 `tr()` 把中文原文换成现在的语言，`en.dart` 是英文对照表 |
 | `lib/src/app_state.dart` | App 的状态：连接、员工、对话、审批、任务、哪些员工正在处理或上一轮失败 |
 | `lib/src/star_map.dart` | 星图的数据：谁坐太阳、每位员工的紧急度、重要度、理由和天体 |
 | `lib/src/progress.dart` | 进度表（F-24）：`list_progress` 的回复换成界面用的样子，按时间往前推、时刻和可能性的写法、时间轴列哪些 |
@@ -121,6 +122,22 @@ Linux 上编译要 `libgtk-3-dev`、`libsecret-1-dev`、`libayatana-appindicator
 本地改了用到的图标后，发布版里图标显示成方框或乱码时，是图标字体的裁剪结果被缓存了：`flutter clean` 后再编（CI 每次从头编，不受影响）。
 
 Android 模拟器里连电脑上的主机用 `http://10.0.2.2:7878`（会让你勾“我信任这个网络”）；真手机建议走 HTTPS 或 Tailscale，见 [`docs/ip/deploy-docker.md`](../../docs/ip/deploy-docker.md)。
+
+## 界面语言
+
+界面有中文和英文两种，设置“外观”里选，选了存到本机（安全存储的 `ui.language`），默认中文。主机发来的内容（员工的回复、报告、岗位名和员工名）不翻译。
+
+代码里照旧写中文，外面包一层 `tr()`，英文写进 `lib/src/l10n/en.dart`，键就是中文原文：
+
+```dart
+Text(tr('新对话'))
+Text(tr('有 {n} 条消息等你分派', {'n': count}))
+```
+
+- 带变量的写占位符 `{名字}`，不要用 `$变量` 拼进中文；中英两边占位符一样。
+- 枚举、常量表里的中文（不能调 `tr()` 的地方）留中文原文，显示时过一遍 `tr()`，例子见 `InboxLight.label`。
+- `test/l10n_test.dart` 查 `lib/` 下每句中文在 `en.dart` 里都有英文、没有用不到的英文、占位符一致，漏了 CI 会挂。确实不该翻译的（正则、写进文件的内容、认岗位名的关键词），在那一行末尾写 `// l10n: 不翻译`。
+- 换语言时整棵界面树重建一遍，打开着的面板和输入不丢；已经生成的提示（比如一轮结束后的用量说明）保留生成时的语言。
 
 ## 检查（和 CI 一致）
 

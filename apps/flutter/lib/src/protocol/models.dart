@@ -5,6 +5,7 @@
 // 认不出的事件、帧和消息内容给一个 Unknown，不抛错（生成的类型已经这样做）。协议只有不兼容的改动才升版本号，
 // 服务端新加的事件类型不该让旧 App 断线。
 
+import '../l10n/l10n.dart';
 import 'wire.dart' as w;
 
 typedef Json = Map<String, dynamic>;
@@ -786,7 +787,7 @@ enum Scope {
 
   w.Scope toWire() => this == Scope.admin ? w.Scope.admin : w.Scope.daily;
 
-  String get label => this == Scope.admin ? '管理' : '日常';
+  String get label => this == Scope.admin ? tr('管理') : tr('日常');
 }
 
 class DeviceInfo {
@@ -1129,9 +1130,12 @@ enum NotifyLevel {
   needsMe('needs_me', '只通知要我处理的'),
   all('all', '全部');
 
-  const NotifyLevel(this.wire, this.label);
+  const NotifyLevel(this.wire, this._label);
   final String wire;
-  final String label;
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
 
   static NotifyLevel parse(Object? v) => values.firstWhere((l) => l.wire == v, orElse: () => needsMe);
 

@@ -7,17 +7,20 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app_state.dart';
+import '../../l10n/l10n.dart';
 import '../../protocol/client.dart';
 import '../../protocol/router.dart';
 import '../common.dart';
 
 /// 关键词用逗号、顿号或换行分开。
 List<String> splitList(String v) => [
-  for (final x in v.split(RegExp(r'[,，、\n]'))) ?(x.trim().isEmpty ? null : x.trim()),
+  for (final x in v.split(RegExp(r'[,，、\n]'))) ?(x.trim().isEmpty ? null : x.trim()), // l10n: 不翻译（分隔符）
 ];
 
 String describeTarget(AppState state, RouteTarget to) =>
-    '→ ${state.roleName(to.role)}${to.agent != null ? '（${state.agentName(to.agent!)}）' : ''}${to.escalate ? '，用升级模型' : ''}';
+    '→ ${state.roleName(to.role)}'
+    '${to.agent != null ? tr('（{name}）', {'name': state.agentName(to.agent!)}) : ''}'
+    '${to.escalate ? tr('，用升级模型') : ''}';
 
 class RulesPage extends StatefulWidget {
   const RulesPage({super.key});
@@ -63,7 +66,7 @@ class _RulesPageState extends State<RulesPage> {
         _error = null;
       });
     } on ParallelWaitError<(RulesView?, List<RuleDraft>?), (AsyncError?, AsyncError?)> catch (e) {
-      if (mounted) setState(() => _error = '读不到路由规则：${e.errors.$1?.error ?? e.errors.$2?.error}');
+      if (mounted) setState(() => _error = tr('读不到路由规则：{error}', {'error': e.errors.$1?.error ?? e.errors.$2?.error}));
     }
   }
 
@@ -74,7 +77,7 @@ class _RulesPageState extends State<RulesPage> {
       final d = await AppScope.read(context).client.route(text);
       if (mounted) setState(() => _decision = d);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '路由失败：$e');
+      if (mounted) showError(context, tr('路由失败：{e}', {'e': e}));
     }
   }
 
@@ -83,7 +86,7 @@ class _RulesPageState extends State<RulesPage> {
       final drafts = await AppScope.read(context).client.dismissRuleDraft(d.id);
       if (mounted) setState(() => _drafts = drafts);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '忽略失败：$e');
+      if (mounted) showError(context, tr('忽略失败：{e}', {'e': e}));
     }
   }
 
@@ -117,7 +120,7 @@ class _RulesPageState extends State<RulesPage> {
       // 有没有规则决定新对话默认要不要自动分派。
       state.hasRules = saved.rules.isNotEmpty;
     } on RequestError catch (e) {
-      if (mounted) setState(() => _saveError = '没有保存：$e');
+      if (mounted) setState(() => _saveError = tr('没有保存：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -134,7 +137,7 @@ class _RulesPageState extends State<RulesPage> {
     if (edit != null) {
       return RuleEditor(
         spec: edit,
-        title: _acceptedDraft != null ? '采纳草案：改好后保存' : '编辑规则',
+        title: _acceptedDraft != null ? tr('采纳草案：改好后保存') : tr('编辑规则'),
         error: _saveError,
         saving: _saving,
         onSave: _save,
@@ -159,7 +162,7 @@ class _RulesPageState extends State<RulesPage> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 32),
       children: [
-        heading('试一试'),
+        heading(tr('试一试')),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
@@ -167,12 +170,12 @@ class _RulesPageState extends State<RulesPage> {
               Expanded(
                 child: TextField(
                   controller: _try,
-                  decoration: const InputDecoration(hintText: '输入一句话，看看会分给谁'),
+                  decoration: InputDecoration(hintText: tr('输入一句话，看看会分给谁')),
                   onSubmitted: (_) => _tryRoute(),
                 ),
               ),
               const SizedBox(width: 8),
-              FilledButton(onPressed: _tryRoute, child: const Text('路由')),
+              FilledButton(onPressed: _tryRoute, child: Text(tr('路由'))),
             ],
           ),
         ),
@@ -181,16 +184,20 @@ class _RulesPageState extends State<RulesPage> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text(
               d.routed
-                  ? '→ ${state.roleName(d.role ?? '')}${d.agent != null ? '（${state.agentName(d.agent!)}）' : ''}${d.escalate ? '，用升级模型' : ''}。${d.reason}'
-                  : '→ 交给人决定${d.suggested != null ? '（推荐 ${state.roleName(d.suggested!)}）' : ''}。${d.reason}',
+                  ? '→ ${state.roleName(d.role ?? '')}'
+                        '${d.agent != null ? tr('（{name}）', {'name': state.agentName(d.agent!)}) : ''}'
+                        '${d.escalate ? tr('，用升级模型') : ''}${tr('。')}${d.reason}'
+                  : '${tr('→ 交给人决定')}'
+                        '${d.suggested != null ? tr('（推荐 {role}）', {'role': state.roleName(d.suggested!)}) : ''}'
+                        '${tr('。')}${d.reason}',
               style: TextStyle(color: d.routed ? null : theme.colorScheme.tertiary),
             ),
           ),
         if (_drafts.isNotEmpty) ...[
-          heading('规则草案（${_drafts.length}）'),
+          heading(tr('规则草案（{_draftsCount}）', {'_draftsCount': _drafts.length})),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('你在审批卡片上给消息选岗位时，系统按消息里的关键词起草规则。草案不会自动生效，采纳前可以修改。', style: small),
+            child: Text(tr('你在审批卡片上给消息选岗位时，系统按消息里的关键词起草规则。草案不会自动生效，采纳前可以修改。'), style: small),
           ),
           for (final dr in _drafts)
             Card(
@@ -209,8 +216,8 @@ class _RulesPageState extends State<RulesPage> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        TextButton(onPressed: () => _dismiss(dr), child: const Text('忽略')),
-                        FilledButton(onPressed: () => _startEdit(dr), child: const Text('采纳（先编辑）')),
+                        TextButton(onPressed: () => _dismiss(dr), child: Text(tr('忽略'))),
+                        FilledButton(onPressed: () => _startEdit(dr), child: Text(tr('采纳（先编辑）'))),
                       ],
                     ),
                   ],
@@ -219,10 +226,10 @@ class _RulesPageState extends State<RulesPage> {
             ),
         ],
         heading(
-          '规则（${spec.rules.length} 条，按顺序匹配，第一条命中的生效）',
-          trailing: OutlinedButton(onPressed: () => _startEdit(null), child: const Text('编辑')),
+          tr('规则（{rulesCount} 条，按顺序匹配，第一条命中的生效）', {'rulesCount': spec.rules.length}),
+          trailing: OutlinedButton(onPressed: () => _startEdit(null), child: Text(tr('编辑'))),
         ),
-        if (spec.rules.isEmpty) const ListTile(title: Text('还没有规则。')),
+        if (spec.rules.isEmpty) ListTile(title: Text(tr('还没有规则。'))),
         for (final (i, r) in spec.rules.indexed)
           ListTile(
             key: ValueKey('rule-$i'),
@@ -239,12 +246,23 @@ class _RulesPageState extends State<RulesPage> {
             children: [
               Text(
                 spec.semantic != null
-                    ? '规则都没命中时：先用 ${spec.semantic!.model} 按岗位职责做语义匹配，把握不低于 ${spec.semantic!.minConfidence} 就直接分派，否则把它的判断作为推荐交给兜底。'
-                    : '没有开启语义匹配。',
+                    ? tr('规则都没命中时：先用 {model} 按岗位职责做语义匹配，把握不低于 {min} 就直接分派，否则把它的判断作为推荐交给兜底。', {
+                        'model': spec.semantic!.model,
+                        'min': spec.semantic!.minConfidence,
+                      })
+                    : tr('没有开启语义匹配。'),
               ),
-              Text('兜底：${spec.fallbackRole == null ? '交给人决定' : '交给 ${state.roleName(spec.fallbackRole!)}'}'),
               Text(
-                view.fromConsole ? '当前规则是在控制台或 App 保存的，重启后仍然生效（优先于 ip.yaml）。' : '当前规则来自 ip.yaml。在这里保存后，以这里保存的为准。',
+                tr('兜底：{target}', {
+                  'target': spec.fallbackRole == null
+                      ? tr('交给人决定')
+                      : tr('交给 {name}', {'name': state.roleName(spec.fallbackRole!)}),
+                }),
+              ),
+              Text(
+                view.fromConsole
+                    ? tr('当前规则是在控制台或 App 保存的，重启后仍然生效（优先于 ip.yaml）。')
+                    : tr('当前规则来自 ip.yaml。在这里保存后，以这里保存的为准。'),
                 style: small,
               ),
             ],
@@ -311,7 +329,7 @@ class _RuleEditorState extends State<RuleEditor> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Text('关键词用逗号或顿号分开，英文不区分大小写。规则按顺序匹配，第一条命中的生效。', style: theme.textTheme.bodySmall),
+          child: Text(tr('关键词用逗号或顿号分开，英文不区分大小写。规则按顺序匹配，第一条命中的生效。'), style: theme.textTheme.bodySmall),
         ),
         for (final (i, r) in spec.rules.indexed)
           _RuleForm(
@@ -329,13 +347,13 @@ class _RuleEditorState extends State<RuleEditor> {
             alignment: Alignment.centerLeft,
             child: OutlinedButton.icon(
               icon: const Icon(Icons.add),
-              label: const Text('新规则'),
+              label: Text(tr('新规则')),
               onPressed: roles.isEmpty
                   ? null
                   : () => setState(
                       () => spec.rules.add(
                         Rule(
-                          id: '规则${spec.rules.length + 1}',
+                          id: tr('规则{n}', {'n': spec.rules.length + 1}),
                           to: RouteTarget(role: roles.first.id),
                         ),
                       ),
@@ -345,7 +363,7 @@ class _RuleEditorState extends State<RuleEditor> {
         ),
         const Divider(height: 32),
         SwitchListTile(
-          title: const Text('规则都没命中时做语义匹配'),
+          title: Text(tr('规则都没命中时做语义匹配')),
           value: sem != null,
           onChanged: (on) => setState(
             () => spec.semantic = on
@@ -363,7 +381,7 @@ class _RuleEditorState extends State<RuleEditor> {
                   child: TextFormField(
                     key: const ValueKey('semantic-model'),
                     initialValue: sem.model,
-                    decoration: const InputDecoration(labelText: '模型', hintText: '端点/模型'),
+                    decoration: InputDecoration(labelText: tr('模型'), hintText: tr('端点/模型')),
                     onChanged: (v) => sem.model = v.trim(),
                   ),
                 ),
@@ -373,7 +391,7 @@ class _RuleEditorState extends State<RuleEditor> {
                     key: const ValueKey('semantic-confidence'),
                     initialValue: '${sem.minConfidence}',
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: '把握至少'),
+                    decoration: InputDecoration(labelText: tr('把握至少')),
                     onChanged: (v) {
                       final n = double.tryParse(v.trim());
                       if (n != null) sem.minConfidence = n;
@@ -384,13 +402,14 @@ class _RuleEditorState extends State<RuleEditor> {
             ),
           ),
         ListTile(
-          title: const Text('兜底'),
+          title: Text(tr('兜底')),
           trailing: DropdownButton<String?>(
             value: spec.fallbackRole,
             onChanged: (v) => setState(() => spec.fallbackRole = v),
             items: [
-              const DropdownMenuItem<String?>(child: Text('交给人决定')),
-              for (final r in roles) DropdownMenuItem<String?>(value: r.id, child: Text('交给 ${r.name ?? r.id}')),
+              DropdownMenuItem<String?>(child: Text(tr('交给人决定'))),
+              for (final r in roles)
+                DropdownMenuItem<String?>(value: r.id, child: Text(tr('交给 {name}', {'name': r.name ?? r.id}))),
             ],
           ),
         ),
@@ -405,10 +424,10 @@ class _RuleEditorState extends State<RuleEditor> {
             mainAxisAlignment: MainAxisAlignment.end,
             spacing: 8,
             children: [
-              TextButton(onPressed: widget.saving ? null : widget.onCancel, child: const Text('取消')),
+              TextButton(onPressed: widget.saving ? null : widget.onCancel, child: Text(tr('取消'))),
               FilledButton(
                 onPressed: widget.saving ? null : widget.onSave,
-                child: Text(widget.saving ? '正在保存…' : '保存并生效'),
+                child: Text(widget.saving ? tr('正在保存…') : tr('保存并生效')),
               ),
             ],
           ),
@@ -460,16 +479,16 @@ class _RuleForm extends StatelessWidget {
                 Text('${index + 1}', style: Theme.of(context).textTheme.titleSmall),
                 const Spacer(),
                 IconButton(
-                  tooltip: '上移',
+                  tooltip: tr('上移'),
                   onPressed: index == 0 ? null : () => onMove(-1),
                   icon: const Icon(Icons.arrow_upward),
                 ),
                 IconButton(
-                  tooltip: '下移',
+                  tooltip: tr('下移'),
                   onPressed: index == count - 1 ? null : () => onMove(1),
                   icon: const Icon(Icons.arrow_downward),
                 ),
-                IconButton(tooltip: '删除规则', onPressed: onDelete, icon: const Icon(Icons.delete_outline)),
+                IconButton(tooltip: tr('删除规则'), onPressed: onDelete, icon: const Icon(Icons.delete_outline)),
               ],
             ),
             Padding(
@@ -477,13 +496,18 @@ class _RuleForm extends StatelessWidget {
               child: Column(
                 spacing: 8,
                 children: [
-                  field('规则名', r.id, (v) => r.id = v.trim()),
-                  field('说明（可选）', r.description, (v) => r.description = v),
-                  field('含任一', w.any.join('、'), (v) => w.any = splitList(v)),
-                  field('全部含', w.all.join('、'), (v) => w.all = splitList(v)),
-                  field('不含', w.none.join('、'), (v) => w.none = splitList(v)),
-                  field('正则', w.regex ?? '', (v) => w.regex = v.trim().isEmpty ? null : v),
-                  field('发送人', w.from.join('、'), (v) => w.from = splitList(v), hint: '名字，或 slack:U012ABCDEF'),
+                  field(tr('规则名'), r.id, (v) => r.id = v.trim()),
+                  field(tr('说明（可选）'), r.description, (v) => r.description = v),
+                  field(tr('含任一'), w.any.join(tr('、')), (v) => w.any = splitList(v)),
+                  field(tr('全部含'), w.all.join(tr('、')), (v) => w.all = splitList(v)),
+                  field(tr('不含'), w.none.join(tr('、')), (v) => w.none = splitList(v)),
+                  field(tr('正则'), w.regex ?? '', (v) => w.regex = v.trim().isEmpty ? null : v),
+                  field(
+                    tr('发送人'),
+                    w.from.join(tr('、')),
+                    (v) => w.from = splitList(v),
+                    hint: tr('名字，或 slack:U012ABCDEF'),
+                  ),
                 ],
               ),
             ),
@@ -491,7 +515,7 @@ class _RuleForm extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 12,
               children: [
-                const Text('交给'),
+                Text(tr('交给')),
                 DropdownButton<String>(
                   value: state.roles.any((x) => x.id == r.to.role) ? r.to.role : null,
                   hint: Text(r.to.role),
@@ -511,7 +535,7 @@ class _RuleForm extends StatelessWidget {
                     onChanged();
                   },
                   items: [
-                    const DropdownMenuItem<String?>(child: Text('最空闲的员工')),
+                    DropdownMenuItem<String?>(child: Text(tr('最空闲的员工'))),
                     for (final a in agents) DropdownMenuItem<String?>(value: a.id, child: Text(a.name)),
                   ],
                 ),
@@ -525,7 +549,7 @@ class _RuleForm extends StatelessWidget {
                         onChanged();
                       },
                     ),
-                    const Text('用升级模型'),
+                    Text(tr('用升级模型')),
                   ],
                 ),
               ],

@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../l10n/l10n.dart';
 import '../protocol/client.dart';
 import '../protocol/models.dart';
 import 'common.dart';
@@ -13,7 +14,8 @@ const reportScheme = 'ipreport:';
 
 /// 文字里提到的报告路径。和控制台 markdown.js 的 `REPORT_REF` 一样：文件名里不能有空白、斜杠、引号、括号和中文标点；
 /// 前面不能紧跟字母数字（`myreports/x.md` 不算），`.md` 后面不能紧跟文件名字符。
-const _reportRef = r'''(?<![A-Za-z0-9_/.\-])reports/[^\s/\\`'"<>()（）\[\]{}|*，。；：、！？]+?\.md(?![A-Za-z0-9_.\-])''';
+const _reportRef =
+    r'''(?<![A-Za-z0-9_/.\-])reports/[^\s/\\`'"<>()（）\[\]{}|*，。；：、！？]+?\.md(?![A-Za-z0-9_.\-])'''; // l10n: 不翻译（正则）
 
 /// 正文里的 `reports/<文件名>.md` 变成能点的链接。
 class ReportRefSyntax extends md.InlineSyntax {
@@ -102,13 +104,19 @@ class _ReportViewState extends State<ReportView> {
               ],
             ),
             actions: [
-              IconButton(tooltip: '关闭', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close)),
+              IconButton(
+                tooltip: tr('关闭'),
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close),
+              ),
             ],
             automaticallyImplyLeading: false,
           ),
           body: switch (snap) {
             AsyncSnapshot(hasError: true, :final error) => EmptyHint(
-              error is RequestError ? '打不开报告：${error.message}' : '打不开报告：$error',
+              error is RequestError
+                  ? tr('打不开报告：{message}', {'message': error.message})
+                  : tr('打不开报告：{error}', {'error': error}),
             ),
             AsyncSnapshot(:final data?) => SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
@@ -118,7 +126,7 @@ class _ReportViewState extends State<ReportView> {
                   if (data.truncated)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: Text('报告太长，只显示前 1 MB。', style: TextStyle(color: theme.colorScheme.error)),
+                      child: Text(tr('报告太长，只显示前 1 MB。'), style: TextStyle(color: theme.colorScheme.error)),
                     ),
                   MessageMarkdown(data.text, reportHint: data.agentId),
                 ],

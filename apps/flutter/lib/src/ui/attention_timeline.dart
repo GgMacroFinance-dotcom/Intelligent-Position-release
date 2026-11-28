@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../progress.dart';
 import 'progress_bar.dart' show progressColor;
 
@@ -64,7 +65,7 @@ class AttentionTimeline extends StatelessWidget {
         if (max != null && items.length > max!)
           Padding(
             padding: const EdgeInsets.only(top: 2, left: 4),
-            child: Text('还有 ${items.length - max!} 项', style: TextStyle(fontSize: 11, color: muted)),
+            child: Text(tr('还有 {more} 项', {'more': items.length - max!}), style: TextStyle(fontSize: 11, color: muted)),
           ),
       ],
     );
@@ -108,7 +109,7 @@ class _Row extends StatelessWidget {
                 style: TextStyle(
                   fontSize: dense ? 11 : 12,
                   fontWeight: FontWeight.w600,
-                  color: time == '现在' ? color : ink,
+                  color: time == tr('现在') ? color : ink,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),

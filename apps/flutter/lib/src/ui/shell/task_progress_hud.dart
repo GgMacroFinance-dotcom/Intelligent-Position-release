@@ -8,6 +8,8 @@
 //   - 悬停任意骑轨星球/小兵 -> 原地正下方浮出 Apple Liquid Glass 详情卡（左锚定防越界压住待办）；
 //   - 点击顶部条展开的具体面板内容按用户要求暂不预填，仅保留 [TopTaskProgressHud.onTap] 钩子待后续填充。
 
+import '../../l10n/l10n.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -730,9 +732,9 @@ class _HudTaskHoverCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final etaText = item.isBlocked
-        ? '卡住 ${item.blockedMinutes ?? 1}m'
+        ? tr('卡住 {minutes}m', {'minutes': item.blockedMinutes ?? 1})
         : item.etaMinutes != null
-        ? '剩 ${formatEtaShort(item.etaMinutes!)}'
+        ? tr('剩 {eta}', {'eta': formatEtaShort(item.etaMinutes!)})
         : item.stage.label;
     final etaBg = item.isBlocked
         ? const Color(0x21E0312B)
@@ -751,10 +753,10 @@ class _HudTaskHoverCard extends StatelessWidget {
         : const [Color(0xFF1B6CE0), Color(0xFF54A6FF)];
 
     final expectedFinish = item.etaMinutes != null
-        ? '预计 ${formatClockHm(DateTime.now().millisecondsSinceEpoch + item.etaMinutes! * 60000)}'
+        ? tr('预计 {time}', {'time': formatClockHm(DateTime.now().millisecondsSinceEpoch + item.etaMinutes! * 60000)})
         : item.isBlocked
-        ? '需人工介入'
-        : '执行中';
+        ? tr('需人工介入')
+        : tr('执行中');
 
     return _GlassCardBox(
       width: 268,
@@ -790,7 +792,7 @@ class _HudTaskHoverCard extends StatelessWidget {
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _ink),
                     ),
                     Text(
-                      isNewest ? '${item.roleLabel} · 最新任务' : item.roleLabel,
+                      isNewest ? tr('{roleLabel} · 最新任务', {'roleLabel': item.roleLabel}) : item.roleLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 10, color: _ink3),
@@ -831,7 +833,7 @@ class _HudTaskHoverCard extends StatelessWidget {
           ),
           const SizedBox(height: 3),
           Text(
-            '${item.stepSummary}（${item.progressPercent}%）',
+            tr('{summary}（{percent}%）', {'summary': item.stepSummary, 'percent': item.progressPercent}),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 10.5, color: _ink2),
@@ -864,8 +866,8 @@ class _HudTaskHoverCard extends StatelessWidget {
                     item.subAgentNotes.isNotEmpty
                         ? item.subAgentNotes.join(' · ')
                         : item.isSubAgent
-                        ? '隔离执行流 · 独立回报组长'
-                        : '实时进度同步中',
+                        ? tr('隔离执行流 · 独立回报组长')
+                        : tr('实时进度同步中'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 10, color: _ink3),
@@ -915,14 +917,14 @@ class PlanetHoverEtaCard extends StatelessWidget {
     final seed = ((body.agent.id.hashCode & 0x7fffffff) % 997) / 997.0;
     final hasRuns = activeRuns.isNotEmpty;
     final badgeText = activeRuns.length > 1
-        ? '${activeRuns.length} 项并发'
+        ? tr('{activeRunsCount} 项并发', {'activeRunsCount': activeRuns.length})
         : hasRuns
         ? (activeRuns.first.isBlocked
-              ? '受阻'
+              ? tr('受阻')
               : activeRuns.first.etaMinutes != null
-              ? '剩 ${formatEtaShort(activeRuns.first.etaMinutes!)}'
-              : '进行中')
-        : (nextRoutine != null ? '下班 ${nextRoutine!.timeLabel}' : '待命中');
+              ? tr('剩 {eta}', {'eta': formatEtaShort(activeRuns.first.etaMinutes!)})
+              : tr('进行中'))
+        : (nextRoutine != null ? tr('下班 {time}', {'time': nextRoutine!.timeLabel}) : tr('待命中'));
     final badgeBg = hasRuns && activeRuns.any((r) => r.isBlocked)
         ? const Color(0x21E0312B)
         : hasRuns
@@ -1008,9 +1010,9 @@ class PlanetHoverEtaCard extends StatelessWidget {
                           const SizedBox(width: 6),
                           Text(
                             r.isBlocked
-                                ? '卡住 ${r.blockedMinutes ?? 1}m'
+                                ? tr('卡住 {minutes}m', {'minutes': r.blockedMinutes ?? 1})
                                 : r.etaMinutes != null
-                                ? '剩 ${formatEtaShort(r.etaMinutes!)}'
+                                ? tr('剩 {eta}', {'eta': formatEtaShort(r.etaMinutes!)})
                                 : '${r.progressPercent}%',
                             style: TextStyle(
                               fontSize: 10,
@@ -1051,7 +1053,7 @@ class PlanetHoverEtaCard extends StatelessWidget {
                 ),
             ] else if (nextRoutine == null) ...[
               const SizedBox(height: 5),
-              const Text('当前无进行中任务，随时可派活。', style: TextStyle(fontSize: 10.5, color: _ink3)),
+              Text(tr('当前无进行中任务，随时可派活。'), style: TextStyle(fontSize: 10.5, color: _ink3)),
             ],
             if (nextRoutine != null)
               Container(
@@ -1064,7 +1066,7 @@ class PlanetHoverEtaCard extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        '下一班 ${nextRoutine!.timeLabel} · ${nextRoutine!.title}',
+                        tr('下一班 {time} · {title}', {'time': nextRoutine!.timeLabel, 'title': nextRoutine!.title}),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 10, color: _ink2),
@@ -1072,7 +1074,7 @@ class PlanetHoverEtaCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      '均耗 ~${nextRoutine!.avgMinutes}m',
+                      tr('均耗 ~{minutes}m', {'minutes': nextRoutine!.avgMinutes}),
                       style: const TextStyle(fontSize: 9.5, color: _ink3, fontFeatures: [FontFeature.tabularFigures()]),
                     ),
                   ],
@@ -1095,12 +1097,12 @@ class _KindTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg, label) = blocked
-        ? (const Color(0x21E0312B), const Color(0xFFC8251E), '受阻')
+        ? (const Color(0x21E0312B), const Color(0xFFC8251E), tr('受阻'))
         : subAgent
-        ? (const Color(0x229C6B16), const Color(0xFF7D530C), '小兵执行')
+        ? (const Color(0x229C6B16), const Color(0xFF7D530C), tr('小兵执行'))
         : kind == TaskTrackKind.routine
-        ? (const Color(0x24D99B26), const Color(0xFF8C5A00), '固定例行')
-        : (const Color(0x1C007AFF), const Color(0xFF0060CC), '临时派发');
+        ? (const Color(0x24D99B26), const Color(0xFF8C5A00), tr('固定例行'))
+        : (const Color(0x1C007AFF), const Color(0xFF0060CC), tr('临时派发'));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(5)),
@@ -1338,8 +1340,8 @@ class _SquadProgressPanelState extends State<SquadProgressPanel> with SingleTick
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              const Text(
-                                '小组进程',
+                              Text(
+                                tr('小组进程'),
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w600,
@@ -1350,7 +1352,7 @@ class _SquadProgressPanelState extends State<SquadProgressPanel> with SingleTick
                               if (widget.activeSquads.isNotEmpty) ...[
                                 const SizedBox(width: 6),
                                 Text(
-                                  '· ${widget.activeSquads.length} 组进行中',
+                                  tr('· {activeSquadsCount} 组进行中', {'activeSquadsCount': widget.activeSquads.length}),
                                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: _ink3),
                                 ),
                               ],
@@ -1401,8 +1403,8 @@ class _SquadProgressPanelState extends State<SquadProgressPanel> with SingleTick
                                             color: const Color(0x48FFFFFF),
                                             borderRadius: BorderRadius.circular(14),
                                           ),
-                                          child: const Text(
-                                            '当前没有执行中的小组进程，所有小组均在轨待命。',
+                                          child: Text(
+                                            tr('当前没有执行中的小组进程，所有小组均在轨待命。'),
                                             textAlign: TextAlign.center,
                                             style: TextStyle(fontSize: 11.5, color: _ink2),
                                           ),
@@ -1538,7 +1540,7 @@ class _CurtainRollUpButtonState extends State<_CurtainRollUpButton> {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: '收起卷帘（Esc 或上拉）',
+      message: tr('收起卷帘（Esc 或上拉）'),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
@@ -1822,7 +1824,11 @@ class _SwissSquadRowState extends State<_SwissSquadRow> {
                                         style: TextStyle(fontSize: 12, color: Color(0x4514171F)),
                                       ),
                                       TextSpan(
-                                        text: primaryLead?.title ?? '${group.subAgentRuns.length} 名小兵协同推进中',
+                                        text:
+                                            primaryLead?.title ??
+                                            tr('{subAgentRunsCount} 名小兵协同推进中', {
+                                              'subAgentRunsCount': group.subAgentRuns.length,
+                                            }),
                                         style: TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w500,
@@ -2479,8 +2485,8 @@ class _UpcomingCalendarStrip extends StatelessWidget {
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(rowPaddingH, 0, rowPaddingH, 4),
-            child: const Text(
-              '接下来 · 今日日程',
+            child: Text(
+              tr('接下来 · 今日日程'),
               style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 0.3, color: Color(0x6614171F)),
             ),
           ),
@@ -2646,7 +2652,7 @@ class _SwissStandbyStrip extends StatelessWidget {
           SizedBox(
             width: leadingColWidth,
             child: Text(
-              '待命 ${standby.length}',
+              tr('待命 {standbyCount}', {'standbyCount': standby.length}),
               style: const TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w500,

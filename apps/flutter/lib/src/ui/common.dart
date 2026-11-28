@@ -5,6 +5,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
+import '../l10n/l10n.dart';
 import 'report.dart';
 
 /// 把 [AppState] 挂在树上，下面的页面用 `AppScope.of(context)` 拿，状态一变就重建。
@@ -24,8 +25,8 @@ String formatTime(int ms, {DateTime? now}) {
   String two(int v) => v.toString().padLeft(2, '0');
   final hm = '${two(d.hour)}:${two(d.minute)}';
   if (d.year == n.year && d.month == n.month && d.day == n.day) return hm;
-  if (d.year == n.year) return '${d.month}月${d.day}日 $hm';
-  return '${d.year}年${d.month}月${d.day}日 $hm';
+  if (d.year == n.year) return tr('{month}月{day}日 {hm}', {'month': d.month, 'day': d.day, 'hm': hm});
+  return tr('{year}年{month}月{day}日 {hm}', {'year': d.year, 'month': d.month, 'day': d.day, 'hm': hm});
 }
 
 /// 只用系统浏览器打开 http、https、mailto 链接，别的一律不开。
@@ -33,7 +34,7 @@ Future<void> openExternal(BuildContext context, String? href) async {
   final uri = href == null ? null : Uri.tryParse(href);
   if (uri == null || !const {'http', 'https', 'mailto'}.contains(uri.scheme.toLowerCase())) return;
   final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-  if (!ok && context.mounted) showError(context, '打不开链接：$href');
+  if (!ok && context.mounted) showError(context, tr('打不开链接：{href}', {'href': href}));
 }
 
 void showError(BuildContext context, String text) {
@@ -64,7 +65,8 @@ class MessageMarkdown extends StatelessWidget {
         final report = reportPathOf(href);
         report != null ? openReport(context, report, hint: reportHint) : openExternal(context, href);
       },
-      imageBuilder: (uri, title, alt) => Text('[图片：${alt ?? title ?? uri}]', style: theme.textTheme.bodySmall),
+      imageBuilder: (uri, title, alt) =>
+          Text(tr('[图片：{alt}]', {'alt': alt ?? title ?? uri}), style: theme.textTheme.bodySmall),
       styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
         tableColumnWidth: const IntrinsicColumnWidth(),
         code: theme.textTheme.bodyMedium?.copyWith(

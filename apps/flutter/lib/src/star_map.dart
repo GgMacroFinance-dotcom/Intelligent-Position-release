@@ -4,6 +4,7 @@
 
 import 'dart:math' as math;
 
+import 'l10n/l10n.dart';
 import 'protocol/models.dart';
 
 /// 天体的种类：中心的太阳、八大行星、知名恒星。
@@ -11,10 +12,15 @@ enum CelestialKind { sun, planet, star }
 
 /// 一个天体图标：名字和画它要的颜色。
 class Celestial {
-  const Celestial(this.id, this.name, this.english, this.kind, this.colors);
+  const Celestial(this.id, this.zhName, this.english, this.kind, this.colors);
 
   final String id;
-  final String name;
+
+  /// 中文名。界面上用 [name]，跟着界面语言。
+  final String zhName;
+
+  /// 界面上显示的名字：中文界面是中文名，英文界面是英文名。
+  String get name => appLanguage.value == AppLanguage.en ? english : zhName;
   final String english;
   final CelestialKind kind;
 
@@ -148,7 +154,7 @@ class StarMap {
   }
 }
 
-/// 紧急度分档，画成轨道。`at` 是这一档的下限。
+/// 紧急度分档，画成轨道。`at` 是这一档的下限。`label` 是中文原文，显示时过一遍 tr()。
 const urgencyBands = [
   (at: 0.8, label: '要你处理'),
   (at: 0.6, label: '今天'),
@@ -171,7 +177,7 @@ bool isChiefOfStaff(Agent a, Role? role, {bool explicit = false}) {
   final id = a.role.toLowerCase();
   if (id.contains('coordinator') || id.contains('chief')) return true;
   final names = '${role?.name ?? ''} ${a.name}';
-  return names.contains('协调') || names.contains('幕僚');
+  return names.contains('协调') || names.contains('幕僚'); // l10n: 不翻译（认岗位名）
 }
 
 /// 按员工 id 给天体：先用八大行星，用完了用恒星。按 id 排序后依次挑，id 的哈希决定从哪颗开始找，
@@ -252,31 +258,33 @@ StarMap buildStarMap({
     final questions = pending.where((p) => p.isAgentQuestion && p.subjectAgentId == a.id).toList();
     final reasons = <Reason>[];
     for (final q in questions) {
-      reasons.add(Reason('在问你：${_short(q.question)}', 1.0, threadId: q.subjectThreadId));
+      reasons.add(Reason(tr('在问你：{text}', {'text': _short(q.question)}), 1.0, threadId: q.subjectThreadId));
     }
     for (final t in mine) {
       final due = t.dueMs;
       if (due != null && due < now) {
-        reasons.add(Reason('任务已过期：${_short(t.title)}', 0.9, threadId: t.threadId));
+        reasons.add(Reason(tr('任务已过期：{title}', {'title': _short(t.title)}), 0.9, threadId: t.threadId));
       } else if (t.status == 'blocked') {
-        reasons.add(Reason('任务受阻：${_short(t.title)}', 0.8, threadId: t.threadId));
+        reasons.add(Reason(tr('任务受阻：{title}', {'title': _short(t.title)}), 0.8, threadId: t.threadId));
       } else if (due != null && due - now <= const Duration(hours: 24).inMilliseconds) {
-        reasons.add(Reason('24 小时内到期：${_short(t.title)}', 0.65, threadId: t.threadId));
+        reasons.add(Reason(tr('24 小时内到期：{title}', {'title': _short(t.title)}), 0.65, threadId: t.threadId));
       }
     }
     final failure = failures[a.id];
-    if (failure != null) reasons.add(Reason('上一轮失败了：${_short(failure)}', 0.85));
+    if (failure != null) reasons.add(Reason(tr('上一轮失败了：{error}', {'error': _short(failure)}), 0.85));
     final isWorking = working.contains(a.id);
-    if (isWorking) reasons.add(const Reason('正在处理', 0.45));
-    if (reworkAgents.contains(a.id)) reasons.add(const Reason('审批打回 · 修改中', 0.52));
+    if (isWorking) reasons.add(Reason(tr('正在处理'), 0.45));
+    if (reworkAgents.contains(a.id)) reasons.add(Reason(tr('审批打回 · 修改中'), 0.52));
     final ongoing = mine.where((t) => t.status == 'open' || t.status == 'in_progress').toList();
     if (ongoing.isNotEmpty) {
-      reasons.add(Reason('有 ${ongoing.length} 件任务在做', 0.3, threadId: ongoing.first.threadId));
+      reasons.add(
+        Reason(tr('有 {ongoingCount} 件任务在做', {'ongoingCount': ongoing.length}), 0.3, threadId: ongoing.first.threadId),
+      );
     }
     reasons.sort((x, y) => y.weight.compareTo(x.weight));
     // 最要紧的一条定档；事情多的在档内再靠近一点，但不跨进上一档：几件“快到期”加起来也不算“要你处理”。
     final urgency = reasons.isEmpty ? 0.0 : _withinBand(reasons.first.weight, 0.04 * (reasons.length - 1));
-    if (reasons.isEmpty) reasons.add(const Reason('空闲', 0));
+    if (reasons.isEmpty) reasons.add(Reason(tr('空闲'), 0));
 
     // 重要度：手上的事（人派的任务 1、员工派的 0.5、在问你 1、受阻再加 0.5），按饱和曲线压到 0 到 1；
     // 加上岗位预算占最大预算的比例。手上没事的员工只剩岗位那一份，图标最小。
@@ -292,13 +300,21 @@ StarMap buildStarMap({
     final manualImp = c.kind == CelestialKind.sun ? null : importanceOverrides[a.id];
     final importance = (manualImp ?? autoImportance).clamp(0.0, 1.0);
     final notes = [
-      if (manualImp != null) '已手动调节重要度：${(importance * 100).round()}%（自动参考 ${(autoImportance * 100).round()}%）',
+      if (manualImp != null)
+        tr('已手动调节重要度：{manual}%（自动参考 {auto}%）', {
+          'manual': (importance * 100).round(),
+          'auto': (autoImportance * 100).round(),
+        }),
       if (load > 0)
-        '手上的事：${_count(mine.length, '件任务')}${questions.isEmpty ? '' : '、${questions.length} 个提问'}（人派的任务权重更高）',
-      if (load == 0) '手上没有任务',
+        questions.isEmpty
+            ? tr('手上的事：{tasks} 件任务（人派的任务权重更高）', {'tasks': mine.length})
+            : tr('手上的事：{tasks} 件任务、{questions} 个提问（人派的任务权重更高）', {'tasks': mine.length, 'questions': questions.length}),
+      if (load == 0) tr('手上没有任务'),
       budget == null
-          ? '岗位没设每日预算，按中等算'
-          : '岗位每日预算 \$${_money(budget)}${maxBudget > 0 ? '（最高的是 \$${_money(maxBudget)}）' : ''}',
+          ? tr('岗位没设每日预算，按中等算')
+          : maxBudget > 0
+          ? tr('岗位每日预算 \${budget}（最高的是 \${max}）', {'budget': _money(budget), 'max': _money(maxBudget)})
+          : tr('岗位每日预算 \${budget}', {'budget': _money(budget)}),
     ];
 
     final focus = reasons.firstWhere((r) => r.threadId != null, orElse: () => const Reason('', 0)).threadId;
@@ -355,7 +371,5 @@ String _short(String s, [int max = 24]) {
   final one = s.replaceAll(RegExp(r'\s+'), ' ').trim();
   return one.length <= max ? one : '${one.substring(0, max)}…';
 }
-
-String _count(int n, String unit) => '$n $unit';
 
 String _money(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
