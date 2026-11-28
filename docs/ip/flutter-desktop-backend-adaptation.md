@@ -93,6 +93,8 @@
 
 #### 11. 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离执行流与人工插话纠偏（`TODO(backend-subagents)`，**P1**）
 
+> **主机方案见 [sub-agents-design.md](sub-agents-design.md)**（2026-11-28）：小兵就是同岗位的普通员工，多一个 `lead`；插话走现有的 `send`，状态走 `list_progress`，生成、收起走 `org_changed`，不另加五种小兵事件。第 7 节的问题定了再写协议。
+
 - **产品行为**：
   - 宇宙层级扩展为三层：**太阳（幕僚长） → 行星（组长级 Bot） → 石雕小卫星（执行小兵 Bot）**。
   - 支持常驻编制（`persistent`）与任务临时分身（`ephemeral`）混合态；4 种石雕形态（`crescent` / `starlet` / `comet` / `cloud`）× 2 套材质配色（`stone` 白石 / `gold` 鎏金）。
