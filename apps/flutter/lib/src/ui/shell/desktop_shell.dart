@@ -22,6 +22,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_state.dart';
@@ -42,6 +43,9 @@ import 'local_bot.dart';
 import 'orbit.dart';
 import 'planet_importance.dart';
 import 'settings.dart';
+import 'stone_charm.dart';
+import 'sub_agent.dart';
+import 'task_progress_hud.dart';
 import 'tokens.dart';
 import '../rework_note.dart';
 
@@ -71,11 +75,28 @@ class _DesktopShellState extends State<DesktopShell> {
   /// 左上角待办小组件展开了没有。
   bool _inboxExpanded = false;
 
+  /// 点击上方清透白进度条展开的「小组执行进度」浮层开了没有。
+  bool _progressPanelOpen = false;
+
+  /// 无待办胶囊形态（宽度随“暂无/未连接/N 条动态”略变）的实测宽度，供右侧并发进度条精确贴齐。
+  double? _allClearInboxWidth;
+
+  /// 收起态顶部进度条右侧状态区（含间距）的实测附加宽度，供原地展开的「小组进程」下拉卷帘随窗宽同步保持与顶条像素级等宽。
+  double? _measuredHudStatusExtra;
+
+  /// 仅在待办展开/收起或形态变化时启用平滑右让动画；首帧实测校准走 0ms 避免开屏微抖。
+  bool _hudAnimateSlide = false;
+
   /// 右下角「新建 Bot」居中 Liquid Glass 弹窗开着没有（由原“星球形态”胶囊升级合并，支持选星预览与新建）。
   bool _createBotOpen = false;
 
   /// 当前鼠标悬停在哪颗星球上（用于亮起标签并展开简短角色/状态副标题）。
   String? _hoveredBodyId;
+
+  /// 当前鼠标聚焦/悬停的“组长行星 + 石雕小兵卫星”星系 ID（带 180ms 移出缓冲，方便指针从组长滑向环绕卫星不误收起）。
+  String? _hoveredSystemId;
+  String? _hoveredSubAgentId;
+  Timer? _hoveredSystemClearTimer;
 
   /// 天穹主舞台的坐标锚点（把拖动时的全局指针位置稳定换算成舞台内逻辑坐标，不受被拖星球自身位移影响）。
   final _stageKey = GlobalKey();
@@ -110,8 +131,8 @@ class _DesktopShellState extends State<DesktopShell> {
 
   _SheetView _view = _SheetView.workspace;
 
-  /// 员工界面的右栏（Inspector）开着没有。
-  bool _agentDetailOpen = true;
+  /// 员工/小兵界面的右栏（Inspector）开着没有：默认收起以留足中间空间，手动切换后本次会话持续记住。
+  bool _agentDetailOpen = false;
 
   /// 工作台窗里在看哪一页。先开待办（和手机首页一样）。
   PanelSection _section = PanelSection.inbox;
@@ -119,13 +140,17 @@ class _DesktopShellState extends State<DesktopShell> {
   /// 看的是哪位员工（员工界面、“面板”的右栏）；为空是幕僚长（或空位）。
   String? _agent;
 
-  /// 右栏（员工详情）开着没有：换页时按那一页的默认，之后可以手动收起、展开。
-  bool _detailOpen = PanelSection.inbox.detailByDefault;
+  /// 方案 1：三栏大窗当前是否下钻到某颗组长行星麾下的执行小兵面板（为空表示看组长本身）。
+  String? _subAgentId;
+
+  /// 工作台右栏（员工详情）开着没有：默认收起，手动展开/收起后在切换页面时保留用户偏好。
+  bool _detailOpen = false;
 
   @override
   void dispose() {
     _popoverOpenTimer?.cancel();
     _popoverCloseTimer?.cancel();
+    _hoveredSystemClearTimer?.cancel();
     _zoomHudTimer?.cancel();
     for (final timer in _zoomSyncTimers.values) {
       timer.cancel();
@@ -133,6 +158,30 @@ class _DesktopShellState extends State<DesktopShell> {
     _zoomSyncTimers.clear();
     _clock.dispose();
     super.dispose();
+  }
+
+  void _onSystemHoverChanged({required String leadId, String? subAgentId, required bool hovered}) {
+    _hoveredSystemClearTimer?.cancel();
+    _hoveredSystemClearTimer = null;
+    if (hovered) {
+      setState(() {
+        _hoveredSystemId = leadId;
+        _hoveredSubAgentId = subAgentId;
+        _hoveredBodyId = subAgentId == null ? leadId : null;
+      });
+      return;
+    }
+    if (subAgentId == null && _hoveredBodyId == leadId) {
+      setState(() => _hoveredBodyId = null);
+    } else if (subAgentId != null && _hoveredSubAgentId == subAgentId) {
+      setState(() => _hoveredSubAgentId = null);
+    }
+    _hoveredSystemClearTimer = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      if (_hoveredBodyId == null && _hoveredSubAgentId == null && _hoveredSystemId == leadId) {
+        setState(() => _hoveredSystemId = null);
+      }
+    });
   }
 
   void _onApprovalHoverEnter() {
@@ -208,9 +257,11 @@ class _DesktopShellState extends State<DesktopShell> {
     setState(() {
       _open = true;
       _inboxExpanded = false;
+      _progressPanelOpen = false;
       _createBotOpen = false;
       _view = _SheetView.agent;
       _agent = null;
+      _subAgentId = null;
     });
     final chief = map.chief;
     if (chief != null) openAgentThread(state, map, chief.agent.id);
@@ -219,16 +270,18 @@ class _DesktopShellState extends State<DesktopShell> {
   void _togglePlanet(String agentId) {
     final state = AppScope.read(context);
     final pendingApproval = state.completionApprovalForAgent(agentId);
-    if (_planetSelected(agentId)) {
+    if (_planetSelected(agentId) && _subAgentId == null) {
       _close();
       return;
     }
     setState(() {
       _open = true;
       _inboxExpanded = false;
+      _progressPanelOpen = false;
       _createBotOpen = false;
       _view = _SheetView.agent;
       _agent = agentId;
+      _subAgentId = null;
     });
     if (!agentId.startsWith(_demoPrefix) && !state.isLocalBot(agentId)) {
       final tid = pendingApproval?.threadId;
@@ -238,6 +291,23 @@ class _DesktopShellState extends State<DesktopShell> {
         openAgentThread(state, _map(state), agentId);
       }
     }
+  }
+
+  /// 方案 1：点击天穹上的石雕小兵卫星，或在组长三栏窗里点某名小兵时，原位下钻到该小兵的三栏工作面板。
+  void _openSubAgent(String parentAgentId, String subAgentId) {
+    _hoveredSystemClearTimer?.cancel();
+    setState(() {
+      _open = true;
+      _inboxExpanded = false;
+      _progressPanelOpen = false;
+      _createBotOpen = false;
+      _approvalPopoverOpen = false;
+      _hoveredSystemId = null;
+      _hoveredSubAgentId = null;
+      _view = _SheetView.agent;
+      _agent = parentAgentId;
+      _subAgentId = subAgentId;
+    });
   }
 
   /// 方案 A：鼠标悬停在轨道星球上滚动滚轮/双指上下滑，平滑放大或缩小并更新该星球重要度。
@@ -282,10 +352,12 @@ class _DesktopShellState extends State<DesktopShell> {
     setState(() {
       _open = true;
       _inboxExpanded = false;
+      _progressPanelOpen = false;
       _createBotOpen = false;
       _approvalPopoverOpen = false;
       _view = _SheetView.agent;
       _agent = agentId;
+      _subAgentId = null;
     });
     if (!agentId.startsWith(_demoPrefix) && !state.isLocalBot(agentId)) {
       final tid = pendingApproval?.threadId;
@@ -300,7 +372,9 @@ class _DesktopShellState extends State<DesktopShell> {
   void _openPanel() => setState(() {
     _open = true;
     _inboxExpanded = false;
+    _progressPanelOpen = false;
     _createBotOpen = false;
+    _subAgentId = null;
     _view = _SheetView.workspace;
   });
 
@@ -310,6 +384,14 @@ class _DesktopShellState extends State<DesktopShell> {
       _open = false;
       _sheetExpanded = false;
       _inboxExpanded = false;
+      _progressPanelOpen = false;
+      _approvalPopoverOpen = false;
+    }
+  });
+
+  void _toggleProgressPanel() => setState(() {
+    _progressPanelOpen = !_progressPanelOpen;
+    if (_progressPanelOpen) {
       _approvalPopoverOpen = false;
     }
   });
@@ -332,6 +414,7 @@ class _DesktopShellState extends State<DesktopShell> {
   void _close() => setState(() {
     _open = false;
     _sheetExpanded = false;
+    _subAgentId = null;
   });
 
   void _toggleExpand() => setState(() => _sheetExpanded = !_sheetExpanded);
@@ -349,11 +432,13 @@ class _DesktopShellState extends State<DesktopShell> {
     final slot = _lastLayout?.slots[agentId];
     if (stagePos == null || orbit == null || slot == null) return;
     final pose = OrbitPose.onTrack(orbit: orbit, track: slot.track, phase: slot.phase, t: _clock.value - 40.0);
+    final rawGrab = pose.position - stagePos;
     _pendingDrag = _PendingPlanetDrag(
       agentId: agentId,
       originTrackId: slot.track.id,
       startGlobal: details.globalPosition,
-      grabOffset: pose.position - stagePos,
+      // 若星球刚松手还在 520ms 滑行途中就被再次抓起，偏移超过半径时退回 0，避免瞬间跳偏。
+      grabOffset: rawGrab.distance <= 56.0 ? rawGrab : Offset.zero,
       startScale: pose.scale,
     );
   }
@@ -491,8 +576,10 @@ class _DesktopShellState extends State<DesktopShell> {
     widget.onOpenThread(threadId);
     setState(() {
       _inboxExpanded = false;
+      _progressPanelOpen = false;
       _createBotOpen = false;
       _open = true;
+      _subAgentId = null;
       if (who != null) {
         _view = _SheetView.agent;
         _agent = who;
@@ -505,7 +592,6 @@ class _DesktopShellState extends State<DesktopShell> {
 
   void _selectSection(PanelSection p) => setState(() {
     _section = p;
-    _detailOpen = p.detailByDefault;
   });
 
   void _toggleDetail() => setState(() => _detailOpen = !_detailOpen);
@@ -515,9 +601,11 @@ class _DesktopShellState extends State<DesktopShell> {
     final state = AppScope.read(context);
     setState(() {
       _open = true;
+      _progressPanelOpen = false;
       _createBotOpen = false;
       _view = _SheetView.agent;
       _agent = id;
+      _subAgentId = null;
     });
     if (!state.isLocalBot(id)) openAgentThread(state, _map(state), id);
   }
@@ -528,10 +616,12 @@ class _DesktopShellState extends State<DesktopShell> {
     widget.onOpenThread(threadId);
     setState(() {
       _open = true;
+      _progressPanelOpen = false;
       _createBotOpen = false;
       _view = _SheetView.workspace;
       _section = PanelSection.chat;
       _agent = state.threadAgent[threadId] ?? _agent;
+      _subAgentId = null;
     });
   }
 
@@ -592,20 +682,24 @@ class _DesktopShellState extends State<DesktopShell> {
     _handlePendingOpen();
     final map = _map(state);
     final sunSelected = _sunSelected(map);
-    final freezeSky = _open || _inboxExpanded;
+    final freezeSky = _open || _inboxExpanded || _progressPanelOpen;
     final visible = TickerMode.valuesOf(context).enabled;
     final disableAnim = MediaQuery.disableAnimationsOf(context);
-    // 只有大窗口/待办展开时停转；打开星球图鉴时保持低帧运行，方便实机观察行星自转与云层流动。
+    // 只有大窗口/待办/进度面板展开时停转；打开星球图鉴时保持低帧运行，方便实机观察行星自转与云层流动。
     _clock.sync(frozen: freezeSky, enabled: visible && !disableAnim);
 
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.comma, meta: true): _settings,
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_open) {
+          if (_open && _subAgentId != null) {
+            setState(() => _subAgentId = null);
+          } else if (_open) {
             _close();
           } else if (_createBotOpen) {
             setState(() => _createBotOpen = false);
+          } else if (_progressPanelOpen) {
+            setState(() => _progressPanelOpen = false);
           } else if (_approvalPopoverOpen) {
             _closeApprovalPopover();
           } else if (_inboxExpanded) {
@@ -669,6 +763,47 @@ class _DesktopShellState extends State<DesktopShell> {
                 for (final b in bodies)
                   if (!dockedIds.contains(b.agent.id)) b,
               ];
+
+              if (_demoPlanetCount > 0 && !state.demoSubAgentsSeeded && agentsSettled && orbitBodies.isNotEmpty) {
+                final targets = [for (final b in orbitBodies.take(3)) (agentId: b.agent.id, agentName: b.agent.name)];
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  AppScope.read(context).seedDemoSubAgents(targets);
+                });
+              }
+
+              if (_demoPlanetCount > 0 && !state.demoTaskProgressSeeded && agentsSettled && orbitBodies.isNotEmpty) {
+                final progressSeedBodies = List<BotBody>.of(orbitBodies);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  AppScope.read(context).seedDemoTaskProgress(progressSeedBodies);
+                });
+              }
+
+              final allBodiesForProgress = [?map.chief, ...bodies];
+              final progressSnapshot = state.taskProgressSnapshot(bodies: allBodiesForProgress);
+              final inboxBuckets = InboxBuckets.from(state);
+              final fallbackAllClearWidth = !state.connected
+                  ? 168.0
+                  : inboxBuckets.greenCount > 0
+                  ? 182.0
+                  : 156.0;
+              final inboxWidth = _inboxExpanded
+                  ? TopLeftInboxWidget.expandedWidth
+                  : inboxBuckets.actionCount > 0
+                  ? TopLeftInboxWidget.compactWidth
+                  : (_allClearInboxWidth ?? fallbackAllClearWidth);
+              // 进度条按窗口宽度自适应（方案 A 舒展留白）：
+              //   - 距待办间距：>= 1150px 保持 64px，窄屏平滑收敛至 28..64px；
+              //   - 条长目标：窗口宽度的 44%（下限 220px，大屏封顶 720px），再与右边界可用净空取小；
+              //   - 主行高 22px（中线 +11px）齐平待办红绿灯标题行中线（16 + 8 + 12 = 36 => top = 25）；
+              //   - 宽屏展开待办时整条保持原长丝滑右移 80px，极窄屏则边右移边柔和收短，绝不溢出右边界。
+              final hudGap = (((box.maxWidth - 760.0) / 390.0) * 36.0 + 28.0).clamp(28.0, 64.0).toDouble();
+              final hudLeft = 16.0 + inboxWidth + hudGap;
+              const hudTop = 25.0;
+              final hudAvailWidth = box.maxWidth - hudLeft - 156.0;
+              final targetRailWidth = (box.maxWidth * 0.44).clamp(220.0, 720.0).toDouble();
+              final hudRailWidth = math.min(targetRailWidth, hudAvailWidth);
 
               final strip = FrostedSheet.topFor(box.maxHeight, expanded: _sheetExpanded);
               final centerX = box.maxWidth / 2;
@@ -816,6 +951,8 @@ class _DesktopShellState extends State<DesktopShell> {
                           ? _close
                           : _createBotOpen
                           ? () => setState(() => _createBotOpen = false)
+                          : _progressPanelOpen
+                          ? () => setState(() => _progressPanelOpen = false)
                           : _approvalPopoverOpen
                           ? _closeApprovalPopover
                           : _inboxExpanded
@@ -888,12 +1025,14 @@ class _DesktopShellState extends State<DesktopShell> {
                               final dockRadius = style == CelestialStyle.ringed ? 8.8 : 11.0;
                               final dockScale = (dockRadius / _OrbitingPlanetItem.bakeRadius).clamp(0.24, 0.50);
                               final alloc = prioritySnapshot.of(id);
+                              final subAgents = state.subAgentsForParent(id);
                               final zoomPill = (!_open && !isDocked && _zoomHudAgentId == id && alloc != null)
                                   ? '重要度 ${importancePercent(body.importance)}% · 顺位 #${alloc.rank}'
                                   : null;
                               return _OrbitingPlanetItem(
                                 key: ValueKey('planet-item-$id'),
                                 body: body,
+                                subAgents: subAgents,
                                 track: slot?.track,
                                 slotPhase: slot?.phase,
                                 roles: state.allRoles,
@@ -901,6 +1040,8 @@ class _DesktopShellState extends State<DesktopShell> {
                                 sheetOpen: _open,
                                 selected: _planetSelected(id),
                                 hovered: _hoveredBodyId == id,
+                                systemFocused: !_open && !isDocked && !isDragged && _hoveredSystemId == id,
+                                hoveredSubAgentId: _hoveredSystemId == id ? _hoveredSubAgentId : null,
                                 frozen: freezeSky || _createBotOpen,
                                 orbit: orbit,
                                 stripHeight: strip,
@@ -917,11 +1058,16 @@ class _DesktopShellState extends State<DesktopShell> {
                                 board: state.progress,
                                 progress: state.progress?.of(id),
                                 onHoverChanged: (h) {
-                                  setState(() => _hoveredBodyId = h ? id : null);
                                   if (isDocked) {
+                                    setState(() => _hoveredBodyId = h ? id : null);
                                     h ? _onApprovalHoverEnter() : _onApprovalHoverExit();
+                                  } else {
+                                    _onSystemHoverChanged(leadId: id, hovered: h);
                                   }
                                 },
+                                onSubAgentHoverChanged: (subId, h) =>
+                                    _onSystemHoverChanged(leadId: id, subAgentId: subId, hovered: h),
+                                onTapSubAgent: (subId) => _openSubAgent(id, subId),
                                 onTap: () => isDocked ? _openAgentFromApproval(id) : _togglePlanet(id),
                                 // 方案 A：天穹在轨星球支持悬停滚轮平滑放大缩小；太阳与左下泊位星球不触发。
                                 onScrollZoom: (_open || isDocked || _createBotOpen)
@@ -1043,17 +1189,96 @@ class _DesktopShellState extends State<DesktopShell> {
                       ),
                     ),
 
-                  // 4. 左上角：Apple Liquid Glass + 红绿灯紧急度待办小组件（与左中下待审批停泊区数据同源；浮空窗打开时卸掉省模糊层）。
+                  // 3.9 天穹星球悬停多任务 ETA 浮卡（严格 IgnorePointer，绝不抢占星球拖拽或小兵点击；自动避让屏幕边界）。
+                  if (!_open &&
+                      !_createBotOpen &&
+                      !_inboxExpanded &&
+                      !_progressPanelOpen &&
+                      activeDrag == null &&
+                      _hoveredBodyId != null &&
+                      _hoveredBodyId != '__sun__' &&
+                      _hoveredSubAgentId == null &&
+                      !dockedIds.contains(_hoveredBodyId))
+                    if ((bodyById[_hoveredBodyId!], layout.slots[_hoveredBodyId!]) case (
+                      final hoveredBody?,
+                      final hoveredSlot?,
+                    ))
+                      () {
+                        final hoveredRuns = progressSnapshot.activeForAgent(hoveredBody.agent.id);
+                        final hoveredNextRoutine = progressSnapshot.nextRoutineForAgent(
+                          hoveredBody.agent.id,
+                          roleId: hoveredBody.agent.role,
+                        );
+                        if (hoveredRuns.isEmpty && hoveredNextRoutine == null && !hoveredBody.working) {
+                          return const SizedBox.shrink();
+                        }
+                        final hoveredRole = hoveredBody.agent.role == 'demo'
+                            ? '演示星球'
+                            : roleNameFor(state.allRoles, hoveredBody.agent.role);
+                        return Positioned.fill(
+                          key: ValueKey('planet-hover-eta-layer-${hoveredBody.agent.id}'),
+                          child: IgnorePointer(
+                            child: AnimatedBuilder(
+                              animation: _clock,
+                              builder: (context, child) {
+                                final pose = OrbitPose.onTrack(
+                                  orbit: orbit,
+                                  track: hoveredSlot.track,
+                                  phase: hoveredSlot.phase,
+                                  t: _clock.value - 40.0,
+                                );
+                                const cardW = 242.0;
+                                final placeRight = pose.position.dx + 52 + cardW + 16 <= box.maxWidth;
+                                final cardLeft = (placeRight ? pose.position.dx + 48 : pose.position.dx - 48 - cardW)
+                                    .clamp(16.0, math.max(16.0, box.maxWidth - cardW - 16.0))
+                                    .toDouble();
+                                final cardTop = (pose.position.dy - 58)
+                                    .clamp(74.0, math.max(74.0, box.maxHeight - 196.0))
+                                    .toDouble();
+                                return Stack(
+                                  children: [Positioned(left: cardLeft, top: cardTop, child: child!)],
+                                );
+                              },
+                              child: PlanetHoverEtaCard(
+                                body: hoveredBody,
+                                roleLabel: hoveredRole,
+                                activeRuns: hoveredRuns,
+                                nextRoutine: hoveredNextRoutine,
+                                clock: _clock,
+                                frozen: freezeSky || _createBotOpen,
+                              ),
+                            ),
+                          ),
+                        );
+                      }(),
+
+                  // 4.5 左上角：Apple Liquid Glass + 红绿灯紧急度待办小组件（与左中下待审批停泊区数据同源；浮空窗打开时卸掉省模糊层）。
                   if (!_open)
                     Positioned(
                       left: 16,
                       top: 16,
-                      child: TopLeftInboxWidget(
-                        expanded: _inboxExpanded,
-                        maxHeight: (box.maxHeight - 86).clamp(240.0, 900.0),
-                        onExpandedChanged: (v) => setState(() => _inboxExpanded = v),
-                        onOpenThread: _openThreadFromInbox,
-                        onOpenAgent: _openAgentFromApproval,
+                      child: _MeasureWidth(
+                        onWidthChanged: (w) {
+                          if (!_inboxExpanded &&
+                              inboxBuckets.actionCount == 0 &&
+                              (_allClearInboxWidth == null || (_allClearInboxWidth! - w).abs() > 0.5)) {
+                            final hadWidth = _allClearInboxWidth != null;
+                            setState(() {
+                              _hudAnimateSlide = hadWidth;
+                              _allClearInboxWidth = w;
+                            });
+                          }
+                        },
+                        child: TopLeftInboxWidget(
+                          expanded: _inboxExpanded,
+                          maxHeight: (box.maxHeight - 86).clamp(240.0, 900.0),
+                          onExpandedChanged: (v) => setState(() {
+                            _hudAnimateSlide = true;
+                            _inboxExpanded = v;
+                          }),
+                          onOpenThread: _openThreadFromInbox,
+                          onOpenAgent: _openAgentFromApproval,
+                        ),
                       ),
                     ),
 
@@ -1091,6 +1316,67 @@ class _DesktopShellState extends State<DesktopShell> {
                     ),
                   ],
 
+                  // 6.5 顶部进度条原地替换下拉卷帘：收起态是清透白细长进度轨，点击或下拉原地替换为等宽、顶缘齐平「待办」（top: 16）
+                  //     的「小组进程」清透白玻璃卷帘；左缘严格锁定在 hudLeft，绝不越界压到「待办」，点空白天空/顶栏/上推拉手/Esc 卷回。
+                  if (!_open && !_createBotOpen && hudAvailWidth >= 140.0)
+                    AnimatedPositioned(
+                      key: ValueKey(_progressPanelOpen ? 'squad-progress-panel-slot' : 'top-task-hud-slot'),
+                      duration: _hudAnimateSlide ? const Duration(milliseconds: 260) : Duration.zero,
+                      curve: Motion.curve,
+                      left: hudLeft,
+                      top: _progressPanelOpen ? 16.0 : hudTop,
+                      child: _progressPanelOpen
+                          ? () {
+                              final squads = progressSnapshot.squadGroups(
+                                leadBodies: allBodiesForProgress,
+                                roles: state.allRoles,
+                                subAgents: state.subAgents,
+                                chiefAgentId: map.chief?.agent.id,
+                              );
+                              final availCurtainW = math.max(300.0, box.maxWidth - hudLeft - 16.0);
+                              final targetW = hudRailWidth + (_measuredHudStatusExtra ?? 116.0);
+                              final curtainW = targetW.clamp(300.0, availCurtainW).toDouble();
+                              final curtainMaxH = (box.maxHeight - 16.0 - 76.0).clamp(240.0, 560.0).toDouble();
+                              return SquadProgressPanel(
+                                snapshot: progressSnapshot,
+                                activeSquads: squads.active,
+                                standbySquads: squads.standby,
+                                width: curtainW,
+                                maxHeight: curtainMaxH,
+                                clock: _clock,
+                                frozen: freezeSky || _createBotOpen,
+                                onClose: () => setState(() => _progressPanelOpen = false),
+                                onOpenLead: (leadId) {
+                                  if (map.chief != null && map.chief!.agent.id == leadId) {
+                                    _toggleSun();
+                                  } else {
+                                    _togglePlanet(leadId);
+                                  }
+                                },
+                                onOpenSubAgent: _openSubAgent,
+                              );
+                            }()
+                          : _MeasureWidth(
+                              onWidthChanged: (w) {
+                                final extra = math.max(0.0, w - hudRailWidth);
+                                if (w > hudRailWidth &&
+                                    (_measuredHudStatusExtra == null ||
+                                        (_measuredHudStatusExtra! - extra).abs() > 0.5)) {
+                                  setState(() => _measuredHudStatusExtra = extra);
+                                }
+                              },
+                              child: TopTaskProgressHud(
+                                snapshot: progressSnapshot,
+                                maxBarWidth: hudRailWidth,
+                                clock: _clock,
+                                frozen: freezeSky || _createBotOpen,
+                                suppressHover: activeDrag != null,
+                                onTap: _toggleProgressPanel,
+                                onPullDown: _toggleProgressPanel,
+                              ),
+                            ),
+                    ),
+
                   // 7. 居中浮起的「新建 Bot」macOS Liquid Glass 弹窗（9 种实机 GPU 星球可选，严格排除太阳，关掉后零额外开销）。
                   if (_createBotOpen)
                     Positioned.fill(
@@ -1114,12 +1400,21 @@ class _DesktopShellState extends State<DesktopShell> {
                               key: ValueKey('agent-panel-${_agent ?? map.chief?.agent.id}'),
                               map: panelMap,
                               agentId: _agent,
+                              activeSubAgentId: _subAgentId,
                               detailOpen: _agentDetailOpen,
                               expanded: _sheetExpanded,
                               onToggleExpand: _toggleExpand,
                               onOpenThread: _openAgentThread,
                               onNewChat: _newChatWith,
-                              onSelectAgent: _selectAgent,
+                              onSelectAgent: (id) {
+                                setState(() => _subAgentId = null);
+                                _selectAgent(id);
+                              },
+                              onSelectSubAgent: (subId) {
+                                final lead = _agent ?? map.chief?.agent.id;
+                                if (lead != null) _openSubAgent(lead, subId);
+                              },
+                              onBackToLead: () => setState(() => _subAgentId = null),
                               onToggleDetail: () => setState(() => _agentDetailOpen = !_agentDetailOpen),
                               onClose: _close,
                             )
@@ -1256,6 +1551,7 @@ class _OrbitingPlanetItem extends StatefulWidget {
   const _OrbitingPlanetItem({
     super.key,
     required this.body,
+    this.subAgents = const [],
     required this.track,
     required this.slotPhase,
     required this.roles,
@@ -1263,6 +1559,8 @@ class _OrbitingPlanetItem extends StatefulWidget {
     required this.sheetOpen,
     required this.selected,
     required this.hovered,
+    this.systemFocused = false,
+    this.hoveredSubAgentId,
     required this.frozen,
     required this.orbit,
     required this.stripHeight,
@@ -1279,6 +1577,8 @@ class _OrbitingPlanetItem extends StatefulWidget {
     this.board,
     this.progress,
     required this.onHoverChanged,
+    this.onSubAgentHoverChanged,
+    this.onTapSubAgent,
     required this.onTap,
     this.onScrollZoom,
     this.onDragStart,
@@ -1293,6 +1593,9 @@ class _OrbitingPlanetItem extends StatefulWidget {
 
   final BotBody body;
 
+  /// 该组长行星麾下的执行小兵（石雕卫星 Bot），在轨时沿极细微缩副轨道环绕公转。
+  final List<SubAgentRecord> subAgents;
+
   /// 在轨时为所属轨道与槽位初相；离轨进入左中下待审批停泊区时为空。
   final OrbitTrack? track;
   final double? slotPhase;
@@ -1301,6 +1604,10 @@ class _OrbitingPlanetItem extends StatefulWidget {
   final bool sheetOpen;
   final bool selected;
   final bool hovered;
+
+  /// Q2 = 甲：鼠标悬停在组长行星或其任一石雕小兵上时为 true，平滑舒展副轨道并亮出小兵名称。
+  final bool systemFocused;
+  final String? hoveredSubAgentId;
   final bool frozen;
   final OrbitGeometry orbit;
   final double stripHeight;
@@ -1332,6 +1639,8 @@ class _OrbitingPlanetItem extends StatefulWidget {
   final AgentProgress? progress;
 
   final ValueChanged<bool> onHoverChanged;
+  final void Function(String subAgentId, bool hovered)? onSubAgentHoverChanged;
+  final ValueChanged<String>? onTapSubAgent;
   final VoidCallback onTap;
   final ValueChanged<double>? onScrollZoom;
   final GestureDragStartCallback? onDragStart;
@@ -1389,6 +1698,13 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
     value: 1,
   );
 
+  /// Q2 = 甲：悬停组长行星或任一石雕小兵时平滑舒展副轨道与小兵尺寸（0 静息 → 1 展开）。
+  late final AnimationController _subBloom = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    value: widget.systemFocused ? 1 : 0,
+  );
+
   double get _targetSizeFactor => planetOrbitRadius(widget.body.importance) / _OrbitingPlanetItem.bakeRadius;
   late double _fromSizeFactor = _targetSizeFactor;
   late double _toSizeFactor = _targetSizeFactor;
@@ -1397,7 +1713,7 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
       ui.lerpDouble(_fromSizeFactor, _toSizeFactor, Curves.easeOutCubic.transform(_sizeAnim.value))!;
 
   late final Listenable _motion = Listenable.merge([_dock, _lane, _approvalDock, _sizeAnim]);
-  late Listenable _orbitAnim = Listenable.merge([widget.clock, _dock, _lane, _approvalDock, _sizeAnim]);
+  late Listenable _orbitAnim = Listenable.merge([widget.clock, _dock, _lane, _approvalDock, _sizeAnim, _subBloom]);
 
   late double _fromFrac = (widget.track ?? OrbitTrack.all.last).frac;
   late double _fromRoll = (widget.track ?? OrbitTrack.all.last).rollRad;
@@ -1435,10 +1751,15 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
   void didUpdateWidget(_OrbitingPlanetItem old) {
     super.didUpdateWidget(old);
     if (old.clock != widget.clock) {
-      _orbitAnim = Listenable.merge([widget.clock, _dock, _lane, _approvalDock, _sizeAnim]);
+      _orbitAnim = Listenable.merge([widget.clock, _dock, _lane, _approvalDock, _sizeAnim, _subBloom]);
     }
     if (old.sheetOpen != widget.sheetOpen) {
       widget.sheetOpen ? _dock.animateTo(1, curve: Motion.curve) : _dock.animateTo(0, curve: Motion.curve);
+    }
+    if (old.systemFocused != widget.systemFocused) {
+      widget.systemFocused
+          ? _subBloom.animateTo(1, curve: Curves.easeOutCubic)
+          : _subBloom.animateBack(0, curve: Curves.easeOutCubic);
     }
     final nextSize = _targetSizeFactor;
     if ((nextSize - _toSizeFactor).abs() > 1e-4) {
@@ -1495,12 +1816,12 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
       return;
     }
 
-    // 1. 刚结束拖拽松手：从松手时的视觉位置丝滑过渡到最终落位轨道（无论成功换轨还是取消弹回）。
+    // 1. 刚结束拖拽松手：从松手时的视觉位置与真实缩放丝滑过渡到最终落位轨道（无论成功换轨还是取消弹回）。
     if (old.dragCenter != null && widget.dragCenter == null) {
       final tr = widget.track ?? OrbitTrack.all.last;
       _glidingFromDrop = true;
       _dropStartPos = old.dragCenter!;
-      _dropStartScale = old.dragScale ?? 1.0;
+      _dropStartScale = _lastScale;
       _fromFrac = tr.frac;
       _fromRoll = tr.rollRad;
       _fromFlatten = tr.flatten;
@@ -1552,6 +1873,7 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
     _lane.dispose();
     _approvalDock.dispose();
     _sizeAnim.dispose();
+    _subBloom.dispose();
     super.dispose();
   }
 
@@ -1687,15 +2009,197 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
             ? '$role · ${progressCaption(progress, board, nowMs)}'
             : '$role · $statusWord';
         final barWidth = (radius * scale * 1.6).clamp(26.0, 64.0);
-        Widget planetChild = Transform.scale(scale: scale, child: child!);
-        if (evictTrack != null) {
-          planetChild = Opacity(opacity: 0.62, child: planetChild);
+        final Widget planetChild = Opacity(
+          opacity: evictTrack != null ? 0.62 : 1.0,
+          child: Transform.scale(scale: scale, child: child!),
+        );
+
+        // Q2 = 甲：围绕组长行星微缩副轨道公转的可爱石雕小兵（石弯月 / 胖石星 / 石彗星 / 石小云）。
+        // 平时极简无字安静绕行，悬停组长或卫星时平滑舒展副轨道并亮出小兵名称与动作，支持直点打开小兵面板。
+        final subFade = ((1.0 - d * 2.2) * (1.0 - a * 2.2) * (isDragging ? 0.0 : 1.0)).clamp(0.0, 1.0);
+        final bloom = _subBloom.value;
+        final backSubs = <Widget>[];
+        final frontSubs = <Widget>[];
+        Widget? subRingBack;
+        Widget? subRingFront;
+
+        if (w.subAgents.isNotEmpty && subFade > 0.02) {
+          final visualR = radius * orbitScale;
+          final clearance = switch (style) {
+            CelestialStyle.ringed => 2.05,
+            CelestialStyle.ice => 1.72,
+            CelestialStyle.star => 1.56,
+            _ => 1.48,
+          };
+          final baseRx = math.max(visualR * clearance + 16.0, 48.0);
+          final subRx = baseRx * ui.lerpDouble(1.0, 1.24, bloom)!;
+          final subRy = subRx * 0.62;
+          const subTilt = -0.30;
+          final cosT = math.cos(subTilt);
+          final sinT = math.sin(subTilt);
+          final ringBoxW = subRx * 2 + 12;
+          final ringBoxH = subRx * 2 + 12;
+
+          subRingBack = Positioned(
+            key: ValueKey('subring-back-${body.agent.id}'),
+            left: cx - ringBoxW / 2,
+            top: cy - ringBoxH / 2,
+            width: ringBoxW,
+            height: ringBoxH,
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _SubOrbitArcPainter(
+                  rx: subRx,
+                  ry: subRy,
+                  tiltRad: subTilt,
+                  frontHalf: false,
+                  opacity: subFade * ui.lerpDouble(0.18, 0.44, bloom)! * (1.0 - 0.35 * _hazeValue),
+                ),
+              ),
+            ),
+          );
+          subRingFront = Positioned(
+            key: ValueKey('subring-front-${body.agent.id}'),
+            left: cx - ringBoxW / 2,
+            top: cy - ringBoxH / 2,
+            width: ringBoxW,
+            height: ringBoxH,
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _SubOrbitArcPainter(
+                  rx: subRx,
+                  ry: subRy,
+                  tiltRad: subTilt,
+                  frontHalf: true,
+                  opacity: subFade * ui.lerpDouble(0.22, 0.52, bloom)! * (1.0 - 0.35 * _hazeValue),
+                ),
+              ),
+            ),
+          );
+
+          final count = w.subAgents.length;
+          // 舒缓的卫星绕行角速度（~18 秒一圈），既灵动又极易点中。
+          final omega = 0.35;
+          for (var si = 0; si < count; si++) {
+            final sub = w.subAgents[si];
+            final phase0 = seed * 6.283 + si * (2 * math.pi / count) + 0.55;
+            final ang = phase0 + (t - 40.0) * omega;
+            final lx = math.cos(ang) * subRx;
+            final ly = math.sin(ang) * subRy;
+            final sx = cx + lx * cosT - ly * sinT;
+            final sy = cy + lx * sinT + ly * cosT;
+            final depthZ = math.sin(ang); // < 0 在组长后方，>= 0 在组长前方
+            final isSubHovered = w.hoveredSubAgentId == sub.id;
+            final baseCharm = sub.lifecycle == SubAgentLifecycle.ephemeral ? 22.5 : 25.0;
+            final persp = ui.lerpDouble(0.86, 1.10, (depthZ + 1) * 0.5)!;
+            final charmSize =
+                baseCharm *
+                persp *
+                orbitScale.clamp(0.82, 1.10) *
+                ui.lerpDouble(1.0, isSubHovered ? 1.26 : 1.12, bloom)!;
+            final hitBox = math.max(34.0, charmSize + 8.0);
+            final subOpacity = (subFade * (1.0 - 0.38 * _hazeValue) * (depthZ < 0 ? 0.86 : 1.0)).clamp(0.0, 1.0);
+
+            final charmWidget = Positioned(
+              key: ValueKey('subagent-pos-${sub.id}'),
+              left: sx - hitBox / 2,
+              top: sy - hitBox / 2,
+              width: hitBox,
+              height: hitBox,
+              child: Opacity(
+                opacity: subOpacity,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  onEnter: (_) => w.onSubAgentHoverChanged?.call(sub.id, true),
+                  onExit: (_) => w.onSubAgentHoverChanged?.call(sub.id, false),
+                  child: GestureDetector(
+                    key: ValueKey('subagent-orb-${sub.id}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => w.onTapSubAgent?.call(sub.id),
+                    child: Center(
+                      child: StoneCharm(
+                        style: sub.charm,
+                        tone: sub.tone,
+                        size: charmSize,
+                        status: sub.status,
+                        ephemeral: sub.lifecycle == SubAgentLifecycle.ephemeral,
+                        highlighted: isSubHovered || bloom > 0.6,
+                        seed: ((sub.id.hashCode & 0x7fffffff) % 313) / 313.0,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+
+            // Q2 = 甲：平时完全不显示卫星文字；悬停组长或小兵时展开紧凑姓名/动作胶囊。
+            final Widget? subLabelWidget = bloom > 0.25
+                ? Positioned(
+                    key: ValueKey('subagent-label-pos-${sub.id}'),
+                    left: sx - 64,
+                    top: sy + charmSize / 2 + 2,
+                    width: 128,
+                    child: IgnorePointer(
+                      child: Opacity(
+                        opacity: (((bloom - 0.25) / 0.75) * subOpacity).clamp(0.0, 1.0),
+                        child: Center(
+                          child: Container(
+                            key: ValueKey('subagent-label-${sub.id}'),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: isSubHovered ? const Color(0xCC0D1834) : const Color(0x990D1834),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: isSubHovered ? const Color(0x66FFE9BC) : const Color(0x2EFFFFFF),
+                                width: 0.6,
+                              ),
+                            ),
+                            child: Text(
+                              isSubHovered ? '${sub.name} · ${sub.status.label}' : sub.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFFFDF8EC),
+                                height: 1.2,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : null;
+
+            if (depthZ < 0 && !isSubHovered) {
+              backSubs.add(charmWidget);
+              if (subLabelWidget != null) frontSubs.add(subLabelWidget);
+            } else {
+              frontSubs.add(charmWidget);
+              if (subLabelWidget != null) frontSubs.add(subLabelWidget);
+            }
+          }
         }
+
+        // 所有同级 Positioned 必须带稳定 Key：防止开始拖拽隐藏小兵副轨道、或小兵跨越前后遮挡层时，
+        // 组长星球的 Positioned 因索引挪位被 Flutter 销毁重建，导致拖动手势被 onPanCancel 中断、环吸附失效。
         return Stack(
           children: [
-            Positioned(left: cx - extent / 2, top: cy - extent / 2, width: extent, height: extent, child: planetChild),
+            ?subRingBack,
+            ...backSubs,
+            Positioned(
+              key: ValueKey('planet-pos-${body.agent.id}'),
+              left: cx - extent / 2,
+              top: cy - extent / 2,
+              width: extent,
+              height: extent,
+              child: planetChild,
+            ),
             if (showBar)
               Positioned(
+                key: ValueKey('planet-progress-pos-${body.agent.id}'),
                 left: cx - barWidth / 2,
                 top: cy - radius * scale - 11,
                 child: IgnorePointer(
@@ -1713,8 +2217,11 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
                   ),
                 ),
               ),
+            ?subRingFront,
+            ...frontSubs,
             if (showLabel)
               Positioned(
+                key: ValueKey('planet-label-pos-${body.agent.id}'),
                 left: cx - 88,
                 top: labelY,
                 width: 176,
@@ -1736,6 +2243,49 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
       },
     );
   }
+}
+
+/// 组长行星外侧的极细倾斜副轨道弧线（拆成后半弧 / 前半弧两层，配合组长本体实现真实 3D 前后遮挡）。
+class _SubOrbitArcPainter extends CustomPainter {
+  const _SubOrbitArcPainter({
+    required this.rx,
+    required this.ry,
+    required this.tiltRad,
+    required this.frontHalf,
+    required this.opacity,
+  });
+
+  final double rx;
+  final double ry;
+  final double tiltRad;
+  final bool frontHalf;
+  final double opacity;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (opacity <= 0.005 || rx <= 1 || ry <= 1) return;
+    final c = size.center(Offset.zero);
+    canvas.save();
+    canvas.translate(c.dx, c.dy);
+    canvas.rotate(tiltRad);
+    final rect = Rect.fromCenter(center: Offset.zero, width: rx * 2, height: ry * 2);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = frontHalf ? 0.9 : 0.72
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFFFFF4D6).withValues(alpha: opacity.clamp(0.0, 1.0));
+    // sin(ang) < 0 在后方（[pi, 2*pi]），sin(ang) >= 0 在前方（[0, pi]），与石雕小兵的 depthZ 严格一致。
+    canvas.drawArc(rect, frontHalf ? 0.0 : math.pi, math.pi, false, paint);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_SubOrbitArcPainter old) =>
+      old.rx != rx ||
+      old.ry != ry ||
+      old.tiltRad != tiltRad ||
+      old.frontHalf != frontHalf ||
+      (old.opacity - opacity).abs() > 0.004;
 }
 
 /// 太阳和员工行星放在同一层，按远近排先后：远的先画（被太阳和近的挡住），近的后画（挡住太阳）；
@@ -2979,5 +3529,39 @@ class _Footer extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// 轻量宽度测量壳：只在子组件宽度真正变化超过 0.5px 时于帧末上报，供左上角无待办胶囊动态宽驱动右侧进度条精准贴齐。
+class _MeasureWidth extends SingleChildRenderObjectWidget {
+  const _MeasureWidth({required this.onWidthChanged, required super.child});
+
+  final ValueChanged<double> onWidthChanged;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderMeasureWidth(onWidthChanged);
+
+  @override
+  void updateRenderObject(BuildContext context, covariant _RenderMeasureWidth renderObject) {
+    renderObject.onWidthChanged = onWidthChanged;
+  }
+}
+
+class _RenderMeasureWidth extends RenderProxyBox {
+  _RenderMeasureWidth(this.onWidthChanged);
+
+  ValueChanged<double> onWidthChanged;
+  double? _lastReported;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final width = size.width;
+    if (_lastReported == null || (_lastReported! - width).abs() > 0.5) {
+      _lastReported = width;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (attached) onWidthChanged(width);
+      });
+    }
   }
 }
