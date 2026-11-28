@@ -26,7 +26,7 @@
 | **3** | ✅ 已做（D-42） | 第二批适配 | `+ 新建 Bot` 动态增删岗位/员工 & 星球形态持久化 | 主机已提供 `create_role` / `create_agent` / `update_agent` / `delete_agent` / `celestial_style` / `org_changed`，App 已接入 | — |
 | **4** | 🟡 第一步已做（D-47） | 显式预留 | 星球滚轮/左栏调重要度 → AI 优先级并发/预算调度 & 冲突反馈 | 重要度存在主机上、各端同步；模型端点满了按重要度排队并推 `resource_contention`，App 两个端口都接上了；预算倾斜、模型降级没做 | `ip-runtime/src/budget.rs`（第二步） |
 | **5** | ✅ 已做（D-40） | 协议缺口 | 对话归属员工字段（`ThreadSummary.last_agent_id`） | 主机与 App 均已接通（迁移 `0002_thread_agent.sql`） | — |
-| **6** | ⬜ 待做（P2） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 按钮已摆位并置灰提示主机暂不支持 | `ip-core/src/message.rs`、`ip-server` HTTP 上传端点、`ip-models` |
+| **6** | 🟡 第一步已做（D-51） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 能选文件、经 `/ws` 上传、随消息发；文字附件和（能看图的端点）图片交给模型；PDF 转文字、工作目录、引擎和 Slack 还没做 | `ip-runtime`（第二步） |
 | **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
 | **8** | ✅ 已做（D-46） | 协议缺口 | 定时任务热加载 & 客户端在线增删改启停 | 主机已提供 `save_schedule` / `set_schedule_enabled` / `delete_schedule`，换表时调度循环马上重算，App 已接入 | — |
 | **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
@@ -181,6 +181,12 @@
 ---
 
 #### 6. 聊天多模态附件上传与透传（**P2**）
+
+> **第一步已做（`docs/ip/m2-spec.md` D-51）**：和建议不同的几处：
+> - 上传和下载没开 HTTP 端点，走 `/ws` 的 `upload_attachment`、`read_attachment`（内容 base64，单个最大 8 MiB），鉴权和权限检查和别的请求一样；
+> - 内容存在数据库的 `attachments` 表里（迁移 0005），不存 `<data_dir>/attachments/`；
+> - 附件引用加在 `Body::Text.attachments` 上，`send` 加 `attachments`；`SteerSubAgent` 还没有，等第 11 项；
+> - 交给模型：文字附件写进消息，图片只交给 ip.yaml 写了 `images: true` 的端点，别的文件只写一句说明。
 
 - **现状缺口**：`apps/flutter/lib/src/ui/chat_page.dart`（L559–L566）左下角 `+` 按钮置灰占位；`rust/crates/ip-core/src/message.rs` 的 `Body` 仅含 `Text / ToolCall / ToolResult / Summary`。
 - **需后端增进**：新增受鉴权 HTTP 上传/下载端点（`POST /attachments`、`GET /attachments/:id`，校验 MIME 与体积并存 `<data_dir>/attachments/`）；`Request::Send`（及 `SteerSubAgent`）与 `Body` 增加附件引用并在 `ip-models` 转为多模态内容透传。

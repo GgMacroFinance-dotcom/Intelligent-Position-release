@@ -1,7 +1,7 @@
 # M2 规格：Slack 渠道、MCP 服务端、Codex 引擎
 
 > **这是活文档。** 接口、表结构、行为有变化时，先改这里，再改代码，两者放在同一个 PR 里。
-> 当前版本：v0.37（2026-11-28）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
+> 当前版本：v0.38（2026-11-28）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-51（聊天附件，backlog F-23 ⑥ 第一步，v0.38）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
 
 ## 0. 怎么改这份文档
 
@@ -939,7 +939,7 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 
 - 每台设备一档权限：`daily`（日常）或 `admin`（管理）。新配对的设备是 `daily`；D-30 之前存下、没有这一项的设备也按 `daily` 算。共用令牌（以及本机不设令牌时）等同 `admin`。
 - `/ws` 每个请求先看权限：`admin` 什么都能做；`daily` 只能用 `ws.rs` 里 `daily_allows` 列出的请求类型，其余回错误“这台设备是‘日常’权限…”。没列出的都算 `admin`，以后新加的请求类型也一样，要给日常设备用得明确加进去（默认拒绝）。
-- `daily` 能用的：`list_roles`、`list_agents`、`spend_today`、`list_threads`、`history`、`search`、`route`、`send`、`list_tasks`、`create_task`、`update_task`、`list_approvals`、`resolve_approval`、`list_reports`、`read_report`、`who_am_i`，外加两个只读的：`list_rules`（新对话默认要不要自动分派，看有没有路由规则）、`list_memory_off_threads`（对话页顶上显示这个对话进不进岗位记忆），以及星图上拖员工换轨道的 `list_orbit_pins`、`set_orbit_pins`（D-40）和只读的进度表 `list_progress`（D-43），星图上调星球大小的 `list_agent_importance`、`set_agent_importance`、`clear_agent_importance` 和只读的 `list_resource_contention`（D-47），以及只读的定时任务表 `list_schedules`（D-48）和叫停员工手上工作的 `stop_agent`（D-49）。改路由规则、规则草案、定时任务（立即运行、在线改，D-46）、记忆（看、改、抹掉、清空、开关对话记忆）、设备管理都只给 `admin`。
+- `daily` 能用的：`list_roles`、`list_agents`、`spend_today`、`list_threads`、`history`、`search`、`route`、`send`（D-51 起可以带附件）、`upload_attachment`、`read_attachment`、`list_tasks`、`create_task`、`update_task`、`list_approvals`、`resolve_approval`、`list_reports`、`read_report`、`who_am_i`，外加两个只读的：`list_rules`（新对话默认要不要自动分派，看有没有路由规则）、`list_memory_off_threads`（对话页顶上显示这个对话进不进岗位记忆），以及星图上拖员工换轨道的 `list_orbit_pins`、`set_orbit_pins`（D-40）和只读的进度表 `list_progress`（D-43），星图上调星球大小的 `list_agent_importance`、`set_agent_importance`、`clear_agent_importance` 和只读的 `list_resource_contention`（D-47），以及只读的定时任务表 `list_schedules`（D-48）和叫停员工手上工作的 `stop_agent`（D-49）。改路由规则、规则草案、定时任务（立即运行、在线改，D-46）、记忆（看、改、抹掉、清空、开关对话记忆）、设备管理都只给 `admin`。
 - 新请求 `set_device_scope {device_id, scope}`，要 `admin`，回改完后的 `DeviceInfo[]`。`DeviceInfo` 和 `who_am_i` 的回复多了 `scope`；`who_am_i` 原来的 `can_manage_devices` 去掉。
 - 每个请求按设备现在的名字和权限算：改名、改权限后，连着的连接下一个请求就生效，不用重连；吊销到断开之间的请求一律拒绝。
 - 管理设备可以改所有设备的权限，包括自己；共用令牌一直是 `admin`，不会把自己锁在外面。
@@ -1252,6 +1252,40 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 - **App**：主机员工表里带 `lead` 的不画成行星，合进组长麾下的小兵（本机的状态、步骤留着）。连着主机、有“管理”权限、组长在主机上时，组长面板里建、改（名字、专项、石雕、常驻临时、模型）、删小兵走上面三个请求；主机拒绝时本机退回去、弹一条提示。插话、暂停、全停还只在本机，第 2、3 步接。
 - 不加 `ip bench`：名单多一次过滤、派活多一次查表，没有新的热路径。`ip bench agents` 照旧要过。
 - 测试：配置校验（两层、同岗位、协调员、只有小兵能写的几项、石雕取值、模型端点）；`/ws`（带 `lead` 建、改石雕和专项、清掉模型、组长有小兵时删不掉也换不了岗位、先删小兵再删组长）；运行时（最空闲的员工不挑小兵；只有组长和人能派活给小兵、别的员工建任务和转派都报错；小兵派活给员工报错；小兵用自己的模型、提示词里有组长和专项、没有同事名单；组长名单单列小兵、别人看不到）；App（假主机：员工表拆开、建改删的请求、只改状态不发、主机拒绝时退回）。都在假模型、假主机上。
+### D-51 聊天附件 · 提议（backlog F-23 ⑥ 第一步）
+
+背景：App 桌面外壳的后端适配清单第 6 项。App 输入框左下角的 `+` 原来是灰的。第一步：人能在 App 里随消息发文件；文字文件和图片交给员工的模型，别的文件只告诉模型有这个文件。
+
+- **上传走 `/ws`**：不另开 HTTP 上传端点，和别的请求一样带着设备令牌、按设备权限检查；日常权限能用，和 `send` 一样。适配清单建议的是 `POST /attachments`；走 `/ws` 少一处鉴权代码，代价是内容要编成 base64（大三分之一）。单个附件最大 8 MiB，编码后在 `/ws` 一帧 16 MiB 的上限以内。
+  - `upload_attachment { name, data_base64, author? }` → `Attachment { id, name, mime, bytes }`：
+    - 主机按内容认类型，不收客户端说的类型：PNG、JPEG、GIF、WebP 看文件头，PDF 看 `%PDF-`；UTF-8、没有 NUL 的当文字，扩展名只用来细分 `text/markdown`、`text/csv`、`application/json`；其余是 `application/octet-stream`。
+    - 文件名去掉路径和控制字符，最多 120 个字。
+    - 空文件、超过 8 MiB、base64 不对的不存。
+    - 设备连上时 `author` 换成设备名，记成上传的人。
+  - `read_attachment { attachment_id }` → `AttachmentData { attachment, data_base64 }`。
+  - `send` 加 `attachments?: AttachmentId[]`：最多 8 个，重复的只算一次，有一个找不到就整条不发；带了附件时 `text` 可以为空。
+- **存储**：新表 `attachments`（迁移 0005）：id、名字、类型、大小、sha256、内容（`bytea`）、上传时间、上传的人。事件日志只记说明，不记内容。上传了没发出去的也留着；现在没有删除。
+- **消息**：`Body::Text` 加 `attachments?: Attachment[]`，只是说明；没有附件时不写这一项，旧消息照旧能读。全文搜索只看文字。
+- **交给模型**：
+  - 每一轮取这一轮要用的附件内容（摘要之后的消息里的），一轮里取过的不重取；没有附件时不查库。
+  - 文字附件：内容接在这条 user 消息后面，每个最多 2 万字，多的写一句还剩多少。
+  - 图片：端点在 ip.yaml 写了 `images: true`（默认不开）时，把最近的图（最多 8 张、加起来不超过 16 MiB）附在消息上：Chat Completions 是 `image_url` 段，Responses 是 `input_image`，都用 `data:` 地址。更早的图、端点不能看图时只写一句说明。`ModelClient` 加 `accepts_images()`。
+  - 别的文件（PDF 等）：只写一句“有这个文件，交不给你看”。
+  - 外部引擎（Codex 等）、压缩上下文、记忆提炼用的纯文本记录：只写附件名、类型和大小。
+- **App**：
+  - 输入框左下角 `+` 连上主机就能点，弹系统的选文件框，可以多选。新依赖 `file_selector`（官方插件，BSD-3-Clause）；macOS 的 App 在沙盒里，两个 entitlements 加了 `com.apple.security.files.user-selected.read-only`。
+  - 选到就上传。输入框上方列待发的附件：在传、传好了（名字和大小）、没传上去（原因），都能去掉。太大、超出 8 个的不传。
+  - 发消息时带上传好的；只带附件、不写字也能发；发出去后从输入框里清掉，没传上去的留着。
+  - 消息里：图片显示缩略图（内容取一次，点开看大图），别的显示名字和大小。
+  - 旧主机不认 `upload_attachment`：上传那一步报错，附件留在输入框里写着原因。
+- **还没做**：PDF、Word 等转成文字；把附件放进员工的工作目录给工具用；外部引擎拿到图片和文字内容；Slack 渠道收发文件；控制台（`rust/web`）显示和上传附件；删除附件。
+- 不加 `ip bench`：上传是人偶尔做的事；员工每一轮只在有附件时多查一次库。
+- 测试：
+  - 主机：认类型、去路径（单元测试）；存储（存、读、同一个 id 不能存两次，消息里只留引用，没有附件时不写这一项）；`/ws`（日常设备上传图片和文字、读回来一样、三种不合规的不存、找不到的读不了、只带附件的消息能发且重复的只算一次、找不到的附件、超过 8 个、空消息都不发）。
+  - 交给模型：文字附件写进消息、太长的截掉；能看图时只附最近 8 张、不能看图时一张都不取只写说明；别的文件和读不出来的写说明；纯文本记录里写附件名；真的一轮里能看图和不能看图的假模型各收到什么；Chat Completions 和 Responses 的图片格式。
+  - App（假主机）：选文件就上传、太大的不传、去掉没传上去的、发出去带上传好的并清掉、消息里显示缩略图和文件名；只带附件也能发、主机拒了的不带；没附件没字不发。
+  - 都在假模型、假主机上；没在真的能看图的模型上试过。
+
 ---
 
 ## 10. 浏览器
@@ -1308,3 +1342,4 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 | 2026-11-28 | v0.35 | 新增 D-48（提议，backlog F-23 ⑫⑯）：日常权限能 `list_schedules`；定时任务存最近 20 次运行，`LastRun` 加 `duration_ms`、`running`，`ScheduleView` 加 `avg_duration_ms`、`today_runs`；`Estimate` 加 `schedule_id`；`Task` 加 `blocked_since_ms`；`update_task` 加 `title`、`due_ms`、`clear_due`。只在假模型、假主机上测过 |
 | 2026-11-28 | v0.36 | 新增 D-49（提议，backlog F-23 ⑬）：`stop_agent`（日常权限）叫停员工正在做的一轮、外部引擎整组进程终止、清掉排队的；`Notice::TurnCancelled`、事件 `turn_cancelled`、类型 `StopOutcome`。只在假模型、假引擎上测过 |
 | 2026-11-28 | v0.37 | 新增 D-50（提议，backlog F-23 ⑪ 第一步）：`Agent` 加 `lead`、`lifecycle`、`specialty`、`charm_style`、`charm_tone`、`model`，新类型 `Lifecycle`；`create_agent`、`update_agent` 能写；小兵不进路由、最空闲的员工和别人的同事名单，只有组长和人能给小兵派活，小兵不能派活给员工；小兵能换默认模型。只在假模型、假主机上测过 |
+| 2026-11-28 | v0.38 | 新增 D-51（提议，backlog F-23 ⑥ 第一步）：聊天附件。`upload_attachment`、`read_attachment`（日常权限），`send` 加 `attachments`；`attachments` 表（迁移 0005）；`Body::Text` 加 `attachments`；文字附件写进给模型的消息，端点 `images: true` 时图片附上，`ModelClient::accepts_images`。D-31 的日常权限加这两个请求。只在假模型、假主机上测过 |
