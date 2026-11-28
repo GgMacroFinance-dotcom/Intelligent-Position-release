@@ -13,7 +13,8 @@ pub use org::{
     Agent, CELESTIAL_STYLES, ModelSlot, ORBIT_TRACKS, OrbitPin, OrgError, OrgSpec, Role, celestial_style_ok,
 };
 pub use work::{
-    Approval, ApprovalOption, ApprovalState, ApprovalSubject, COMPLETION_APPROVE, COMPLETION_REWORK, Task, TaskStatus,
+    Approval, ApprovalOption, ApprovalState, ApprovalSubject, COMPLETION_APPROVE, COMPLETION_REWORK, PlanStep,
+    PlanStepStatus, Task, TaskStatus,
 };
 
 /// 当前 Unix 时间，毫秒。

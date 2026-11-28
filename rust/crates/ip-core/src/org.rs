@@ -39,6 +39,11 @@ pub struct Role {
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
     pub approve_completion: bool,
+    /// 这个岗位的员工有 `update_plan` 工具，开工先列计划、做一步报一步，主机按计划估进度（`docs/ip/m2-spec.md` D-45）。
+    /// 每个任务多几次工具调用，所以按岗位开。是 false 时不出现在协议里。
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub report_plan: bool,
 }
 
 fn is_false(value: &bool) -> bool {

@@ -89,6 +89,9 @@ roles:
   - id: macro-researcher
     name: 宏观研究员
     budget_per_day_usd: 2
+    # 员工自报计划（docs/ip/m2-spec.md D-45）：多一个 update_plan 工具，开工先列步骤、标出要人拍板的那一步、做一步报一步；
+    # App 的进度条按计划走，要拍板的那一步会提前列进“接下来要你看的”。每个任务多几次工具调用，所以按岗位开，默认关。
+    report_plan: true
     description: |
       跟踪国内外宏观数据（CPI、PPI、PMI、货币、利率、GDP），撰写宏观研究报告和数据点评。
       工作流程：

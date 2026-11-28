@@ -932,3 +932,60 @@ async fn turns_record_and_summarize() {
     let times = store.question_times(&["t1".into(), "t3".into()]).await.unwrap();
     assert_eq!(times, [(ThreadId::from("t1"), 150), (ThreadId::from("t1"), 320)]);
 }
+
+#[tokio::test]
+async fn plans_upsert_keep_first_and_count_revisions() {
+    use ip_core::{PlanStep, PlanStepStatus::*};
+    let store = crate::testing::store().await;
+    let step = |s: &str, status, needs_human| PlanStep {
+        step: s.into(),
+        status,
+        needs_human,
+    };
+    let first = store
+        .put_plan(
+            "t1".into(),
+            "a1".into(),
+            vec![
+                step("取数", InProgress, false),
+                step("选口径", Pending, true),
+                step("写报告", Pending, false),
+            ],
+            None,
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (first.revisions, first.first_total, first.created_ms, first.updated_ms),
+        (1, 3, 100, 100)
+    );
+    let before = store.last_seq().await.unwrap();
+    let second = store
+        .put_plan(
+            "t1".into(),
+            "a1".into(),
+            vec![step("取数", Completed, false), step("写报告", InProgress, false)],
+            Some("口径人已经定了，去掉那一步".into()),
+            250,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            second.revisions,
+            second.first_total,
+            second.created_ms,
+            second.updated_ms
+        ),
+        (2, 3, 100, 250)
+    );
+    assert_eq!(store.last_seq().await.unwrap(), before, "计划不进事件日志");
+    let got = store.plans_for_threads(&["t1".into(), "t2".into()]).await.unwrap();
+    assert_eq!(got.len(), 1);
+    let p = &got[&ThreadId::from("t1")];
+    assert_eq!(p.steps.len(), 2);
+    assert_eq!(p.steps[0].status, Completed);
+    assert_eq!(p.explanation.as_deref(), Some("口径人已经定了，去掉那一步"));
+    assert!(store.plans_for_threads(&[]).await.unwrap().is_empty());
+}

@@ -68,6 +68,7 @@ async fn start_with_schedules(
         budget_per_day_usd: None,
         coordinator: false,
         approve_completion: false,
+        report_plan: false,
     };
     let runtime = Runtime::new(store, models, RuntimeConfig::default());
     let agent = Agent {
@@ -1649,6 +1650,7 @@ async fn memory_background_task_distills_cooled_threads() {
         budget_per_day_usd: None,
         coordinator: false,
         approve_completion: false,
+        report_plan: false,
     };
     // 闲置时间设成 0，对话一结束就算凉下来，测试不用等。
     let config = RuntimeConfig {

@@ -12,13 +12,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ip_core::{
-    Agent, AgentId, Approval, ApprovalOption, ApprovalState, ApprovalSubject, Author, ModelSlot, Role, RoleId, Task,
-    TaskStatus, ThreadId,
+    Agent, AgentId, Approval, ApprovalOption, ApprovalState, ApprovalSubject, Author, ModelSlot, PlanStep,
+    PlanStepStatus, Role, RoleId, Task, TaskStatus, ThreadId,
 };
 use ip_models::{ModelRegistry, ScriptedModel, ScriptedTurn};
 use ip_runtime::progress::{Baseline, Inputs, LiveSnapshot, Running, TaskSample, estimate};
 use ip_runtime::{AgentSetup, Runtime, RuntimeConfig};
-use ip_store::{TurnRecord, TurnTotals};
+use ip_store::{PlanRecord, TurnRecord, TurnTotals};
 use serde::Serialize;
 
 use super::{median, round1};
@@ -84,6 +84,7 @@ fn role(i: usize) -> Role {
         budget_per_day_usd: Some(50.0),
         coordinator: false,
         approve_completion: false,
+        report_plan: false,
     }
 }
 
@@ -151,6 +152,23 @@ fn question(i: usize, agent: &AgentId, thread: &ThreadId, at: i64) -> Approval {
         state: ApprovalState::Pending,
         created_at_ms: at,
     }
+}
+
+/// 一份 5 步的计划，做完 `done` 步、下一步在做；第 4 步要人拍板（D-45）。
+fn plan_steps(done: usize) -> Vec<PlanStep> {
+    (0..5)
+        .map(|i| PlanStep {
+            step: format!("第 {} 步", i + 1),
+            status: if i < done {
+                PlanStepStatus::Completed
+            } else if i == done {
+                PlanStepStatus::InProgress
+            } else {
+                PlanStepStatus::Pending
+            },
+            needs_human: i == 3,
+        })
+        .collect()
 }
 
 fn baseline(seed: usize) -> Baseline {
@@ -251,6 +269,28 @@ async fn measure() -> anyhow::Result<Report> {
     let spent_today: HashMap<RoleId, f64> = roles.keys().map(|r| (r.clone(), 20.0)).collect();
     let spent_recent: HashMap<RoleId, f64> = roles.keys().map(|r| (r.clone(), 3.0)).collect();
     let last_turns = HashMap::new();
+    // 三分之一的任务列了计划。
+    let plans: HashMap<ThreadId, PlanRecord> = tasks
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % 3 == 0)
+        .filter_map(|(i, t)| {
+            let thread = t.thread_id.clone()?;
+            Some((
+                thread.clone(),
+                PlanRecord {
+                    thread_id: thread,
+                    agent_id: t.assignee.clone()?,
+                    steps: plan_steps(i % 4),
+                    explanation: None,
+                    created_ms: now - 600_000,
+                    updated_ms: now - 60_000,
+                    revisions: 2,
+                    first_total: 5,
+                },
+            ))
+        })
+        .collect();
     let inputs = Inputs {
         now_ms: now,
         max_steps: 16,
@@ -266,6 +306,7 @@ async fn measure() -> anyhow::Result<Report> {
         baselines: &baselines,
         spent_today: &spent_today,
         spent_recent: &spent_recent,
+        plans: &plans,
     };
     let mut samples = Vec::with_capacity(ESTIMATE_ROUNDS);
     let mut attention = 0;
@@ -340,6 +381,11 @@ async fn measure() -> anyhow::Result<Report> {
         writes.push(turn(a, thread.as_str(), now - 200_000, 3));
         if i % 10 == 0 {
             store.put_approval(question(i, &a.id, &thread, now - 20_000)).await?;
+        }
+        if i % 3 == 0 {
+            store
+                .put_plan(thread.clone(), a.id.clone(), plan_steps(i % 4), None, now - 60_000)
+                .await?;
         }
         store.put_task(t).await?;
     }
