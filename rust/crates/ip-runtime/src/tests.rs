@@ -2390,6 +2390,7 @@ async fn channel_origin_follows_the_task_chain_and_fails_closed() {
         created_at_ms: now,
         updated_at_ms: now,
         due_ms: None,
+        blocked_since_ms: None,
         needs_approval: false,
     };
     let from_channel = |t: &ThreadId| {

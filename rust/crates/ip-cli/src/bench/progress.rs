@@ -111,6 +111,7 @@ fn task(i: usize, agent: &Agent, status: TaskStatus, now: i64) -> Task {
         created_at_ms: now - 600_000,
         updated_at_ms: now - 300_000,
         due_ms: (i % 5 == 0).then_some(now + 1_800_000),
+        blocked_since_ms: None,
         needs_approval: false,
     }
 }

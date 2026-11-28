@@ -125,7 +125,7 @@ pub enum Request {
         #[ts(optional)]
         author: Option<String>,
     },
-    /// 改任务的状态或负责人，回复 `Task`。等验收的任务（`pending_approval`）只能改成 done（通过）
+    /// 改任务的状态、负责人、标题或截止时间，回复 `Task`。等验收的任务（`pending_approval`）只能改成 done（通过）
     /// 或 in_progress（打回），等于在它的验收卡片上选（D-41）。
     UpdateTask {
         task_id: TaskId,
@@ -139,6 +139,18 @@ pub enum Request {
         #[serde(default)]
         #[ts(optional)]
         result: Option<String>,
+        /// 改标题（D-48）。
+        #[serde(default)]
+        #[ts(optional)]
+        title: Option<String>,
+        /// 改截止时间（D-48）。
+        #[serde(default)]
+        #[ts(optional, type = "number")]
+        due_ms: Option<i64>,
+        /// 清掉截止时间（D-48）。和 `due_ms` 一起给时报错。
+        #[serde(default)]
+        #[ts(optional)]
+        clear_due: Option<bool>,
         #[serde(default)]
         #[ts(optional)]
         author: Option<String>,

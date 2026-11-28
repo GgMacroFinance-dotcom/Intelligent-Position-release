@@ -12,4 +12,13 @@ detail: string,
 /**
  * 成功时是新对话。
  */
-thread_id?: ThreadId, };
+thread_id?: ThreadId, 
+/**
+ * 这次运行花了多久（D-48）：从触发到对话里最后一轮做完。失败的、还在跑的、还没跑过一轮的为空。
+ * 每次查询时按轮次记录现算，不存。
+ */
+duration_ms?: number, 
+/**
+ * 对话里还有轮次在跑或排队（D-48）。不是时协议里不带。
+ */
+running?: boolean, };

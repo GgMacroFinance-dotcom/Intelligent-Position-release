@@ -343,6 +343,10 @@ pub struct Estimate {
     pub basis: String,
     /// 员工自报的计划（D-45）；岗位没开 `report_plan`、或员工还没列时为空。
     pub plan: Option<Vec<PlanStep>>,
+    /// 这是哪条定时任务开的对话（D-48）。运行时不知道定时任务，由服务端按运行记录填上；不是时协议里不带。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub schedule_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -814,7 +818,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                     .unwrap_or_default();
                 attention.push(point(
                     AttentionKind::Blocked,
-                    task.updated_at_ms,
+                    task.blocked_since_ms.unwrap_or(task.updated_at_ms),
                     None,
                     Some(1.0),
                     format!("{who} 的任务受阻：{title}{why}"),
@@ -1079,6 +1083,7 @@ fn task_estimate(
         samples: 0,
         basis: format!("{role_name}做完的任务还不到 {MIN_TASK_SAMPLES} 个，先不估"),
         plan: None,
+        schedule_id: None,
     };
     if !base.has_tasks() {
         return TaskEst {
@@ -1205,6 +1210,7 @@ fn turn_estimate(
         samples: 0,
         basis: format!("{role_name}记下的轮次还不到 {MIN_TURN_SAMPLES} 个，先不估"),
         plan: None,
+        schedule_id: None,
     };
     let (Some(msps), true) = (base.ms_per_step, base.has_turns()) else {
         return estimate;
@@ -1384,6 +1390,11 @@ const OPEN_APPROVALS: usize = 200;
 const DAY_MS: i64 = 86_400_000;
 
 impl crate::Runtime {
+    /// 此刻谁在跑哪一轮、谁的收件箱里排着哪些对话。
+    pub fn live_snapshot(&self) -> LiveSnapshot {
+        self.shared.live.snapshot()
+    }
+
     /// 估一张进度表（`list_progress`）。`now_ms` 由调用方给，测试里可以拨快时间。
     pub async fn progress(&self, now_ms: i64) -> Result<ProgressBoard, crate::RuntimeError> {
         let shared = &self.shared;

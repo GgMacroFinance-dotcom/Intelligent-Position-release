@@ -2,12 +2,16 @@
 //! 不写 `to` 时按路由规则分派，和人在控制台里选“自动分派”一样。
 //!
 //! 每次运行开一段新对话，消息署名“定时任务·<id>”。服务停机期间错过的时刻不补跑；
-//! 上次运行的时间和结果存在 `settings` 表的 `schedule.last.<id>` 里，控制台任务页能看到。
+//! 最近 [`KEEP_RUNS`] 次运行的时间和结果存在 `settings` 表的 `schedule.runs.<id>` 里（新的在前；
+//! 旧版本只存了上次一条，在 `schedule.last.<id>`，读不到新的时读它），控制台任务页能看到。
+//!
+//! 一次运行花了多久（D-48）不另记：按这段对话里记下的轮次（`turns` 表）算，从触发到最后一轮做完；
+//! 对话还有轮次在跑或排队时算“运行中”。员工后来又被叫回这段对话（比如委派的任务回报了），时长跟着变长。
 //!
 //! 控制台和 App 能在线新建、改、停用、删除定时任务（`docs/ip/m2-spec.md` D-46），改动和在线改组织一样
 //! 存在数据库里叠在 ip.yaml 上（`org_admin.rs`）；改完整张表替换，调度循环马上按新表重算下次运行时间。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -64,7 +68,23 @@ pub struct LastRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub thread_id: Option<ThreadId>,
+    /// 这次运行花了多久（D-48）：从触发到对话里最后一轮做完。失败的、还在跑的、还没跑过一轮的为空。
+    /// 每次查询时按轮次记录现算，不存。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub duration_ms: Option<i64>,
+    /// 对话里还有轮次在跑或排队（D-48）。不是时协议里不带。
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub running: bool,
 }
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// 每条定时任务留几次运行记录。
+pub const KEEP_RUNS: usize = 20;
 
 /// 控制台看到的一条定时任务。
 #[derive(Clone, Debug, Serialize, TS)]
@@ -75,6 +95,15 @@ pub struct ScheduleView {
     #[ts(type = "number | null")]
     pub next_run_ms: Option<i64>,
     pub last_run: Option<LastRun>,
+    /// 最近做完的几次运行用时的中位数（D-48），按 [`KEEP_RUNS`] 次记录里成功、已经做完的算；一次都没有时不带。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub avg_duration_ms: Option<i64>,
+    /// 今天（按这条定时任务的 `utc_offset`）的运行，新的在前（D-48）；今天还没跑过时不带。
+    /// 新字段都可以不带，旧主机回的表 App 照样能解析。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<LastRun>>", optional)]
+    pub today_runs: Vec<LastRun>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -99,7 +128,8 @@ pub enum ScheduleError {
 #[derive(Default)]
 pub struct Schedules {
     items: Vec<(ScheduleSpec, Cron, i64)>,
-    last: Mutex<HashMap<String, LastRun>>,
+    /// 每条定时任务最近的运行，新的在前。
+    runs: Mutex<HashMap<String, VecDeque<LastRun>>>,
 }
 
 impl Schedules {
@@ -135,7 +165,7 @@ impl Schedules {
         }
         Ok(Self {
             items,
-            last: Mutex::default(),
+            runs: Mutex::default(),
         })
     }
 
@@ -147,15 +177,40 @@ impl Schedules {
         self.items.iter().map(|(s, ..)| s).find(|s| s.id == id)
     }
 
-    /// 换表时带上旧表里还在的定时任务的上次运行记录。
+    fn runs(&self) -> std::sync::MutexGuard<'_, HashMap<String, VecDeque<LastRun>>> {
+        self.runs.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// 换表时带上旧表里还在的定时任务的运行记录。
     pub(crate) fn carry_last_from(&self, old: &Schedules) {
-        let old = old.last.lock().unwrap_or_else(|p| p.into_inner());
-        let mut last = self.last.lock().unwrap_or_else(|p| p.into_inner());
+        let old = old.runs();
+        let mut runs = self.runs();
         for (spec, ..) in &self.items {
-            if let Some(run) = old.get(&spec.id) {
-                last.entry(spec.id.clone()).or_insert_with(|| run.clone());
+            if let Some(list) = old.get(&spec.id) {
+                runs.entry(spec.id.clone()).or_insert_with(|| list.clone());
             }
         }
+    }
+
+    /// 记下一次运行，返回要存的整份记录。
+    fn record(&self, id: &str, run: LastRun) -> VecDeque<LastRun> {
+        let mut runs = self.runs();
+        let list = runs.entry(id.to_string()).or_default();
+        list.push_front(run);
+        list.truncate(KEEP_RUNS);
+        list.clone()
+    }
+
+    /// 定时任务开的对话 → 定时任务 id。
+    fn threads(&self) -> HashMap<ThreadId, String> {
+        self.runs()
+            .iter()
+            .flat_map(|(id, list)| {
+                list.iter()
+                    .filter_map(|r| r.thread_id.clone())
+                    .map(move |t| (t, id.clone()))
+            })
+            .collect()
     }
 
     /// 每条定时任务 `after_ms` 之后的下次运行时间。
@@ -179,38 +234,147 @@ impl Schedules {
         cron.next_after(after_ms, *offset)
     }
 
+    /// 不带用时的表（不查轮次）。
     pub fn views(&self) -> Vec<ScheduleView> {
-        let now = now_ms();
-        let last = self.last.lock().unwrap_or_else(|p| p.into_inner());
+        self.views_with(now_ms(), &HashMap::new(), &std::collections::HashSet::new())
+    }
+
+    /// `finished` 是对话最后一轮做完的时刻，`busy` 是还有轮次在跑或排队的对话。
+    fn views_with(
+        &self,
+        now: i64,
+        finished: &HashMap<ThreadId, i64>,
+        busy: &std::collections::HashSet<ThreadId>,
+    ) -> Vec<ScheduleView> {
+        let runs = self.runs();
         self.items
             .iter()
             .enumerate()
-            .map(|(i, (spec, ..))| ScheduleView {
-                spec: spec.clone(),
-                next_run_ms: self.next(i, now),
-                last_run: last.get(&spec.id).cloned(),
+            .map(|(i, (spec, _, offset))| {
+                let list: Vec<LastRun> = runs
+                    .get(&spec.id)
+                    .map(|l| l.iter().map(|r| with_duration(r.clone(), finished, busy)).collect())
+                    .unwrap_or_default();
+                let mut done: Vec<i64> = list.iter().filter_map(|r| r.duration_ms).collect();
+                let day_start = day_start(now, *offset);
+                ScheduleView {
+                    spec: spec.clone(),
+                    next_run_ms: self.next(i, now),
+                    last_run: list.first().cloned(),
+                    avg_duration_ms: median(&mut done),
+                    today_runs: list.iter().filter(|r| r.at_ms >= day_start).cloned().collect(),
+                }
             })
             .collect()
     }
 }
 
+/// 按轮次记录填上一次运行的用时和是否还在跑。
+fn with_duration(
+    mut run: LastRun,
+    finished: &HashMap<ThreadId, i64>,
+    busy: &std::collections::HashSet<ThreadId>,
+) -> LastRun {
+    let Some(thread) = run.thread_id.as_ref().filter(|_| run.ok) else {
+        return run;
+    };
+    if busy.contains(thread) {
+        run.running = true;
+        run.duration_ms = None;
+    } else if let Some(end) = finished.get(thread) {
+        run.duration_ms = Some((end - run.at_ms).max(0));
+    }
+    run
+}
+
+/// `offset_min` 时区里 `now` 所在那天的零点（毫秒）。
+fn day_start(now: i64, offset_min: i64) -> i64 {
+    let local_min = now.div_euclid(60_000) + offset_min;
+    (local_min.div_euclid(1440) * 1440 - offset_min) * 60_000
+}
+
+/// 中位数（偶数个取中间两个的平均）；空时为空。
+fn median(values: &mut [i64]) -> Option<i64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_unstable();
+    let n = values.len();
+    Some(if n % 2 == 1 {
+        values[n / 2]
+    } else {
+        (values[n / 2 - 1] + values[n / 2]) / 2
+    })
+}
+
+/// 控制台和 App 看到的定时任务表，带每次运行的用时（D-48）。
+pub async fn views(app: &App) -> Result<Vec<ScheduleView>, String> {
+    let table = app.schedules();
+    let threads: Vec<ThreadId> = table.threads().into_keys().collect();
+    let finished: HashMap<ThreadId, i64> = if threads.is_empty() {
+        HashMap::new()
+    } else {
+        app.runtime
+            .store()
+            .turn_totals(&threads)
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|(_, t)| t.turns > 0)
+            .map(|(th, t)| (th, t.last_finished_ms))
+            .collect()
+    };
+    let live = app.runtime.live_snapshot();
+    let busy: std::collections::HashSet<ThreadId> = live
+        .running
+        .into_values()
+        .map(|r| r.thread_id)
+        .chain(live.queued.into_values().flatten())
+        .collect();
+    Ok(table.views_with(now_ms(), &finished, &busy))
+}
+
+/// 在进度表上标出哪些是定时任务开的对话（D-48）。
+pub(crate) fn tag_progress(app: &App, board: &mut ip_runtime::progress::ProgressBoard) {
+    let threads = app.schedules().threads();
+    if threads.is_empty() {
+        return;
+    }
+    for agent in &mut board.agents {
+        for e in agent.headline.iter_mut().chain(agent.tasks.iter_mut()) {
+            e.schedule_id = threads.get(&e.thread_id).cloned();
+        }
+    }
+}
+
+impl Schedules {}
+
 fn last_key(id: &str) -> String {
     format!("schedule.last.{id}")
 }
 
-/// 读回上次运行的记录（服务重启后控制台仍能看到）。
+fn runs_key(id: &str) -> String {
+    format!("schedule.runs.{id}")
+}
+
+/// 读回运行记录（服务重启后控制台仍能看到）。
 pub(crate) async fn load_last(app: &App) {
     let schedules = app.schedules();
+    let store = app.runtime.store();
     for (spec, ..) in &schedules.items {
-        if let Ok(Some(v)) = app.runtime.store().setting(&last_key(&spec.id)).await
-            && let Ok(run) = serde_json::from_value::<LastRun>(v)
-        {
-            schedules
-                .last
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(spec.id.clone(), run);
-        }
+        let list = match store.setting(&runs_key(&spec.id)).await {
+            Ok(Some(v)) => serde_json::from_value::<VecDeque<LastRun>>(v).ok(),
+            _ => None,
+        };
+        let list = match list {
+            Some(list) => list,
+            // 旧版本只存了上次一条。
+            None => match store.setting(&last_key(&spec.id)).await {
+                Ok(Some(v)) => serde_json::from_value::<LastRun>(v).ok().into_iter().collect(),
+                _ => continue,
+            },
+        };
+        schedules.runs().insert(spec.id.clone(), list);
     }
 }
 
@@ -233,21 +397,19 @@ pub async fn run(app: &App, id: &str) -> Result<SendResult, String> {
             Err(e) => e.clone(),
         },
         thread_id: result.as_ref().ok().map(|r| r.message.thread_id.clone()),
+        duration_ms: None,
+        running: false,
     };
     match &result {
         Ok(_) => tracing::info!(schedule = id, detail = %run.detail, "定时任务已运行"),
         Err(e) => tracing::warn!(schedule = id, error = %e, "定时任务运行失败"),
     }
-    if let Ok(v) = serde_json::to_value(&run)
-        && let Err(e) = app.runtime.store().put_setting(last_key(id), v).await
+    let list = app.schedules().record(id, run);
+    if let Ok(v) = serde_json::to_value(&list)
+        && let Err(e) = app.runtime.store().put_setting(runs_key(id), v).await
     {
         tracing::warn!(schedule = id, error = %e, "定时任务的运行记录没存上");
     }
-    app.schedules()
-        .last
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .insert(id.to_string(), run);
     result
 }
 
@@ -544,6 +706,68 @@ mod table_tests {
         }
     }
 
+    /// 用时和今日记录（D-48）：按对话最后一轮做完的时刻算，在跑或排队的算运行中；失败的不算进中位数。
+    #[test]
+    fn views_fill_durations_and_today_runs() {
+        let table = Schedules::new(vec![spec("a", "0 9 * * *", true)], &OrgSpec::default(), &[]).unwrap();
+        let day = 20_000 * 86_400_000_i64; // 某天 UTC 零点
+        let now = day + 10 * 3_600_000;
+        let run = |at_ms: i64, ok: bool, thread: &str| LastRun {
+            at_ms,
+            ok,
+            detail: String::new(),
+            thread_id: Some(ThreadId::from(thread)),
+            duration_ms: None,
+            running: false,
+        };
+        table.record("a", run(day - 3_600_000, true, "y1")); // 昨天
+        table.record("a", run(day + 3_600_000, true, "t1"));
+        table.record("a", run(day + 2 * 3_600_000, false, "bad"));
+        table.record("a", run(day + 3 * 3_600_000, true, "t2"));
+        table.record("a", run(day + 4 * 3_600_000, true, "t3")); // 还在跑
+        let finished = HashMap::from([
+            (ThreadId::from("y1"), day - 3_600_000 + 60_000),
+            (ThreadId::from("t1"), day + 3_600_000 + 300_000),
+            (ThreadId::from("bad"), day + 2 * 3_600_000 + 1),
+            (ThreadId::from("t2"), day + 3 * 3_600_000 + 180_000),
+            (ThreadId::from("t3"), day + 4 * 3_600_000 + 10),
+        ]);
+        let busy = std::collections::HashSet::from([ThreadId::from("t3")]);
+        let v = &table.views_with(now, &finished, &busy)[0];
+        let last = v.last_run.as_ref().unwrap();
+        assert!(last.running && last.duration_ms.is_none(), "{last:?}");
+        assert_eq!(v.avg_duration_ms, Some(180_000), "1、3、5 分钟取中位数");
+        assert_eq!(v.today_runs.len(), 4, "昨天的不算");
+        assert_eq!(v.today_runs[2].duration_ms, None, "失败的没有用时");
+        // 东八区的今天从 UTC 前一天 16:00 起，昨天 23:00 UTC 那次也算今天。
+        let table8 = Schedules::new(
+            vec![ScheduleSpec {
+                utc_offset: "+08:00".into(),
+                ..spec("a", "0 9 * * *", true)
+            }],
+            &OrgSpec::default(),
+            &[],
+        )
+        .unwrap();
+        table8.carry_last_from(&table);
+        assert_eq!(table8.views_with(now, &finished, &busy)[0].today_runs.len(), 5);
+        assert_eq!(
+            table.threads().get(&ThreadId::from("t2")).map(String::as_str),
+            Some("a")
+        );
+    }
+
+    #[test]
+    fn day_start_and_median() {
+        let day = 20_000 * 86_400_000_i64;
+        assert_eq!(day_start(day + 5, 0), day);
+        assert_eq!(day_start(day + 17 * 3_600_000, 480), day + 16 * 3_600_000);
+        assert_eq!(day_start(day + 3_600_000, -300), day - 19 * 3_600_000);
+        assert_eq!(median(&mut []), None);
+        assert_eq!(median(&mut [5, 1, 3]), Some(3));
+        assert_eq!(median(&mut [4, 1, 3, 2]), Some(2));
+    }
+
     /// 在线改了定时任务（D-46）换表时：还在的带上上次运行记录，删掉的不带；停用的没有下次运行。
     #[test]
     fn new_table_keeps_last_runs_and_plans_from_now() {
@@ -559,9 +783,11 @@ mod table_tests {
             ok: true,
             detail: "已交给 x".into(),
             thread_id: None,
+            duration_ms: None,
+            running: false,
         };
-        old.last.lock().unwrap().insert("a".into(), run(1));
-        old.last.lock().unwrap().insert("b".into(), run(2));
+        old.record("a", run(1));
+        old.record("b", run(2));
         let new = Schedules::new(
             vec![spec("a", "*/5 * * * *", true), spec("c", "0 9 * * *", false)],
             &org,

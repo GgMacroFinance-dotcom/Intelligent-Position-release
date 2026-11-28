@@ -9,4 +9,13 @@ export type ScheduleView = { spec: ScheduleSpec,
 /**
  * 下次运行的时间；停用或 cron 永远不会命中时为空。
  */
-next_run_ms: number | null, last_run: LastRun | null, };
+next_run_ms: number | null, last_run: LastRun | null, 
+/**
+ * 最近做完的几次运行用时的中位数（D-48），按 [`KEEP_RUNS`] 次记录里成功、已经做完的算；一次都没有时不带。
+ */
+avg_duration_ms?: number, 
+/**
+ * 今天（按这条定时任务的 `utc_offset`）的运行，新的在前（D-48）；今天还没跑过时不带。
+ * 新字段都可以不带，旧主机回的表 App 照样能解析。
+ */
+today_runs?: Array<LastRun>, };

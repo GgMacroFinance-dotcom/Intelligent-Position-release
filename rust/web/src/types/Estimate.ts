@@ -48,4 +48,8 @@ basis: string,
 /**
  * 员工自报的计划（D-45）；岗位没开 `report_plan`、或员工还没列时为空。
  */
-plan: Array<PlanStep> | null, };
+plan: Array<PlanStep> | null, 
+/**
+ * 这是哪条定时任务开的对话（D-48）。运行时不知道定时任务，由服务端按运行记录填上；不是时协议里不带。
+ */
+schedule_id?: string, };

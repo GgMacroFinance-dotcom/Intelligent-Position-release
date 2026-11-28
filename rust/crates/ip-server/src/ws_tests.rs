@@ -475,6 +475,8 @@ async fn daily_devices_only_get_daily_requests() {
         json!({"type": "list_memory_off_threads"}),
         json!({"type": "spend_today"}),
         json!({"type": "list_progress"}),
+        // 只读的定时任务表：顶部「小组进程」卷帘的今日日程（D-48）
+        json!({"type": "list_schedules"}),
     ]
     .into_iter()
     .enumerate()
@@ -485,7 +487,6 @@ async fn daily_devices_only_get_daily_requests() {
     // 管理：改路由、规则草案、定时任务、记忆、设备
     for (n, body) in [
         json!({"type": "list_rule_drafts"}),
-        json!({"type": "list_schedules"}),
         json!({"type": "run_schedule", "schedule_id": "x"}),
         json!({"type": "get_memory", "role_id": "macro"}),
         json!({"type": "clear_memory", "role_id": "macro"}),
@@ -1336,6 +1337,43 @@ async fn tasks_create_update_and_list() {
     let id = t["data"]["id"].as_str().unwrap().to_string();
     let _ = events;
 
+    // 受阻计时（D-48）：变成受阻时记下，改标题、截止时间不变，解除受阻时清掉。
+    let (b, _) = request(
+        &mut ws,
+        20,
+        json!({"type": "update_task", "task_id": id, "status": "blocked", "result": "缺数据"}),
+    )
+    .await;
+    let since = b["data"]["blocked_since_ms"]
+        .as_i64()
+        .expect("受阻时有 blocked_since_ms");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let (e, _) = request(
+        &mut ws,
+        21,
+        json!({"type": "update_task", "task_id": id, "title": " 写 10 月 CPI 点评（改） ", "due_ms": 1_900_000_000_000_i64}),
+    )
+    .await;
+    assert_eq!(e["data"]["title"], "写 10 月 CPI 点评（改）", "{e}");
+    assert_eq!(e["data"]["due_ms"], 1_900_000_000_000_i64);
+    assert_eq!(e["data"]["blocked_since_ms"], since, "改标题不重置受阻计时");
+    assert!(e["data"]["updated_at_ms"].as_i64().unwrap() > since);
+    let (e, _) = request(
+        &mut ws,
+        22,
+        json!({"type": "update_task", "task_id": id, "clear_due": true, "status": "in_progress"}),
+    )
+    .await;
+    assert!(e["data"]["due_ms"].is_null(), "{e}");
+    assert!(e["data"].get("blocked_since_ms").is_none(), "解除受阻时清掉：{e}");
+    for bad in [
+        json!({"type": "update_task", "task_id": id, "title": "  "}),
+        json!({"type": "update_task", "task_id": id, "due_ms": 1, "clear_due": true}),
+    ] {
+        let (r, _) = request(&mut ws, 23, bad.clone()).await;
+        assert_eq!(r["ok"], false, "{bad}");
+    }
+
     let (u, _) = request(
         &mut ws,
         2,
@@ -1346,7 +1384,7 @@ async fn tasks_create_update_and_list() {
     let (open, _) = request(&mut ws, 3, json!({"type": "list_tasks", "open_only": true})).await;
     assert!(open["data"].as_array().unwrap().is_empty());
     let (all, _) = request(&mut ws, 4, json!({"type": "list_tasks"})).await;
-    assert_eq!(all["data"][0]["title"], "写 10 月 CPI 点评");
+    assert_eq!(all["data"][0]["title"], "写 10 月 CPI 点评（改）");
 
     for bad in [
         json!({"type": "create_task", "title": " "}),
@@ -1589,11 +1627,15 @@ async fn schedules_list_and_run_now() {
     assert!(list[1]["next_run_ms"].is_null(), "停用的没有下次运行时间：{r}");
     assert!(list[0]["last_run"].is_null());
 
+    assert!(list[0].get("avg_duration_ms").is_none(), "没跑过不估用时：{r}");
+    assert!(list[0].get("today_runs").is_none(), "{r}");
+
     // 立即运行：交给岗位里的员工，开一段新对话，署名定时任务。
-    let (r, _) = request(&mut ws, 2, json!({"type": "run_schedule", "schedule_id": "weekly"})).await;
+    let (r, frames) = request(&mut ws, 2, json!({"type": "run_schedule", "schedule_id": "weekly"})).await;
     assert_eq!(r["data"]["agent_id"], "macro-1", "{r}");
     assert_eq!(r["data"]["message"]["author"]["name"], "定时任务·weekly", "{r}");
     let thread = r["data"]["message"]["thread_id"].clone();
+    until_turn_finished(&mut ws, frames).await;
 
     // 不写 to 的按路由规则分派；停用的也能手动运行。
     let (r, _) = request(&mut ws, 3, json!({"type": "run_schedule", "schedule_id": "routed"})).await;
@@ -1604,8 +1646,13 @@ async fn schedules_list_and_run_now() {
     let last = &r["data"][0]["last_run"];
     assert_eq!(last["ok"], true, "{r}");
     assert_eq!(last["thread_id"], thread);
-    let stored = s.app.runtime().store().setting("schedule.last.weekly").await.unwrap();
-    assert_eq!(stored.unwrap()["thread_id"], thread);
+    // 用时按这段对话的轮次算（D-48）：跑完了，有用时，不再是运行中。
+    assert!(last["duration_ms"].as_i64().is_some_and(|d| d >= 0), "{r}");
+    assert!(last.get("running").is_none(), "{r}");
+    assert_eq!(r["data"][0]["avg_duration_ms"], last["duration_ms"], "{r}");
+    assert_eq!(r["data"][0]["today_runs"].as_array().unwrap().len(), 1, "{r}");
+    let stored = s.app.runtime().store().setting("schedule.runs.weekly").await.unwrap();
+    assert_eq!(stored.unwrap()[0]["thread_id"], thread);
 
     let (r, _) = request(&mut ws, 5, json!({"type": "run_schedule", "schedule_id": "nope"})).await;
     assert_eq!(r["ok"], false);

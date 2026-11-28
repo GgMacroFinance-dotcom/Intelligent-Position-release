@@ -55,6 +55,7 @@ fn task(id: &str, assignee: Option<&str>, status: TaskStatus) -> Task {
         created_at_ms: NOW - 60_000,
         updated_at_ms: NOW - 60_000,
         due_ms: None,
+        blocked_since_ms: None,
         needs_approval: false,
     }
 }
