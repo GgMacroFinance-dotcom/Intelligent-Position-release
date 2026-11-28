@@ -30,7 +30,7 @@
 | **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
 | **8** | ✅ 已做（D-46） | 协议缺口 | 定时任务热加载 & 客户端在线增删改启停 | 主机已提供 `save_schedule` / `set_schedule_enabled` / `delete_schedule`，换表时调度循环马上重算，App 已接入 | — |
 | **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
-| **10** | 🟡 部分完成（P2） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | `org_changed`、`orbit_pins_changed` 已落地；缺报告、费用、日程、取消与小兵事件 | `ip-runtime/src/lib.rs`、`ip-server/src/events.rs` & `reports.rs` |
+| **10** | 🟡 大部分已做（D-49、D-52） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | 费用、报告、定时任务、叫停都推了，App 不再在一轮结束后重拉；小兵事件随第 11 项 | `ip-runtime`（随 ⑪） |
 | **11** | ⬜ 待做（P1） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 前端本地闭环（4 种石雕形态 + 白石/鎏金 + 常驻/临时 + 三栏原位下钻 + `NoopSubAgentSyncPort`） | `ip-core/src/org.rs`、`ip-runtime/src/work.rs` & `progress.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
 | **12** | 🟡 部分完成（D-48） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
 | **13** | 🟡 部分完成（D-49） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | `Worker` 无 `CancellationToken`，轮次/外部引擎开始后无法中止或清空队列 | `ip-runtime/src/agent.rs` & `lib.rs`、`ip-engines`、`ip-server/src/protocol.rs` |
@@ -194,6 +194,8 @@
 ---
 
 #### 10. 补齐剩余实时推送事件（**P2**）
+
+> **已做（`docs/ip/m2-spec.md` D-52；叫停在 D-49）**：`spend_changed`（带整张表，一轮结束前推）、`reports_changed`（员工的报告变了才推，带他的全部报告）、`schedules_changed`（不带内容，各端重拉）。和建议不同：`ScheduleChanged` 叫 `schedules_changed`、不带内容。小兵的事件随第 11 项。
 
 - **现状**：`OrgChanged`（D-42）与 `OrbitPinsChanged`（D-40）已补齐；但报告新增、费用变动、定时任务变更、轮次取消仍缺少事件，前端靠防抖定时器重拉。
 - **需后端增进**：`RuntimeEvent` 按需补齐 `ReportChanged`、`SpendChanged`、`ScheduleChanged`、`TurnCancelled` 及第 11 项小兵事件，并纳入 `EventLog` 序号体系以支持断线 `since` 补发。
