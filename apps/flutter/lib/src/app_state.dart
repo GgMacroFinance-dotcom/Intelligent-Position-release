@@ -1991,6 +1991,11 @@ class AppState extends ChangeNotifier {
         agentsWorking.remove(agentId);
         agentFailures[agentId] = error.split('\n').first;
         turnNote[threadId] = '${agentName(agentId)} 这轮失败：$error';
+      case TurnCancelled(:final agentId, :final threadId, :final by):
+        _refreshProgressSoon();
+        drafts.remove(agentId);
+        agentsWorking.remove(agentId);
+        turnNote[threadId] = '$by 叫停了 ${agentName(agentId)} 的这轮工作';
       case TaskChanged(:final task):
         _refreshProgressSoon();
         tasks = [task, ...tasks.where((t) => t.id != task.id)]..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));

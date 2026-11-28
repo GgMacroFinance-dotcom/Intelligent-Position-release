@@ -477,6 +477,8 @@ async fn daily_devices_only_get_daily_requests() {
         json!({"type": "list_progress"}),
         // 只读的定时任务表：顶部「小组进程」卷帘的今日日程（D-48）
         json!({"type": "list_schedules"}),
+        // 叫停员工手上的工作（D-49），手上没活时什么都不做
+        json!({"type": "stop_agent", "agent_id": "macro-1"}),
     ]
     .into_iter()
     .enumerate()

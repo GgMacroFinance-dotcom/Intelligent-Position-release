@@ -100,6 +100,9 @@ pub(crate) async fn drive(
         }
     };
     let pid = child.id();
+    // 这一轮被叫停时（D-49）整个 future 被丢掉：`kill_on_drop` 只杀直接起的进程，它起的子进程还在，
+    // 所以丢掉时整组终止。正常退出后解除。
+    let mut group = GroupGuard(pid.and_then(|p| i32::try_from(p).ok()));
     if let Some(mut stdin) = child.stdin.take() {
         // 单独的任务里写：提示词超过管道缓冲、而进程又不读时，不能卡在超时保护之外。
         // 写失败多半是进程已经退出，原因会出现在 stderr 和退出码里。
@@ -121,6 +124,9 @@ pub(crate) async fn drive(
         child.wait().await
     };
     let status = tokio::time::timeout(timeout.saturating_sub(started.elapsed()), read).await;
+    if matches!(status, Ok(Ok(_))) {
+        group.0 = None;
+    }
     let stderr = match stderr {
         Some(task) if status.is_ok() => task.await.unwrap_or_default(),
         Some(task) => {
@@ -168,6 +174,17 @@ pub(crate) async fn drive(
         }
     };
     report
+}
+
+/// 丢掉时整组终止进程（超时的那条路径自己也会杀，重复杀一次没事）。
+struct GroupGuard(Option<i32>);
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGKILL);
+        }
+    }
 }
 
 /// 读完 stderr，只留末尾。

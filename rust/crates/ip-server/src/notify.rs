@@ -203,6 +203,11 @@ impl Rules {
                 }
                 None
             }
+            // 人自己叫停的，不再通知；半截的回复也不算“回复了”。
+            RuntimeEvent::TurnCancelled { thread_id, .. } => {
+                self.replies.remove(thread_id);
+                None
+            }
             RuntimeEvent::TurnFinished {
                 agent_id, thread_id, ..
             } => {

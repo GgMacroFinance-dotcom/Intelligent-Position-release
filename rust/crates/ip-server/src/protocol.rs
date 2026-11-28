@@ -288,6 +288,15 @@ pub enum Request {
     /// 删掉一位员工（D-42，要“管理”权限），ip.yaml 里的也行。他正在干活、或路由规则、定时任务、渠道还指着他时回错误。
     /// 对话、任务、记忆和工作目录都留着。回复 `null`，并推 `org_changed`。
     DeleteAgent { agent_id: AgentId },
+    /// 叫停一位员工手上的工作（`docs/ip/m2-spec.md` D-49）：正在做的这一轮马上停，外部引擎整组进程终止，
+    /// 排着还没开始的清掉。员工不停止，之后来的消息照常处理；任务状态不动。手上没活时什么都不做。
+    /// 回复 `StopOutcome`（叫停时在做和排着的对话），停下时推 `turn_cancelled`。
+    StopAgent {
+        agent_id: AgentId,
+        #[serde(default)]
+        #[ts(optional)]
+        author: Option<String>,
+    },
     /// 回复 `OrbitPin[]`：星图上人固定了轨道的员工，按员工 id 排（`docs/ip/m2-spec.md` D-40）。
     ListOrbitPins,
     /// 一次拖放改动的几位员工（拖进去的和被挤出去的）一起改，回复改完后的 `OrbitPin[]`，

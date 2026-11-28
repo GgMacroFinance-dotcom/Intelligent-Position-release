@@ -913,3 +913,56 @@ fn claude_code_config_parses_and_is_checked() {
         assert!(crate::Config::from_yaml(&text).is_err(), "{why} 应被拒绝");
     }
 }
+
+/// 叫停（D-49）：外部引擎这一轮被停时整组进程终止，引擎起的子进程也不留下。
+#[tokio::test]
+async fn stopping_an_engine_turn_kills_the_whole_process_group() {
+    let f = fixture(serde_json::json!({"turn_timeout_secs": 60})).await;
+    f.script(1, "sleep 30 &\necho $! > \"$dir/child\"\nwait\n");
+    let rt = f.runtime();
+    let mut rx = rt.subscribe();
+    let thread = ThreadId::new();
+    rt.send(&"ops-1".into(), thread.clone(), human(), "跑个长的")
+        .await
+        .unwrap();
+    let child = f.fake.join("child");
+    let began = std::time::Instant::now();
+    let pid = loop {
+        if let Ok(text) = std::fs::read_to_string(&child)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            break pid;
+        }
+        assert!(began.elapsed() < Duration::from_secs(10), "假引擎没起来");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let outcome = rt.stop_agent(&"ops-1".into(), "张三").unwrap();
+    assert_eq!(outcome.running.as_ref(), Some(&thread));
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match event {
+            RuntimeEvent::TurnCancelled { thread_id, .. } => {
+                assert_eq!(thread_id, thread);
+                break;
+            }
+            RuntimeEvent::TurnFinished { .. } | RuntimeEvent::TurnFailed { .. } => panic!("应当被叫停：{event:?}"),
+            _ => {}
+        }
+    }
+    // 子进程被整组终止（SIGKILL 是异步的，给一点时间）。
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let began = std::time::Instant::now();
+    while alive() && began.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!alive(), "引擎起的 sleep 还活着");
+    assert!(began.elapsed() < Duration::from_secs(5));
+}

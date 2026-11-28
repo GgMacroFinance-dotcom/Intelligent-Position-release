@@ -33,7 +33,7 @@
 | **10** | 🟡 部分完成（P2） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | `org_changed`、`orbit_pins_changed` 已落地；缺报告、费用、日程、取消与小兵事件 | `ip-runtime/src/lib.rs`、`ip-server/src/events.rs` & `reports.rs` |
 | **11** | ⬜ 待做（P1） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 前端本地闭环（4 种石雕形态 + 白石/鎏金 + 常驻/临时 + 三栏原位下钻 + `NoopSubAgentSyncPort`） | `ip-core/src/org.rs`、`ip-runtime/src/work.rs` & `progress.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
 | **12** | 🟡 部分完成（D-48） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
-| **13** | ⬜ 待做（P1） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | `Worker` 无 `CancellationToken`，轮次/外部引擎开始后无法中止或清空队列 | `ip-runtime/src/agent.rs` & `lib.rs`、`ip-engines`、`ip-server/src/protocol.rs` |
+| **13** | 🟡 部分完成（D-49） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | `Worker` 无 `CancellationToken`，轮次/外部引擎开始后无法中止或清空队列 | `ip-runtime/src/agent.rs` & `lib.rs`、`ip-engines`、`ip-server/src/protocol.rs` |
 | **14** | ⬜ 待做（P2） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday` 仅按 `RoleId` 聚合；缺只读 `list_model_slots` 与 `Agent` 能力字段 | `ip-runtime/src/budget.rs` & `lib.rs`、`ip-server/src/protocol.rs` |
 | **15** | ⬜ 待做（P1） | 🆕 源码扫出 | PostgreSQL `0004` 迁移与高频查询索引补全 | `0001–0003` 已到位；`tasks` 查 `thread_id`/`origin_thread_id` 仍扫 JSONB，缺 `schedule_runs` 与小兵/重要度表 | `ip-store/migrations/0004_*.sql`、`ip-store/src/lib.rs` & `writer.rs` |
 | **16** | 🟡 部分完成（D-48） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ws.rs::daily_allows()` 漏放 `ListSchedules`；新增小兵/中止/日程 RPC 需明确日常/管理边界 | `ip-server/src/ws.rs`、`ip-server/src/org_admin.rs` |
@@ -128,6 +128,8 @@
 ---
 
 #### 13. 运行中轮次主动中止 / 暂停与组长级联全停（**P1**，🆕 源码扫出）
+
+> **员工级的叫停已做（`docs/ip/m2-spec.md` D-49）**：`stop_agent { agent_id }`（日常权限）回 `StopOutcome`，停下正在做的一轮（模型流断开、外部引擎整组进程终止）、清掉排着的，推 `turn_cancelled { agent_id, thread_id, by, dropped }`。和建议不同：用 `tokio::sync::watch` 传叫停请求，没有引入 `tokio-util` 的 `CancellationToken`。`stop_sub_agent`、`pause_sub_agent`、`resume_sub_agent` 和 `cascade_sub_agents` 随第 11 项做。
 
 - **Rust 源码核实缺口**：
   - `rust/crates/ip-runtime/src/agent.rs` 中 `Worker::run` / `Worker::turn` 目前没有任何 `CancellationToken`；
