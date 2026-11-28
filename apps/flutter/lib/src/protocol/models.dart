@@ -110,8 +110,29 @@ sealed class RuntimeEvent {
       for (final i in e.importance) HostImportance.fromWire(i),
     ]),
     w.RuntimeEventResourceContention e => ContentionChanged(Contention.fromWire(e.contention)),
+    w.RuntimeEventSpendChanged e => SpendChanged(SpendToday.fromWire(e.spend)),
+    w.RuntimeEventReportsChanged e => ReportsChanged(e.agentId, [for (final r in e.reports) ReportInfo.fromWire(r)]),
+    w.RuntimeEventSchedulesChanged() => const SchedulesChanged(),
     w.RuntimeEventUnknown e => UnknownEvent('${(e.json as Map?)?['type']}'),
   };
+}
+
+/// 今天的费用变了（m2-spec D-52）：一轮结束（在结束事件之前）、语义分派之后推，是整张表。
+class SpendChanged extends RuntimeEvent {
+  const SpendChanged(this.spend);
+  final SpendToday spend;
+}
+
+/// 一位员工的报告列表变了（m2-spec D-52）：`reports` 是他现在的全部报告。
+class ReportsChanged extends RuntimeEvent {
+  const ReportsChanged(this.agentId, this.reports);
+  final String agentId;
+  final List<ReportInfo> reports;
+}
+
+/// 定时任务新建、改了、启停、删了或跑了一次（m2-spec D-52），不带内容，各端自己重拉。
+class SchedulesChanged extends RuntimeEvent {
+  const SchedulesChanged();
 }
 
 /// 星图上人固定了轨道的一位员工（m2-spec D-40）。
@@ -1271,10 +1292,10 @@ class NotifySettings {
 class ReportInfo {
   const ReportInfo({required this.agentId, required this.path, required this.bytes, required this.modifiedMs});
 
-  factory ReportInfo.fromJson(Json j) {
-    final r = w.ReportInfo.fromJson(j);
-    return ReportInfo(agentId: r.agentId, path: r.path, bytes: r.bytes.toInt(), modifiedMs: r.modifiedMs.toInt());
-  }
+  factory ReportInfo.fromJson(Json j) => ReportInfo.fromWire(w.ReportInfo.fromJson(j));
+
+  factory ReportInfo.fromWire(w.ReportInfo r) =>
+      ReportInfo(agentId: r.agentId, path: r.path, bytes: r.bytes.toInt(), modifiedMs: r.modifiedMs.toInt());
 
   final String agentId;
 
@@ -1329,8 +1350,9 @@ class SpendToday {
     required this.routingTokens,
   });
 
-  factory SpendToday.fromJson(Json j) {
-    final s = w.SpendToday.fromJson(j);
+  factory SpendToday.fromJson(Json j) => SpendToday.fromWire(w.SpendToday.fromJson(j));
+
+  factory SpendToday.fromWire(w.SpendToday s) {
     return SpendToday(
       date: s.date,
       roles: s.roles.map((k, v) => MapEntry(k, v.toDouble())),
