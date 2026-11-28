@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use ip_core::{AgentId, ApprovalId, ApprovalSubject, Author, PlanStepStatus, TaskId, TaskStatus, ThreadId, now_ms};
 use ip_models::Usage;
-use ip_runtime::progress::{AttentionKind, ProgressBoard, ProgressPhase};
+use ip_runtime::progress::{AttentionKind, MAX_FRACTION, ProgressBoard, ProgressPhase};
 use ip_runtime::{NewTask, RuntimeEvent, TaskUpdate};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::MissedTickBehavior;
 
@@ -22,9 +22,12 @@ const SAMPLE_EVERY: Duration = Duration::from_millis(500);
 const IDLE_GRACE: Duration = Duration::from_secs(5);
 /// 在实际干活时间的几成处对答案。
 pub const CHECKPOINTS: [f64; 5] = [0.1, 0.25, 0.5, 0.75, 0.9];
+/// App 重拉进度表的节奏（`apps/flutter/lib/src/app_state.dart`）：员工走一步、一轮开始或结束、任务或卡片变了以后，
+/// 最后一次变化过 1 秒重拉。
+const APP_DEBOUNCE_MS: i64 = 1_000;
 
 /// 一次记下的估计。时刻都相对任务建好的时刻，毫秒。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sample {
     pub t: i64,
     pub phase: ProgressPhase,
@@ -40,7 +43,7 @@ pub struct Sample {
     pub question: Option<QuestionGuess>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QuestionGuess {
     /// `likely_question`（按历史）或 `planned_question`（计划里写了）。
     pub kind: AttentionKind,
@@ -51,7 +54,7 @@ pub struct QuestionGuess {
 }
 
 /// 一道任务题的全过程。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Trace {
     pub task_id: TaskId,
     /// 只用来攒历史，不算进准确度统计。
@@ -82,6 +85,43 @@ impl Trace {
     /// 能拿来对答案：按时做完了，有记录。
     fn usable(&self) -> bool {
         !self.warmup && self.status == TaskStatus::Done && self.done > 0 && !self.samples.is_empty()
+    }
+
+    /// App 上在 `t` 时刻看到的这个任务的进度条，按 App 的刷新节奏和画法模拟：
+    /// 进度表有变化（走了一步、状态或计划变了）后过 1 秒重拉，两次重拉之间在做的按预计做完的时刻往前推，
+    /// 最多 95%（`apps/flutter/lib/src/progress.dart` 的 `fractionAt`）。还没拉到、或估不出时为空。
+    fn shown(&self, t: i64) -> Option<f64> {
+        let mut refreshes = Vec::new();
+        let mut pending: Option<i64> = None;
+        let mut prev: Option<&Sample> = None;
+        for s in &self.samples {
+            if let Some(r) = pending.filter(|r| *r <= s.t) {
+                refreshes.push(r);
+                pending = None;
+            }
+            let changed = prev.is_none_or(|p| p.steps_done != s.steps_done || p.phase != s.phase || p.plan != s.plan);
+            if changed {
+                // 1 秒内又有变化就往后推（App 每来一个事件重新计时）。
+                pending = Some(s.t + APP_DEBOUNCE_MS);
+            }
+            prev = Some(s);
+        }
+        refreshes.extend(pending);
+        let r = *refreshes.iter().rev().find(|r| **r <= t)?;
+        let board = self.samples.iter().take_while(|s| s.t <= r).last()?;
+        let f0 = board.fraction?;
+        let eta = board
+            .eta
+            .filter(|_| board.phase == ProgressPhase::Working && f0 < MAX_FRACTION);
+        let Some(eta) = eta else {
+            return Some(f0);
+        };
+        let span = eta - board.t;
+        if span <= 0 {
+            return Some(f0.max(MAX_FRACTION));
+        }
+        let k = ((t - board.t) as f64 / span as f64).clamp(0.0, 1.0);
+        Some((f0 + (1.0 - f0) * k).min(MAX_FRACTION))
     }
 }
 
@@ -326,6 +366,10 @@ pub struct Checkpoint {
     /// 进度条减实际进度（按干活时间），平均绝对误差和平均偏差，百分点。正的是进度条走快了。
     pub fraction_mae: Option<f64>,
     pub fraction_bias: Option<f64>,
+    /// 同样的比较，换成 App 上看到的进度条（主机给的比例在两次重拉之间按预计时刻往前推，见 `Trace::shown`）。
+    pub with_shown: usize,
+    pub shown_mae: Option<f64>,
+    pub shown_bias: Option<f64>,
     /// 估的剩余时间减实际剩余时间（秒）：绝对误差的中位数、带正负的中位数。正的是估晚了（说得比实际慢）。
     pub eta_abs_p50_s: Option<f64>,
     pub eta_err_p50_s: Option<f64>,
@@ -388,7 +432,8 @@ fn checkpoint(traces: &[&Trace], at: f64) -> Checkpoint {
         tasks: traces.len(),
         ..Checkpoint::default()
     };
-    let (mut fraction_err, mut eta_err, mut ratios, mut covered) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut fraction_err, mut shown_err) = (Vec::new(), Vec::new());
+    let (mut eta_err, mut ratios, mut covered) = (Vec::new(), Vec::new(), Vec::new());
     for trace in traces {
         let Some(s) = at_checkpoint(trace, at) else {
             continue;
@@ -398,9 +443,14 @@ fn checkpoint(traces: &[&Trace], at: f64) -> Checkpoint {
         if s.plan.is_some() {
             c.by_plan += 1;
         }
+        let actual = trace.active(s.t) as f64 / total;
         if let Some(f) = s.fraction {
             c.with_fraction += 1;
-            fraction_err.push(f - trace.active(s.t) as f64 / total);
+            fraction_err.push(f - actual);
+        }
+        if let Some(f) = trace.shown(s.t) {
+            c.with_shown += 1;
+            shown_err.push(f - actual);
         }
         if let Some(eta) = s.eta {
             c.with_eta += 1;
@@ -415,11 +465,8 @@ fn checkpoint(traces: &[&Trace], at: f64) -> Checkpoint {
             covered.push(late - s.t >= actual_left as i64);
         }
     }
-    if !fraction_err.is_empty() {
-        let n = fraction_err.len() as f64;
-        c.fraction_mae = Some(round1(fraction_err.iter().map(|e| e.abs()).sum::<f64>() / n * 100.0));
-        c.fraction_bias = Some(round1(fraction_err.iter().sum::<f64>() / n * 100.0));
-    }
+    (c.fraction_mae, c.fraction_bias) = mae_bias(&fraction_err);
+    (c.shown_mae, c.shown_bias) = mae_bias(&shown_err);
     c.eta_abs_p50_s = median(eta_err.iter().map(|e| e.abs()).collect()).map(round1);
     c.eta_err_p50_s = median(eta_err).map(round1);
     c.remaining_ratio_p50 = median(ratios).map(|r| (r * 100.0).round() / 100.0);
@@ -481,6 +528,18 @@ fn questions(traces: &[&Trace]) -> QuestionStats {
     q
 }
 
+/// 平均绝对误差和平均偏差，换算成百分点；没有样本时为空。
+fn mae_bias(errors: &[f64]) -> (Option<f64>, Option<f64>) {
+    if errors.is_empty() {
+        return (None, None);
+    }
+    let n = errors.len() as f64;
+    (
+        Some(round1(errors.iter().map(|e| e.abs()).sum::<f64>() / n * 100.0)),
+        Some(round1(errors.iter().sum::<f64>() / n * 100.0)),
+    )
+}
+
 fn median(mut v: Vec<f64>) -> Option<f64> {
     if v.is_empty() {
         return None;
@@ -534,10 +593,12 @@ pub fn print_trace(trace: &Trace) {
 pub fn print_accuracy(acc: &Accuracy) {
     let opt = |v: Option<f64>, unit: &str| v.map_or("—".to_string(), |x| format!("{x}{unit}"));
     println!("\n进度估计准不准（{} 个任务，不含热身）：", acc.questions.tasks);
-    println!("  走到  有进度/有时间/有最晚  按计划  进度误差(偏差)  剩余时间误差中位数(偏差)  估÷实  兜住");
+    println!(
+        "  走到  有进度/有时间/有最晚  按计划  进度误差(偏差)  App 上看到的(偏差)  剩余时间误差中位数(偏差)  估÷实  兜住"
+    );
     for c in &acc.checkpoints {
         println!(
-            "  {:>3.0}%  {}/{}/{}  {}  {}({})  {}({})  {}  {}",
+            "  {:>3.0}%  {}/{}/{}  {}  {}({})  {}({})  {}({})  {}  {}",
             c.at * 100.0,
             c.with_fraction,
             c.with_eta,
@@ -545,6 +606,8 @@ pub fn print_accuracy(acc: &Accuracy) {
             c.by_plan,
             opt(c.fraction_mae, "pt"),
             opt(c.fraction_bias, "pt"),
+            opt(c.shown_mae, "pt"),
+            opt(c.shown_bias, "pt"),
             opt(c.eta_abs_p50_s, "s"),
             opt(c.eta_err_p50_s, "s"),
             opt(c.remaining_ratio_p50, ""),
@@ -639,6 +702,27 @@ mod tests {
         assert_eq!(half.fraction_bias, Some(-20.0));
         assert_eq!(half.remaining_ratio_p50, Some(1.6));
         assert_eq!(half.late_coverage, Some(0.0));
+    }
+
+    /// App 上看到的进度条：变化后 1 秒才拉到，之后按预计时刻往前推，最多 95%。
+    #[test]
+    fn shown_bar_follows_the_app() {
+        let t = trace(
+            10_000,
+            vec![],
+            vec![
+                s(0, 0.2, 4_000, None),
+                s(500, 0.2, 4_000, None),
+                s(1_000, 0.2, 4_000, None),
+            ],
+        );
+        // 第一条记录在 0 毫秒，1 秒后才拉到。
+        assert_eq!(t.shown(500), None);
+        // 拉到的是 1 秒时的表：0.2 往 4 秒时的 100% 推，到 2 秒推了 (2 - 1) / (4 - 1)。
+        let f = t.shown(2_000).unwrap();
+        assert!((f - (0.2 + 0.8 / 3.0)).abs() < 1e-9, "{f}");
+        // 过了预计时刻停在 95%。
+        assert_eq!(t.shown(9_000), Some(MAX_FRACTION));
     }
 
     /// 问人的预测：问之前说过会问、也问了；计划标了没问；开头的可能性算 Brier。

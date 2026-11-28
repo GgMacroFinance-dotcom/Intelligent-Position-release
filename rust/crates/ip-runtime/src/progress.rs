@@ -14,7 +14,7 @@ use ip_core::{
     TaskStatus, ThreadId,
 };
 use ip_store::{PlanRecord, TurnRecord, TurnTotals};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// 做完的任务少于这么多个时不估任务进度。
@@ -283,7 +283,7 @@ pub struct AgentProgress {
     pub tasks: Vec<Estimate>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum ProgressPhase {
@@ -349,7 +349,7 @@ pub struct Estimate {
     pub schedule_id: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum AttentionKind {
