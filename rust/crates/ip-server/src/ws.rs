@@ -350,12 +350,13 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
             crate::schedule::tag_progress(app, &mut board);
             to_json(serde_json::to_value(board))
         }
-        Request::ListThreads { limit: l } => {
-            let threads = rt
-                .store()
-                .recent_threads(limit(l, 50))
-                .await
-                .map_err(|e| e.to_string())?;
+        Request::ListThreads {
+            limit: l,
+            agent_id,
+            include_sub_agents,
+        } => {
+            let threads =
+                crate::threads::list(app, limit(l, 50), agent_id, include_sub_agents.unwrap_or(false)).await?;
             to_json(serde_json::to_value(threads))
         }
         Request::History {

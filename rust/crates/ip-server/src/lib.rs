@@ -22,6 +22,7 @@ mod routing;
 mod rules;
 pub mod schedule;
 mod star_map;
+mod threads;
 pub mod webpush;
 mod work;
 mod ws;

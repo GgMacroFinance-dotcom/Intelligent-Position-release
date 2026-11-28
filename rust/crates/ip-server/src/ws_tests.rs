@@ -1656,6 +1656,15 @@ async fn schedules_list_and_run_now() {
     assert_eq!(r["data"][0]["today_runs"].as_array().unwrap().len(), 1, "{r}");
     let stored = s.app.runtime().store().setting("schedule.runs.weekly").await.unwrap();
     assert_eq!(stored.unwrap()[0]["thread_id"], thread);
+    // 对话列表标出定时任务开的对话（D-51）。
+    let (r, _) = request(&mut ws, 6, json!({"type": "list_threads"})).await;
+    let listed = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["thread_id"] == thread)
+        .cloned();
+    assert_eq!(listed.unwrap()["kind"], "schedule", "{r}");
 
     let (r, _) = request(&mut ws, 5, json!({"type": "run_schedule", "schedule_id": "nope"})).await;
     assert_eq!(r["ok"], false);
@@ -2772,4 +2781,83 @@ async fn schedules_can_be_changed_online() {
     assert_eq!(views[0].spec.id, "weekly");
     assert_eq!(views[0].spec.cron, "30 8 * * 1-5");
     app.shutdown().await;
+}
+
+/// 对话列表（D-51）：每个对话带 `kind`；默认不带小兵的对话，`include_sub_agents` 带上，`agent_id` 只要这位员工的。
+#[tokio::test]
+async fn thread_list_marks_kinds_and_hides_sub_agent_threads() {
+    let turns = (0..6).map(|i| ScriptedTurn::Text(format!("好的 {i}"))).collect();
+    let server = start_scripted(None, None, turns).await;
+    let rt = server.app.runtime();
+    let role = server.app.org().role(&"macro".into()).unwrap().clone();
+    rt.spawn_agent(AgentSetup {
+        agent: Agent {
+            id: "sub-1".into(),
+            role: "macro".into(),
+            name: "核对兵".into(),
+            lead: Some("macro-1".into()),
+            ..Default::default()
+        },
+        role,
+        toolbox: None,
+        mcp: None,
+        data: None,
+        engine: None,
+    })
+    .unwrap();
+    let mut rx = rt.subscribe();
+    let finished = async |rx: &mut tokio::sync::broadcast::Receiver<ip_runtime::RuntimeEvent>, who: &str| loop {
+        let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if matches!(&e, ip_runtime::RuntimeEvent::TurnFinished { agent_id, .. } if agent_id.as_str() == who) {
+            return;
+        }
+    };
+    let human = ip_core::Author::human("张三");
+    let direct = rt
+        .send(&"macro-1".into(), ip_core::ThreadId::new(), human.clone(), "看看 CPI")
+        .await
+        .unwrap()
+        .thread_id;
+    finished(&mut rx, "macro-1").await;
+    let task = |who: &str| ip_runtime::NewTask {
+        title: "核对口径".into(),
+        assignee: Some(who.into()),
+        ..Default::default()
+    };
+    let sub_task = rt.create_task(task("sub-1"), human.clone()).await.unwrap();
+    finished(&mut rx, "sub-1").await;
+    let lead_task = rt.create_task(task("macro-1"), human.clone()).await.unwrap();
+    finished(&mut rx, "macro-1").await;
+
+    let mut ws = connect(server.addr, "").await.unwrap();
+    let ids = |r: &Value| -> Vec<(String, String)> {
+        r["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                (
+                    t["thread_id"].as_str().unwrap().to_string(),
+                    t["kind"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let id = |t: &Option<ip_core::ThreadId>| t.as_ref().unwrap().to_string();
+    let (r, _) = request(&mut ws, 1, json!({"type": "list_threads"})).await;
+    assert_eq!(
+        ids(&r),
+        [
+            (id(&lead_task.thread_id), "task".into()),
+            (direct.to_string(), "direct".into())
+        ],
+        "默认不带小兵的对话：{r}"
+    );
+    let (r, _) = request(&mut ws, 2, json!({"type": "list_threads", "include_sub_agents": true})).await;
+    assert_eq!(ids(&r)[1], (id(&sub_task.thread_id), "sub_agent".into()), "{r}");
+    let (r, _) = request(&mut ws, 3, json!({"type": "list_threads", "agent_id": "sub-1"})).await;
+    assert_eq!(ids(&r), [(id(&sub_task.thread_id), "sub_agent".into())], "{r}");
 }

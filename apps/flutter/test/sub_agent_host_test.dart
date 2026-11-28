@@ -3,6 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/ui/shell/sub_agent.dart';
 
+import 'fake_host.dart';
 import 'harness.dart';
 
 Harness _admin() {
@@ -141,5 +142,50 @@ void main() {
     );
     expect(await h.state.lastSubAgentSync, isNull);
     expect(h.host.requests, isEmpty);
+  });
+
+  testWidgets('插话发到小兵最近的对话，面板的步骤从主机拉（D-51）', (tester) async {
+    final h = _admin();
+    h.host.handlers['list_threads'] = (req) => req['agent_id'] == 's-1'
+        ? [
+            {
+              'thread_id': 't-s1',
+              'last_at_ms': 3000,
+              'message_count': 2,
+              'preview': '口径一致',
+              'last_agent_id': 's-1',
+              'kind': 'sub_agent',
+            },
+          ]
+        : [];
+    h.host.handlers['history'] = (req) => [
+      message('m1', 't-s1', human: '张三', text: '只看同比', at: 1000),
+      message('m2', 't-s1', agent: 's-1', text: '口径一致', at: 2000),
+    ];
+    h.host.handlers['send'] = (req) => {
+      'message': message('m3', 't-s1', human: '张三的电脑', text: req['text'] as String, at: 4000),
+      'agent_id': 's-1',
+      'decision': null,
+      'approval_id': null,
+    };
+    await h.savePaired();
+    await h.start(tester);
+
+    await h.state.refreshSubAgentFromHost('s-1');
+    final sub = h.state.subAgentById('s-1')!;
+    expect(sub.steps.map((s) => s.detail), ['只看同比', '口径一致']);
+    expect(sub.currentAction, '口径一致');
+    final pulled = h.host.requests.lastWhere((r) => r['type'] == 'list_threads');
+    expect(pulled, containsPair('agent_id', 's-1'));
+
+    h.state.steerSubAgent('s-1', '再核对一下环比');
+    expect(await h.state.lastSubAgentSync, isNull);
+    final sent = h.host.requests.lastWhere((r) => r['type'] == 'send');
+    expect(sent, containsPair('agent_id', 's-1'));
+    expect(sent, containsPair('thread_id', 't-s1'));
+    expect(sent, containsPair('text', '再核对一下环比'));
+    expect(h.state.subAgentById('s-1')!.steps.last.detail, '再核对一下环比');
+
+    await h.stop(tester);
   });
 }

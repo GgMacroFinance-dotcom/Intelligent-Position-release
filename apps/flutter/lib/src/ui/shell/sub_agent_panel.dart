@@ -799,12 +799,28 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
   var _tab = _SubDetailTab.overview;
 
   @override
+  void initState() {
+    super.initState();
+    _pull();
+  }
+
+  @override
   void didUpdateWidget(SubAgentPanel old) {
     super.didUpdateWidget(old);
     if (old.subAgent.id != widget.subAgent.id) {
       _activityExpanded = false;
       _steerCtrl.clear();
+      _pull();
     }
+  }
+
+  /// 主机上的小兵：打开面板时拉他最近的对话（m2-spec D-51）。
+  void _pull() {
+    final id = widget.subAgent.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      AppScope.read(context).refreshSubAgentFromHost(id).catchError((_) {});
+    });
   }
 
   @override
@@ -816,7 +832,10 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
   void _sendSteer() {
     final text = _steerCtrl.text.trim();
     if (text.isEmpty) return;
-    AppScope.read(context).steerSubAgent(widget.subAgent.id, text);
+    final state = AppScope.read(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    state.steerSubAgent(widget.subAgent.id, text);
+    _reportSyncError(state, messenger);
     _steerCtrl.clear();
   }
 

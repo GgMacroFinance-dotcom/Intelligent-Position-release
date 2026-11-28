@@ -516,7 +516,7 @@ class AppState extends ChangeNotifier {
   // 主机上的小兵（m2-spec D-50）就是带 `lead` 的员工：主机的员工表（`list_agents`、`org_changed`）里带 `lead` 的
   // 不放进 [agents]（不画成行星），合进 [_subAgents]。连着主机、有“管理”权限、组长在主机上时，
   // 建、改、删经 [subAgentSyncPort] 走 `create_agent`、`update_agent`、`delete_agent`；否则只在本机。
-  // 插话（`send` 到小兵的对话）、暂停和级联全停是后面几步（docs/ip/sub-agents-design.md 第 5 节），现在还只在本机。
+  // 插话发到小兵最近的对话（`send`，D-51），面板的步骤从主机拉。暂停和级联全停是第 3 步，现在还只在本机。
   final _subAgents = <SubAgentRecord>[];
 
   /// 主机员工表里的小兵，按 id。用来认出哪些 [_subAgents] 在主机上，和改的时候比对有没有主机认的变化。
@@ -723,11 +723,39 @@ class AppState extends ChangeNotifier {
   }
 
   /// 人类在小兵面板直接发出隔离插话/纠偏指令（不污染组长主对话）。
-  /// TODO(backend-subagents)：后端补齐 `steer_sub_agent` RPC 后改为实时流式回传。
+  /// 主机上的小兵：经 [subAgentSyncPort] 发到他当前的对话（m2-spec D-51，就是普通的 `send`），回复后 [refreshSubAgentFromHost] 拉回来。
   void steerSubAgent(String id, String instruction, {int? nowMs}) {
     final text = instruction.trim();
     if (text.isEmpty) return;
     final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    if (isHostSubAgent(id)) {
+      final idx = _subAgents.indexWhere((s) => s.id == id);
+      if (idx < 0) return;
+      final cur = _subAgents[idx];
+      _subAgents[idx] = cur.copyWith(
+        status: SubAgentStatus.running,
+        currentAction: tr('按人工纠偏调整中'),
+        steps: [
+          ...cur.steps,
+          SubAgentStep(
+            id: '$id-steer-$ts',
+            title: tr('人工插话纠偏'),
+            detail: text,
+            atMs: ts,
+            kind: SubAgentStepKind.humanSteer,
+          ),
+        ],
+      );
+      notifyListeners();
+      _sync(
+        () => subAgentSyncPort.syncSteered(id, text),
+        undo: () {
+          final i = _subAgents.indexWhere((s) => s.id == id);
+          if (i >= 0) _subAgents[i] = cur;
+        },
+      );
+      return;
+    }
     updateSubAgent(id, (cur) {
       return cur.copyWith(
         status: SubAgentStatus.running,
@@ -753,6 +781,46 @@ class AppState extends ChangeNotifier {
       );
     });
     unawaited(subAgentSyncPort.syncSteered(id, text));
+  }
+
+  /// 从主机拉这个小兵最近的对话，换成小兵面板的步骤（m2-spec D-51）。不是主机上的小兵、没连着时什么都不做。
+  Future<void> refreshSubAgentFromHost(String id) async {
+    final c = _client;
+    if (c == null || !isHostSubAgent(id)) return;
+    final threads = await c.listThreads(limit: 1, agentId: id);
+    if (threads.isEmpty) return;
+    final history = await c.history(threads.first.threadId, limit: 100);
+    final idx = _subAgents.indexWhere((s) => s.id == id);
+    if (idx < 0 || _client != c) return;
+    final steps = <SubAgentStep>[];
+    String? lastReply;
+    for (final m in history) {
+      final step = switch ((m.author, m.body)) {
+        (HumanAuthor(), TextBody(:final text)) => (tr('人工插话纠偏'), text, SubAgentStepKind.humanSteer),
+        (AgentAuthor(), TextBody(:final text)) => (tr('小兵回复'), text, SubAgentStepKind.report),
+        (_, ToolCallBody(:final name)) => (tr('调用工具 {name}', {'name': name}), '', SubAgentStepKind.tool),
+        (SystemAuthor(), TextBody(:final text)) => (tr('系统消息'), text, SubAgentStepKind.report),
+        _ => null,
+      };
+      if (step == null) continue;
+      if (m.author is AgentAuthor && m.body is TextBody) lastReply = (m.body as TextBody).text;
+      steps.add(SubAgentStep(id: m.id, title: step.$1, detail: step.$2, atMs: m.atMs, kind: step.$3));
+    }
+    final cur = _subAgents[idx];
+    final working = agentsWorking.contains(id);
+    _subAgents[idx] = cur.copyWith(
+      steps: steps,
+      status: working
+          ? SubAgentStatus.running
+          : (cur.status == SubAgentStatus.paused ? cur.status : SubAgentStatus.idle),
+      currentAction: lastReply == null ? cur.currentAction : _firstLine(lastReply),
+    );
+    notifyListeners();
+  }
+
+  static String _firstLine(String text) {
+    final line = text.trim().split('\n').first;
+    return line.length > 40 ? '${line.substring(0, 40)}…' : line;
   }
 
   /// 移除/解散一名小兵。
@@ -2071,6 +2139,7 @@ class AppState extends ChangeNotifier {
         agentsWorking.add(agentId);
         turnNote[threadId] = tr('{name} 开始处理…', {'name': agentName(agentId)});
       case TurnFinished():
+        if (isHostSubAgent(e.agentId)) unawaited(refreshSubAgentFromHost(e.agentId).catchError((_) {}));
         _refreshReportsSoon();
         _refreshSpendSoon();
         _refreshProgressSoon();
@@ -2154,7 +2223,7 @@ class _HostImportanceSync implements ImportanceSyncPort {
 
 /// 把小兵的建、改、删发给主机（m2-spec D-50）：小兵是带 `lead` 的员工，走 `create_agent`、`update_agent`、`delete_agent`。
 /// 不能建在主机上（没连着、没有“管理”权限、组长只建在本机）时什么都不做，小兵只在本机。
-/// 插话纠偏（`send` 到小兵的对话）是第 2 步，这里先不发。主机的员工表里没有 `tools`，改工具开关不同步。
+/// 插话纠偏发到小兵最近的对话（`send`，m2-spec D-51）。主机的员工表里没有 `tools`，改工具开关不同步。
 class HostSubAgentSyncPort implements SubAgentSyncPort {
   HostSubAgentSyncPort(this._state);
 
@@ -2208,7 +2277,13 @@ class HostSubAgentSyncPort implements SubAgentSyncPort {
   }
 
   @override
-  Future<void> syncSteered(String subAgentId, String instruction) async {}
+  Future<void> syncSteered(String subAgentId, String instruction) async {
+    // 插话是日常操作（`send`），不要“管理”权限；发到小兵最近的对话，没有就开一个新的（m2-spec D-51）。
+    final c = _state._client;
+    if (c == null || !_state.isHostSubAgent(subAgentId)) return;
+    final threads = await c.listThreads(limit: 1, agentId: subAgentId);
+    await c.send(instruction, agentId: subAgentId, threadId: threads.isEmpty ? null : threads.first.threadId);
+  }
 
   @override
   Future<void> syncRemoved(String subAgentId) async {

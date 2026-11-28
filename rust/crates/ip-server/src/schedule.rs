@@ -202,7 +202,7 @@ impl Schedules {
     }
 
     /// 定时任务开的对话 → 定时任务 id。
-    fn threads(&self) -> HashMap<ThreadId, String> {
+    pub(crate) fn threads(&self) -> HashMap<ThreadId, String> {
         self.runs()
             .iter()
             .flat_map(|(id, list)| {

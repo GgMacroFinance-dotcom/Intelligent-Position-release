@@ -31,11 +31,18 @@ pub enum Request {
     SpendToday,
     /// 回复 `ProgressBoard`：每位员工手上的事做到哪了、要人看的时间点（`docs/ip/m2-spec.md` D-43）。
     ListProgress,
-    /// 回复 `ThreadSummary[]`，新的在前。
+    /// 回复 `ThreadSummary[]`，新的在前，每个带 `kind`（D-51）。默认不带组长麾下小兵的对话：
+    /// `include_sub_agents: true` 时带上；给了 `agent_id` 时只要最后回复的是这位员工的（小兵面板拉自己的对话用）。
     ListThreads {
         #[serde(default)]
         #[ts(optional)]
         limit: Option<usize>,
+        #[serde(default)]
+        #[ts(optional)]
+        agent_id: Option<AgentId>,
+        #[serde(default)]
+        #[ts(optional)]
+        include_sub_agents: Option<bool>,
     },
     /// 回复 `Message[]`，按时间正序。
     History {

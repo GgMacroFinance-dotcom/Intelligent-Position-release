@@ -89,6 +89,35 @@ pub struct ThreadSummary {
     pub preview: Option<String>,
     /// 最后回复的员工；还没有员工说过话（比如刚发出、员工还没回）时为空。
     pub last_agent_id: Option<AgentId>,
+    /// 这个对话是怎么来的（`docs/ip/m2-spec.md` D-51）。存储只分得出 `direct` 和 `task`，
+    /// `schedule`、`sub_agent` 由主机按定时任务表和员工表补上。旧主机没有这一项。
+    #[ts(as = "Option<ThreadKind>", optional)]
+    pub kind: ThreadKind,
+}
+
+/// 对话从哪来（D-51）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ThreadKind {
+    /// 人发起的，或渠道里来的。
+    #[default]
+    Direct,
+    /// 任务的执行对话（某个任务的 `thread_id` 是它）。
+    Task,
+    /// 定时任务开的。
+    Schedule,
+    /// 最后回复的是组长麾下的小兵（D-50）。
+    SubAgent,
+}
+
+/// `list_threads` 怎么筛（D-51）。
+#[derive(Clone, Debug, Default)]
+pub struct ThreadFilter {
+    /// 只要最后回复的是这位员工的。
+    pub agent: Option<AgentId>,
+    /// 不要最后回复的是这些员工的（主机拿来去掉小兵的对话）。
+    pub exclude_agents: Vec<AgentId>,
 }
 
 /// 提炼的结果。
@@ -1185,13 +1214,30 @@ impl Store {
 
     /// 最近有消息的 `limit` 个对话，新的在前。
     pub async fn recent_threads(&self, limit: usize) -> Result<Vec<ThreadSummary>> {
+        self.threads_where(limit, &ThreadFilter::default()).await
+    }
+
+    /// 按 [`ThreadFilter`] 筛过的最近 `limit` 个对话，新的在前；带上是不是任务的执行对话（D-51）。
+    /// 是不是任务对话按任务 JSON 的 `thread_id` 查（`tasks_by_thread` 索引）。
+    pub async fn threads_where(&self, limit: usize, filter: &ThreadFilter) -> Result<Vec<ThreadSummary>> {
+        let agent = filter.agent.as_ref().map(AgentId::as_str);
+        let exclude: Vec<&str> = filter.exclude_agents.iter().map(AgentId::as_str).collect();
         let rows = self
             .query(
-                "SELECT id, last_at_ms, message_count, preview, last_agent_id FROM threads ORDER BY last_at_ms DESC LIMIT $1",
-                &[&limit_param(limit)],
+                "SELECT id, last_at_ms, message_count, preview, last_agent_id,                  EXISTS (SELECT 1 FROM tasks t WHERE t.json->>'thread_id' = threads.id)                  FROM threads                  WHERE ($2::text IS NULL OR last_agent_id = $2)                  AND (last_agent_id IS NULL OR NOT (last_agent_id = ANY($3)))                  ORDER BY last_at_ms DESC LIMIT $1",
+                &[&limit_param(limit), &agent, &exclude],
             )
             .await?;
-        Ok(rows.iter().map(thread_summary_row).collect())
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let mut t = thread_summary_row(row);
+                if row.get::<_, bool>(5) {
+                    t.kind = ThreadKind::Task;
+                }
+                t
+            })
+            .collect())
     }
 
     /// 事件日志的最大序号；空库为 0。
@@ -1362,6 +1408,7 @@ fn thread_summary_row(row: &Row) -> ThreadSummary {
         message_count: row.get(2),
         preview: row.get(3),
         last_agent_id: row.get::<_, Option<String>>(4).map(AgentId::from),
+        kind: ThreadKind::Direct,
     }
 }
 

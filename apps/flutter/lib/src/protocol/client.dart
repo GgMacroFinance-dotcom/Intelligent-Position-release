@@ -314,8 +314,11 @@ extension IpRequests on IpClient {
 
   Future<List<Agent>> listAgents() => _list(const w.RequestListAgents(), Agent.fromJson);
 
-  Future<List<ThreadSummary>> listThreads({int limit = 100}) =>
-      _list(w.RequestListThreads(limit: limit), ThreadSummary.fromJson);
+  /// 最近的对话（m2-spec D-51）：主机默认不带小兵的对话；[agentId] 只要这位员工的，[includeSubAgents] 带上小兵的。
+  Future<List<ThreadSummary>> listThreads({int limit = 100, String? agentId, bool? includeSubAgents}) => _list(
+    w.RequestListThreads(limit: limit, agentId: agentId, includeSubAgents: includeSubAgents),
+    ThreadSummary.fromJson,
+  );
 
   Future<List<Message>> history(String threadId, {int limit = 200}) =>
       _list(w.RequestHistory(threadId: threadId, limit: limit), Message.fromJson);
