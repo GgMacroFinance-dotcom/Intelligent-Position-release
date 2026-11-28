@@ -11,6 +11,7 @@ use clap::{Args, ValueEnum};
 
 mod agents;
 mod events;
+mod gate;
 mod notify;
 mod progress;
 mod relay;
@@ -59,6 +60,8 @@ enum Which {
     Team,
     /// 估一张员工进度表（`list_progress`）的耗时：纯估算，和从存储取数据再估。
     Progress,
+    /// 模型端点排队：没满时拿位置、还位置的开销，和满了时按重要度放行一位的开销。
+    Gate,
 }
 
 #[derive(Serialize)]
@@ -103,6 +106,7 @@ pub fn run(args: BenchArgs) -> anyhow::Result<()> {
         Which::Relay => relay::run(args.check),
         Which::Team => team::run(args.check),
         Which::Progress => progress::run(args.check),
+        Which::Gate => gate::run(args.check),
     }
 }
 

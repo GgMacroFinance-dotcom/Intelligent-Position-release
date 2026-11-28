@@ -2015,6 +2015,109 @@ async fn orbit_pins_are_shared_validated_and_kept() {
     assert_eq!(event["pins"], json!([]));
 }
 
+/// 星球大小（人调的重要度，D-47）：日常设备能调，校验，推给别的连接，重启后还在；复位后不列。
+/// 排队的样子日常设备也能看。
+#[tokio::test]
+async fn agent_importance_is_shared_validated_and_kept() {
+    let s = start(Some("s3cret")).await;
+    let mut admin = connect(s.addr, "?token=s3cret").await.unwrap();
+    let (token, _) = pair_device(&s, &mut admin, "李四的电脑").await;
+    let mut phone = connect(s.addr, &format!("?token={token}")).await.unwrap();
+
+    let (r, _) = request(&mut phone, 1, json!({"type": "list_agent_importance"})).await;
+    assert_eq!(r["data"], json!([]), "{r}");
+    let (r, _) = request(&mut phone, 2, json!({"type": "list_resource_contention"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["data"], json!([]), "端点没满时没人排队：{r}");
+
+    let (r, _) = request(
+        &mut phone,
+        3,
+        json!({"type": "set_agent_importance", "agent_id": "macro-1", "importance": 0.8, "updated_at_ms": 1700}),
+    )
+    .await;
+    let set = json!([{"agent_id": "macro-1", "importance": 0.8, "updated_at_ms": 1700}]);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["data"], set);
+    let event = wait_event(&mut admin, "agent_importance_changed").await;
+    assert_eq!(event["importance"], set);
+
+    // 不对的不改。
+    for (n, body) in [
+        json!({"type": "set_agent_importance", "agent_id": "nobody", "importance": 0.5}),
+        json!({"type": "set_agent_importance", "agent_id": "macro-1", "importance": 1.5}),
+        json!({"type": "set_agent_importance", "agent_id": "macro-1", "importance": -0.1}),
+        json!({"type": "set_agent_importance", "agent_id": "macro-1", "importance": 0.3, "updated_at_ms": -1}),
+        json!({"type": "clear_agent_importance", "agent_id": "nobody"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (r, _) = request(&mut phone, 10 + n as u64, body.clone()).await;
+        assert_eq!(r["ok"], false, "{body}: {r}");
+    }
+    let (r, _) = request(&mut admin, 20, json!({"type": "list_agent_importance"})).await;
+    assert_eq!(r["data"], set);
+
+    // 没给时间用主机收到的时间。
+    let (r, _) = request(
+        &mut phone,
+        21,
+        json!({"type": "set_agent_importance", "agent_id": "macro-1", "importance": 0.25}),
+    )
+    .await;
+    assert_eq!(r["data"][0]["importance"], 0.25, "{r}");
+    assert!(r["data"][0]["updated_at_ms"].as_i64().unwrap() > 1700, "{r}");
+    let kept = r["data"].clone();
+    let event = wait_event(&mut admin, "agent_importance_changed").await;
+    assert_eq!(event["importance"], kept);
+
+    // 重启后还在；员工从组织里删掉后不列。
+    let reopen = |spawn: bool| {
+        let dir = s._dir.path().join("ip.db");
+        let org = (*s.app.org()).clone();
+        let agents = s.app.runtime().agents();
+        async move {
+            let store = ip_store::testing::store_at(dir).await;
+            let runtime = Runtime::new(store, ModelRegistry::new(), RuntimeConfig::default());
+            if spawn {
+                for agent in agents {
+                    runtime
+                        .spawn_agent(AgentSetup {
+                            agent,
+                            role: org.roles[0].clone(),
+                            toolbox: None,
+                            mcp: None,
+                            data: None,
+                            engine: None,
+                        })
+                        .unwrap();
+                }
+            }
+            App::new(runtime, org, None)
+        }
+    };
+    let without = reopen(false).await;
+    assert!(crate::star_map::list_importance(&without).await.unwrap().is_empty());
+    let with = reopen(true).await;
+    crate::star_map::load_importance(&with).await;
+    assert_eq!(
+        serde_json::to_value(crate::star_map::list_importance(&with).await.unwrap()).unwrap(),
+        kept
+    );
+
+    // 复位：回到没调过。
+    let (r, _) = request(
+        &mut phone,
+        30,
+        json!({"type": "clear_agent_importance", "agent_id": "macro-1"}),
+    )
+    .await;
+    assert_eq!(r["data"], json!([]), "{r}");
+    let event = wait_event(&mut admin, "agent_importance_changed").await;
+    assert_eq!(event["importance"], json!([]));
+}
+
 /// 进度表（D-43）：员工跑完一轮后记在主机上，`list_progress` 回每位员工的状态和要人看的时间点。
 #[tokio::test]
 async fn progress_board_lists_every_agent() {

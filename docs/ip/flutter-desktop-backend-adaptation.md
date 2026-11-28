@@ -24,7 +24,7 @@
 | **1** | ✅ 已做（D-40） | 第一批适配 | 三条固定轨道手动拖拽落位 & 满环级联挤出同步 | 主机已提供 `list_orbit_pins` / `set_orbit_pins` / `orbit_pins_changed`，App 已接入 | — |
 | **2** | ✅ 已做（D-41） | 第二批适配 | 任务「完成 · 待审批」离轨停泊 & 双向审批回流 | 主机已提供 `pending_approval`、`task_completion`、打回 `note`，App 已接入 | — |
 | **3** | ✅ 已做（D-42） | 第二批适配 | `+ 新建 Bot` 动态增删岗位/员工 & 星球形态持久化 | 主机已提供 `create_role` / `create_agent` / `update_agent` / `delete_agent` / `celestial_style` / `org_changed`，App 已接入 | — |
-| **4** | ⬜ 待做（P2） | 显式预留 | 星球滚轮/左栏调重要度 → AI 优先级并发/预算调度 & 冲突反馈 | 前端已完成缩放手感、顺位计算与 `Noop` 端口；`openai.rs` 仍为 FIFO `Semaphore` | `ip-core/src/org.rs`、`ip-models/src/openai.rs`、`ip-runtime/src/agent.rs` & `budget.rs`、`ip-server/src/protocol.rs` |
+| **4** | 🟡 第一步已做（D-47） | 显式预留 | 星球滚轮/左栏调重要度 → AI 优先级并发/预算调度 & 冲突反馈 | 重要度存在主机上、各端同步；模型端点满了按重要度排队并推 `resource_contention`，App 两个端口都接上了；预算倾斜、模型降级没做 | `ip-runtime/src/budget.rs`（第二步） |
 | **5** | ✅ 已做（D-40） | 协议缺口 | 对话归属员工字段（`ThreadSummary.last_agent_id`） | 主机与 App 均已接通（迁移 `0002_thread_agent.sql`） | — |
 | **6** | ⬜ 待做（P2） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 按钮已摆位并置灰提示主机暂不支持 | `ip-core/src/message.rs`、`ip-server` HTTP 上传端点、`ip-models` |
 | **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
@@ -144,6 +144,12 @@
 ### 模块 C：高阶调度、可观测性、多模态与实时事件
 
 #### 4. 星球重要度持久化 → AI 并发/预算调度传导 & 资源冲突反馈（**P2**）
+
+> **第一步已做（`docs/ip/m2-spec.md` D-47）**：
+> - 1：照做了，但没加在 `Agent` 上，另开一张表（和第 1 项的轨道表一样）：`list_agent_importance`、`set_agent_importance`、`clear_agent_importance`，事件 `agent_importance_changed`。
+> - 2：并发闸门在 `ip-runtime`（`gate.rs`）里，按“协调员 → 等了 2 分钟的 → 重要度 → 先来后到”放行，没按轨道排（轨道是紧急度，主机只知道人固定了的那些）；顺位注入的是协调员的同事名单，写的是重要度，不是 App 算的 `#N`。
+> - 3：照做了，`ResourceContention` 多了 `endpoint`、`capacity`，`kind` 现在只有 `concurrency_cap`，`disposition` 只有 `prioritized`、`queued`；另有 `list_resource_contention` 连上时拉。
+> - 没做：预算紧张时高顺位保留 `model.escalate`、低顺位回退 `model.default`，429 限流的反馈。会改花费和质量，等维护者定。
 
 - **Rust 源码核实缺口**：
   - `rust/crates/ip-models/src/openai.rs`（L62）当前使用普通 FIFO `tokio::sync::Semaphore` 控制 `max_concurrency`，高重要度星球无法在并发打满或 429 限流时插队放行；
