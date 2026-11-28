@@ -76,6 +76,34 @@ void main() {
     await h.stop(tester);
   });
 
+  testWidgets('员工自报计划的开关：存着的不会在改别的时被丢掉，能勾掉', (tester) async {
+    final h = _admin();
+    h.host.handlers['list_roles'] = (_) => [
+      {..._role('macro', '宏观研究'), 'report_plan': true},
+      _role('spare', '备用'),
+    ];
+    await _openRoles(h, tester);
+    await tester.tap(find.byKey(const ValueKey('edit-role-macro')));
+    await tester.pumpAndSettle();
+    final box = tester.widget<CheckboxListTile>(find.byKey(const ValueKey('role-report-plan')));
+    expect(box.value, isTrue);
+    // 只改预算：开关原样带上。
+    await tester.enterText(find.byKey(const ValueKey('role-budget')), '3');
+    await tester.tap(find.byKey(const ValueKey('role-save')));
+    await tester.pumpAndSettle();
+    var sent = h.host.requests.lastWhere((r) => r['type'] == 'update_role')['role'] as Map;
+    expect(sent['report_plan'], true);
+
+    await tester.tap(find.byKey(const ValueKey('edit-role-macro')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('role-report-plan')));
+    await tester.tap(find.byKey(const ValueKey('role-save')));
+    await tester.pumpAndSettle();
+    sent = h.host.requests.lastWhere((r) => r['type'] == 'update_role')['role'] as Map;
+    expect(sent.containsKey('report_plan'), isFalse, reason: '关掉时不带这一项');
+    await h.stop(tester);
+  });
+
   testWidgets('主机拒了：框不关，显示原因', (tester) async {
     final h = _admin();
     h.host.handlers['update_role'] = (_) => throw '数字员工 macro-1 正在处理工作，等这一轮做完再改';

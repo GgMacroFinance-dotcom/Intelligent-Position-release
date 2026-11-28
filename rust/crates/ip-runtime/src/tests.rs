@@ -27,6 +27,7 @@ fn role(model: &str) -> Role {
         budget_per_day_usd: None,
         coordinator: false,
         approve_completion: false,
+        report_plan: false,
     }
 }
 
@@ -2978,4 +2979,86 @@ async fn agents_can_be_removed_when_idle_and_restyled_anytime() {
         })
         .unwrap();
     assert_eq!(runtime.agents().len(), 2);
+}
+
+/// 员工自报计划（D-45）：岗位开了 `report_plan` 才有 `update_plan`，交上来的计划按对话存下。
+#[tokio::test]
+async fn report_plan_role_gets_update_plan_and_the_plan_is_stored() {
+    let call = ToolCall {
+        id: "p1".into(),
+        name: "update_plan".into(),
+        arguments: r#"{"plan":[{"step":"取 CPI","status":"in_progress"},{"step":"选口径","status":"pending","needs_human":true},{"step":"写点评","status":"pending"}]}"#.into(),
+    };
+    let f = fixture(
+        vec![
+            ScriptedTurn::ToolCalls(vec![call]),
+            ScriptedTurn::Text("开始取数".into()),
+        ],
+        memory_off(),
+    )
+    .await;
+    let mut planner = role("fake/m");
+    planner.report_plan = true;
+    f.runtime
+        .spawn_agent(AgentSetup {
+            agent: agent("p1"),
+            role: planner,
+            toolbox: None,
+            mcp: None,
+            data: None,
+            engine: None,
+        })
+        .unwrap();
+    let mut rx = f.runtime.subscribe();
+    let task = f
+        .runtime
+        .create_task(
+            crate::NewTask {
+                title: "写一份 CPI 点评".into(),
+                assignee: Some("p1".into()),
+                ..Default::default()
+            },
+            human(),
+        )
+        .await
+        .unwrap();
+    let thread = task.thread_id.clone().unwrap();
+    until_agent_turn_end(&mut rx, "p1").await;
+
+    let offered: Vec<String> = f.model.requests()[0].tools.iter().map(|t| t.name.clone()).collect();
+    assert!(offered.contains(&"update_plan".to_string()), "{offered:?}");
+    let plans = f
+        .runtime
+        .store()
+        .plans_for_threads(std::slice::from_ref(&thread))
+        .await
+        .unwrap();
+    let plan = &plans[&thread];
+    assert_eq!(plan.agent_id.as_str(), "p1");
+    assert_eq!(plan.steps.len(), 3);
+    assert!(plan.steps[1].needs_human);
+    let history = f.runtime.store().thread_messages(&thread, None, 50).await.unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|m| matches!(&m.body, Body::ToolResult { ok: true, output, .. } if output.contains("做完 0/3 步"))),
+        "工具回了做到哪一步"
+    );
+    // 进度表里带上计划，进度按计划算：0 步做完、正在做第一步，算半步。
+    let board = f.runtime.progress(ip_core::now_ms()).await.unwrap();
+    let head = board.agents[0].headline.clone().unwrap();
+    assert_eq!(head.plan.as_ref().map(Vec::len), Some(3));
+    assert_eq!(head.fraction, Some(0.17));
+    assert!(head.basis.starts_with("按员工自报的计划"), "{}", head.basis);
+
+    // 没开 report_plan 的岗位不给这个工具。
+    let g = fixture(vec![ScriptedTurn::Text("好".into())], memory_off()).await;
+    g.spawn("a1", false);
+    let mut rx = g.runtime.subscribe();
+    g.runtime
+        .send(&"a1".into(), ThreadId::new(), human(), "你好")
+        .await
+        .unwrap();
+    until_agent_turn_end(&mut rx, "a1").await;
+    assert!(g.model.requests()[0].tools.iter().all(|t| t.name != "update_plan"));
 }

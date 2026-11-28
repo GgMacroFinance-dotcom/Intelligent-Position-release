@@ -164,7 +164,13 @@ class _EstimateRow extends StatelessWidget {
     final e = estimate;
     final f = fractionAt(e, board, nowMs);
     final eta = etaText(e, board, nowMs);
-    final steps = e.stepsExpected == null ? '第 ${e.stepsDone} 步' : '${e.stepsDone}/${e.stepsExpected} 步';
+    // 有计划时说“计划第几步”；没有时说调了几次模型。
+    final plan = e.plan;
+    final steps = plan != null
+        ? '计划做完 ${e.planDone}/${plan.length} 步'
+        : e.stepsExpected == null
+        ? '第 ${e.stepsDone} 步'
+        : '${e.stepsDone}/${e.stepsExpected} 步';
     final facts = [e.phase.label, if (f != null) '${(f * 100).round()}%', steps, ?eta].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -201,6 +207,61 @@ class _EstimateRow extends StatelessWidget {
             ),
           ),
           Text(e.basis, style: TextStyle(fontSize: 11, color: ink.withValues(alpha: 0.55), height: 1.35)),
+          if (plan != null) ...[
+            const SizedBox(height: 3),
+            for (final (i, step) in plan.indexed) _PlanStepRow(key: ValueKey('plan-step-$i'), step: step, ink: ink),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 计划里的一步：做完的打勾、正在做的标三角、没开始的空心圈；要人拍板的标出来。
+class _PlanStepRow extends StatelessWidget {
+  const _PlanStepRow({super.key, required this.step, required this.ink});
+
+  final PlanStep step;
+  final Color ink;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color) = switch (step.status) {
+      PlanStepStatus.completed => (Icons.check_circle_rounded, progressColor(ProgressPhase.working)),
+      PlanStepStatus.inProgress => (Icons.play_circle_fill_rounded, const Color(0xFF60A5FA)),
+      _ => (Icons.radio_button_unchecked_rounded, ink.withValues(alpha: 0.4)),
+    };
+    final done = step.status == PlanStepStatus.completed;
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1, right: 5),
+            child: Icon(icon, size: 12, color: color),
+          ),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: step.step),
+                  if (step.needsHuman ?? false)
+                    TextSpan(
+                      text: '  要你拍板',
+                      style: TextStyle(color: progressColor(ProgressPhase.waitingHuman), fontWeight: FontWeight.w600),
+                    ),
+                ],
+              ),
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.35,
+                color: ink.withValues(alpha: done ? 0.5 : 0.85),
+                decoration: done ? TextDecoration.lineThrough : null,
+                decorationColor: ink.withValues(alpha: 0.4),
+              ),
+            ),
+          ),
         ],
       ),
     );

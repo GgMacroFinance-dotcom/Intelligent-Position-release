@@ -7,7 +7,8 @@ use ip_core::{
     Agent, AgentId, Approval, ApprovalOption, ApprovalState, ApprovalSubject, Author, ModelSlot, Role, RoleId, Task,
     TaskStatus, ThreadId,
 };
-use ip_store::{TurnRecord, TurnTotals};
+use ip_core::{PlanStep, PlanStepStatus};
+use ip_store::{PlanRecord, TurnRecord, TurnTotals};
 
 use super::*;
 
@@ -25,6 +26,7 @@ fn role(id: &str, budget: Option<f64>) -> Role {
         budget_per_day_usd: budget,
         coordinator: false,
         approve_completion: false,
+        report_plan: false,
     }
 }
 
@@ -97,6 +99,7 @@ struct World {
     baselines: HashMap<RoleId, Arc<Baseline>>,
     spent_today: HashMap<RoleId, f64>,
     spent_recent: HashMap<RoleId, f64>,
+    plans: HashMap<ThreadId, PlanRecord>,
     max_steps: u32,
 }
 
@@ -114,6 +117,7 @@ impl World {
             baselines: HashMap::from([("r".into(), Arc::new(baseline))]),
             spent_today: HashMap::new(),
             spent_recent: HashMap::new(),
+            plans: HashMap::new(),
             max_steps: 16,
         }
     }
@@ -145,6 +149,7 @@ impl World {
             baselines: &self.baselines,
             spent_today: &self.spent_today,
             spent_recent: &self.spent_recent,
+            plans: &self.plans,
         })
     }
 }
@@ -574,4 +579,187 @@ fn pending_review_waits_for_a_human_and_is_not_stalled() {
     w.run("a1", "th-1", NOW, 1);
     let board = w.board();
     assert!(point(&board, AttentionKind::Result).text.contains("等你验收"));
+}
+
+fn plan(agent: &str, thread: &str, steps: &[(&str, PlanStepStatus, bool)]) -> PlanRecord {
+    PlanRecord {
+        thread_id: thread.into(),
+        agent_id: agent.into(),
+        steps: steps
+            .iter()
+            .map(|(s, status, needs_human)| PlanStep {
+                step: (*s).into(),
+                status: *status,
+                needs_human: *needs_human,
+            })
+            .collect(),
+        explanation: None,
+        created_ms: NOW - 60_000,
+        updated_ms: NOW - 1_000,
+        revisions: 3,
+        first_total: steps.len() as u32,
+    }
+}
+
+#[test]
+fn plan_sets_fraction_and_the_task_own_pace() {
+    use PlanStepStatus::*;
+    let mut w = World::new(history());
+    w.tasks.push(task("1", Some("a1"), TaskStatus::InProgress));
+    // 前几轮干活 6 秒，这一轮已经跑了 1 秒：一共 7 秒，做完了 2 步。
+    w.totals.insert(
+        "th-1".into(),
+        TurnTotals {
+            turns: 2,
+            steps: 5,
+            active_ms: 6_000,
+            last_finished_ms: NOW - 2_000,
+        },
+    );
+    w.run("a1", "th-1", NOW - 1_000, 2);
+    w.plans.insert(
+        "th-1".into(),
+        plan(
+            "a1",
+            "th-1",
+            &[
+                ("取数", Completed, false),
+                ("对口径", Completed, false),
+                ("写点评", InProgress, false),
+                ("自查", Pending, false),
+            ],
+        ),
+    );
+    let board = w.board();
+    let head = board.agents[0].headline.clone().unwrap();
+    // (2 + 半步) / 4；每步 3.5 秒，还剩 1.5 步。
+    assert_eq!(head.fraction, Some(0.63));
+    assert_eq!(head.eta_ms, Some(NOW + 5_250));
+    assert_eq!(head.eta_late_ms, None, "计划只给一个预计时刻");
+    assert_eq!(head.plan.as_ref().unwrap().len(), 4);
+    assert!(
+        head.basis.starts_with("按员工自报的计划：做完 2/4 步，正在做“写点评”"),
+        "{}",
+        head.basis
+    );
+    assert!(head.basis.contains("前 2 步的速度，每步约 4 秒"), "{}", head.basis);
+    let result = point(&board, AttentionKind::Result);
+    assert_eq!((result.at_ms, result.late_ms), (NOW + 5_250, None));
+
+    // 计划全做完了、任务还没关：95%，预计就是现在。
+    w.plans.insert(
+        "th-1".into(),
+        plan(
+            "a1",
+            "th-1",
+            &[("取数", Completed, false), ("写点评", Completed, false)],
+        ),
+    );
+    let head = w.board().agents[0].headline.clone().unwrap();
+    assert_eq!((head.fraction, head.eta_ms), (Some(MAX_FRACTION), Some(NOW)));
+
+    // 别人写的计划不算。
+    w.plans
+        .insert("th-1".into(), plan("someone", "th-1", &[("x", Completed, false)]));
+    assert!(w.board().agents[0].headline.clone().unwrap().plan.is_none());
+}
+
+#[test]
+fn planned_question_replaces_the_history_guess() {
+    use PlanStepStatus::*;
+    let mut w = World::new(history());
+    w.tasks.push(task("1", Some("a1"), TaskStatus::InProgress));
+    w.run("a1", "th-1", NOW, 1);
+    // 第一步还没做完：时间照历史（还剩 8 步 × 1 秒），平均分给剩下的 2.5 步，每步 3.2 秒。
+    w.plans.insert(
+        "th-1".into(),
+        plan(
+            "a1",
+            "th-1",
+            &[
+                ("取数", InProgress, false),
+                ("选口径", Pending, true),
+                ("写点评", Pending, false),
+            ],
+        ),
+    );
+    let board = w.board();
+    let head = board.agents[0].headline.clone().unwrap();
+    assert_eq!(head.fraction, Some(0.17));
+    assert_eq!(head.eta_ms, Some(NOW + 8_000));
+    assert!(
+        head.basis.contains("第一步还没做完，时间照以往的任务估"),
+        "{}",
+        head.basis
+    );
+    assert!(
+        head.basis.contains("。按r岗最近 5 个做完的任务"),
+        "原来的依据接在后面：{}",
+        head.basis
+    );
+    let ask = point(&board, AttentionKind::PlannedQuestion);
+    assert_eq!(ask.at_ms, NOW + 1_600, "前面还有半步");
+    assert_eq!(ask.likelihood, None, "员工自己说的，不是按历史算的可能性");
+    assert!(ask.text.contains("第 2 步“选口径”"), "{}", ask.text);
+    assert!(
+        !kinds(&board).contains(&AttentionKind::LikelyQuestion),
+        "列了要拍板的步骤就不再按历史猜"
+    );
+
+    // 正在做要拍板的那一步：现在就要看。
+    w.plans.insert(
+        "th-1".into(),
+        plan(
+            "a1",
+            "th-1",
+            &[("取数", Completed, false), ("选口径", InProgress, true)],
+        ),
+    );
+    assert_eq!(point(&w.board(), AttentionKind::PlannedQuestion).at_ms, NOW);
+
+    // 没标要拍板的步骤：照旧按历史猜。
+    w.plans.insert(
+        "th-1".into(),
+        plan("a1", "th-1", &[("取数", InProgress, false), ("写点评", Pending, false)]),
+    );
+    let board = w.board();
+    assert!(kinds(&board).contains(&AttentionKind::LikelyQuestion));
+    assert!(!kinds(&board).contains(&AttentionKind::PlannedQuestion));
+}
+
+#[test]
+fn plan_off_the_timeline_only_changes_progress() {
+    use PlanStepStatus::*;
+    let mut w = World::new(history());
+    w.tasks.push(task("1", Some("a1"), TaskStatus::Blocked));
+    w.plans.insert(
+        "th-1".into(),
+        plan("a1", "th-1", &[("取数", Completed, false), ("写点评", Pending, false)]),
+    );
+    let head = w.board().agents[0].headline.clone().unwrap();
+    assert_eq!(
+        (head.phase, head.fraction, head.eta_ms),
+        (ProgressPhase::Blocked, Some(0.5), None)
+    );
+    assert!(
+        head.basis.starts_with("按员工自报的计划：做完 1/2 步。"),
+        "{}",
+        head.basis
+    );
+
+    // 没挂任务的对话：计划只附上给人看，进度照旧按这一轮估。
+    let mut w = World::new(history());
+    w.run("a1", "chat", NOW, 2);
+    w.plans.insert(
+        "chat".into(),
+        plan(
+            "a1",
+            "chat",
+            &[("看需求", Completed, false), ("派活", InProgress, false)],
+        ),
+    );
+    let head = w.board().agents[0].headline.clone().unwrap();
+    assert_eq!(head.scope, EstimateScope::Turn);
+    assert_eq!(head.plan.as_ref().unwrap().len(), 2);
+    assert_eq!(head.steps_expected, Some(3), "一轮的估算没变");
 }

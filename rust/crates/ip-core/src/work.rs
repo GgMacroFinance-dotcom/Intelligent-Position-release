@@ -144,3 +144,26 @@ impl Approval {
         matches!(self.state, ApprovalState::Pending)
     }
 }
+
+/// 计划里一步的状态（`docs/ip/m2-spec.md` D-45，和开源 Codex 的 `update_plan` 一样）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PlanStepStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+/// 员工自报的计划里的一步。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PlanStep {
+    /// 这一步做什么，一句话。
+    pub step: String,
+    pub status: PlanStepStatus,
+    /// 员工说这一步要人拍板。是 false 时协议里不带。
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub needs_human: bool,
+}

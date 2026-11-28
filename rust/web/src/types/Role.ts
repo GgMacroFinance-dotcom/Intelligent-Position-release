@@ -26,4 +26,9 @@ coordinator?: boolean,
 /**
  * 派给这个岗位员工的任务，做完都要人验收（`docs/ip/m2-spec.md` D-41）。是 false 时不出现在协议里。
  */
-approve_completion?: boolean, };
+approve_completion?: boolean, 
+/**
+ * 这个岗位的员工有 `update_plan` 工具，开工先列计划、做一步报一步，主机按计划估进度（`docs/ip/m2-spec.md` D-45）。
+ * 每个任务多几次工具调用，所以按岗位开。是 false 时不出现在协议里。
+ */
+report_plan?: boolean, };

@@ -545,9 +545,15 @@ class Gen {
     final optional = f.optional || isNullable(f.type);
     if (!optional) return "'${f.key}': ${encode(f.type, n)}";
     final enc = encode(f.type, n);
+    // `n.toJson()` 这样的写成 `n?.toJson()`；对象的列表（`[for (final x in n) …]`）没法这样改，显式判空。
+    final v = enc == n
+        ? n
+        : enc.startsWith('$n.')
+        ? '$n?.${enc.substring(n.length + 1)}'
+        : '$n == null ? null : ${encode(f.type, '$n!')}';
     // 可省的字段（`?`）是 null 时不写；`| null` 的字段照写 null，和 serde 一样。
-    if (f.optional) return "'${f.key}': ?${enc == n ? n : '$n?.${enc.substring(n.length + 1)}'}";
-    return "'${f.key}': ${enc == n ? n : '$n?.${enc.substring(n.length + 1)}'}";
+    if (f.optional) return "'${f.key}': ?${_paren(v)}";
+    return "'${f.key}': $v";
   }
 
   void _sealed(String name, String? docText, SealedKind s) {

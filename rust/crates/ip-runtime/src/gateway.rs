@@ -12,7 +12,7 @@ use ip_core::{Agent, AgentId, RoleId, ThreadId};
 use ip_models::ToolSpec;
 use ip_tools::ToolOutput;
 
-use crate::{Runtime, RuntimeError, Shared, memory_tools, work_tools};
+use crate::{Runtime, RuntimeError, Shared, memory_tools, plan_tools, work_tools};
 
 /// 一轮结束后令牌还能用多久：引擎收尾时可能还有正在路上的调用。
 pub const TURN_TOKEN_GRACE: Duration = Duration::from_secs(60);
@@ -25,6 +25,8 @@ pub(crate) struct OrgTools {
     pub mcp: Option<Arc<ip_mcp::McpHub>>,
     /// 这个岗位开了记忆：多三个记忆工具（查、读、记更正）。
     pub memory: bool,
+    /// 这个岗位开了自报计划（`report_plan`）：多一个 `update_plan`（D-45）。
+    pub plan: bool,
     /// 不给员工的 MCP 工具（完整的 `mcp__<服务器>__<工具>` 名）：团队上下文的 `context_get` 等由 harness 调。
     pub hidden: Vec<String>,
 }
@@ -46,6 +48,7 @@ impl OrgTools {
             data: setup.data.clone(),
             mcp: setup.mcp.clone(),
             memory: config.memory.enabled_for(&setup.role.id),
+            plan: setup.role.report_plan,
             hidden,
         }
     }
@@ -53,6 +56,9 @@ impl OrgTools {
     /// 某个岗位能用的工具定义。顺序固定，利于前缀缓存。
     pub fn specs(&self, role: &RoleId) -> Vec<ToolSpec> {
         let mut tools = work_tools::specs();
+        if self.plan {
+            tools.push(plan_tools::spec());
+        }
         if self.memory {
             tools.extend(memory_tools::specs());
         }
@@ -80,6 +86,9 @@ impl OrgTools {
     ) -> Option<ToolOutput> {
         if let Some(out) = work_tools::call(shared, me, thread, name, arguments).await {
             return Some(out);
+        }
+        if self.plan && name == plan_tools::NAME {
+            return Some(plan_tools::call(shared, me, thread, arguments).await);
         }
         if self.memory
             && let Some(out) = memory_tools::call(shared, me, thread, name, arguments).await

@@ -394,6 +394,7 @@ enum AttentionKind {
   dueRisk('due_risk'),
   due('due'),
   likelyQuestion('likely_question'),
+  plannedQuestion('planned_question'),
   result('result'),
   reply('reply'),
   stepLimit('step_limit'),
@@ -850,6 +851,7 @@ final class Estimate {
     this.etaLateMs,
     required this.samples,
     required this.basis,
+    this.plan,
   });
 
   factory Estimate.fromJson(Map<String, Object?> j) => Estimate(
@@ -866,6 +868,9 @@ final class Estimate {
     etaLateMs: j['eta_late_ms'] == null ? null : j['eta_late_ms'] as num,
     samples: j['samples'] as num,
     basis: j['basis'] as String,
+    plan: j['plan'] == null
+        ? null
+        : [for (final x in j['plan'] as List<Object?>) PlanStep.fromJson(x as Map<String, Object?>)],
   );
 
   final EstimateScope scope;
@@ -903,6 +908,9 @@ final class Estimate {
   /// 估算依据，给人看的一句话。
   final String basis;
 
+  /// 员工自报的计划（D-45）；岗位没开 `report_plan`、或员工还没列时为空。
+  final List<PlanStep>? plan;
+
   Map<String, Object?> toJson() => {
     'scope': scope.toJson(),
     'thread_id': threadId,
@@ -917,6 +925,7 @@ final class Estimate {
     'eta_late_ms': etaLateMs,
     'samples': samples,
     'basis': basis,
+    'plan': plan == null ? null : [for (final x in plan!) x.toJson()],
   };
 }
 
@@ -1305,6 +1314,47 @@ final class OrgSpec {
   Map<String, Object?> toJson() => {
     'roles': [for (final x in roles) x.toJson()],
   };
+}
+
+/// 员工自报的计划里的一步。
+final class PlanStep {
+  const PlanStep({required this.step, required this.status, this.needsHuman});
+
+  factory PlanStep.fromJson(Map<String, Object?> j) => PlanStep(
+    step: j['step'] as String,
+    status: PlanStepStatus.fromJson(j['status']),
+    needsHuman: j['needs_human'] == null ? null : j['needs_human'] as bool,
+  );
+
+  /// 这一步做什么，一句话。
+  final String step;
+
+  final PlanStepStatus status;
+
+  /// 员工说这一步要人拍板。是 false 时协议里不带。
+  final bool? needsHuman;
+
+  Map<String, Object?> toJson() => {'step': step, 'status': status.toJson(), 'needs_human': ?needsHuman};
+}
+
+/// 计划里一步的状态（`docs/ip/m2-spec.md` D-45，和开源 Codex 的 `update_plan` 一样）。
+enum PlanStepStatus {
+  pending('pending'),
+  inProgress('in_progress'),
+  completed('completed'),
+
+  /// 这个版本还不认识的值（主机比 App 新）。
+  unknown('');
+
+  const PlanStepStatus(this.wire);
+
+  /// JSON 里的写法。
+  final String wire;
+
+  static PlanStepStatus fromJson(Object? v) =>
+      values.firstWhere((e) => e != unknown && e.wire == v, orElse: () => unknown);
+
+  String toJson() => wire;
 }
 
 /// `list_progress` 的回复。
@@ -2257,6 +2307,7 @@ final class Role {
     this.budgetPerDayUsd,
     this.coordinator,
     this.approveCompletion,
+    this.reportPlan,
   });
 
   factory Role.fromJson(Map<String, Object?> j) => Role(
@@ -2267,6 +2318,7 @@ final class Role {
     budgetPerDayUsd: j['budget_per_day_usd'] == null ? null : j['budget_per_day_usd'] as num,
     coordinator: j['coordinator'] == null ? null : j['coordinator'] as bool,
     approveCompletion: j['approve_completion'] == null ? null : j['approve_completion'] as bool,
+    reportPlan: j['report_plan'] == null ? null : j['report_plan'] as bool,
   );
 
   final RoleId id;
@@ -2289,6 +2341,10 @@ final class Role {
   /// 派给这个岗位员工的任务，做完都要人验收（`docs/ip/m2-spec.md` D-41）。是 false 时不出现在协议里。
   final bool? approveCompletion;
 
+  /// 这个岗位的员工有 `update_plan` 工具，开工先列计划、做一步报一步，主机按计划估进度（`docs/ip/m2-spec.md` D-45）。
+  /// 每个任务多几次工具调用，所以按岗位开。是 false 时不出现在协议里。
+  final bool? reportPlan;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
@@ -2297,6 +2353,7 @@ final class Role {
     'budget_per_day_usd': budgetPerDayUsd,
     'coordinator': ?coordinator,
     'approve_completion': ?approveCompletion,
+    'report_plan': ?reportPlan,
   };
 }
 

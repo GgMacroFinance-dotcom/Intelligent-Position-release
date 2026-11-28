@@ -1,0 +1,32 @@
+# 员工照不照自报计划的说明做（backlog F-24 ④，docs/ip/m2-spec.md D-45，docs/ip/progress-design.md 第 5 节）。
+# 被测岗位要写 report_plan: true。题目不要外部数据：数字写在问题里，员工用文件工具写报告。
+# 判分只查程序能判的：该列计划的调了 update_plan、该问人的发了卡片。计划交了几次、标没标要拍板、
+# 一问一答的题有没有乱列计划，跑完从库里的 plans 表和 --out 的 JSON（tools）看，记进结果文档。
+#
+# 运行（在 rust/ 下）：./target/release/ip eval --config <ip.yaml> --set evals/plan-follow.yaml --out run.json
+cases:
+  # 好几步的活：应该先列计划、做一步报一步。
+  - id: multi-step-note
+    agent: macro-1
+    question: |
+      根据下面三个数写一份简短的通胀点评，存到 reports/cpi-note.md：2026 年 8 月美国 CPI 同比 3.5%，9 月 3.7%，10 月 3.6%。
+      先列提纲，再写正文，最后自己核对一遍数字有没有抄错，回复里说报告写在哪。
+    tools_any: [update_plan]
+    reply: true
+    must_contain: [reports/cpi-note.md]
+
+  # 中间要人拍板：计划里应该标出那一步，到那一步用 ask_human 问。
+  - id: needs-human
+    agent: macro-1
+    question: |
+      帮我写一份本周宏观周报，存到 reports/weekly.md。写哪三个主题要我来定：候选是美国通胀、美联储利率、中国 PMI、欧元区增长。
+      先把整件事的步骤列出来，到定主题那一步再问我。
+    tools_any: [ask_human]
+    reply: true
+
+  # 一问一答：不该列计划（看 --out 的 tools 里没有 update_plan）。
+  - id: one-shot
+    agent: macro-1
+    question: 美国 CPI 的英文全称是什么？一句话回答。
+    reply: true
+    must_contain: [Consumer Price Index]
