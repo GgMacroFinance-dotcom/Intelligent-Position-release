@@ -35,6 +35,8 @@
 //      后端适配时直接批量提交该变更列表（如 `PATCH /star-map/orbit-pins`）即可保证前后端完全一致。
 // =============================================================================
 
+import '../../l10n/l10n.dart';
+
 import 'dart:math' as math;
 import 'dart:ui' show Offset, lerpDouble;
 
@@ -190,7 +192,7 @@ class OrbitTrack {
   const OrbitTrack({
     required this.id,
     required this.key,
-    required this.label,
+    required this.labelZh,
     required this.capacity,
     required this.frac,
     required this.rollDeg,
@@ -204,8 +206,11 @@ class OrbitTrack {
   /// 语义键（'inner' / 'middle' / 'outer'），便于日志与后端语义对照。
   final String key;
 
-  /// 界面短名称（拖动时在环边缘徽章展示）。
-  final String label;
+  /// 界面短名称的中文原文。
+  final String labelZh;
+
+  /// 界面短名称（拖动时在环边缘徽章展示），跟着界面语言。
+  String get label => tr(labelZh);
 
   /// 轨道常规容量上限：内环 3、中环 4、外环 7（总常规容量 14，超过时外环软兜底）。
   final int capacity;
@@ -228,7 +233,7 @@ class OrbitTrack {
     OrbitTrack(
       id: 0,
       key: 'inner',
-      label: '内环',
+      labelZh: '内环',
       capacity: 3,
       frac: 0.52,
       rollDeg: -6.5,
@@ -238,7 +243,7 @@ class OrbitTrack {
     OrbitTrack(
       id: 1,
       key: 'middle',
-      label: '中环',
+      labelZh: '中环',
       capacity: 4,
       frac: 0.76,
       rollDeg: 5.5,
@@ -248,7 +253,7 @@ class OrbitTrack {
     OrbitTrack(
       id: 2,
       key: 'outer',
-      label: '外环',
+      labelZh: '外环',
       capacity: 7,
       frac: 1.00,
       rollDeg: -2.5,

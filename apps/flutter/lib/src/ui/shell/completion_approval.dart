@@ -37,6 +37,7 @@
 
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
 import '../../protocol/models.dart';
 
 /// 人工对「已完成 · 待审批」任务做出的审批动作。
@@ -142,7 +143,7 @@ class CompletionApproval {
           agentId: aid,
           agentName: agentName(aid),
           taskTitle: a.question,
-          summary: a.reason.isNotEmpty ? a.reason : '任务已完成，等待你的审批验收。',
+          summary: a.reason.isNotEmpty ? a.reason : tr('任务已完成，等待你的审批验收。'),
           createdAtMs: a.createdAtMs,
           source: CompletionSource.backendApproval,
           approval: a,
@@ -165,7 +166,7 @@ class CompletionApproval {
           agentId: aid,
           agentName: agentName(aid),
           taskTitle: t.title,
-          summary: (t.result != null && t.result!.trim().isNotEmpty) ? t.result!.trim() : '任务已完成，等待你的审批验收。',
+          summary: (t.result != null && t.result!.trim().isNotEmpty) ? t.result!.trim() : tr('任务已完成，等待你的审批验收。'),
           createdAtMs: t.updatedAtMs,
           source: CompletionSource.backendTask,
           task: t,

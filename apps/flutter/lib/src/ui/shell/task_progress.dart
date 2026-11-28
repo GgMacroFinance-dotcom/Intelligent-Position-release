@@ -31,6 +31,7 @@
 
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
 import '../../progress.dart';
 import '../../protocol/models.dart';
 import '../../star_map.dart';
@@ -43,8 +44,11 @@ enum TaskTrackKind {
   adhoc('临时派发'),
   routine('固定例行');
 
-  const TaskTrackKind(this.label);
-  final String label;
+  const TaskTrackKind(this._label);
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
 }
 
 /// 并发任务执行阶段。
@@ -54,8 +58,11 @@ enum TaskRunStage {
   queued('待开始'),
   done('已完成');
 
-  const TaskRunStage(this.label);
-  final String label;
+  const TaskRunStage(this._label);
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
 
   bool get isActive => this == TaskRunStage.running || this == TaskRunStage.blocked || this == TaskRunStage.queued;
 }
@@ -68,8 +75,11 @@ enum RoutineStatus {
   failed('上次失败'),
   disabled('已停用');
 
-  const RoutineStatus(this.label);
-  final String label;
+  const RoutineStatus(this._label);
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
 }
 
 /// 数据来源标记（区分真实主机协议与前端演示/本地闭环）。
@@ -457,8 +467,8 @@ class TaskSquadGroup {
   /// 小组展示名（如 `宏观研究组`、`运维测试组`；无明确岗位名时退回组长名）。
   String get squadDisplayName {
     final raw = roleLabel.trim();
-    if (raw.isEmpty || raw == '演示小组' || raw == '演示星球') return leadName;
-    return raw.endsWith('组') ? raw : '$raw组';
+    if (raw.isEmpty || raw == tr('演示小组') || raw == tr('演示星球')) return leadName;
+    return raw.endsWith(tr('组')) ? raw : tr('{raw}组', {'raw': raw});
   }
 
   /// 本小组主任务是否为例行任务。
@@ -568,9 +578,9 @@ class TaskProgressSnapshot {
       if (b.agent.role != 'demo') return roleNames[b.agent.role] ?? b.agent.role;
       for (final r in runs) {
         final lbl = r.roleLabel.trim();
-        if (lbl.isNotEmpty && lbl != '演示星球' && lbl != '演示小组') return lbl;
+        if (lbl.isNotEmpty && lbl != tr('演示星球') && lbl != tr('演示小组')) return lbl;
       }
-      return '演示小组';
+      return tr('演示小组');
     }
 
     double seedFor(String key) => ((key.hashCode & 0x7fffffff) % 997) / 997.0;
@@ -710,12 +720,12 @@ class TaskProgressSnapshot {
     String nameFor(String? agentId, String? roleId) {
       if (agentId != null && bodyById[agentId] != null) return bodyById[agentId]!.agent.name;
       if (roleId != null && roleById[roleId] != null) return roleById[roleId]!.name ?? roleId;
-      return agentId ?? roleId ?? '待认领';
+      return agentId ?? roleId ?? tr('待认领');
     }
 
     String roleLabelFor(String? agentId, String? roleId) {
       final rid = roleId ?? bodyById[agentId]?.agent.role;
-      if (rid == null || rid == 'demo') return '数字员工';
+      if (rid == null || rid == 'demo') return tr('数字员工');
       return roleById[rid]?.name ?? rid;
     }
 
@@ -753,7 +763,7 @@ class TaskProgressSnapshot {
               progress: 1.0,
               stepIndex: 4,
               stepTotal: 4,
-              stepSummary: (t.result ?? '').trim().isNotEmpty ? t.result!.trim() : '已完成交付',
+              stepSummary: (t.result ?? '').trim().isNotEmpty ? t.result!.trim() : tr('已完成交付'),
               createdAtMs: t.createdAtMs,
               startedAtMs: t.createdAtMs,
               completedAtMs: t.updatedAtMs,
@@ -797,41 +807,47 @@ class TaskProgressSnapshot {
         stepTotal = (hostEst.stepsExpected ?? (hostEst.stepsDone + 1)).clamp(1, 999);
         stepIndex = hostEst.stepsDone.clamp(1, stepTotal);
         stepSummary = isBlocked
-            ? (t.result?.trim().isNotEmpty == true ? t.result!.trim() : '任务受阻，等待人工介入')
+            ? (t.result?.trim().isNotEmpty == true ? t.result!.trim() : tr('任务受阻，等待人工介入'))
             : hostEst.basis.trim().isNotEmpty
             ? hostEst.basis.trim()
-            : '第 $stepIndex/$stepTotal 步 · 主机推进中';
+            : tr('第 {stepIndex}/{stepTotal} 步 · 主机推进中', {'stepIndex': stepIndex, 'stepTotal': stepTotal});
       } else if (childTasks.isNotEmpty) {
         final doneChildren = childTasks.where((c) => c.status == 'done').length;
         stepTotal = childTasks.length;
         stepIndex = (doneChildren + (stage == TaskRunStage.running ? 1 : 0)).clamp(1, stepTotal);
         progress = ((doneChildren + (stage == TaskRunStage.running ? 0.45 : 0.0)) / stepTotal).clamp(0.12, 0.94);
         stepSummary = isBlocked
-            ? (t.result?.trim().isNotEmpty == true ? t.result!.trim() : '等待解除阻塞')
-            : '已收齐 $doneChildren/$stepTotal 项子任务';
+            ? (t.result?.trim().isNotEmpty == true ? t.result!.trim() : tr('等待解除阻塞'))
+            : tr('已收齐 {doneChildren}/{stepTotal} 项子任务', {'doneChildren': doneChildren, 'stepTotal': stepTotal});
       } else if (subs.isNotEmpty) {
         final doneSubs = subs.where((s) => s.status == SubAgentStatus.done).length;
         stepTotal = subs.length + 1;
         stepIndex = (doneSubs + 1).clamp(1, stepTotal);
         progress = ((doneSubs + (stage == TaskRunStage.running ? 0.55 : 0.15)) / stepTotal).clamp(0.16, 0.92);
         stepSummary = isBlocked
-            ? (t.result?.trim().isNotEmpty == true ? t.result!.trim() : '执行受阻，等待确认')
-            : '第 $stepIndex/$stepTotal 步 · ${subs.first.currentAction}';
+            ? (t.result?.trim().isNotEmpty == true ? t.result!.trim() : tr('执行受阻，等待确认'))
+            : tr('第 {stepIndex}/{stepTotal} 步 · {currentAction}', {
+                'stepIndex': stepIndex,
+                'stepTotal': stepTotal,
+                'currentAction': subs.first.currentAction,
+              });
       } else {
         stepTotal = 4;
         if (stage == TaskRunStage.queued) {
           stepIndex = 1;
           progress = 0.14;
-          stepSummary = '已排入执行，等待员工接手';
+          stepSummary = tr('已排入执行，等待员工接手');
         } else if (isBlocked) {
           stepIndex = 2;
           progress = 0.40;
-          stepSummary = t.result?.trim().isNotEmpty == true ? t.result!.trim() : '任务受阻，等待人工介入';
+          stepSummary = t.result?.trim().isNotEmpty == true ? t.result!.trim() : tr('任务受阻，等待人工介入');
         } else {
           final elapsedMin = ((now - t.updatedAtMs) / 60000).clamp(0.0, 60.0);
           progress = (0.28 + (elapsedMin / 25.0) * 0.58).clamp(0.28, 0.88);
           stepIndex = (progress * stepTotal).ceil().clamp(1, stepTotal);
-          stepSummary = isWorking ? '第 $stepIndex/$stepTotal 步 · 模型与工具执行中' : '第 $stepIndex/$stepTotal 步 · 持续推进中';
+          stepSummary = isWorking
+              ? tr('第 {stepIndex}/{stepTotal} 步 · 模型与工具执行中', {'stepIndex': stepIndex, 'stepTotal': stepTotal})
+              : tr('第 {stepIndex}/{stepTotal} 步 · 持续推进中', {'stepIndex': stepIndex, 'stepTotal': stepTotal});
         }
       }
 
@@ -930,9 +946,9 @@ class TaskProgressSnapshot {
       active.add(
         TaskProgressItem(
           id: id,
-          title: (turnEst != null && turnEst.title.trim().isNotEmpty && turnEst.title != '这一轮')
+          title: (turnEst != null && turnEst.title.trim().isNotEmpty && turnEst.title != tr('这一轮'))
               ? turnEst.title.trim()
-              : '正在处理对话请求',
+              : tr('正在处理对话请求'),
           agentId: aid,
           agentName: b.agent.name,
           celestial: CelestialStyle.fromCelestial(b.celestial),
@@ -942,7 +958,7 @@ class TaskProgressSnapshot {
           progress: turnProgress,
           stepIndex: turnStepIndex,
           stepTotal: turnStepTotal,
-          stepSummary: (turnEst != null && turnEst.basis.trim().isNotEmpty) ? turnEst.basis.trim() : '实时流式生成与工具调用中',
+          stepSummary: (turnEst != null && turnEst.basis.trim().isNotEmpty) ? turnEst.basis.trim() : tr('实时流式生成与工具调用中'),
           etaMinutes: turnEta,
           blockedMinutes: turnBlocked ? ((now - turnStarted) / 60000).round().clamp(1, 9999) : null,
           createdAtMs: turnStarted,
@@ -987,11 +1003,11 @@ class TaskProgressSnapshot {
       active.add(
         TaskProgressItem(
           id: runId,
-          title: s.currentAction.isNotEmpty ? s.currentAction : '${s.name}执行子任务',
+          title: s.currentAction.isNotEmpty ? s.currentAction : tr('{sName}执行子任务', {'sName': s.name}),
           agentId: s.parentAgentId,
           agentName: s.name,
           celestial: styleFor(s.parentAgentId),
-          roleLabel: leadName != null ? '$leadName 麾下小兵' : '执行小兵',
+          roleLabel: leadName != null ? tr('{leadName} 麾下小兵', {'leadName': leadName}) : tr('执行小兵'),
           kind: TaskTrackKind.adhoc,
           stage: isErr ? TaskRunStage.blocked : TaskRunStage.running,
           progress: prog,
@@ -1046,11 +1062,12 @@ class TaskProgressSnapshot {
         status = RoutineStatus.upcoming;
       }
       final detail = switch (status) {
-        RoutineStatus.disabled => '已停用 · ${sc.cron}',
-        RoutineStatus.running => '正在执行中 · ${sc.cron}',
-        RoutineStatus.done => '今日已完成 · ${last?.detail ?? "正常"}',
-        RoutineStatus.failed => '今日执行失败：${last?.detail ?? "未知原因"}',
-        RoutineStatus.upcoming => sc.nextRunMs != null ? '下次触发 ${formatClockHm(sc.nextRunMs!)}' : sc.cron,
+        RoutineStatus.disabled => tr('已停用 · {cron}', {'cron': sc.cron}),
+        RoutineStatus.running => tr('正在执行中 · {cron}', {'cron': sc.cron}),
+        RoutineStatus.done => tr('今日已完成 · {detail}', {'detail': last?.detail ?? tr('正常')}),
+        RoutineStatus.failed => tr('今日执行失败：{detail}', {'detail': last?.detail ?? tr('未知原因')}),
+        RoutineStatus.upcoming =>
+          sc.nextRunMs != null ? tr('下次触发 {time}', {'time': formatClockHm(sc.nextRunMs!)}) : sc.cron,
       };
       routines.add(
         DailyRoutineItem(
@@ -1139,7 +1156,7 @@ int _startOfLocalDayMs(int nowMs) {
     final mm = dt.minute.toString().padLeft(2, '0');
     return (label: '$hh:$mm', minutesOfDay: dt.hour * 60 + dt.minute);
   }
-  return (label: '定时', minutesOfDay: 1439);
+  return (label: tr('定时'), minutesOfDay: 1439);
 }
 
 /// 解析 `HH:mm` 字符串成一天内分钟数。
@@ -1187,10 +1204,10 @@ String formatEtaRemaining(int minutes) {
 /// 完整中文 ETA 描述（如 `还剩 ~14 分钟`、`还剩 ~1 小时 20 分`）。
 String formatEtaLong(int minutes) {
   final m = minutes.clamp(1, 9999);
-  if (m < 60) return '还剩 ~$m 分钟';
+  if (m < 60) return tr('还剩 ~{m} 分钟', {'m': m});
   final h = m ~/ 60;
   final rem = m % 60;
-  return rem == 0 ? '还剩 ~$h 小时' : '还剩 ~$h 小时 $rem 分';
+  return rem == 0 ? tr('还剩 ~{h} 小时', {'h': h}) : tr('还剩 ~{h} 小时 {rem} 分', {'h': h, 'rem': rem});
 }
 
 /// 本地 `HH:mm` 时刻。

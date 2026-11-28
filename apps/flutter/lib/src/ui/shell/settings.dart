@@ -4,6 +4,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../protocol/client.dart';
 import '../admin/devices_page.dart';
 import '../admin/memory_page.dart';
@@ -22,7 +23,7 @@ Future<void> showSettings(BuildContext context, {SettingsTab tab = SettingsTab.g
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
-    barrierLabel: '关闭设置',
+    barrierLabel: tr('关闭设置'),
     barrierColor: Shell.of(context).scrim,
     transitionDuration: Motion.dialog,
     pageBuilder: (_, _, _) => _SettingsDialog(initial: tab),
@@ -89,21 +90,21 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(10, 18, 10, 18),
                       children: [
-                        item(SettingsTab.general, Icons.tune, '通用'),
-                        item(SettingsTab.notify, Icons.notifications_none, '通知'),
-                        item(SettingsTab.appearance, Icons.palette_outlined, '外观'),
+                        item(SettingsTab.general, Icons.tune, tr('通用')),
+                        item(SettingsTab.notify, Icons.notifications_none, tr('通知')),
+                        item(SettingsTab.appearance, Icons.palette_outlined, tr('外观')),
                         if (admin) ...[
                           Padding(
                             padding: const EdgeInsets.fromLTRB(10, 16, 10, 6),
-                            child: Text('管理', style: TextStyle(color: s.inkTertiary, fontSize: 12.5)),
+                            child: Text(tr('管理'), style: TextStyle(color: s.inkTertiary, fontSize: 12.5)),
                           ),
-                          item(SettingsTab.devices, Icons.devices_outlined, '设备'),
-                          item(SettingsTab.schedules, Icons.schedule_outlined, '定时任务'),
-                          item(SettingsTab.memory, Icons.psychology_outlined, '记忆'),
-                          item(SettingsTab.rules, Icons.alt_route, '路由规则'),
+                          item(SettingsTab.devices, Icons.devices_outlined, tr('设备')),
+                          item(SettingsTab.schedules, Icons.schedule_outlined, tr('定时任务')),
+                          item(SettingsTab.memory, Icons.psychology_outlined, tr('记忆')),
+                          item(SettingsTab.rules, Icons.alt_route, tr('路由规则')),
                         ],
                         const SizedBox(height: 16),
-                        item(SettingsTab.about, Icons.info_outline, '关于'),
+                        item(SettingsTab.about, Icons.info_outline, tr('关于')),
                       ],
                     ),
                   ),
@@ -123,7 +124,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                               ),
                             ),
                             IconButton(
-                              tooltip: '关闭',
+                              tooltip: tr('关闭'),
                               onPressed: () => Navigator.of(context).pop(),
                               icon: Icon(Icons.close, size: 18, color: s.inkSecondary),
                             ),
@@ -148,14 +149,14 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   }
 
   String _title(SettingsTab t) => switch (t) {
-    SettingsTab.general => '通用',
-    SettingsTab.notify => '通知',
-    SettingsTab.appearance => '外观',
-    SettingsTab.devices => '设备',
-    SettingsTab.schedules => '定时任务',
-    SettingsTab.memory => '记忆',
-    SettingsTab.rules => '路由规则',
-    SettingsTab.about => '关于',
+    SettingsTab.general => tr('通用'),
+    SettingsTab.notify => tr('通知'),
+    SettingsTab.appearance => tr('外观'),
+    SettingsTab.devices => tr('设备'),
+    SettingsTab.schedules => tr('定时任务'),
+    SettingsTab.memory => tr('记忆'),
+    SettingsTab.rules => tr('路由规则'),
+    SettingsTab.about => tr('关于'),
   };
 
   Widget _body(SettingsTab t) => switch (t) {
@@ -198,12 +199,17 @@ class _NavItem extends StatelessWidget {
               children: [
                 Icon(icon, size: 18, color: selected ? s.ink : s.inkSecondary),
                 const SizedBox(width: 10),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: selected ? s.ink : s.inkSecondary,
-                    fontSize: 14,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                // 英文的分类名比中文长，放不下时截断，不撑破左栏。
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selected ? s.ink : s.inkSecondary,
+                      fontSize: 14,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    ),
                   ),
                 ),
               ],
@@ -301,11 +307,11 @@ class _GeneralPane extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('断开并忘掉这台主机？'),
-        content: const Text('这台设备的令牌会从本机删掉，要再连得重新配对。主机那边的设备记录还在，要在控制台“设备”页吊销。'),
+        title: Text(tr('断开并忘掉这台主机？')),
+        content: Text(tr('这台设备的令牌会从本机删掉，要再连得重新配对。主机那边的设备记录还在，要在控制台“设备”页吊销。')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('断开并忘掉')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('断开并忘掉'))),
         ],
       ),
     );
@@ -322,45 +328,45 @@ class _GeneralPane extends StatelessWidget {
     final host = state.host;
     final me = state.me;
     final status = switch (state.status) {
-      ConnStatus.open => '已连接',
-      ConnStatus.connecting => '正在连接…',
-      ConnStatus.closed => state.rejected != null ? '被主机拒绝' : '断开了，正在重连',
+      ConnStatus.open => tr('已连接'),
+      ConnStatus.connecting => tr('正在连接…'),
+      ConnStatus.closed => state.rejected != null ? tr('被主机拒绝') : tr('断开了，正在重连'),
     };
     return ListView(
       children: [
         SettingsGroup(
-          title: '主机',
+          title: tr('主机'),
           children: [
-            SettingsRow(label: '地址', trailing: ValuePill(host?.address.text ?? '—')),
-            SettingsRow(label: '连接', trailing: ValuePill(status)),
+            SettingsRow(label: tr('地址'), trailing: ValuePill(host?.address.text ?? '—')),
+            SettingsRow(label: tr('连接'), trailing: ValuePill(status)),
             SettingsRow(
-              label: '协议版本',
-              detail: state.outdated ? '不一致：请把 App 和主机升到同一版' : null,
-              trailing: ValuePill('App $kProtocol · 主机 ${state.serverProtocol ?? '—'}'),
+              label: tr('协议版本'),
+              detail: state.outdated ? tr('不一致：请把 App 和主机升到同一版') : null,
+              trailing: ValuePill(tr('App {app} · 主机 {host}', {'app': kProtocol, 'host': state.serverProtocol ?? '—'})),
             ),
           ],
         ),
         SettingsGroup(
-          title: '这台设备',
+          title: tr('这台设备'),
           children: [
-            SettingsRow(label: '设备名', trailing: ValuePill(me?.device?.name ?? host?.deviceName ?? '—')),
+            SettingsRow(label: tr('设备名'), trailing: ValuePill(me?.device?.name ?? host?.deviceName ?? '—')),
             SettingsRow(
-              label: '权限',
-              detail: '路由规则、定时任务、记忆和设备管理要“管理”权限，在控制台“设备”页给',
-              trailing: ValuePill(me == null ? '—' : '${me.scope.label}${me.device == null ? '（共用令牌）' : ''}'),
+              label: tr('权限'),
+              detail: tr('路由规则、定时任务、记忆和设备管理要“管理”权限，在控制台“设备”页给'),
+              trailing: ValuePill(me == null ? '—' : '${me.scope.label}${me.device == null ? tr('（共用令牌）') : ''}'),
             ),
           ],
         ),
         SettingsGroup(
-          title: '断开',
+          title: tr('断开'),
           children: [
             SettingsRow(
-              label: '断开并忘掉这台主机',
-              detail: '本机的令牌会删掉，要再连得重新配对',
+              label: tr('断开并忘掉这台主机'),
+              detail: tr('本机的令牌会删掉，要再连得重新配对'),
               trailing: OutlinedButton(
                 style: OutlinedButton.styleFrom(foregroundColor: s.danger),
                 onPressed: host == null ? null : () => _forget(context),
-                child: const Text('断开'),
+                child: Text(tr('断开')),
               ),
             ),
           ],
@@ -380,20 +386,44 @@ class _AppearancePane extends StatelessWidget {
       builder: (context, mode, _) => ListView(
         children: [
           SettingsGroup(
-            title: '主题',
+            title: tr('主题'),
             children: [
               SettingsRow(
-                label: '浅色、深色',
-                detail: '跟随系统时，系统切换深色模式后这里也跟着变',
+                label: tr('浅色、深色'),
+                detail: tr('跟随系统时，系统切换深色模式后这里也跟着变'),
                 trailing: SegmentedButton<ThemeMode>(
                   showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: ThemeMode.system, label: Text('跟随系统')),
-                    ButtonSegment(value: ThemeMode.light, label: Text('浅色')),
-                    ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
+                  segments: [
+                    ButtonSegment(value: ThemeMode.system, label: Text(tr('跟随系统'))),
+                    ButtonSegment(value: ThemeMode.light, label: Text(tr('浅色'))),
+                    ButtonSegment(value: ThemeMode.dark, label: Text(tr('深色'))),
                   ],
                   selected: {mode},
                   onSelectionChanged: (v) => themeChoice.value = v.first,
+                ),
+              ),
+            ],
+          ),
+          SettingsGroup(
+            title: tr('语言'),
+            children: [
+              ValueListenableBuilder(
+                valueListenable: appLanguage,
+                builder: (context, lang, _) => SettingsRow(
+                  label: tr('界面语言'),
+                  detail: tr('主机发来的内容（员工的回复、报告、岗位名）不翻译，照原样显示'),
+                  trailing: SegmentedButton<AppLanguage>(
+                    showSelectedIcon: false,
+                    segments: [
+                      for (final l in AppLanguage.values)
+                        ButtonSegment(
+                          value: l,
+                          label: Text(l.nativeName, key: ValueKey('language-${l.code}')),
+                        ),
+                    ],
+                    selected: {lang},
+                    onSelectionChanged: (v) => setLanguage(v.first),
+                  ),
                 ),
               ),
             ],
@@ -416,12 +446,12 @@ class _AboutPane extends StatelessWidget {
           title: 'intelligent-position',
           children: [
             Text(
-              'AI 原生组织架构：岗位由数字员工承担，人只在关键节点拍板。这个 App 连你自己的主机（ip serve）。',
+              tr('AI 原生组织架构：岗位由数字员工承担，人只在关键节点拍板。这个 App 连你自己的主机（ip serve）。'),
               style: TextStyle(color: s.inkSecondary, fontSize: 13.5, height: 1.5),
             ),
             const SizedBox(height: 12),
-            const SettingsRow(label: '版本', trailing: ValuePill('0.8.0')),
-            const SettingsRow(label: '许可', trailing: ValuePill('Apache-2.0')),
+            SettingsRow(label: tr('版本'), trailing: ValuePill('0.8.0')),
+            SettingsRow(label: tr('许可'), trailing: ValuePill('Apache-2.0')),
           ],
         ),
       ],

@@ -11,6 +11,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../app_state.dart';
+import '../l10n/l10n.dart';
 import '../protocol/models.dart';
 import '../star_map.dart';
 import 'celestial_painter.dart';
@@ -113,7 +114,7 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
   final _searchCtl = TextEditingController();
 
   /// 点了天体后拿到焦点，Esc 才能关气泡。
-  final _focus = FocusNode(debugLabel: '星图');
+  final _focus = FocusNode(debugLabel: tr('星图'));
   late final List<_BgStar> _bgStars;
 
   @override
@@ -477,8 +478,10 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
     // 画布至少 44 像素见方：缩小看时天体只有几个像素，手指也要点得中。
     final box = math.max(p.radius * (celestial.kind == CelestialKind.planet ? 3.0 : 5.4), 44.0);
     final showLabel = _showLabels || hovered || selected || searchHit || b == null || b == map.chief;
-    final name = b == null ? '幕僚长（空位）' : (b == map.chief ? '${b.agent.name} · 幕僚长' : b.agent.name);
-    final tag = b == null ? '没配协调员岗位' : _roleName(state.roles, b.agent.role);
+    final name = b == null
+        ? tr('幕僚长（空位）')
+        : (b == map.chief ? tr('{agentName} · 幕僚长', {'agentName': b.agent.name}) : b.agent.name);
+    final tag = b == null ? tr('没配协调员岗位') : _roleName(state.roles, b.agent.role);
     final hot = b != null && b != map.chief && b.urgency >= urgencyBands.first.at;
     // 名字可能比天体宽：外框至少 200 宽，天体居中。
     final width = math.max(box, 200.0);
@@ -505,7 +508,7 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
             onTap: () => b == null ? setState(() => _selected = _vacantSun) : _select(map, id),
             child: Semantics(
               button: true,
-              label: '$name，$tag，${celestial.name}',
+              label: tr('{name}，{tag}，{body}', {'name': name, 'tag': tag, 'body': celestial.name}),
               child: SizedBox(
                 width: width,
                 child: Column(
@@ -591,7 +594,8 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                               ),
                               if (_scale >= 0.78 || hovered || selected)
                                 Text(
-                                  hot ? '$tag · ${b.reasons.first.text.split('：').first}' : tag,
+                                  // 原因写成“在问你：……”，只取冒号前面（英文是半角冒号）。
+                                  hot ? '$tag · ${b.reasons.first.text.split(RegExp('[：:]')).first}' : tag, // l10n: 不翻译
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -667,9 +671,9 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                           children: [
                             Row(
                               children: [
-                                const Flexible(
+                                Flexible(
                                   child: Text(
-                                    '智能岗位 · Bot 星图',
+                                    tr('智能岗位 · Bot 星图'),
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700),
                                   ),
@@ -679,8 +683,8 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                               ],
                             ),
                             const SizedBox(height: 2),
-                            const Text(
-                              '离太阳越近越紧急 · 图标越大越重要 · 点天体打开对话',
+                            Text(
+                              tr('离太阳越近越紧急 · 图标越大越重要 · 点天体打开对话'),
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
                             ),
@@ -698,14 +702,14 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                       style: const TextStyle(fontSize: 12.5, color: Color(0xFFF1F5F9)),
                       decoration: InputDecoration(
                         isDense: true,
-                        hintText: '搜索 Bot、岗位或天体（如：宏观、木星）',
+                        hintText: tr('搜索 Bot、岗位或天体（如：宏观、木星）'),
                         hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         prefixIcon: const Icon(Icons.search, size: 16, color: Color(0xFF94A3B8)),
                         prefixIconConstraints: const BoxConstraints(minWidth: 32),
                         suffixIcon: _query.isEmpty
                             ? null
                             : IconButton(
-                                tooltip: '清除搜索',
+                                tooltip: tr('清除搜索'),
                                 iconSize: 14,
                                 onPressed: () => setState(() {
                                   _searchCtl.clear();
@@ -741,7 +745,12 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                 child: Builder(
                   builder: (context) {
                     final pills = [
-                      _pill('全部 (${state.agents.length})', _purple, _roleFilter == null, () => _roleFilter = null),
+                      _pill(
+                        tr('全部 ({agentsCount})', {'agentsCount': state.agents.length}),
+                        _purple,
+                        _roleFilter == null,
+                        () => _roleFilter = null,
+                      ),
                       for (final r in roleIds)
                         _pill(
                           '${_roleName(state.roles, r)} (${countFor[r]})',
@@ -837,7 +846,7 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                     const Icon(Icons.tune, size: 16, color: Color(0xFFC084FC)),
                     if (_viewport.width >= 640) ...[
                       const SizedBox(width: 6),
-                      const Text('星图参数', style: TextStyle(fontSize: 12, color: Color(0xFFE2E8F0))),
+                      Text(tr('星图参数'), style: TextStyle(fontSize: 12, color: Color(0xFFE2E8F0))),
                     ],
                   ],
                 ),
@@ -857,9 +866,9 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          '星图显示设置',
+                          tr('星图显示设置'),
                           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white),
                         ),
                       ),
@@ -873,15 +882,15 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                           _spacing = 1;
                           _center();
                         }),
-                        child: const Text('重新排布', style: TextStyle(fontSize: 11)),
+                        child: Text(tr('重新排布'), style: TextStyle(fontSize: 11)),
                       ),
                     ],
                   ),
                   const Divider(height: 12),
                   Row(
                     children: [
-                      const Expanded(
-                        child: Text('轨道间距', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+                      Expanded(
+                        child: Text(tr('轨道间距'), style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
                       ),
                       Text(
                         '${(_spacing * 100).round()}%',
@@ -896,10 +905,10 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                     ),
                     child: Slider(value: _spacing, min: 0.7, max: 1.6, onChanged: (v) => setState(() => _spacing = v)),
                   ),
-                  _toggle('公转动画', _orbiting, (v) => _orbiting = v),
-                  _toggle('显示紧急度轨道', _showOrbits, (v) => _showOrbits = v),
-                  _toggle('显示数据流光点', _showPulses, (v) => _showPulses = v),
-                  _toggle('常驻显示 Bot 名字', _showLabels, (v) => _showLabels = v),
+                  _toggle(tr('公转动画'), _orbiting, (v) => _orbiting = v),
+                  _toggle(tr('显示紧急度轨道'), _showOrbits, (v) => _showOrbits = v),
+                  _toggle(tr('显示数据流光点'), _showPulses, (v) => _showPulses = v),
+                  _toggle(tr('常驻显示 Bot 名字'), _showLabels, (v) => _showLabels = v),
                 ],
               ),
             ),
@@ -945,11 +954,13 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
               ),
               const SizedBox(width: 6),
               Text(
-                state.connected ? '星图实时运行中' : '没连上主机',
+                state.connected ? tr('星图实时运行中') : tr('没连上主机'),
                 style: const TextStyle(fontSize: 11, color: Color(0xFFE2E8F0), fontWeight: FontWeight.w500),
               ),
               Text(
-                ' · ${state.agents.length} 个 Bot / $urgent 个要你处理${map.routingWaiting > 0 ? ' / ${map.routingWaiting} 条等分派' : ''} · 距离 = 紧急度 · 大小 = 重要度',
+                tr(' · {agentsCount} 个 Bot / {urgent} 个要你处理', {'agentsCount': state.agents.length, 'urgent': urgent}) +
+                    (map.routingWaiting > 0 ? tr(' / {n} 条等分派', {'n': map.routingWaiting}) : '') +
+                    tr(' · 距离 = 紧急度 · 大小 = 重要度'),
                 style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
               ),
             ],
@@ -976,7 +987,7 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            icon(Icons.add, '放大', () => _moveView(size.center(Offset.zero), scaleBy: 1.2)),
+            icon(Icons.add, tr('放大'), () => _moveView(size.center(Offset.zero), scaleBy: 1.2)),
             SizedBox(
               width: 44,
               child: Text(
@@ -985,7 +996,7 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                 style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: Color(0xFFCBD5E1)),
               ),
             ),
-            icon(Icons.remove, '缩小', () => _moveView(size.center(Offset.zero), scaleBy: 1 / 1.2)),
+            icon(Icons.remove, tr('缩小'), () => _moveView(size.center(Offset.zero), scaleBy: 1 / 1.2)),
             Container(width: 1, height: 16, color: Colors.white.withValues(alpha: 0.15)),
             TextButton(
               style: TextButton.styleFrom(
@@ -993,7 +1004,7 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                 visualDensity: VisualDensity.compact,
               ),
               onPressed: _center,
-              child: const Text('居中视图', style: TextStyle(fontSize: 12)),
+              child: Text(tr('居中视图'), style: TextStyle(fontSize: 12)),
             ),
           ],
         ),
@@ -1050,13 +1061,13 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                       children: [
                         Flexible(
                           child: Text(
-                            b == null ? '幕僚长（空位）' : b.agent.name,
+                            b == null ? tr('幕僚长（空位）') : b.agent.name,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
                           ),
                         ),
                         const SizedBox(width: 8),
-                        if (b != null) _chip(b == map.chief ? '幕僚长' : _roleName(state.roles, b.agent.role), color),
+                        if (b != null) _chip(b == map.chief ? tr('幕僚长') : _roleName(state.roles, b.agent.role), color),
                         const SizedBox(width: 6),
                         // 手机宽度下名字、岗位、天体三样放不下：天体那一项让出来，截短。
                         Flexible(child: _chip('${celestial.name} ${celestial.english}', _sunColor)),
@@ -1064,7 +1075,7 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '按住顶栏可拖动气泡 · 背景实时透视星图',
+                      tr('按住顶栏可拖动气泡 · 背景实时透视星图'),
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 10.5, color: Colors.white.withValues(alpha: 0.55)),
                     ),
@@ -1075,10 +1086,10 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
                 TextButton.icon(
                   onPressed: widget.onOpenChat,
                   icon: const Icon(Icons.open_in_new, size: 14),
-                  label: Text(wide ? '在对话页打开' : '对话页', style: const TextStyle(fontSize: 11.5)),
+                  label: Text(wide ? tr('在对话页打开') : tr('对话页'), style: const TextStyle(fontSize: 11.5)),
                 ),
               IconButton(
-                tooltip: '关闭气泡（Esc）',
+                tooltip: tr('关闭气泡（Esc）'),
                 onPressed: () => setState(() => _selected = null),
                 icon: const Icon(Icons.close, size: 18),
               ),
@@ -1103,14 +1114,17 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
           child: Row(
             children: [
               if (b != map.chief) ...[
-                _chip('紧急度 ${(b.urgency * 100).round()}% · ${band.label}', _urgencyColor(b.urgency)),
+                _chip(
+                  tr('紧急度 {percent}% · {band}', {'percent': (b.urgency * 100).round(), 'band': tr(band.label)}),
+                  _urgencyColor(b.urgency),
+                ),
                 const SizedBox(width: 6),
-                _chip('重要度 ${(b.importance * 100).round()}%', const Color(0xFF22D3EE)),
+                _chip(tr('重要度 {percent}%', {'percent': (b.importance * 100).round()}), const Color(0xFF22D3EE)),
                 const SizedBox(width: 8),
               ],
-              Text('[[关联]]：', style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.5))),
+              Text(tr('[[关联]]：'), style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.5))),
               if (neighborIds.isEmpty)
-                Text('暂无', style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.4))),
+                Text(tr('暂无'), style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.4))),
               for (final nid in neighborIds)
                 Padding(padding: const EdgeInsets.only(right: 6), child: _linkChip(map, state, nid)),
             ],
@@ -1123,16 +1137,18 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
       padding: const EdgeInsets.all(14),
       children: [
         if (b == null) ...[
-          const Text('太阳的位置留给幕僚长。', style: TextStyle(fontWeight: FontWeight.w600)),
+          Text(tr('太阳的位置留给幕僚长。'), style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
           Text(
-            '主机上没有协调员岗位。在 ip.yaml 里给协调岗位写上 coordinator: true（并给它配一位员工），'
-            '它的员工就会坐到这里，其他员工绕着它转。',
+            tr('主机上没有协调员岗位。在 ip.yaml 里给协调岗位写上 coordinator: true（并给它配一位员工），它的员工就会坐到这里，其他员工绕着它转。'),
             style: TextStyle(fontSize: 12.5, color: Colors.white.withValues(alpha: 0.75), height: 1.5),
           ),
           if (map.routingWaiting > 0) ...[
             const SizedBox(height: 10),
-            Text('有 ${map.routingWaiting} 条消息等你分派，在“待办”里。', style: const TextStyle(color: Color(0xFFFACC15))),
+            Text(
+              tr('有 {routingWaiting} 条消息等你分派，在“待办”里。', {'routingWaiting': map.routingWaiting}),
+              style: const TextStyle(color: Color(0xFFFACC15)),
+            ),
           ],
         ] else ...[
           if (state.progress case final board? when showsHeadBar(board.of(b.agent.id))) ...[
@@ -1140,16 +1156,16 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
             const SizedBox(height: 12),
           ],
           Text(
-            b == map.chief ? '幕僚长在中心，统筹派活。' : '为什么在这条轨道上',
+            b == map.chief ? tr('幕僚长在中心，统筹派活。') : tr('为什么在这条轨道上'),
             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white),
           ),
           const SizedBox(height: 8),
           for (final r in b.reasons) _reasonRow(r),
           if (b == map.chief && map.routingWaiting > 0)
-            _reasonRow(Reason('有 ${map.routingWaiting} 条消息等你分派（在“待办”里）', 0.8)),
+            _reasonRow(Reason(tr('有 {routingWaiting} 条消息等你分派（在“待办”里）', {'routingWaiting': map.routingWaiting}), 0.8)),
           const SizedBox(height: 12),
-          const Text(
-            '为什么这么大',
+          Text(
+            tr('为什么这么大'),
             style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white),
           ),
           const SizedBox(height: 6),
@@ -1486,7 +1502,7 @@ class _SkyPainter extends CustomPainter {
           ], true),
           ring,
         );
-        _label(canvas, b.label, sunPos + Offset(0, -r), _urgencyColor(b.at).withValues(alpha: 0.75), 10);
+        _label(canvas, tr(b.label), sunPos + Offset(0, -r), _urgencyColor(b.at).withValues(alpha: 0.75), 10);
       }
     }
 

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'host.dart';
+import 'l10n/l10n.dart';
 import 'protocol/models.dart';
 
 class PairingError implements Exception {
@@ -29,26 +30,26 @@ Future<Claimed> claimPairing(HostAddress host, String code, {HttpClient? http}) 
       try {
         return Claimed.fromJson(jsonDecode(text) as Json);
       } catch (_) {
-        throw const PairingError('主机的回复看不懂：这个地址可能不是 intelligent-position 的主机');
+        throw PairingError(tr('主机的回复看不懂：这个地址可能不是 intelligent-position 的主机'));
       }
     }
     throw PairingError(switch (res.statusCode) {
-      400 => '配对码不对、过期了或者已经用过。在主机上重新生成一个再试',
-      429 => '猜错的次数太多，待用的配对码都作废了。在主机上重新生成一个再试',
-      403 => '主机拒绝了配对：${text.trim()}',
-      404 => '这个地址上没有配对接口：确认地址是 intelligent-position 的主机，并且主机版本支持设备配对',
-      _ => '配对失败（HTTP ${res.statusCode}）${_errorText(text)}',
+      400 => tr('配对码不对、过期了或者已经用过。在主机上重新生成一个再试'),
+      429 => tr('猜错的次数太多，待用的配对码都作废了。在主机上重新生成一个再试'),
+      403 => tr('主机拒绝了配对：{text}', {'text': text.trim()}),
+      404 => tr('这个地址上没有配对接口：确认地址是 intelligent-position 的主机，并且主机版本支持设备配对'),
+      _ => tr('配对失败（HTTP {statusCode}）{detail}', {'statusCode': res.statusCode, 'detail': _errorText(text)}),
     });
   } on PairingError {
     rethrow;
   } on HandshakeException {
-    throw const PairingError('HTTPS 证书校验没通过。App 不会跳过证书校验，请检查主机的证书');
+    throw PairingError(tr('HTTPS 证书校验没通过。App 不会跳过证书校验，请检查主机的证书'));
   } on TimeoutException {
-    throw const PairingError('连主机超时了，检查地址和网络');
+    throw PairingError(tr('连主机超时了，检查地址和网络'));
   } on SocketException catch (e) {
-    throw PairingError('连不上主机：${e.osError?.message ?? e.message}');
+    throw PairingError(tr('连不上主机：{message}', {'message': e.osError?.message ?? e.message}));
   } on HttpException catch (e) {
-    throw PairingError('连不上主机：${e.message}');
+    throw PairingError(tr('连不上主机：{message}', {'message': e.message}));
   } finally {
     if (http == null) client.close(force: true);
   }
@@ -57,7 +58,7 @@ Future<Claimed> claimPairing(HostAddress host, String code, {HttpClient? http}) 
 String _errorText(String body) {
   try {
     final error = (jsonDecode(body) as Json)['error'];
-    if (error is String && error.isNotEmpty) return '：$error';
+    if (error is String && error.isNotEmpty) return tr('：{error}', {'error': error});
   } catch (_) {}
   return '';
 }

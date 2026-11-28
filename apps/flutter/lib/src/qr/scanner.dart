@@ -9,6 +9,7 @@ import 'package:camera_macos/camera_macos.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import 'decode.dart';
 
 /// 一种扫码方式。界面测试换成假的。
@@ -34,9 +35,9 @@ String cameraErrorText(Object e) {
   };
   // camera 插件给 CameraAccessDenied 之类的代码；camera_macos 只在说明里写 Permission not granted。
   if (code.contains('AccessDenied') || code.contains('AccessRestricted') || '$e'.contains('Permission not granted')) {
-    return '没有相机权限。到系统设置里给 intelligent-position 打开相机，再回来扫。';
+    return tr('没有相机权限。到系统设置里给 intelligent-position 打开相机，再回来扫。');
   }
-  return '打不开相机：$e';
+  return tr('打不开相机：{e}', {'e': e});
 }
 
 /// 解码节流：同一时间只解一张，解完再收下一张，其余的画面直接丢掉。
@@ -109,7 +110,7 @@ class _CameraViewState extends State<_CameraView> with WidgetsBindingObserver {
     try {
       final cams = await availableCameras();
       if (cams.isEmpty) {
-        widget.onError('这台设备上找不到相机。');
+        widget.onError(tr('这台设备上找不到相机。'));
         return;
       }
       final cam = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);

@@ -10,6 +10,7 @@ import 'package:tray_manager/tray_manager.dart' as tm;
 import 'package:window_manager/window_manager.dart' as wm;
 
 import '../app_state.dart';
+import '../l10n/l10n.dart';
 import 'autostart.dart';
 
 bool get isDesktop => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
@@ -59,7 +60,8 @@ abstract class WindowPort {
 }
 
 /// 托盘提示：没有待办时只有名字。
-String trayTooltip(int count) => count == 0 ? 'intelligent-position' : 'intelligent-position：$count 件待办';
+String trayTooltip(int count) =>
+    count == 0 ? 'intelligent-position' : tr('intelligent-position：{count} 件待办', {'count': count});
 
 class DesktopShell {
   DesktopShell({required this.state, required this.tray, required this.window, this.autostart});
@@ -79,13 +81,13 @@ class DesktopShell {
     await tray.setup(onClick: _show, onRightClick: () => unawaited(tray.popUpMenu()), onMenu: _onMenu);
     final a = autostart;
     if (a == null) {
-      _autostartUnavailable = '这个平台不支持';
+      _autostartUnavailable = tr('这个平台不支持');
     } else {
       try {
         _autostartUnavailable = await a.unavailableReason();
         if (_autostartUnavailable == null) _autostartOn = await a.isEnabled();
       } catch (e) {
-        _autostartUnavailable = '读不到设置';
+        _autostartUnavailable = tr('读不到设置');
         debugPrint('读开机启动设置失败：$e');
       }
     }
@@ -110,15 +112,17 @@ class DesktopShell {
   }
 
   Future<void> _setMenu() => tray.setMenu([
-    const TrayItem('show', '打开 intelligent-position'),
+    TrayItem('show', tr('打开 intelligent-position')),
     TrayItem(
       'autostart',
-      _autostartUnavailable == null ? '开机启动' : '开机启动（$_autostartUnavailable）',
+      _autostartUnavailable == null
+          ? tr('开机启动')
+          : tr('开机启动（{_autostartUnavailable}）', {'_autostartUnavailable': _autostartUnavailable}),
       checked: _autostartOn,
       enabled: _autostartUnavailable == null,
     ),
     const TrayItem.separator(),
-    const TrayItem('quit', '退出'),
+    TrayItem('quit', tr('退出')),
   ]);
 
   Future<void> _onMenu(String key) async {

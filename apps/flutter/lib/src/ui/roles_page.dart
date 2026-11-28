@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/models.dart';
 import 'common.dart';
 import 'org_editor.dart';
@@ -12,9 +13,13 @@ import 'report.dart';
 String usd(double n) => n > 0 && n < 0.01 ? '\$${n.toStringAsFixed(4)}' : '\$${n.toStringAsFixed(2)}';
 
 String _cacheHit(Usage? u) {
-  if (u == null || u.promptTokens == 0) return '还没有调用';
+  if (u == null || u.promptTokens == 0) return tr('还没有调用');
   final rate = (100 * u.cachedTokens / u.promptTokens).round();
-  return '$rate%（输入 ${u.promptTokens} token，其中命中 ${u.cachedTokens}）';
+  return tr('{rate}%（输入 {promptTokens} token，其中命中 {cachedTokens}）', {
+    'rate': rate,
+    'promptTokens': u.promptTokens,
+    'cachedTokens': u.cachedTokens,
+  });
 }
 
 class RolesPage extends StatelessWidget {
@@ -30,7 +35,7 @@ class RolesPage extends StatelessWidget {
     final muted = TextStyle(color: theme.hintColor);
     final allRoles = state.allRoles;
     if (allRoles.isEmpty) {
-      return EmptyHint(state.connected ? '还没有岗位。在主机的 ip.yaml 里定义 roles。' : '连上主机后，岗位和员工会显示在这里。');
+      return EmptyHint(state.connected ? tr('还没有岗位。在主机的 ip.yaml 里定义 roles。') : tr('连上主机后，岗位和员工会显示在这里。'));
     }
     final spend = state.spend;
     final hit = spend?.cacheHitRate;
@@ -41,10 +46,10 @@ class RolesPage extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
             child: Text(
-              '今天（UTC ${spend.date}）模型费用合计 ${usd(spend.totalUsd)}'
-              '${spend.routingUsd > 0 ? '，其中自动分派 ${usd(spend.routingUsd)}' : ''}。'
-              '没在端点 prices 里登记价格的模型不计费。'
-              '${hit == null ? '' : '提示词缓存命中 ${(hit * 100).round()}%。'}',
+              tr('今天（UTC {date}）模型费用合计 {total}', {'date': spend.date, 'total': usd(spend.totalUsd)}) +
+                  (spend.routingUsd > 0 ? tr('，其中自动分派 {routing}', {'routing': usd(spend.routingUsd)}) : '') +
+                  tr('。没在端点 prices 里登记价格的模型不计费。') +
+                  (hit == null ? '' : tr('提示词缓存命中 {percent}%。', {'percent': (hit * 100).round()})),
               style: muted,
             ),
           ),
@@ -110,7 +115,7 @@ class _RoleCard extends StatelessWidget {
                 if (editable) ...[
                   IconButton(
                     key: ValueKey('edit-role-${role.id}'),
-                    tooltip: '编辑岗位',
+                    tooltip: tr('编辑岗位'),
                     visualDensity: VisualDensity.compact,
                     onPressed: () => showRoleEditor(context, role),
                     icon: const Icon(Icons.edit_outlined, size: 18),
@@ -118,7 +123,7 @@ class _RoleCard extends StatelessWidget {
                   if (agents.isEmpty)
                     IconButton(
                       key: ValueKey('delete-role-${role.id}'),
-                      tooltip: '删掉岗位',
+                      tooltip: tr('删掉岗位'),
                       visualDensity: VisualDensity.compact,
                       onPressed: () => confirmDeleteRole(context, role),
                       icon: const Icon(Icons.delete_outline, size: 18),
@@ -129,14 +134,14 @@ class _RoleCard extends StatelessWidget {
             if (role.description.isNotEmpty) ...[const SizedBox(height: 6), _Description(role.description)],
             const SizedBox(height: 8),
             row(
-              '模型',
+              tr('模型'),
               SelectableText(
                 role.escalateModel == null ? role.model : '${role.model} → ${role.escalateModel}',
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
               ),
             ),
             row(
-              '今日费用',
+              tr('今日费用'),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -153,13 +158,13 @@ class _RoleCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ],
-                  if (over) Text('已用满，UTC 0 点后恢复', style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
+                  if (over) Text(tr('已用满，UTC 0 点后恢复'), style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
                 ],
               ),
             ),
-            row('今日缓存命中', Text(_cacheHit(state.spend?.tokens[role.id]))),
+            row(tr('今日缓存命中'), Text(_cacheHit(state.spend?.tokens[role.id]))),
             const SizedBox(height: 8),
-            if (agents.isEmpty) Text('这个岗位还没有员工', style: muted),
+            if (agents.isEmpty) Text(tr('这个岗位还没有员工'), style: muted),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -171,12 +176,14 @@ class _RoleCard extends StatelessWidget {
                       working: state.agentsWorking.contains(a.id),
                       failed: state.agentFailures.containsKey(a.id),
                     ),
-                    label: Text('和 ${a.name} 对话'),
-                    tooltip: state.agentFailures[a.id] == null ? a.id : '上一轮失败了：${state.agentFailures[a.id]}',
+                    label: Text(tr('和 {aName} 对话', {'aName': a.name})),
+                    tooltip: state.agentFailures[a.id] == null
+                        ? a.id
+                        : tr('上一轮失败了：{error}', {'error': state.agentFailures[a.id]}),
                     onPressed: () => onChat(a.id),
                     // 有“管理”权限时，后面的小铅笔改这位员工。
                     deleteIcon: const Icon(Icons.edit_outlined, size: 16),
-                    deleteButtonTooltipMessage: '编辑员工',
+                    deleteButtonTooltipMessage: tr('编辑员工'),
                     onDeleted: editable && state.agents.any((x) => x.id == a.id)
                         ? () => showAgentEditor(context, a)
                         : null,
@@ -185,7 +192,7 @@ class _RoleCard extends StatelessWidget {
             ),
             if (reports.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text('最近的报告', style: theme.textTheme.labelMedium?.copyWith(color: theme.hintColor)),
+              Text(tr('最近的报告'), style: theme.textTheme.labelMedium?.copyWith(color: theme.hintColor)),
               for (final r in reports)
                 ListTile(
                   dense: true,
@@ -251,7 +258,10 @@ class _DescriptionState extends State<_Description> {
         children: [
           Text(widget.text.trim(), maxLines: _open ? null : 3, overflow: _open ? null : TextOverflow.ellipsis),
           if (long)
-            Text(_open ? '收起' : '展开', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 12)),
+            Text(
+              _open ? tr('收起') : tr('展开'),
+              style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 12),
+            ),
         ],
       ),
     );

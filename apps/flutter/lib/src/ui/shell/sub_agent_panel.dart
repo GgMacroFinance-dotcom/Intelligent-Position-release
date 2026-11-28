@@ -12,6 +12,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../star_map.dart';
 import '../common.dart';
 import 'agent_panel.dart' show SidebarConnectionFoot;
@@ -70,7 +71,7 @@ class LeadSquadSidebarSection extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  '麾下小兵',
+                  tr('麾下小兵'),
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: s.inkSecondary),
                 ),
                 if (subs.isNotEmpty) ...[
@@ -95,7 +96,7 @@ class LeadSquadSidebarSection extends StatelessWidget {
                 const Spacer(),
                 if (hasActive)
                   Tooltip(
-                    message: '级联暂停本组长麾下全部活跃小兵',
+                    message: tr('级联暂停本组长麾下全部活跃小兵'),
                     child: InkWell(
                       key: ValueKey('lead-stop-subagents-$parentAgentId'),
                       onTap: () => state.stopSubAgentsForLead(parentAgentId),
@@ -104,7 +105,7 @@ class LeadSquadSidebarSection extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                         child: Text(
-                          '全停',
+                          tr('全停'),
                           style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: s.warning),
                         ),
                       ),
@@ -112,7 +113,7 @@ class LeadSquadSidebarSection extends StatelessWidget {
                   ),
                 const SizedBox(width: 2),
                 Tooltip(
-                  message: '为「$parentName」添一名环绕执行的石雕小兵',
+                  message: tr('为「{parentName}」添一名环绕执行的石雕小兵', {'parentName': parentName}),
                   child: InkWell(
                     key: ValueKey('lead-add-subagent-$parentAgentId'),
                     onTap: () async {
@@ -135,7 +136,7 @@ class LeadSquadSidebarSection extends StatelessWidget {
                           Icon(Icons.add_rounded, size: 13, color: s.accent),
                           const SizedBox(width: 1),
                           Text(
-                            '添小兵',
+                            tr('添小兵'),
                             style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: s.accent),
                           ),
                         ],
@@ -150,7 +151,7 @@ class LeadSquadSidebarSection extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(2, 2, 2, 2),
                 child: Text(
-                  '暂无石雕小兵，点「+ 添小兵」即可环绕此行星协同执行。',
+                  tr('暂无石雕小兵，点「+ 添小兵」即可环绕此行星协同执行。'),
                   style: TextStyle(fontSize: 11, color: s.inkTertiary, height: 1.4),
                 ),
               )
@@ -314,7 +315,7 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
   void _submit() {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = '先给这颗石雕小兵起个名字吧');
+      setState(() => _error = tr('先给这颗石雕小兵起个名字吧'));
       return;
     }
     final created = AppScope.read(context).createSubAgent(
@@ -366,13 +367,13 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '为「${widget.parentName}」添加小兵',
+                            tr('为「{parentName}」添加小兵', {'parentName': widget.parentName}),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: s.ink),
                           ),
                           const SizedBox(height: 2),
-                          Text('作为石雕小卫星环绕在组长行星副轨道上独立执行', style: TextStyle(fontSize: 11.5, color: s.inkTertiary)),
+                          Text(tr('作为石雕小卫星环绕在组长行星副轨道上独立执行'), style: TextStyle(fontSize: 11.5, color: s.inkTertiary)),
                         ],
                       ),
                     ),
@@ -421,8 +422,8 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                           const SizedBox(height: 3),
                           Text(
                             isEphemeral
-                                ? '临时任务分身 · 轻透星辉'
-                                : (_tone == StoneCharmTone.gold ? '常驻编制卫星 · 文艺复兴古法鎏金' : '常驻编制卫星 · 温润石灰岩雕'),
+                                ? tr('临时任务分身 · 轻透星辉')
+                                : (_tone == StoneCharmTone.gold ? tr('常驻编制卫星 · 文艺复兴古法鎏金') : tr('常驻编制卫星 · 温润石灰岩雕')),
                             style: const TextStyle(fontSize: 11.5, color: Color(0xB8E2EBFF)),
                           ),
                         ],
@@ -452,7 +453,7 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                 _CharmTonePicker(keyPrefix: 'subagent-tone', tone: _tone, onChanged: (t) => setState(() => _tone = t)),
                 const SizedBox(height: 14),
                 Text(
-                  '小兵名称',
+                  tr('小兵名称'),
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: s.inkSecondary),
                 ),
                 const SizedBox(height: 5),
@@ -465,11 +466,11 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                     if (_error != null) setState(() => _error = null);
                   },
                   onSubmitted: (_) => _submit(),
-                  decoration: InputDecoration(hintText: '例如：检索兵、核验兵、摘录兵', errorText: _error),
+                  decoration: InputDecoration(hintText: tr('例如：检索兵、核验兵、摘录兵'), errorText: _error),
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '编配方式',
+                  tr('编配方式'),
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: s.inkSecondary),
                 ),
                 const SizedBox(height: 6),
@@ -478,8 +479,8 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                     Expanded(
                       child: _LifecycleChoiceCard(
                         key: const ValueKey('subagent-lifecycle-persistent'),
-                        title: '常驻小兵',
-                        subtitle: '长期环绕组长行星待命',
+                        title: tr('常驻小兵'),
+                        subtitle: tr('长期环绕组长行星待命'),
                         selected: _lifecycle == SubAgentLifecycle.persistent,
                         onTap: () => setState(() => _lifecycle = SubAgentLifecycle.persistent),
                       ),
@@ -488,8 +489,8 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                     Expanded(
                       child: _LifecycleChoiceCard(
                         key: const ValueKey('subagent-lifecycle-ephemeral'),
-                        title: '临时任务兵',
-                        subtitle: '拆活临时派出，做完可收起',
+                        title: tr('临时任务兵'),
+                        subtitle: tr('拆活临时派出，做完可收起'),
                         selected: _lifecycle == SubAgentLifecycle.ephemeral,
                         onTap: () => setState(() => _lifecycle = SubAgentLifecycle.ephemeral),
                       ),
@@ -498,7 +499,7 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '职责与隔离指令（选填）',
+                  tr('职责与隔离指令（选填）'),
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: s.inkSecondary),
                 ),
                 const SizedBox(height: 5),
@@ -507,7 +508,7 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                   controller: _specCtrl,
                   maxLines: 2,
                   minLines: 2,
-                  decoration: const InputDecoration(hintText: '说明它专门替组长处理哪一类执行子任务…'),
+                  decoration: InputDecoration(hintText: tr('说明它专门替组长处理哪一类执行子任务…')),
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -516,14 +517,14 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                       child: TextField(
                         key: const ValueKey('subagent-model-input'),
                         controller: _modelCtrl,
-                        decoration: const InputDecoration(hintText: '覆盖模型（留空继承组长模型）'),
+                        decoration: InputDecoration(hintText: tr('覆盖模型（留空继承组长模型）')),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('工具', style: TextStyle(fontSize: 12, color: s.inkSecondary)),
+                        Text(tr('工具'), style: TextStyle(fontSize: 12, color: s.inkSecondary)),
                         const SizedBox(width: 4),
                         Switch(value: _tools, onChanged: (v) => setState(() => _tools = v)),
                       ],
@@ -532,7 +533,7 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '前端本地闭环 · 预留 spawn_sub_agent RPC 与预算继承，后端接入后自动同步。',
+                  tr('前端本地闭环 · 预留 spawn_sub_agent RPC 与预算继承，后端接入后自动同步。'),
                   style: TextStyle(fontSize: 11, color: s.inkTertiary),
                 ),
                 const SizedBox(height: 14),
@@ -541,13 +542,13 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                   children: [
                     OutlinedButton(
                       onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('取消', style: TextStyle(fontSize: 12.5)),
+                      child: Text(tr('取消'), style: TextStyle(fontSize: 12.5)),
                     ),
                     const SizedBox(width: 8),
                     FilledButton(
                       key: const ValueKey('subagent-create-submit'),
                       onPressed: _submit,
-                      child: const Text('添加到组长旁', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      child: Text(tr('添加到组长旁'), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                     ),
                   ],
                 ),
@@ -781,8 +782,11 @@ enum _SubDetailTab {
   doing('在做什么'),
   advanced('高级');
 
-  const _SubDetailTab(this.label);
-  final String label;
+  const _SubDetailTab(this._label);
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
 }
 
 class _SubAgentPanelState extends State<SubAgentPanel> {
@@ -867,7 +871,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                         GlassIconButton(
                           key: const ValueKey('subagent-sidebar-add'),
                           icon: Icons.add_rounded,
-                          tooltip: '再添一名小兵',
+                          tooltip: tr('再添一名小兵'),
                           iconSize: 16,
                           onPressed: _addSibling,
                         ),
@@ -895,7 +899,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                '返回组长 · ${parent.agent.name}',
+                                tr('返回组长 · {agentName}', {'agentName': parent.agent.name}),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: s.accent),
@@ -911,7 +915,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 4, 12, 6),
                 child: Text(
-                  '同组小兵（${siblings.length}）',
+                  tr('同组小兵（{siblingsCount}）', {'siblingsCount': siblings.length}),
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
@@ -1010,7 +1014,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                         ),
                         icon: Icon(sub.status.isActive ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 14),
                         label: Text(
-                          sub.status.isActive ? '暂停' : '恢复',
+                          sub.status.isActive ? tr('暂停') : tr('恢复'),
                           style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -1030,7 +1034,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                       ),
                       icon: const Icon(Icons.delete_outline_rounded, size: 14),
                       label: Text(
-                        isEphemeral ? '收起' : '解散',
+                        isEphemeral ? tr('收起') : tr('解散'),
                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                       ),
                     ),
@@ -1116,7 +1120,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                                 ),
                                 const SizedBox(width: 7),
                                 Tooltip(
-                                  message: '查看或切换石雕形态与配色',
+                                  message: tr('查看或切换石雕形态与配色'),
                                   child: InkWell(
                                     key: const ValueKey('subagent-header-charm-pill'),
                                     borderRadius: BorderRadius.circular(999),
@@ -1176,7 +1180,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                           const SizedBox(width: 8),
                           GlassIconButton(
                             icon: widget.detailOpen ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-                            tooltip: widget.detailOpen ? '收起小兵详情' : '展开小兵详情',
+                            tooltip: widget.detailOpen ? tr('收起小兵详情') : tr('展开小兵详情'),
                             active: widget.detailOpen,
                             onPressed: widget.onToggleDetail,
                           ),
@@ -1196,7 +1200,10 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          '隔离执行上下文 · 在此插话纠偏仅作用于「${sub.name}」，不会污染组长「${parent.agent.name}」的主对话',
+                          tr('隔离执行上下文 · 在此插话纠偏仅作用于「{subName}」，不会污染组长「{agentName}」的主对话', {
+                            'subName': sub.name,
+                            'agentName': parent.agent.name,
+                          }),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 11.5, color: s.inkSecondary),
@@ -1236,7 +1243,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '当前动作：${sub.currentAction}',
+                                    tr('当前动作：{currentAction}', {'currentAction': sub.currentAction}),
                                     style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: s.ink),
                                   ),
                                   const SizedBox(height: 3),
@@ -1296,7 +1303,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                             onSubmitted: (_) => _sendSteer(),
                             style: TextStyle(fontSize: 13, color: s.ink),
                             decoration: InputDecoration(
-                              hintText: '直接向「${sub.name}」插话纠偏或补充约束…',
+                              hintText: tr('直接向「{subName}」插话纠偏或补充约束…', {'subName': sub.name}),
                               hintStyle: TextStyle(fontSize: 13, color: s.inkTertiary),
                               filled: false,
                               isDense: true,
@@ -1309,7 +1316,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                         ),
                         const SizedBox(width: 6),
                         Tooltip(
-                          message: '发送隔离纠偏指令',
+                          message: tr('发送隔离纠偏指令'),
                           child: Material(
                             color: s.bubbleUser,
                             shape: const CircleBorder(),
@@ -1420,7 +1427,7 @@ class _ActivityAccordion extends StatelessWidget {
                     const SizedBox(width: 7),
                     Expanded(
                       child: Text(
-                        '已执行 ${steps.length} 步工具动作 · ${latest.title}',
+                        tr('已执行 {stepsCount} 步工具动作 · {title}', {'stepsCount': steps.length, 'title': latest.title}),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: s.inkSecondary),
@@ -1522,7 +1529,7 @@ class _HumanSteerBubble extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                '人工插话纠偏 · ${formatTime(step.atMs)}',
+                tr('人工插话纠偏 · {time}', {'time': formatTime(step.atMs)}),
                 style: TextStyle(fontSize: 10, color: s.bubbleUserInk.withValues(alpha: 0.68)),
               ),
               const SizedBox(height: 3),
@@ -1643,7 +1650,7 @@ class _SubOverviewTab extends StatelessWidget {
                     InkWell(
                       onTap: onBackToLead,
                       child: Text(
-                        '所属组长：${parentBody.agent.name} →',
+                        tr('所属组长：{agentName} →', {'agentName': parentBody.agent.name}),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11.5, color: s.accent, fontWeight: FontWeight.w500),
@@ -1667,7 +1674,7 @@ class _SubOverviewTab extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '石雕卫星形态',
+                tr('石雕卫星形态'),
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: s.inkTertiary, letterSpacing: 0.3),
               ),
               const SizedBox(height: 8),
@@ -1696,7 +1703,7 @@ class _SubOverviewTab extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                '生命周期编配',
+                tr('生命周期编配'),
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: s.inkTertiary, letterSpacing: 0.3),
               ),
               const SizedBox(height: 6),
@@ -1705,8 +1712,8 @@ class _SubOverviewTab extends StatelessWidget {
                   Expanded(
                     child: _LifecycleChoiceCard(
                       key: const ValueKey('subagent-inspector-lifecycle-persistent'),
-                      title: '常驻小兵',
-                      subtitle: '长期伴飞待命',
+                      title: tr('常驻小兵'),
+                      subtitle: tr('长期伴飞待命'),
                       selected: sub.lifecycle == SubAgentLifecycle.persistent,
                       onTap: () =>
                           state.updateSubAgent(sub.id, (cur) => cur.copyWith(lifecycle: SubAgentLifecycle.persistent)),
@@ -1716,8 +1723,8 @@ class _SubOverviewTab extends StatelessWidget {
                   Expanded(
                     child: _LifecycleChoiceCard(
                       key: const ValueKey('subagent-inspector-lifecycle-ephemeral'),
-                      title: '临时任务兵',
-                      subtitle: '轻透分身可收起',
+                      title: tr('临时任务兵'),
+                      subtitle: tr('轻透分身可收起'),
                       selected: sub.lifecycle == SubAgentLifecycle.ephemeral,
                       onTap: () =>
                           state.updateSubAgent(sub.id, (cur) => cur.copyWith(lifecycle: SubAgentLifecycle.ephemeral)),
@@ -1732,10 +1739,10 @@ class _SubOverviewTab extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _subKv(s, '运行状态', sub.status.label),
-              _subKv(s, '本轮估算 Token', sub.tokenEstimate > 0 ? '${sub.tokenEstimate}' : '0'),
-              _subKv(s, '预算归属', sub.inheritParentBudget ? '共享组长日预算' : '独立预算'),
-              _subKv(s, '容错隔离', '单兵独立（不拖垮同组）'),
+              _subKv(s, tr('运行状态'), sub.status.label),
+              _subKv(s, tr('本轮估算 Token'), sub.tokenEstimate > 0 ? '${sub.tokenEstimate}' : '0'),
+              _subKv(s, tr('预算归属'), sub.inheritParentBudget ? tr('共享组长日预算') : tr('独立预算')),
+              _subKv(s, tr('容错隔离'), tr('单兵独立（不拖垮同组）')),
             ],
           ),
         ),
@@ -1759,22 +1766,22 @@ class _SubDoingTab extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _subKv(s, '状态', sub.status.label),
-              _subKv(s, '当前动作', sub.currentAction),
-              _subKv(s, '累计记录', '${sub.steps.length} 条'),
+              _subKv(s, tr('状态'), sub.status.label),
+              _subKv(s, tr('当前动作'), sub.currentAction),
+              _subKv(s, tr('累计记录'), tr('{stepsCount} 条', {'stepsCount': sub.steps.length})),
             ],
           ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 6, 2, 5),
           child: Text(
-            '完整隔离执行轨迹',
+            tr('完整隔离执行轨迹'),
             style: TextStyle(fontSize: 11, color: s.inkTertiary, fontWeight: FontWeight.w600, letterSpacing: 0.3),
           ),
         ),
         GlassInspectorCard(
           child: sub.steps.isEmpty
-              ? Text('暂无执行步骤。', style: TextStyle(fontSize: 12, color: s.inkTertiary))
+              ? Text(tr('暂无执行步骤。'), style: TextStyle(fontSize: 12, color: s.inkTertiary))
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1794,9 +1801,9 @@ class _SubDoingTab extends StatelessWidget {
                                   ),
                                   child: Text(
                                     switch (sub.steps[i].kind) {
-                                      SubAgentStepKind.tool => '工具',
-                                      SubAgentStepKind.report => '汇报',
-                                      SubAgentStepKind.humanSteer => '纠偏',
+                                      SubAgentStepKind.tool => tr('工具'),
+                                      SubAgentStepKind.report => tr('汇报'),
+                                      SubAgentStepKind.humanSteer => tr('纠偏'),
                                     },
                                     style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: s.inkSecondary),
                                   ),
@@ -1849,11 +1856,11 @@ class _SubAdvancedTab extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _subKv(s, '小兵 ID', sub.id),
-              _subKv(s, '所属组长', parentBody.agent.name),
-              _subKv(s, '模型', sub.model ?? '继承组长模型'),
-              _subKv(s, '材质配色', sub.tone.label),
-              _subKv(s, '石雕 Wire 标识', '${sub.charm.wireId} · ${sub.tone.wireId}'),
+              _subKv(s, tr('小兵 ID'), sub.id),
+              _subKv(s, tr('所属组长'), parentBody.agent.name),
+              _subKv(s, tr('模型'), sub.model ?? tr('继承组长模型')),
+              _subKv(s, tr('材质配色'), sub.tone.label),
+              _subKv(s, tr('石雕 Wire 标识'), '${sub.charm.wireId} · ${sub.tone.wireId}'),
             ],
           ),
         ),
@@ -1865,11 +1872,11 @@ class _SubAdvancedTab extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '沙箱工具权限',
+                      tr('沙箱工具权限'),
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: s.ink),
                     ),
                     const SizedBox(height: 2),
-                    Text('允许在隔离环境中调用工具', style: TextStyle(fontSize: 11, color: s.inkTertiary)),
+                    Text(tr('允许在隔离环境中调用工具'), style: TextStyle(fontSize: 11, color: s.inkTertiary)),
                   ],
                 ),
               ),
@@ -1886,7 +1893,7 @@ class _SubAdvancedTab extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '职责与隔离指令',
+                tr('职责与隔离指令'),
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: s.inkTertiary, letterSpacing: 0.3),
               ),
               const SizedBox(height: 5),
@@ -1897,8 +1904,10 @@ class _SubAdvancedTab extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
           child: Text(
-            '预算与重要度传导：缩放组长行星「${parentBody.agent.name}」的重要度时，后续后端调度将把并发与预算顺位一并传导至其麾下小兵。\n'
-            '当前为前端本地闭环（预留 spawn_sub_agent / steer_sub_agent / RuntimeEvent::SubAgent*）。',
+            tr(
+              '预算与重要度传导：缩放组长行星「{agentName}」的重要度时，后续后端调度将把并发与预算顺位一并传导至其麾下小兵。\n当前为前端本地闭环（预留 spawn_sub_agent / steer_sub_agent / RuntimeEvent::SubAgent*）。',
+              {'agentName': parentBody.agent.name},
+            ),
             style: TextStyle(fontSize: 11, color: s.inkTertiary, height: 1.5),
           ),
         ),

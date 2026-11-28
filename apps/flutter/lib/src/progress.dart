@@ -5,6 +5,7 @@
 
 import 'dart:math' as math;
 
+import 'l10n/l10n.dart';
 import 'protocol/models.dart' show Json;
 import 'protocol/wire.dart' as w;
 
@@ -165,35 +166,35 @@ extension AttentionKindLabel on w.AttentionKind {
 
   /// 短标签。
   String get label => switch (this) {
-    w.AttentionKind.question => '在问你',
-    w.AttentionKind.review => '等你验收',
-    w.AttentionKind.blocked => '受阻',
-    w.AttentionKind.failed => '失败了',
-    w.AttentionKind.stalled => '停着',
-    w.AttentionKind.unassigned => '等你分配',
-    w.AttentionKind.overdue => '过了截止',
-    w.AttentionKind.dueRisk => '可能赶不上',
-    w.AttentionKind.due => '快到截止',
-    w.AttentionKind.likelyQuestion => '可能会问你',
-    w.AttentionKind.plannedQuestion => '计划里要你拍板',
-    w.AttentionKind.result => '交回结果',
-    w.AttentionKind.reply => '回复你',
-    w.AttentionKind.stepLimit => '可能中断',
-    w.AttentionKind.budget => '预算',
-    w.AttentionKind.unknown => '要你看',
+    w.AttentionKind.question => tr('在问你'),
+    w.AttentionKind.review => tr('等你验收'),
+    w.AttentionKind.blocked => tr('受阻'),
+    w.AttentionKind.failed => tr('失败了'),
+    w.AttentionKind.stalled => tr('停着'),
+    w.AttentionKind.unassigned => tr('等你分配'),
+    w.AttentionKind.overdue => tr('过了截止'),
+    w.AttentionKind.dueRisk => tr('可能赶不上'),
+    w.AttentionKind.due => tr('快到截止'),
+    w.AttentionKind.likelyQuestion => tr('可能会问你'),
+    w.AttentionKind.plannedQuestion => tr('计划里要你拍板'),
+    w.AttentionKind.result => tr('交回结果'),
+    w.AttentionKind.reply => tr('回复你'),
+    w.AttentionKind.stepLimit => tr('可能中断'),
+    w.AttentionKind.budget => tr('预算'),
+    w.AttentionKind.unknown => tr('要你看'),
   };
 }
 
 extension ProgressPhaseLabel on w.ProgressPhase {
   String get label => switch (this) {
-    w.ProgressPhase.idle => '空闲',
-    w.ProgressPhase.queued => '排队中',
-    w.ProgressPhase.working => '在做',
-    w.ProgressPhase.waitingHuman => '在等你',
-    w.ProgressPhase.waitingColleague => '等同事',
-    w.ProgressPhase.blocked => '受阻',
-    w.ProgressPhase.stalled => '停着',
-    w.ProgressPhase.failed => '上一轮失败',
+    w.ProgressPhase.idle => tr('空闲'),
+    w.ProgressPhase.queued => tr('排队中'),
+    w.ProgressPhase.working => tr('在做'),
+    w.ProgressPhase.waitingHuman => tr('在等你'),
+    w.ProgressPhase.waitingColleague => tr('等同事'),
+    w.ProgressPhase.blocked => tr('受阻'),
+    w.ProgressPhase.stalled => tr('停着'),
+    w.ProgressPhase.failed => tr('上一轮失败'),
     w.ProgressPhase.unknown => '',
   };
 
@@ -252,18 +253,18 @@ String? etaText(ProgressEstimate e, ProgressBoard board, int deviceNowMs) {
   final eta = e.etaMs;
   if (eta == null) return null;
   final left = eta - board.hostTimeAt(deviceNowMs);
-  if (left > 0) return '约 ${durationText(left)}';
+  if (left > 0) return tr('约 {duration}', {'duration': durationText(left)});
   final late = e.etaLateMs;
-  if (late != null && board.hostTimeAt(deviceNowMs) > late) return '比预计久';
-  return '快好了';
+  if (late != null && board.hostTimeAt(deviceNowMs) > late) return tr('比预计久');
+  return tr('快好了');
 }
 
 /// “40 秒”“3 分钟”“1.5 小时”。
 String durationText(int ms) {
   final secs = ms / 1000;
-  if (secs < 60) return '${math.max(1, secs.round())} 秒';
-  if (secs < 90 * 60) return '${(secs / 60).round()} 分钟';
-  return '${(secs / 3600).toStringAsFixed(1)} 小时';
+  if (secs < 60) return tr('{n} 秒', {'n': math.max(1, secs.round())});
+  if (secs < 90 * 60) return tr('{n} 分钟', {'n': (secs / 60).round()});
+  return tr('{n} 小时', {'n': (secs / 3600).toStringAsFixed(1)});
 }
 
 /// 时间轴上一项的时刻怎么写：已经到了的写“现在”，一分钟以内的写“马上”；今天的写“14:20”，
@@ -271,34 +272,41 @@ String durationText(int ms) {
 String attentionTimeText(AttentionItem item, ProgressBoard board, DateTime now) {
   final at = board.toDevice(item.atMs);
   final left = at - now.millisecondsSinceEpoch;
-  if (left <= 0) return '现在';
-  if (left < 60 * 1000) return '马上';
+  if (left <= 0) return tr('现在');
+  if (left < 60 * 1000) return tr('马上');
   final today = DateTime(now.year, now.month, now.day);
   ({String day, String hm}) clock(int ms) {
     final t = DateTime.fromMillisecondsSinceEpoch(ms);
     final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
     final day = switch (DateTime(t.year, t.month, t.day).difference(today).inDays) {
       0 => '',
-      1 => '明天 ',
-      _ => '${t.month}月${t.day}日 ',
+      1 => tr('明天 '),
+      _ => tr('{month}月{day}日 ', {'month': t.month, 'day': t.day}),
     };
     return (day: day, hm: hm);
   }
 
   final start = clock(at);
   final late = item.lateMs;
-  if (late == null || board.toDevice(late) - at < 60 * 1000) return '约 ${start.day}${start.hm}';
+  if (late == null || board.toDevice(late) - at < 60 * 1000) {
+    return tr('约 {day}{hm}', {'day': start.day, 'hm': start.hm});
+  }
   final end = clock(board.toDevice(late));
   // 同一天的只写一次日期。
-  return '约 ${start.day}${start.hm}–${end.day == start.day ? '' : end.day}${end.hm}';
+  return tr('约 {day}{hm}–{endDay}{endHm}', {
+    'day': start.day,
+    'hm': start.hm,
+    'endDay': end.day == start.day ? '' : end.day,
+    'endHm': end.hm,
+  });
 }
 
 /// “可能 67%”“按速度估”“员工自己说的”；确定的为空。
 String? likelihoodText(AttentionItem item) {
   final p = item.likelihood;
-  if (p == null) return item.kind == w.AttentionKind.plannedQuestion ? '员工自己说的' : '按速度估';
+  if (p == null) return item.kind == w.AttentionKind.plannedQuestion ? tr('员工自己说的') : tr('按速度估');
   if (p >= 1) return null;
-  return '可能 ${(p * 100).round()}%';
+  return tr('可能 {percent}%', {'percent': (p * 100).round()});
 }
 
 /// 时间轴上列哪些：页面上别的地方已经列了的（员工提问、验收卡片、受阻的任务、等你分派的消息）不重复，

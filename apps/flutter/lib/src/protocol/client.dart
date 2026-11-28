@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../l10n/l10n.dart';
 import '../progress.dart';
 import 'models.dart';
 import 'router.dart';
@@ -162,7 +163,10 @@ class IpClient {
     } on WebSocketException catch (err) {
       final code = err.httpStatusCode;
       if (code == 401 || code == 403) {
-        rejected = Rejected(code!, code == 401 ? '主机不认这台设备的令牌：可能已经吊销了，要重新配对' : '主机拒绝了这个连接（403），请检查主机地址和主机的访问令牌设置');
+        rejected = Rejected(
+          code!,
+          code == 401 ? tr('主机不认这台设备的令牌：可能已经吊销了，要重新配对') : tr('主机拒绝了这个连接（403），请检查主机地址和主机的访问令牌设置'),
+        );
         _setStatus(ConnStatus.closed);
         return;
       }
@@ -194,7 +198,7 @@ class IpClient {
     if (_socket == null) return;
     _socket = null;
     _sub = null;
-    _failPending('连接已断开');
+    _failPending(tr('连接已断开'));
     _scheduleRetry();
   }
 
@@ -224,7 +228,7 @@ class IpClient {
       case ReplyFrame(:final id, :final ok, :final data, :final error):
         final c = id is int ? _pending.remove(id) : null;
         if (c == null) return;
-        ok ? c.complete(data) : c.completeError(RequestError(error ?? '请求失败'));
+        ok ? c.complete(data) : c.completeError(RequestError(error ?? tr('请求失败')));
       case HelloFrame():
         epoch = frame.epoch;
         seq = frame.seq;
@@ -249,7 +253,7 @@ class IpClient {
   /// 发请求，返回回复里的 `data`。App 里用下面 `IpRequests` 的方法，它们用生成的请求类型拼（F-20）。
   Future<Object?> request(Json request) {
     final socket = _socket;
-    if (socket == null || status != ConnStatus.open) return Future.error(const RequestError('尚未连接'));
+    if (socket == null || status != ConnStatus.open) return Future.error(RequestError(tr('尚未连接')));
     final id = _nextId++;
     final c = Completer<Object?>();
     _pending[id] = c;
@@ -258,7 +262,7 @@ class IpClient {
       requestTimeout,
       onTimeout: () {
         _pending.remove(id);
-        throw const RequestError('请求超时');
+        throw RequestError(tr('请求超时'));
       },
     );
   }
@@ -272,7 +276,7 @@ class IpClient {
     _socket = null;
     unawaited(_sub?.cancel());
     _sub = null;
-    _failPending('连接已关闭');
+    _failPending(tr('连接已关闭'));
     _setStatus(ConnStatus.closed);
     // 不等对方回关闭帧：主机不回的话会一直卡在这里，“断开并忘掉”也就卡住了。
     unawaited(socket?.close());

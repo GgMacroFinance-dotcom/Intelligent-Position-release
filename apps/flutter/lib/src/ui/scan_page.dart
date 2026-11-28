@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../host.dart';
+import '../l10n/l10n.dart';
 import '../qr/scanner.dart';
 
 class ScanPage extends StatefulWidget {
@@ -24,7 +25,7 @@ class _ScanPageState extends State<ScanPage> {
     if (_done || !mounted) return;
     final link = PairingLink.tryParse(text);
     if (link == null) {
-      if (_wrong == null) setState(() => _wrong = '这不是配对二维码。在控制台或 App 的“设备”页点“添加设备”，扫那里出的码。');
+      if (_wrong == null) setState(() => _wrong = tr('这不是配对二维码。在控制台或 App 的“设备”页点“添加设备”，扫那里出的码。'));
       return;
     }
     _done = true;
@@ -40,7 +41,7 @@ class _ScanPageState extends State<ScanPage> {
     final theme = Theme.of(context);
     final error = _error;
     return Scaffold(
-      appBar: AppBar(title: const Text('扫配对二维码')),
+      appBar: AppBar(title: Text(tr('扫配对二维码'))),
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -65,7 +66,7 @@ class _ScanPageState extends State<ScanPage> {
             Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                _wrong ?? '对准控制台或 App“设备”页上的配对二维码。扫到后先请你确认主机地址，再连接。',
+                _wrong ?? tr('对准控制台或 App“设备”页上的配对二维码。扫到后先请你确认主机地址，再连接。'),
                 style: _wrong == null ? theme.textTheme.bodyMedium : TextStyle(color: theme.colorScheme.error),
               ),
             ),

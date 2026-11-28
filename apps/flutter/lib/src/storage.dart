@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'host.dart';
+import 'l10n/l10n.dart';
 
 /// 键值存储。测试里换成内存里的。
 abstract class SecretStore {
@@ -96,7 +97,7 @@ class HostStore {
     await _secrets.write(key, 'ok');
     final back = await _secrets.read(key);
     await _secrets.delete(key);
-    if (back != 'ok') throw StateError('系统的安全存储写不进去');
+    if (back != 'ok') throw StateError(tr('系统的安全存储写不进去'));
   }
 
   /// 存下一台主机和它的令牌，放在列表最前面（当前用的那台）。

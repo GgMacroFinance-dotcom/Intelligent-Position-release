@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/client.dart';
 import '../storage.dart';
 
@@ -81,7 +82,7 @@ class NativePushChannel implements PushChannel {
   @override
   Future<PushRegistration> registration() async {
     final r = await _channel.invokeMapMethod<String, String>('registration');
-    if (r == null) throw const PushError('这个版本没有配系统推送');
+    if (r == null) throw PushError(tr('这个版本没有配系统推送'));
     return PushRegistration(token: r['token']!, p256dh: r['p256dh']!, auth: r['auth']!);
   }
 
@@ -119,7 +120,7 @@ typedef RelayRegister = Future<String> Function(Uri relay, String platform, Stri
 
 /// `POST <中转>/register`。回来的地址要在同一个中转上，不是的话不用。
 Future<String> registerWithRelay(Uri relay, String platform, String token) async {
-  if (relay.scheme != 'https') throw const PushError('推送中转要用 https');
+  if (relay.scheme != 'https') throw PushError(tr('推送中转要用 https'));
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   try {
     final req = await client.postUrl(relay.resolve('/register'));
@@ -127,14 +128,14 @@ Future<String> registerWithRelay(Uri relay, String platform, String token) async
     req.write(jsonEncode({'platform': platform, 'token': token}));
     final resp = await req.close().timeout(const Duration(seconds: 15));
     final body = await resp.transform(utf8.decoder).join();
-    if (resp.statusCode != 200) throw PushError('推送中转拒绝登记（${resp.statusCode}）');
+    if (resp.statusCode != 200) throw PushError(tr('推送中转拒绝登记（{statusCode}）', {'statusCode': resp.statusCode}));
     final endpoint = (jsonDecode(body) as Map<String, Object?>)['endpoint'];
-    if (endpoint is! String || !sameRelay(relay, endpoint)) throw const PushError('推送中转回的地址不对');
+    if (endpoint is! String || !sameRelay(relay, endpoint)) throw PushError(tr('推送中转回的地址不对'));
     return endpoint;
   } on PushError {
     rethrow;
   } catch (e) {
-    throw PushError('连不上推送中转：$e');
+    throw PushError(tr('连不上推送中转：{e}', {'e': e}));
   } finally {
     client.close(force: true);
   }

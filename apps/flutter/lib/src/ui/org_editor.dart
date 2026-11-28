@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../l10n/l10n.dart';
 import '../protocol/client.dart' show RequestError;
 import '../protocol/models.dart';
 import 'common.dart';
@@ -27,14 +28,14 @@ Future<bool> confirmDeleteRole(BuildContext context, Role role) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text('删掉岗位「${role.displayName}」？'),
-      content: const Text('岗位的记忆和花费记录留在主机上。路由规则、定时任务还指着它时主机会拒绝。'),
+      title: Text(tr('删掉岗位「{displayName}」？', {'displayName': role.displayName})),
+      content: Text(tr('岗位的记忆和花费记录留在主机上。路由规则、定时任务还指着它时主机会拒绝。')),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
         FilledButton(
           key: const ValueKey('confirm-delete-role'),
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('删掉'),
+          child: Text(tr('删掉')),
         ),
       ],
     ),
@@ -44,7 +45,7 @@ Future<bool> confirmDeleteRole(BuildContext context, Role role) async {
     await AppScope.read(context).deleteRole(role.id);
     return true;
   } on RequestError catch (e) {
-    if (context.mounted) showError(context, '删岗位失败：$e');
+    if (context.mounted) showError(context, tr('删岗位失败：{e}', {'e': e}));
     return false;
   }
 }
@@ -84,11 +85,11 @@ class _RoleEditorState extends State<_RoleEditor> {
     final budgetText = _budget.text.trim();
     final budget = budgetText.isEmpty ? null : double.tryParse(budgetText);
     if (budgetText.isNotEmpty && (budget == null || budget <= 0)) {
-      setState(() => _error = '每日预算要写大于 0 的数字（美元），不设就留空');
+      setState(() => _error = tr('每日预算要写大于 0 的数字（美元），不设就留空'));
       return;
     }
     if (_description.text.trim().isEmpty || _model.text.trim().isEmpty) {
-      setState(() => _error = '岗位职责和默认模型都要写');
+      setState(() => _error = tr('岗位职责和默认模型都要写'));
       return;
     }
     final name = _name.text.trim();
@@ -111,7 +112,7 @@ class _RoleEditorState extends State<_RoleEditor> {
       await AppScope.read(context).updateRole(next);
       if (mounted) Navigator.pop(context, true);
     } on RequestError catch (e) {
-      if (mounted) setState(() => _error = '主机没有保存：$e');
+      if (mounted) setState(() => _error = tr('主机没有保存：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -123,7 +124,7 @@ class _RoleEditorState extends State<_RoleEditor> {
     InputDecoration field(String label, {String? hint}) =>
         InputDecoration(labelText: label, hintText: hint, border: const OutlineInputBorder(), isDense: true);
     return AlertDialog(
-      title: Text('编辑岗位 ${widget.role.id}'),
+      title: Text(tr('编辑岗位 {id}', {'id': widget.role.id})),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
@@ -131,33 +132,33 @@ class _RoleEditorState extends State<_RoleEditor> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextField(key: const ValueKey('role-name'), controller: _name, decoration: field('显示名')),
+              TextField(key: const ValueKey('role-name'), controller: _name, decoration: field(tr('显示名'))),
               const SizedBox(height: 10),
               TextField(
                 key: const ValueKey('role-description'),
                 controller: _description,
                 minLines: 3,
                 maxLines: 10,
-                decoration: field('岗位职责', hint: '也是自动分派比对的文字'),
+                decoration: field(tr('岗位职责'), hint: tr('也是自动分派比对的文字')),
               ),
               const SizedBox(height: 10),
               TextField(
                 key: const ValueKey('role-model'),
                 controller: _model,
-                decoration: field('默认模型', hint: '<端点>/<模型>'),
+                decoration: field(tr('默认模型'), hint: tr('<端点>/<模型>')),
               ),
               const SizedBox(height: 10),
               TextField(
                 key: const ValueKey('role-escalate'),
                 controller: _escalate,
-                decoration: field('难题升级到（可选）', hint: '<端点>/<模型>'),
+                decoration: field(tr('难题升级到（可选）'), hint: tr('<端点>/<模型>')),
               ),
               const SizedBox(height: 10),
               TextField(
                 key: const ValueKey('role-budget'),
                 controller: _budget,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: field('每日预算，美元（可选）', hint: '要在主机的端点 prices 里登记了价格'),
+                decoration: field(tr('每日预算，美元（可选）'), hint: tr('要在主机的端点 prices 里登记了价格')),
               ),
               CheckboxListTile(
                 key: const ValueKey('role-approve'),
@@ -165,7 +166,7 @@ class _RoleEditorState extends State<_RoleEditor> {
                 controlAffinity: ListTileControlAffinity.leading,
                 value: _approve,
                 onChanged: (v) => setState(() => _approve = v ?? false),
-                title: const Text('派给这个岗位的任务做完要我验收'),
+                title: Text(tr('派给这个岗位的任务做完要我验收')),
               ),
               CheckboxListTile(
                 key: const ValueKey('role-report-plan'),
@@ -173,8 +174,8 @@ class _RoleEditorState extends State<_RoleEditor> {
                 controlAffinity: ListTileControlAffinity.leading,
                 value: _plan,
                 onChanged: (v) => setState(() => _plan = v ?? false),
-                title: const Text('员工自报计划：开工先列步骤、做一步报一步'),
-                subtitle: const Text('进度条按计划走，哪一步要你拍板会提前列出来；每个任务多几次工具调用'),
+                title: Text(tr('员工自报计划：开工先列步骤、做一步报一步')),
+                subtitle: Text(tr('进度条按计划走，哪一步要你拍板会提前列出来；每个任务多几次工具调用')),
               ),
               CheckboxListTile(
                 key: const ValueKey('role-coordinator'),
@@ -182,11 +183,10 @@ class _RoleEditorState extends State<_RoleEditor> {
                 controlAffinity: ListTileControlAffinity.leading,
                 value: _coordinator,
                 onChanged: (v) => setState(() => _coordinator = v ?? false),
-                title: const Text('协调岗位（星图中心的太阳，最多一个）'),
+                title: Text(tr('协调岗位（星图中心的太阳，最多一个）')),
               ),
               Text(
-                '保存后这个岗位的员工会重启才用上新设置；他们有人在干活时主机会拒绝，等这一轮做完再改。'
-                '改动存在主机上，不写回 ip.yaml。',
+                tr('保存后这个岗位的员工会重启才用上新设置；他们有人在干活时主机会拒绝，等这一轮做完再改。改动存在主机上，不写回 ip.yaml。'),
                 style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
               ),
               if (_error != null) ...[
@@ -198,13 +198,13 @@ class _RoleEditorState extends State<_RoleEditor> {
         ),
       ),
       actions: [
-        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('取消')),
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: Text(tr('取消'))),
         FilledButton(
           key: const ValueKey('role-save'),
           onPressed: _saving ? null : _save,
           child: _saving
               ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Text('保存'),
+              : Text(tr('保存')),
         ),
       ],
     );
@@ -244,7 +244,7 @@ class _AgentEditorState extends State<_AgentEditor> {
       await work(AppScope.read(context));
       if (mounted) Navigator.pop(context, true);
     } on RequestError catch (e) {
-      if (mounted) setState(() => _error = '主机没有改：$e');
+      if (mounted) setState(() => _error = tr('主机没有改：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -254,7 +254,7 @@ class _AgentEditorState extends State<_AgentEditor> {
     final a = widget.agent;
     final name = _name.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = '名字不能为空');
+      setState(() => _error = tr('名字不能为空'));
       return;
     }
     final styleChanged = _style != (a.celestialStyle ?? '');
@@ -276,14 +276,14 @@ class _AgentEditorState extends State<_AgentEditor> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('删掉员工「${widget.agent.name}」？'),
-        content: const Text('他的对话、任务、记忆和工作目录都留在主机上。他在干活、或定时任务还指着他时主机会拒绝。'),
+        title: Text(tr('删掉员工「{agentName}」？', {'agentName': widget.agent.name})),
+        content: Text(tr('他的对话、任务、记忆和工作目录都留在主机上。他在干活、或定时任务还指着他时主机会拒绝。')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
           FilledButton(
             key: const ValueKey('confirm-delete-agent'),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删掉'),
+            child: Text(tr('删掉')),
           ),
         ],
       ),
@@ -297,7 +297,7 @@ class _AgentEditorState extends State<_AgentEditor> {
     final state = AppScope.of(context);
     final theme = Theme.of(context);
     return AlertDialog(
-      title: Text('编辑员工 ${widget.agent.id}'),
+      title: Text(tr('编辑员工 {id}', {'id': widget.agent.id})),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -307,16 +307,17 @@ class _AgentEditorState extends State<_AgentEditor> {
             TextField(
               key: const ValueKey('agent-name'),
               controller: _name,
-              decoration: const InputDecoration(labelText: '名字', border: OutlineInputBorder(), isDense: true),
+              decoration: InputDecoration(labelText: tr('名字'), border: OutlineInputBorder(), isDense: true),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
               key: const ValueKey('agent-role'),
               initialValue: state.roles.any((r) => r.id == _role) ? _role : null,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: '岗位', border: OutlineInputBorder(), isDense: true),
+              decoration: InputDecoration(labelText: tr('岗位'), border: OutlineInputBorder(), isDense: true),
               items: [
-                for (final r in state.roles) DropdownMenuItem(value: r.id, child: Text('${r.displayName}（${r.id}）')),
+                for (final r in state.roles)
+                  DropdownMenuItem(value: r.id, child: Text(tr('{name}（{id}）', {'name': r.displayName, 'id': r.id}))),
               ],
               onChanged: (v) => setState(() => _role = v ?? _role),
             ),
@@ -325,9 +326,9 @@ class _AgentEditorState extends State<_AgentEditor> {
               key: const ValueKey('agent-style'),
               initialValue: _style,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: '星图形态', border: OutlineInputBorder(), isDense: true),
+              decoration: InputDecoration(labelText: tr('星图形态'), border: OutlineInputBorder(), isDense: true),
               items: [
-                const DropdownMenuItem(value: '', child: Text('自动（按 id 挑）')),
+                DropdownMenuItem(value: '', child: Text(tr('自动（按 id 挑）'))),
                 for (final c in selectableBotCelestials)
                   DropdownMenuItem(value: celestialStyleOf(c), child: Text(c.name)),
               ],
@@ -335,7 +336,7 @@ class _AgentEditorState extends State<_AgentEditor> {
             ),
             const SizedBox(height: 10),
             Text(
-              '改名字或岗位会重启他，他在干活时主机会拒绝；只改形态不用。改动存在主机上，不写回 ip.yaml。',
+              tr('改名字或岗位会重启他，他在干活时主机会拒绝；只改形态不用。改动存在主机上，不写回 ip.yaml。'),
               style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
             ),
             if (_error != null) ...[
@@ -350,15 +351,15 @@ class _AgentEditorState extends State<_AgentEditor> {
           key: const ValueKey('agent-delete'),
           onPressed: _saving ? null : _delete,
           style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
-          child: const Text('删掉这位员工'),
+          child: Text(tr('删掉这位员工')),
         ),
-        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('取消')),
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: Text(tr('取消'))),
         FilledButton(
           key: const ValueKey('agent-save'),
           onPressed: _saving ? null : _save,
           child: _saving
               ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Text('保存'),
+              : Text(tr('保存')),
         ),
       ],
     );

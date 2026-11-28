@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_state.dart';
+import '../l10n/l10n.dart';
 import '../protocol/client.dart';
 import '../protocol/models.dart';
 import 'common.dart';
@@ -107,15 +108,18 @@ class ThreadList extends StatelessWidget {
         if (i == 0) {
           return ListTile(
             leading: const Icon(Icons.add),
-            title: const Text('新对话'),
+            title: Text(tr('新对话')),
             selected: state.threadId == null,
             onTap: onNew,
           );
         }
         final t = state.threads[i - 1];
         return ListTile(
-          title: Text(t.preview ?? '（无文字）', maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: Text('${formatTime(t.lastAtMs)} · ${t.messageCount} 条', style: TextStyle(color: theme.hintColor)),
+          title: Text(t.preview ?? tr('（无文字）'), maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            tr('{time} · {messageCount} 条', {'time': formatTime(t.lastAtMs), 'messageCount': t.messageCount}),
+            style: TextStyle(color: theme.hintColor),
+          ),
           selected: t.threadId == state.threadId,
           onTap: () => onOpen(t.threadId),
         );
@@ -138,7 +142,10 @@ class ThreadScreen extends StatelessWidget {
     return Column(
       children: [
         if (compact)
-          AppBar(primary: false, title: Text(id == null ? '新对话' : (agent == null ? '对话' : state.agentName(agent)))),
+          AppBar(
+            primary: false,
+            title: Text(id == null ? tr('新对话') : (agent == null ? tr('对话') : state.agentName(agent))),
+          ),
         const Expanded(child: ThreadView()),
       ],
     );
@@ -175,7 +182,7 @@ class _ThreadViewState extends State<ThreadView> {
     final who = switch (m.author) {
       HumanAuthor(:final name) => name,
       AgentAuthor(:final agentId) => state.agentName(agentId),
-      SystemAuthor() => '系统',
+      SystemAuthor() => tr('系统'),
     };
     // 员工名单晚于消息加载时显示名会变，所以名字也算进缓存的键。
     final key = '${m.id}\u0000$who';
@@ -197,7 +204,7 @@ class _ThreadViewState extends State<ThreadView> {
         if (id == null || state.threadAgent[id] == null || state.threadAgent[id] == agentId)
           _Bubble(
             who: state.agentName(agentId),
-            note: '正在输入…',
+            note: tr('正在输入…'),
             child: MessageMarkdown(text, reportHint: agentId),
           ),
       for (final a in threadApprovals)
@@ -221,8 +228,8 @@ class _ThreadViewState extends State<ThreadView> {
     final emptyHint = id != null
         ? ''
         : fixed != null
-        ? '写点什么给 ${state.agentName(fixed)}，开始新对话。'
-        : (state.agents.isEmpty ? '主机上没有数字员工。' : '选一位员工，或者交给自动分派，开始新对话。');
+        ? tr('写点什么给 {name}，开始新对话。', {'name': state.agentName(fixed)})
+        : (state.agents.isEmpty ? tr('主机上没有数字员工。') : tr('选一位员工，或者交给自动分派，开始新对话。'));
     return Column(
       children: [
         if (id != null && state.memoryOff != null) ThreadMemoryBar(threadId: id, off: state.memoryOff!.contains(id)),
@@ -264,11 +271,11 @@ class _ThreadMemoryBarState extends State<ThreadMemoryBar> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('不让这个对话进记忆？'),
-          content: const Text('这个对话已经提炼进岗位记忆的内容会被抹掉，以后也不再提炼。随时可以重新打开。'),
+          title: Text(tr('不让这个对话进记忆？')),
+          content: Text(tr('这个对话已经提炼进岗位记忆的内容会被抹掉，以后也不再提炼。随时可以重新打开。')),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('不让它进记忆')),
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('不让它进记忆'))),
           ],
         ),
       );
@@ -278,7 +285,7 @@ class _ThreadMemoryBarState extends State<ThreadMemoryBar> {
     try {
       await state.setThreadMemory(widget.threadId, enabled: widget.off);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '操作失败：$e');
+      if (mounted) showError(context, tr('操作失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -296,7 +303,7 @@ class _ThreadMemoryBarState extends State<ThreadMemoryBar> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              widget.off ? '这个对话不进岗位记忆。' : '岗位开了记忆时，这个对话闲置后会被提炼进岗位记忆。',
+              widget.off ? tr('这个对话不进岗位记忆。') : tr('岗位开了记忆时，这个对话闲置后会被提炼进岗位记忆。'),
               style: TextStyle(color: theme.hintColor, fontSize: 13),
             ),
           ),
@@ -304,7 +311,7 @@ class _ThreadMemoryBarState extends State<ThreadMemoryBar> {
           if (state.isAdmin)
             TextButton(
               onPressed: _busy || !state.connected ? null : _toggle,
-              child: Text(widget.off ? '重新打开' : '不让它进记忆'),
+              child: Text(widget.off ? tr('重新打开') : tr('不让它进记忆')),
             ),
         ],
       ),
@@ -334,10 +341,17 @@ class MessageTile extends StatelessWidget {
           SystemAuthor() => MessageMarkdown(text),
         },
       ),
-      ToolCallBody(:final name, :final input) => _Folded(title: '调用工具 $name', text: _pretty(input)),
-      ToolResultBody(:final ok, :final output) => _Folded(title: ok ? '工具结果' : '工具失败', text: output, failed: !ok),
-      SummaryBody(:final text) => _Folded(title: '较早的对话已压缩成摘要', text: text),
-      UnknownBody(:final kind) => _Folded(title: '（这个 App 还不认识的消息：$kind）', text: ''),
+      ToolCallBody(:final name, :final input) => _Folded(
+        title: tr('调用工具 {name}', {'name': name}),
+        text: _pretty(input),
+      ),
+      ToolResultBody(:final ok, :final output) => _Folded(
+        title: ok ? tr('工具结果') : tr('工具失败'),
+        text: output,
+        failed: !ok,
+      ),
+      SummaryBody(:final text) => _Folded(title: tr('较早的对话已压缩成摘要'), text: text),
+      UnknownBody(:final kind) => _Folded(title: tr('（这个 App 还不认识的消息：{kind}）', {'kind': kind}), text: ''),
     };
   }
 
@@ -460,7 +474,7 @@ class Composer extends StatefulWidget {
 }
 
 /// 输入框的文字跟着 App 状态走，不跟着控件走：窗口在三栏外壳和窄屏导航之间切换时，控件会重建，草稿要留着。
-final _drafts = Expando<TextEditingController>('输入框草稿');
+final _drafts = Expando<TextEditingController>(tr('输入框草稿'));
 
 class _ComposerState extends State<Composer> {
   late final TextEditingController _text = _drafts[AppScope.read(context)] ??= TextEditingController();
@@ -483,7 +497,7 @@ class _ComposerState extends State<Composer> {
       await state.send(text);
     } on RequestError catch (e) {
       _text.text = text;
-      if (mounted) showError(context, '发送失败：$e');
+      if (mounted) showError(context, tr('发送失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -545,7 +559,9 @@ class _ComposerState extends State<Composer> {
                     keyboardType: TextInputType.multiline,
                     style: TextStyle(color: s.ink, fontSize: 15, height: 1.4),
                     decoration: InputDecoration(
-                      hintText: value == null ? '写给员工……（自动分派）' : '写给 ${state.agentName(value)}……',
+                      hintText: value == null
+                          ? tr('写给员工……（自动分派）')
+                          : tr('写给 {name}……', {'name': state.agentName(value)}),
                       filled: false,
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
@@ -557,7 +573,7 @@ class _ComposerState extends State<Composer> {
                 Row(
                   children: [
                     Tooltip(
-                      message: '附件（主机还不支持）',
+                      message: tr('附件（主机还不支持）'),
                       child: IconButton(
                         onPressed: null,
                         icon: Icon(Icons.add, size: 20, color: s.inkTertiary),
@@ -580,11 +596,14 @@ class _ComposerState extends State<Composer> {
                               dropdownColor: s.menu,
                               icon: Icon(Icons.expand_more, size: 16, color: s.inkSecondary),
                               style: TextStyle(color: s.ink, fontSize: 13),
-                              hint: Text('自动分派（按路由规则）', style: TextStyle(color: s.ink, fontSize: 13)),
+                              hint: Text(tr('自动分派（按路由规则）'), style: TextStyle(color: s.ink, fontSize: 13)),
                               items: [
-                                const DropdownMenuItem<String?>(value: null, child: Text('自动分派（按路由规则）')),
+                                DropdownMenuItem<String?>(value: null, child: Text(tr('自动分派（按路由规则）'))),
                                 for (final a in state.agents)
-                                  DropdownMenuItem<String?>(value: a.id, child: Text('${a.name}（${a.role}）')),
+                                  DropdownMenuItem<String?>(
+                                    value: a.id,
+                                    child: Text(tr('{name}（{id}）', {'name': a.name, 'id': a.role})),
+                                  ),
                               ],
                               onChanged: state.connected ? state.chooseAgent : null,
                             ),
@@ -594,7 +613,7 @@ class _ComposerState extends State<Composer> {
                     const SizedBox(width: 8),
                     const Spacer(),
                     Tooltip(
-                      message: '发送',
+                      message: tr('发送'),
                       child: Material(
                         color: canSend ? s.ink : s.control,
                         shape: const CircleBorder(),

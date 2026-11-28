@@ -2,6 +2,7 @@
 // JSON 进出都经过从 Rust 生成的类型（`wire.dart`，F-20）：RouterSpec、Rule、Condition、Target、Fallback、
 // SemanticSpec、RulesView、RuleDraft、Decision。
 
+import '../l10n/l10n.dart';
 import 'models.dart' show Json;
 import 'wire.dart' as w;
 
@@ -36,12 +37,12 @@ class Condition {
 
   /// 写给人看的一行，和控制台的 describeCondition 一样。
   String describe() => [
-    if (any.isNotEmpty) '含任一：${any.join('、')}',
-    if (all.isNotEmpty) '全部含：${all.join('、')}',
-    if (none.isNotEmpty) '不含：${none.join('、')}',
-    if (regex != null && regex!.isNotEmpty) '正则：$regex',
-    if (from.isNotEmpty) '发送人：${from.join('、')}',
-  ].join('；');
+    if (any.isNotEmpty) tr('含任一：{words}', {'words': any.join(tr('、'))}),
+    if (all.isNotEmpty) tr('全部含：{words}', {'words': all.join(tr('、'))}),
+    if (none.isNotEmpty) tr('不含：{words}', {'words': none.join(tr('、'))}),
+    if (regex != null && regex!.isNotEmpty) tr('正则：{regex}', {'regex': regex}),
+    if (from.isNotEmpty) tr('发送人：{words}', {'words': from.join(tr('、'))}),
+  ].join(tr('；'));
 }
 
 /// 交给谁。
@@ -179,7 +180,7 @@ class RouteDecision {
       escalate: d.escalate,
     ),
     w.DecisionNeedsHuman d => RouteDecision(routed: false, reason: d.reason, suggested: d.suggested),
-    w.DecisionUnknown() => const RouteDecision(routed: false, reason: '这个版本不认识主机给的路由结果'),
+    w.DecisionUnknown() => RouteDecision(routed: false, reason: tr('这个版本不认识主机给的路由结果')),
   };
 
   /// false 时是“交给人决定”。

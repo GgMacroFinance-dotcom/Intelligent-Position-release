@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../progress.dart';
 
 /// 各状态的颜色。
@@ -29,7 +30,7 @@ String progressCaption(AgentProgress p, ProgressBoard board, int deviceNowMs) {
   final pct = f == null ? null : '${(f * 100).round()}%';
   if (p.phase.moving) {
     final eta = etaText(e, board, deviceNowMs);
-    return [pct ?? '还估不出', ?eta].join(' · ');
+    return [pct ?? tr('还估不出'), ?eta].join(' · ');
   }
   return [p.phase.label, ?pct].join(' · ');
 }
@@ -58,7 +59,7 @@ class HeadProgressBar extends StatelessWidget {
     final e = progress.headline!;
     final fraction = fractionAt(e, board, deviceNowMs);
     return Semantics(
-      label: '进度：${progressCaption(progress, board, deviceNowMs)}',
+      label: tr('进度：{caption}', {'caption': progressCaption(progress, board, deviceNowMs)}),
       child: CustomPaint(
         size: Size(width, height),
         painter: _BarPainter(
@@ -141,7 +142,7 @@ class ProgressDetails extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          '手上的事 · ${progress.phase.label}',
+          tr('手上的事 · {label}', {'label': progress.phase.label}),
           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: ink),
         ),
         const SizedBox(height: 6),
@@ -167,10 +168,10 @@ class _EstimateRow extends StatelessWidget {
     // 有计划时说“计划第几步”；没有时说调了几次模型。
     final plan = e.plan;
     final steps = plan != null
-        ? '计划做完 ${e.planDone}/${plan.length} 步'
+        ? tr('计划做完 {planDone}/{planCount} 步', {'planDone': e.planDone, 'planCount': plan.length})
         : e.stepsExpected == null
-        ? '第 ${e.stepsDone} 步'
-        : '${e.stepsDone}/${e.stepsExpected} 步';
+        ? tr('第 {stepsDone} 步', {'stepsDone': e.stepsDone})
+        : tr('{stepsDone}/{stepsExpected} 步', {'stepsDone': e.stepsDone, 'stepsExpected': e.stepsExpected});
     final facts = [e.phase.label, if (f != null) '${(f * 100).round()}%', steps, ?eta].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -248,7 +249,7 @@ class _PlanStepRow extends StatelessWidget {
                   TextSpan(text: step.step),
                   if (step.needsHuman ?? false)
                     TextSpan(
-                      text: '  要你拍板',
+                      text: tr('  要你拍板'),
                       style: TextStyle(color: progressColor(ProgressPhase.waitingHuman), fontWeight: FontWeight.w600),
                     ),
                 ],
