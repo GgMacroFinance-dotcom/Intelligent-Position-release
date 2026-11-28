@@ -1644,7 +1644,7 @@ enum QueueDisposition {
   String toJson() => wire;
 }
 
-/// `list_reports` 的一项。
+/// 员工写的一份报告（`list_reports` 的一项，`reports_changed` 事件里也有）。
 final class ReportInfo {
   const ReportInfo({required this.agentId, required this.path, required this.bytes, required this.modifiedMs});
 
@@ -3012,6 +3012,9 @@ sealed class RuntimeEvent {
       'org_changed' => RuntimeEventOrgChanged.fromJson(j),
       'agent_importance_changed' => RuntimeEventAgentImportanceChanged.fromJson(j),
       'resource_contention' => RuntimeEventResourceContention.fromJson(j),
+      'spend_changed' => RuntimeEventSpendChanged.fromJson(j),
+      'reports_changed' => RuntimeEventReportsChanged.fromJson(j),
+      'schedules_changed' => RuntimeEventSchedulesChanged.fromJson(j),
       _ => RuntimeEventUnknown(j),
     };
   }
@@ -3249,6 +3252,47 @@ final class RuntimeEventResourceContention extends RuntimeEvent {
 
   @override
   Map<String, Object?> toJson() => {'type': 'resource_contention', 'contention': contention.toJson()};
+}
+
+final class RuntimeEventSpendChanged extends RuntimeEvent {
+  const RuntimeEventSpendChanged({required this.spend});
+
+  factory RuntimeEventSpendChanged.fromJson(Map<String, Object?> j) =>
+      RuntimeEventSpendChanged(spend: SpendToday.fromJson(j['spend'] as Map<String, Object?>));
+
+  final SpendToday spend;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'spend_changed', 'spend': spend.toJson()};
+}
+
+final class RuntimeEventReportsChanged extends RuntimeEvent {
+  const RuntimeEventReportsChanged({required this.agentId, required this.reports});
+
+  factory RuntimeEventReportsChanged.fromJson(Map<String, Object?> j) => RuntimeEventReportsChanged(
+    agentId: j['agent_id'] as String,
+    reports: [for (final x in j['reports'] as List<Object?>) ReportInfo.fromJson(x as Map<String, Object?>)],
+  );
+
+  final AgentId agentId;
+
+  final List<ReportInfo> reports;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': 'reports_changed',
+    'agent_id': agentId,
+    'reports': [for (final x in reports) x.toJson()],
+  };
+}
+
+final class RuntimeEventSchedulesChanged extends RuntimeEvent {
+  const RuntimeEventSchedulesChanged();
+
+  factory RuntimeEventSchedulesChanged.fromJson(Map<String, Object?> j) => const RuntimeEventSchedulesChanged();
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'schedules_changed'};
 }
 
 /// 这个版本还不认识的RuntimeEvent（主机比 App 新），原样留着。

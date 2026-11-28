@@ -247,7 +247,10 @@ impl Rules {
             RuntimeEvent::OrbitPinsChanged { .. }
             | RuntimeEvent::OrgChanged { .. }
             | RuntimeEvent::AgentImportanceChanged { .. }
-            | RuntimeEvent::ResourceContention { .. } => None,
+            | RuntimeEvent::ResourceContention { .. }
+            | RuntimeEvent::SpendChanged { .. }
+            | RuntimeEvent::ReportsChanged { .. }
+            | RuntimeEvent::SchedulesChanged => None,
         }
     }
 

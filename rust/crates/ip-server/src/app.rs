@@ -33,6 +33,8 @@ pub struct App {
     pub(crate) mcp: Option<Arc<ip_mcp::McpHub>>,
     /// 服务关闭时置为 true，让 WebSocket 会话主动断开，否则优雅关闭会一直等长连接。
     pub(crate) closing: Arc<tokio::sync::watch::Sender<bool>>,
+    /// 看员工报告变没变的后台任务启动过没有（`reports.rs`，D-52）。
+    pub(crate) reports_watch: Arc<std::sync::atomic::AtomicBool>,
     /// 接上的外部渠道；关闭时先停掉它们。
     channels: Arc<tokio::sync::Mutex<Vec<crate::channels::ChannelHandle>>>,
     /// 定时任务表：ip.yaml 加上在线改过的（D-46）。在线改了整体替换，并叫醒调度循环。
@@ -70,6 +72,7 @@ impl App {
             star_map_lock: Arc::default(),
             mcp: None,
             closing: Arc::new(closing),
+            reports_watch: Arc::default(),
             channels: Arc::default(),
             schedules: Arc::default(),
             schedules_changed: Arc::default(),
@@ -140,6 +143,7 @@ impl App {
     pub fn start_notifications(&self) {
         self.notifier.start(self.runtime.clone());
         self.push.start(&self.notifier);
+        crate::reports::start_watch(self);
     }
 
     /// 启动定时任务的后台调度，服务关闭时停止。

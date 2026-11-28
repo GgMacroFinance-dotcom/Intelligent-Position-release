@@ -165,6 +165,10 @@ impl Worker {
             let _ = self.append(note).await;
         }
         let dropped: Vec<ThreadId> = dropped.into_iter().filter(|t| ran.is_some() || t != &thread).collect();
+        // 停下之前做完的那几步已经记了账（D-52）：和正常结束一样，费用在结束事件之前推。
+        if ran.is_some() {
+            self.shared.publish_spend().await;
+        }
         self.shared.emit(RuntimeEvent::TurnCancelled {
             agent_id,
             thread_id: thread,
@@ -219,6 +223,8 @@ impl Worker {
         if let Err(error) = self.shared.store.record_turn(record).await {
             tracing::warn!(agent = %agent_id, %error, "这一轮的记录没写上");
         }
+        // 费用在结束事件之前推（D-52）：客户端收到结束事件时，今天的费用已经是新的。
+        self.shared.publish_spend().await;
         match result {
             Ok(steps) => {
                 let elapsed_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);

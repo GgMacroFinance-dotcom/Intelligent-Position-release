@@ -5,8 +5,10 @@ import type { AgentImportance } from "./AgentImportance";
 import type { Approval } from "./Approval";
 import type { Message } from "./Message";
 import type { OrbitPin } from "./OrbitPin";
+import type { ReportInfo } from "./ReportInfo";
 import type { ResourceContention } from "./ResourceContention";
 import type { Role } from "./Role";
+import type { SpendToday } from "./SpendToday";
 import type { Task } from "./Task";
 import type { ThreadId } from "./ThreadId";
 import type { Usage } from "./Usage";
@@ -30,4 +32,4 @@ by: string,
 /**
  * 一起清掉的、还没开始的对话。
  */
-dropped: Array<ThreadId>, } | { "type": "task_changed", task: Task, } | { "type": "approval_changed", approval: Approval, } | { "type": "orbit_pins_changed", pins: Array<OrbitPin>, } | { "type": "org_changed", roles: Array<Role>, agents: Array<Agent>, } | { "type": "agent_importance_changed", importance: Array<AgentImportance>, } | { "type": "resource_contention", contention: ResourceContention, };
+dropped: Array<ThreadId>, } | { "type": "task_changed", task: Task, } | { "type": "approval_changed", approval: Approval, } | { "type": "orbit_pins_changed", pins: Array<OrbitPin>, } | { "type": "org_changed", roles: Array<Role>, agents: Array<Agent>, } | { "type": "agent_importance_changed", importance: Array<AgentImportance>, } | { "type": "resource_contention", contention: ResourceContention, } | { "type": "spend_changed", spend: SpendToday, } | { "type": "reports_changed", agent_id: AgentId, reports: Array<ReportInfo>, } | { "type": "schedules_changed" };

@@ -232,7 +232,11 @@ async fn resumes_events_after_reconnect() {
         json!({"type": "send", "agent_id": "macro-1", "text": "第一轮"}),
     )
     .await;
-    let events = until_turn_finished(&mut ws, events).await;
+    let mut events = until_turn_finished(&mut ws, events).await;
+    // 小宏的工作目录里有一份报告：这一轮结束后主机第一次看到，跟着推一条 `reports_changed`（D-52）。
+    while !events.iter().any(|e| e["event"]["type"] == "reports_changed") {
+        events.push(next_json(&mut ws).await);
+    }
     let seqs: Vec<u64> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
     assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>(), "序号从 1 起、连续");
     let seen = *seqs.last().unwrap();
@@ -1595,6 +1599,98 @@ fn acceptance_runbook_phrases_route_as_described() {
             other => panic!("{text}：{other:?}"),
         }
     }
+}
+
+/// 推送事件（D-52）：一轮结束时费用先于结束事件推来；员工的报告变了才推 `reports_changed`；
+/// 定时任务跑了一次推 `schedules_changed`。
+#[tokio::test]
+async fn turn_ends_push_spend_reports_and_schedules() {
+    let schedules = r#"
+- id: weekly
+  cron: "0 9 * * 1"
+  to: { role: macro }
+  text: 写本周宏观周报
+"#;
+    let s = start_with_schedules(None, None, Some(schedules), vec![ScriptedTurn::Text("好".into())]).await;
+    let mut ws = connect(s.addr, "").await.unwrap();
+
+    /// 发一条消息给小宏，收事件直到这一轮结束，回途中的事件类型和事件。
+    async fn one_turn(ws: &mut Ws, id: u64) -> Vec<Value> {
+        let (r, mut seen) = request(
+            ws,
+            id,
+            json!({"type": "send", "agent_id": "macro-1", "text": "看下 CPI"}),
+        )
+        .await;
+        assert_eq!(r["ok"], true, "{r}");
+        loop {
+            if seen
+                .iter()
+                .any(|v| v["type"] == "event" && v["event"]["type"] == "turn_finished")
+            {
+                return seen
+                    .into_iter()
+                    .filter(|v| v["type"] == "event")
+                    .map(|v| v["event"].clone())
+                    .collect();
+            }
+            seen.push(next_json(ws).await);
+        }
+    }
+
+    // 第一轮：费用在 turn_finished 之前；小宏已有一份报告，第一次看到就推。
+    let events = one_turn(&mut ws, 1).await;
+    let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    let spend = kinds.iter().position(|k| *k == "spend_changed").expect("推了费用");
+    let finished = kinds.iter().position(|k| *k == "turn_finished").unwrap();
+    assert!(spend < finished, "费用先于结束事件：{kinds:?}");
+    assert_eq!(
+        events[spend]["spend"]["tokens"]["macro"]["prompt_tokens"], 1000,
+        "{}",
+        events[spend]
+    );
+    let reports = wait_event(&mut ws, "reports_changed").await;
+    assert_eq!(reports["agent_id"], "macro-1");
+    assert_eq!(reports["reports"][0]["path"], "reports/2026-11-16-cpi.md");
+
+    // 第二轮之前员工的工作目录里多了一份：结束后推两份。
+    std::fs::write(s._dir.path().join("ws-macro-1/reports/2026-11-17-ppi.md"), "# PPI").unwrap();
+    one_turn(&mut ws, 2).await;
+    let reports = wait_event(&mut ws, "reports_changed").await;
+    let paths: Vec<&str> = reports["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths.len(), 2, "{reports}");
+    assert!(paths.contains(&"reports/2026-11-17-ppi.md"), "{reports}");
+
+    // 第三轮报告没变：不推。用紧接着的定时任务事件作分界：它之前不该有 reports_changed。
+    let mut seen = one_turn(&mut ws, 3).await;
+    let (r, frames) = request(&mut ws, 4, json!({"type": "run_schedule", "schedule_id": "weekly"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    seen.extend(
+        frames
+            .into_iter()
+            .filter(|v| v["type"] == "event")
+            .map(|v| v["event"].clone()),
+    );
+    loop {
+        if seen.iter().any(|e| e["type"] == "schedules_changed") {
+            break;
+        }
+        let v = next_json(&mut ws).await;
+        if v["type"] == "event" {
+            seen.push(v["event"].clone());
+        }
+    }
+    let cut = seen.iter().position(|e| e["type"] == "schedules_changed").unwrap();
+    assert!(
+        !seen[..cut].iter().any(|e| e["type"] == "reports_changed"),
+        "报告没变不推：{:?}",
+        seen.iter().map(|e| e["type"].clone()).collect::<Vec<_>>()
+    );
 }
 
 #[tokio::test]

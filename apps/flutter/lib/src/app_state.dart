@@ -1554,6 +1554,7 @@ class AppState extends ChangeNotifier {
     schedules = [];
     reports = [];
     spend = null;
+    _hostPushesTurnUpdates = false;
     progress = null;
     progressOnHost = false;
     importanceOnHost = false;
@@ -2008,6 +2009,10 @@ class AppState extends ChangeNotifier {
 
   Timer? _reportsTimer;
   Timer? _spendTimer;
+
+  /// 这台主机会不会在一轮结束时推费用和报告（D-52）。收到过 `spend_changed` 或 `reports_changed` 才算；
+  /// 旧主机不推，App 照旧在一轮结束后重拉。换主机、重连时重来。
+  bool _hostPushesTurnUpdates = false;
   Timer? _progressTimer;
   Timer? _progressTicker;
 
@@ -2045,6 +2050,24 @@ class AppState extends ChangeNotifier {
       if (c == null || !connected) return;
       try {
         spend = await c.spendToday();
+        notifyListeners();
+      } on RequestError {
+        // 断线重连后会整个重新拉。
+      }
+    });
+  }
+
+  Timer? _schedulesTimer;
+
+  /// 主机推了 `schedules_changed`（D-52）：管理设备重拉定时任务表（合并短时间内的多次）。
+  void _refreshSchedulesSoon() {
+    if (!isAdmin) return;
+    _schedulesTimer?.cancel();
+    _schedulesTimer = Timer(const Duration(milliseconds: 300), () async {
+      final c = _client;
+      if (c == null || !connected) return;
+      try {
+        schedules = await c.listSchedules();
         notifyListeners();
       } on RequestError {
         // 断线重连后会整个重新拉。
@@ -2148,8 +2171,11 @@ class AppState extends ChangeNotifier {
         agentsWorking.add(agentId);
         turnNote[threadId] = tr('{name} 开始处理…', {'name': agentName(agentId)});
       case TurnFinished():
-        _refreshReportsSoon();
-        _refreshSpendSoon();
+        // 主机会推费用和报告（D-52）时不再重拉；旧主机照旧在一轮结束后拉。
+        if (!_hostPushesTurnUpdates) {
+          _refreshReportsSoon();
+          _refreshSpendSoon();
+        }
         _refreshProgressSoon();
         drafts.remove(e.agentId);
         agentsWorking.remove(e.agentId);
@@ -2167,7 +2193,7 @@ class AppState extends ChangeNotifier {
             }) +
             cost;
       case TurnFailed(:final agentId, :final threadId, :final error):
-        _refreshSpendSoon();
+        if (!_hostPushesTurnUpdates) _refreshSpendSoon();
         _refreshProgressSoon();
         drafts.remove(agentId);
         agentsWorking.remove(agentId);
@@ -2196,6 +2222,16 @@ class AppState extends ChangeNotifier {
         _refreshProgressSoon();
         roles = r;
         _setHostAgents(a);
+      case SpendChanged(spend: final s):
+        // 推费用的主机在结束事件之前推（D-52），收到一次就知道这台主机会推，之后不再在一轮结束后重拉。
+        _hostPushesTurnUpdates = true;
+        spend = s;
+      case ReportsChanged(:final agentId, reports: final list):
+        _hostPushesTurnUpdates = true;
+        reports = [...reports.where((r) => r.agentId != agentId), ...list]
+          ..sort((a, b) => b.modifiedMs.compareTo(a.modifiedMs));
+      case SchedulesChanged():
+        _refreshSchedulesSoon();
       case UnknownEvent():
         return;
     }
@@ -2207,6 +2243,7 @@ class AppState extends ChangeNotifier {
     _threadsTimer?.cancel();
     _reportsTimer?.cancel();
     _spendTimer?.cancel();
+    _schedulesTimer?.cancel();
     _progressTimer?.cancel();
     _progressTicker?.cancel();
     _presenceTimer?.cancel();
