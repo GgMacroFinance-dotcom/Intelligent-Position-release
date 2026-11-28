@@ -174,6 +174,7 @@ pub async fn call(shared: &Shared, me: &Agent, thread: &ThreadId, name: &str, ar
                     status: a.status,
                     assignee: a.assignee,
                     result: a.result,
+                    ..TaskUpdate::default()
                 };
                 let by = Author::Agent {
                     agent_id: me.id.clone(),

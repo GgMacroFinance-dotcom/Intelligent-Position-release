@@ -1,7 +1,7 @@
 # M2 规格：Slack 渠道、MCP 服务端、Codex 引擎
 
 > **这是活文档。** 接口、表结构、行为有变化时，先改这里，再改代码，两者放在同一个 PR 里。
-> 当前版本：v0.34（2026-11-28）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
+> 当前版本：v0.35（2026-11-28）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
 
 ## 0. 怎么改这份文档
 
@@ -939,7 +939,7 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 
 - 每台设备一档权限：`daily`（日常）或 `admin`（管理）。新配对的设备是 `daily`；D-30 之前存下、没有这一项的设备也按 `daily` 算。共用令牌（以及本机不设令牌时）等同 `admin`。
 - `/ws` 每个请求先看权限：`admin` 什么都能做；`daily` 只能用 `ws.rs` 里 `daily_allows` 列出的请求类型，其余回错误“这台设备是‘日常’权限…”。没列出的都算 `admin`，以后新加的请求类型也一样，要给日常设备用得明确加进去（默认拒绝）。
-- `daily` 能用的：`list_roles`、`list_agents`、`spend_today`、`list_threads`、`history`、`search`、`route`、`send`、`list_tasks`、`create_task`、`update_task`、`list_approvals`、`resolve_approval`、`list_reports`、`read_report`、`who_am_i`，外加两个只读的：`list_rules`（新对话默认要不要自动分派，看有没有路由规则）、`list_memory_off_threads`（对话页顶上显示这个对话进不进岗位记忆），以及星图上拖员工换轨道的 `list_orbit_pins`、`set_orbit_pins`（D-40）和只读的进度表 `list_progress`（D-43），星图上调星球大小的 `list_agent_importance`、`set_agent_importance`、`clear_agent_importance` 和只读的 `list_resource_contention`（D-47）。改路由规则、规则草案、定时任务（看、立即运行、在线改，D-46）、记忆（看、改、抹掉、清空、开关对话记忆）、设备管理都只给 `admin`。
+- `daily` 能用的：`list_roles`、`list_agents`、`spend_today`、`list_threads`、`history`、`search`、`route`、`send`、`list_tasks`、`create_task`、`update_task`、`list_approvals`、`resolve_approval`、`list_reports`、`read_report`、`who_am_i`，外加两个只读的：`list_rules`（新对话默认要不要自动分派，看有没有路由规则）、`list_memory_off_threads`（对话页顶上显示这个对话进不进岗位记忆），以及星图上拖员工换轨道的 `list_orbit_pins`、`set_orbit_pins`（D-40）和只读的进度表 `list_progress`（D-43），星图上调星球大小的 `list_agent_importance`、`set_agent_importance`、`clear_agent_importance` 和只读的 `list_resource_contention`（D-47），以及只读的定时任务表 `list_schedules`（D-48）。改路由规则、规则草案、定时任务（立即运行、在线改，D-46）、记忆（看、改、抹掉、清空、开关对话记忆）、设备管理都只给 `admin`。
 - 新请求 `set_device_scope {device_id, scope}`，要 `admin`，回改完后的 `DeviceInfo[]`。`DeviceInfo` 和 `who_am_i` 的回复多了 `scope`；`who_am_i` 原来的 `can_manage_devices` 去掉。
 - 每个请求按设备现在的名字和权限算：改名、改权限后，连着的连接下一个请求就生效，不用重连；吊销到断开之间的请求一律拒绝。
 - 管理设备可以改所有设备的权限，包括自己；共用令牌一直是 `admin`，不会把自己锁在外面。
@@ -1184,6 +1184,25 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 - `ip bench gate`：没满时拿一次、还一次的中位数（目标 2 微秒，开发机约 50 纳秒）；上限 16、500 位员工抢位置时每放行一位的平均开销（目标 500 微秒，开发机约 70 微秒），接入 CI。
 - 测试：队伍（没满不推事件；协调员 → 重要度 → 先来后到；按空出位置时的重要度；等太久的排前面；排队中途取消会离队、位置不漏；长队只列前 32 位但名次是真的）；运行时（真的员工、假模型同时只接一个请求：放行顺序是先到的、协调员、90%、没调过、10%，排完推空队伍；协调员的名单里有重要度，别人的没有）；`/ws`（日常设备能调、五种校验错误不动、推给别的连接、重启后还在、删掉的员工不列、复位）；App（连上换表、滚轮停手后才发、滚的时候不被盖掉、别的设备调了跟着换、主机拒了重拉、复位；旧主机只留在本机；排队提示条和重要度卡片；反馈端口按来源替换）。都在假模型、假主机上；没在真的模型端点打满时看过。
 
+### D-48 小组进程卷帘的日程和任务补全 · 提议（backlog F-23 ⑫⑯）
+
+背景：App 桌面外壳顶部的进度条和「小组进程」下拉卷帘（PR #85）要列今日日程、每条例行的历史用时、受阻了多久，适配清单第 12、16 项。
+
+- **日常权限能看定时任务表**：`list_schedules` 加进 D-31 的日常清单（只读）；`run_schedule` 和 D-46 的三个改动请求仍只给管理。
+- **运行记录**：每条定时任务存最近 20 次运行（`settings` 的 `schedule.runs.<id>`，新的在前），不再只存上次一条。旧版本的 `schedule.last.<id>` 读不到新记录时读它。
+- **`LastRun` 加两项**（都可以不带）：
+  - `duration_ms`：这次运行用了多久，从触发到这段对话里最后一轮做完，按 `turns` 表现算、不存。失败的、还在跑的、还没跑过一轮的不带。员工后来又被叫回这段对话（比如委派的任务回报了），时长跟着变长。
+  - `running: true`：这段对话还有轮次在跑或排队。
+- **`ScheduleView` 加两项**（都可以不带，旧主机回的表新 App 照样能解析）：
+  - `avg_duration_ms`：最近 20 次里成功、已做完的那几次用时的中位数（名字照清单叫 avg，算的是中位数，免得一次特别慢的拉偏）。
+  - `today_runs`：今天的运行，新的在前；“今天”按这条定时任务自己的 `utc_offset` 算。
+- **进度表标出定时任务**：`Estimate` 加 `schedule_id`（可以不带）。运行时不知道定时任务，`list_progress` 回复前由服务端按运行记录把定时任务开的对话标上。App 据此把例行的航迹画成金色。和清单的建议不同：没有让定时任务触发时自动建 `Task(schedule_id)`。那样员工收到的就不是原来那条消息而是任务说明，还得记得把任务设成 done，不设就一直挂着；定时任务开的对话本来就以“这一轮”出现在进度表里，标上 id 就够卷帘用了。
+- **`Task.blocked_since_ms`**：任务变成 blocked 时主机写上，一直受阻不变（改标题、截止时间、结果都不动它），解除受阻时清掉；没受阻时不带。进度表“任务受阻”时间点改用它（没有时照旧用 `updated_at_ms`）。
+- **`update_task` 加 `title`、`due_ms`、`clear_due`**：人在任务页改标题（去掉首尾空白，空的报错）、设或清截止时间；`due_ms` 和 `clear_due` 一起给时报错。员工的 `update_task` 工具不加这几项。等验收的任务照旧不能改（D-41）。
+- **没做的**：`Role.squad_name` 和进度表里的小兵一项跟清单第 11 项（执行小兵）一起做；员工自报步骤已由 D-45 的 `update_plan` 做了。
+- 不加 `ip bench`：`list_schedules` 是打开卷帘时拉一次，多一次按对话查轮次合计；`list_progress` 多一次按对话查表。
+- 测试：`/ws`（立即运行一次、等这一轮做完后有用时、中位数、今天一条、存在 `schedule.runs.*`；日常设备能 `list_schedules`、不能 `run_schedule`；任务变受阻有 `blocked_since_ms`、改标题和截止时间不变、解除时清掉、清截止时间、空标题和 `due_ms` 加 `clear_due` 报错）；单元测试（用时、运行中、失败的不算中位数、东八区和 UTC 的“今天”、零点和中位数）。都在假模型、假主机上。`list_progress` 里标 `schedule_id` 没有专门的测试（要卡在一轮跑到一半时去拉）。
+
 ---
 
 ## 10. 浏览器
@@ -1237,3 +1256,4 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 | 2026-11-28 | v0.32 | 新增 D-45（提议，backlog F-24 ④）：员工自报计划。`Role.report_plan`、工具 `update_plan`、`plans` 表（迁移 0004）、`PlanStep` 类型；`Estimate.plan`、`AttentionKind.planned_question`，有计划的任务按计划估进度和时间。只在假模型、假主机上测过 |
 | 2026-11-28 | v0.33 | 新增 D-46（提议，backlog F-23 ⑧）：`save_schedule`、`set_schedule_enabled`、`delete_schedule`（管理权限，回复整张表）；`org.console` 加 `schedules`、`removed_schedules`；定时任务表运行中可替换、调度循环换表时重算、总是启动；D-31 的管理权限清单跟着写上。只在假模型、假主机上测过 |
 | 2026-11-28 | v0.34 | 新增 D-47（提议，backlog F-23 ④ 第一步）：重要度表 `list_agent_importance`、`set_agent_importance`、`clear_agent_importance` 和事件 `agent_importance_changed`；模型端点满了时按协调员、等太久、重要度、先来后到排队，事件 `resource_contention`、`list_resource_contention`；`ModelClient::max_concurrency`；协调员名单写上重要度；`ip bench gate`。D-31 的日常权限加这四个请求。只在假模型、假主机上测过 |
+| 2026-11-28 | v0.35 | 新增 D-48（提议，backlog F-23 ⑫⑯）：日常权限能 `list_schedules`；定时任务存最近 20 次运行，`LastRun` 加 `duration_ms`、`running`，`ScheduleView` 加 `avg_duration_ms`、`today_runs`；`Estimate` 加 `schedule_id`；`Task` 加 `blocked_since_ms`；`update_task` 加 `title`、`due_ms`、`clear_due`。只在假模型、假主机上测过 |

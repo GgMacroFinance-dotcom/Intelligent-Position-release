@@ -365,7 +365,7 @@ pub async fn save_schedule(app: &App, spec: ScheduleSpec) -> Result<Vec<Schedule
         Ok(())
     })
     .await?;
-    Ok(app.schedules().views())
+    crate::schedule::views(app).await
 }
 
 /// 启用或停用一条定时任务（D-46）。回复改完后的整张表。
@@ -381,7 +381,7 @@ pub async fn set_schedule_enabled(app: &App, id: &str, enabled: bool) -> Result<
         Ok(())
     })
     .await?;
-    Ok(app.schedules().views())
+    crate::schedule::views(app).await
 }
 
 /// 删掉一条定时任务（D-46），ip.yaml 里的也行。回复改完后的整张表。
@@ -398,7 +398,7 @@ pub async fn delete_schedule(app: &App, id: &str) -> Result<Vec<ScheduleView>, S
         Ok(())
     })
     .await?;
-    Ok(app.schedules().views())
+    crate::schedule::views(app).await
 }
 
 fn find_agent(app: &App, id: &AgentId) -> Result<Agent, String> {

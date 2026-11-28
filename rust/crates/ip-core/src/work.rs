@@ -57,6 +57,11 @@ pub struct Task {
     pub updated_at_ms: i64,
     #[ts(type = "number | null")]
     pub due_ms: Option<i64>,
+    /// 这次进入受阻的时刻（`docs/ip/m2-spec.md` D-48）。主机在任务变成 blocked 时写上，一直受阻就不变，
+    /// 解除受阻时清空；改标题、截止时间不影响它。没受阻时协议里不带。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub blocked_since_ms: Option<i64>,
     /// 做完要人验收：负责人交回 done 时先变成 pending_approval，发一张验收卡片，人通过才结项。
     /// 建任务时人勾上，或负责人的岗位配了 `approve_completion`。是 false 时协议里不带这一项。
     #[serde(default, skip_serializing_if = "is_false")]

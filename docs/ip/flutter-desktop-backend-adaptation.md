@@ -32,11 +32,11 @@
 | **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
 | **10** | 🟡 部分完成（P2） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | `org_changed`、`orbit_pins_changed` 已落地；缺报告、费用、日程、取消与小兵事件 | `ip-runtime/src/lib.rs`、`ip-server/src/events.rs` & `reports.rs` |
 | **11** | ⬜ 待做（P1） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 前端本地闭环（4 种石雕形态 + 白石/鎏金 + 常驻/临时 + 三栏原位下钻 + `NoopSubAgentSyncPort`） | `ip-core/src/org.rs`、`ip-runtime/src/work.rs` & `progress.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
-| **12** | ⬜ 待做（P0） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
+| **12** | 🟡 部分完成（D-48） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
 | **13** | ⬜ 待做（P1） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | `Worker` 无 `CancellationToken`，轮次/外部引擎开始后无法中止或清空队列 | `ip-runtime/src/agent.rs` & `lib.rs`、`ip-engines`、`ip-server/src/protocol.rs` |
 | **14** | ⬜ 待做（P2） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday` 仅按 `RoleId` 聚合；缺只读 `list_model_slots` 与 `Agent` 能力字段 | `ip-runtime/src/budget.rs` & `lib.rs`、`ip-server/src/protocol.rs` |
 | **15** | ⬜ 待做（P1） | 🆕 源码扫出 | PostgreSQL `0004` 迁移与高频查询索引补全 | `0001–0003` 已到位；`tasks` 查 `thread_id`/`origin_thread_id` 仍扫 JSONB，缺 `schedule_runs` 与小兵/重要度表 | `ip-store/migrations/0004_*.sql`、`ip-store/src/lib.rs` & `writer.rs` |
-| **16** | ⬜ 待做（P0） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ws.rs::daily_allows()` 漏放 `ListSchedules`；新增小兵/中止/日程 RPC 需明确日常/管理边界 | `ip-server/src/ws.rs`、`ip-server/src/org_admin.rs` |
+| **16** | 🟡 部分完成（D-48） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ws.rs::daily_allows()` 漏放 `ListSchedules`；新增小兵/中止/日程 RPC 需明确日常/管理边界 | `ip-server/src/ws.rs`、`ip-server/src/org_admin.rs` |
 
 ---
 
@@ -45,6 +45,8 @@
 ### 模块 A：顶部进度条 & 「小组进程」下拉卷帘（对应 `TopTaskProgressHud` + `SquadProgressPanel`）
 
 #### 12. 小组进程卷帘与日程 / 进度引擎补全（`TODO(backend-task-progress)`，**P0**）
+
+> **第 1–3 条已做（`docs/ip/m2-spec.md` D-48）**：`daily_allows()` 放行 `ListSchedules`；`LastRun.duration_ms`、`running`，`ScheduleView.avg_duration_ms`（实际是中位数）、`today_runs`；`Task.blocked_since_ms`；`UpdateTask` 加 `title`、`due_ms`、`clear_due`。和建议不同：定时触发不自动建 `Task(schedule_id)`，而是在 `list_progress` 的 `Estimate` 上标 `schedule_id`（理由见 D-48）。自报步骤已由 D-45 的 `update_plan` 做了。第 4 条（`squad_name`、小兵进度）随第 11 项做。App 还没接这些新字段。
 
 - **产品行为**：
   - 顶部常驻 Apple Liquid Glass 连续进度条（紧挨左上角「待办」右侧，真实微缩 `CelestialBody` / `StoneCharm` 沿 `0%..100%` 轨道推进，右端客观英文状态 `6 running` / `5 active · 1 blocked` / `next 23:00` / `all clear`）。
@@ -202,6 +204,8 @@
 ---
 
 #### 16. 权限矩阵收口（`daily_allows`）与安全边界（**P0**，🆕 源码扫出）
+
+> **`ListSchedules` 已放行给日常（D-48）**。其余的请求还没有，随第 11、13、14 项各自定日常还是管理。
 
 - **权限划分建议（`rust/crates/ip-server/src/ws.rs`）**：
   - **放行 `Scope::Daily`（日常设备）**：`ListSchedules`（**当前漏放，需立即补上**）、`ListModelSlots`（只读，不含密钥）、`SteerSubAgent`、`StopAgent` / `StopSubAgent` / `PauseSubAgent` / `ResumeSubAgent`（若希望日常设备可随时喊停/纠偏；否则按安全策略归入 Admin）。

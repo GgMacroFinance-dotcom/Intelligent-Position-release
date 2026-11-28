@@ -25,7 +25,19 @@ needs_approval?: boolean, author?: string, } | { "type": "update_task", task_id:
 /**
  * 交回的结论或受阻原因。
  */
-result?: string, author?: string, } | { "type": "list_approvals", pending_only?: boolean, limit?: number, } | { "type": "resolve_approval", approval_id: ApprovalId, choice: number, 
+result?: string, 
+/**
+ * 改标题（D-48）。
+ */
+title?: string, 
+/**
+ * 改截止时间（D-48）。
+ */
+due_ms?: number, 
+/**
+ * 清掉截止时间（D-48）。和 `due_ms` 一起给时报错。
+ */
+clear_due?: boolean, author?: string, } | { "type": "list_approvals", pending_only?: boolean, limit?: number, } | { "type": "resolve_approval", approval_id: ApprovalId, choice: number, 
 /**
  * 选的时候附的话。验收卡片打回时是要改什么，写进负责人的对话（D-41）；别的卡片不用它。
  */

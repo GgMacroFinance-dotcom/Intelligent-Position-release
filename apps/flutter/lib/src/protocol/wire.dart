@@ -923,6 +923,7 @@ final class Estimate {
     required this.samples,
     required this.basis,
     this.plan,
+    this.scheduleId,
   });
 
   factory Estimate.fromJson(Map<String, Object?> j) => Estimate(
@@ -942,6 +943,7 @@ final class Estimate {
     plan: j['plan'] == null
         ? null
         : [for (final x in j['plan'] as List<Object?>) PlanStep.fromJson(x as Map<String, Object?>)],
+    scheduleId: j['schedule_id'] == null ? null : j['schedule_id'] as String,
   );
 
   final EstimateScope scope;
@@ -982,6 +984,9 @@ final class Estimate {
   /// 员工自报的计划（D-45）；岗位没开 `report_plan`、或员工还没列时为空。
   final List<PlanStep>? plan;
 
+  /// 这是哪条定时任务开的对话（D-48）。运行时不知道定时任务，由服务端按运行记录填上；不是时协议里不带。
+  final String? scheduleId;
+
   Map<String, Object?> toJson() => {
     'scope': scope.toJson(),
     'thread_id': threadId,
@@ -997,6 +1002,7 @@ final class Estimate {
     'samples': samples,
     'basis': basis,
     'plan': plan == null ? null : [for (final x in plan!) x.toJson()],
+    'schedule_id': ?scheduleId,
   };
 }
 
@@ -1062,13 +1068,22 @@ final class FallbackUnknown extends Fallback {
 
 /// 上次运行的情况。
 final class LastRun {
-  const LastRun({required this.atMs, required this.ok, required this.detail, this.threadId});
+  const LastRun({
+    required this.atMs,
+    required this.ok,
+    required this.detail,
+    this.threadId,
+    this.durationMs,
+    this.running,
+  });
 
   factory LastRun.fromJson(Map<String, Object?> j) => LastRun(
     atMs: j['at_ms'] as num,
     ok: j['ok'] as bool,
     detail: j['detail'] as String,
     threadId: j['thread_id'] == null ? null : j['thread_id'] as String,
+    durationMs: j['duration_ms'] == null ? null : j['duration_ms'] as num,
+    running: j['running'] == null ? null : j['running'] as bool,
   );
 
   final num atMs;
@@ -1081,7 +1096,21 @@ final class LastRun {
   /// 成功时是新对话。
   final ThreadId? threadId;
 
-  Map<String, Object?> toJson() => {'at_ms': atMs, 'ok': ok, 'detail': detail, 'thread_id': ?threadId};
+  /// 这次运行花了多久（D-48）：从触发到对话里最后一轮做完。失败的、还在跑的、还没跑过一轮的为空。
+  /// 每次查询时按轮次记录现算，不存。
+  final num? durationMs;
+
+  /// 对话里还有轮次在跑或排队（D-48）。不是时协议里不带。
+  final bool? running;
+
+  Map<String, Object?> toJson() => {
+    'at_ms': atMs,
+    'ok': ok,
+    'detail': detail,
+    'thread_id': ?threadId,
+    'duration_ms': ?durationMs,
+    'running': ?running,
+  };
 }
 
 /// 上下文里人能直接改的两层。
@@ -1902,13 +1931,25 @@ final class RequestCreateTask extends Request {
 }
 
 final class RequestUpdateTask extends Request {
-  const RequestUpdateTask({required this.taskId, this.status, this.assignee, this.result, this.author});
+  const RequestUpdateTask({
+    required this.taskId,
+    this.status,
+    this.assignee,
+    this.result,
+    this.title,
+    this.dueMs,
+    this.clearDue,
+    this.author,
+  });
 
   factory RequestUpdateTask.fromJson(Map<String, Object?> j) => RequestUpdateTask(
     taskId: j['task_id'] as String,
     status: j['status'] == null ? null : TaskStatus.fromJson(j['status']),
     assignee: j['assignee'] == null ? null : j['assignee'] as String,
     result: j['result'] == null ? null : j['result'] as String,
+    title: j['title'] == null ? null : j['title'] as String,
+    dueMs: j['due_ms'] == null ? null : j['due_ms'] as num,
+    clearDue: j['clear_due'] == null ? null : j['clear_due'] as bool,
     author: j['author'] == null ? null : j['author'] as String,
   );
 
@@ -1921,6 +1962,15 @@ final class RequestUpdateTask extends Request {
   /// 交回的结论或受阻原因。
   final String? result;
 
+  /// 改标题（D-48）。
+  final String? title;
+
+  /// 改截止时间（D-48）。
+  final num? dueMs;
+
+  /// 清掉截止时间（D-48）。和 `due_ms` 一起给时报错。
+  final bool? clearDue;
+
   final String? author;
 
   @override
@@ -1930,6 +1980,9 @@ final class RequestUpdateTask extends Request {
     'status': ?status?.toJson(),
     'assignee': ?assignee,
     'result': ?result,
+    'title': ?title,
+    'due_ms': ?dueMs,
+    'clear_due': ?clearDue,
     'author': ?author,
   };
 }
@@ -2985,12 +3038,16 @@ final class ScheduleSpec {
 
 /// 控制台看到的一条定时任务。
 final class ScheduleView {
-  const ScheduleView({required this.spec, this.nextRunMs, this.lastRun});
+  const ScheduleView({required this.spec, this.nextRunMs, this.lastRun, this.avgDurationMs, this.todayRuns});
 
   factory ScheduleView.fromJson(Map<String, Object?> j) => ScheduleView(
     spec: ScheduleSpec.fromJson(j['spec'] as Map<String, Object?>),
     nextRunMs: j['next_run_ms'] == null ? null : j['next_run_ms'] as num,
     lastRun: j['last_run'] == null ? null : LastRun.fromJson(j['last_run'] as Map<String, Object?>),
+    avgDurationMs: j['avg_duration_ms'] == null ? null : j['avg_duration_ms'] as num,
+    todayRuns: j['today_runs'] == null
+        ? null
+        : [for (final x in j['today_runs'] as List<Object?>) LastRun.fromJson(x as Map<String, Object?>)],
   );
 
   final ScheduleSpec spec;
@@ -3000,7 +3057,20 @@ final class ScheduleView {
 
   final LastRun? lastRun;
 
-  Map<String, Object?> toJson() => {'spec': spec.toJson(), 'next_run_ms': nextRunMs, 'last_run': lastRun?.toJson()};
+  /// 最近做完的几次运行用时的中位数（D-48），按 [`KEEP_RUNS`] 次记录里成功、已经做完的算；一次都没有时不带。
+  final num? avgDurationMs;
+
+  /// 今天（按这条定时任务的 `utc_offset`）的运行，新的在前（D-48）；今天还没跑过时不带。
+  /// 新字段都可以不带，旧主机回的表 App 照样能解析。
+  final List<LastRun>? todayRuns;
+
+  Map<String, Object?> toJson() => {
+    'spec': spec.toJson(),
+    'next_run_ms': nextRunMs,
+    'last_run': lastRun?.toJson(),
+    'avg_duration_ms': ?avgDurationMs,
+    'today_runs': ?(todayRuns == null ? null : [for (final x in todayRuns!) x.toJson()]),
+  };
 }
 
 /// 设备权限（`docs/ip/apps-plan.md` 4.3）。哪些请求算“日常”见 `ws.rs` 的 `daily_allows`。
@@ -3303,6 +3373,7 @@ final class Task {
     required this.createdAtMs,
     required this.updatedAtMs,
     this.dueMs,
+    this.blockedSinceMs,
     this.needsApproval,
   });
 
@@ -3321,6 +3392,7 @@ final class Task {
     createdAtMs: j['created_at_ms'] as num,
     updatedAtMs: j['updated_at_ms'] as num,
     dueMs: j['due_ms'] == null ? null : j['due_ms'] as num,
+    blockedSinceMs: j['blocked_since_ms'] == null ? null : j['blocked_since_ms'] as num,
     needsApproval: j['needs_approval'] == null ? null : j['needs_approval'] as bool,
   );
 
@@ -3357,6 +3429,10 @@ final class Task {
 
   final num? dueMs;
 
+  /// 这次进入受阻的时刻（`docs/ip/m2-spec.md` D-48）。主机在任务变成 blocked 时写上，一直受阻就不变，
+  /// 解除受阻时清空；改标题、截止时间不影响它。没受阻时协议里不带。
+  final num? blockedSinceMs;
+
   /// 做完要人验收：负责人交回 done 时先变成 pending_approval，发一张验收卡片，人通过才结项。
   /// 建任务时人勾上，或负责人的岗位配了 `approve_completion`。是 false 时协议里不带这一项。
   final bool? needsApproval;
@@ -3376,6 +3452,7 @@ final class Task {
     'created_at_ms': createdAtMs,
     'updated_at_ms': updatedAtMs,
     'due_ms': dueMs,
+    'blocked_since_ms': ?blockedSinceMs,
     'needs_approval': ?needsApproval,
   };
 }

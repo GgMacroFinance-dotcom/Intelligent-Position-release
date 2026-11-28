@@ -94,6 +94,8 @@ fn daily_allows(request: &Request) -> bool {
             | Request::SpendToday
             // 只读：星图头顶的进度条和“接下来要你看的”（D-43）
             | Request::ListProgress
+            // 只读：顶部「小组进程」卷帘里的「接下来 · 今日日程」（D-48）。立即运行和改动仍只给管理
+            | Request::ListSchedules
             | Request::ListThreads { .. }
             | Request::History { .. }
             | Request::Search { .. }
@@ -340,9 +342,11 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
         Request::ListRoles => to_json(serde_json::to_value(&app.org().roles)),
         Request::ListAgents => to_json(serde_json::to_value(rt.agents())),
         Request::SpendToday => to_json(serde_json::to_value(rt.spend_today().await.map_err(|e| e.to_string())?)),
-        Request::ListProgress => to_json(serde_json::to_value(
-            rt.progress(ip_core::now_ms()).await.map_err(|e| e.to_string())?,
-        )),
+        Request::ListProgress => {
+            let mut board = rt.progress(ip_core::now_ms()).await.map_err(|e| e.to_string())?;
+            crate::schedule::tag_progress(app, &mut board);
+            to_json(serde_json::to_value(board))
+        }
         Request::ListThreads { limit: l } => {
             let threads = rt
                 .store()
@@ -394,7 +398,7 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
             crate::rules::save(app, spec, accepted_draft).await?,
         )),
         Request::ListRuleDrafts => to_json(serde_json::to_value(crate::rules::drafts(app).await?)),
-        Request::ListSchedules => to_json(serde_json::to_value(app.schedules().views())),
+        Request::ListSchedules => to_json(serde_json::to_value(crate::schedule::views(app).await?)),
         Request::SaveSchedule { schedule } => to_json(serde_json::to_value(
             crate::org_admin::save_schedule(app, schedule).await?,
         )),
@@ -459,12 +463,23 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
             status,
             assignee,
             result,
+            title,
+            due_ms,
+            clear_due,
             author,
         } => {
+            let due_ms = match (due_ms, clear_due.unwrap_or(false)) {
+                (Some(_), true) => return Err("due_ms 和 clear_due 不能一起给".into()),
+                (Some(t), false) => Some(Some(t)),
+                (None, true) => Some(None),
+                (None, false) => None,
+            };
             let update = ip_runtime::TaskUpdate {
                 status,
                 assignee,
                 result,
+                title,
+                due_ms,
             };
             let by = author.unwrap_or_else(|| "用户".into());
             to_json(serde_json::to_value(

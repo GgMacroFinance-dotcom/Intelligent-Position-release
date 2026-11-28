@@ -39,6 +39,10 @@ pub struct TaskUpdate {
     pub assignee: Option<AgentId>,
     /// 交回的结果或受阻原因。
     pub result: Option<String>,
+    /// 改标题（D-48，人在任务页改；员工的 `update_task` 工具不带）。
+    pub title: Option<String>,
+    /// 改截止时间（D-48）：`Some(Some(t))` 设成 t，`Some(None)` 清掉，`None` 不动。
+    pub due_ms: Option<Option<i64>>,
 }
 
 impl Shared {
@@ -121,6 +125,7 @@ impl Shared {
             created_at_ms: now,
             updated_at_ms: now,
             due_ms: new.due_ms,
+            blocked_since_ms: None,
             needs_approval,
         };
         let task = self.save_task(task).await?;
@@ -156,6 +161,16 @@ impl Shared {
         }
         if let Some(r) = update.result.filter(|r| !r.trim().is_empty()) {
             task.result = Some(r.trim().to_string());
+        }
+        if let Some(title) = update.title {
+            let title = title.trim();
+            if title.is_empty() {
+                return Err(RuntimeError::Invalid("任务标题不能为空".into()));
+            }
+            task.title = title.to_string();
+        }
+        if let Some(due) = update.due_ms {
+            task.due_ms = due;
         }
         if reassigned {
             // 换负责人时岗位跟着负责人走。
@@ -426,7 +441,13 @@ impl Shared {
         Ok((Some(agent.role.clone()), Some(a)))
     }
 
-    async fn save_task(&self, task: Task) -> Result<Task, RuntimeError> {
+    async fn save_task(&self, mut task: Task) -> Result<Task, RuntimeError> {
+        // 受阻计时（D-48）：刚变成受阻时记下时刻，一直受阻不变，解除时清掉。
+        if task.status == TaskStatus::Blocked {
+            task.blocked_since_ms.get_or_insert(task.updated_at_ms);
+        } else {
+            task.blocked_since_ms = None;
+        }
         self.store.put_task(task.clone()).await?;
         self.emit(RuntimeEvent::TaskChanged { task: task.clone() });
         Ok(task)
