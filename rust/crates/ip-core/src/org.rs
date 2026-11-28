@@ -101,6 +101,22 @@ pub struct OrbitPin {
     pub orbit_pinned_at: i64,
 }
 
+/// 人没调过重要度的员工，排队时按这个算（`docs/ip/m2-spec.md` D-47）。
+pub const DEFAULT_IMPORTANCE: f64 = 0.5;
+
+/// 人在星图上给一位员工调的重要度（星球大小，App 桌面外壳，`docs/ip/m2-spec.md` D-47）。
+/// 没调过的员工不在这张表里，排队时按 [`DEFAULT_IMPORTANCE`] 算。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct AgentImportance {
+    pub agent_id: AgentId,
+    /// 0.0（最小）到 1.0（最大）。
+    pub importance: f64,
+    /// 人最后一次调的时间（Unix 毫秒），App 排顺位时同重要度的先比它。
+    #[ts(type = "number")]
+    pub updated_at_ms: i64,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum OrgError {
     #[error("组织定义不是合法的 YAML：{0}")]

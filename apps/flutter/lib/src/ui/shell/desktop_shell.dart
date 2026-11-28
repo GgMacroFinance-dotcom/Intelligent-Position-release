@@ -1263,6 +1263,18 @@ class _DesktopShellState extends State<DesktopShell> {
                         );
                       }(),
 
+                  // 4.4 右上角、顶部进度条下方：模型端点满了、有员工在排队时的提示（m2-spec D-47）；点一下打开排在最前面的员工。
+                  //     「小组进程」卷帘展开时会盖住这里，先收起。
+                  if (!_open && !_progressPanelOpen && state.contentionFeed.current != null)
+                    Positioned(
+                      right: 16,
+                      top: 72,
+                      child: _ContentionStrip(
+                        snapshot: state.contentionFeed.current!,
+                        onOpenAgent: _openAgentFromApproval,
+                      ),
+                    ),
+
                   // 4.5 左上角：Apple Liquid Glass + 红绿灯紧急度待办小组件（与左中下待审批停泊区数据同源；浮空窗打开时卸掉省模糊层）。
                   if (!_open)
                     Positioned(
@@ -3316,7 +3328,7 @@ class _OrbitCapacityBadges extends StatelessWidget {
 class _SkyGlassCapsule extends StatelessWidget {
   const _SkyGlassCapsule({super.key, required this.onTap, required this.child, this.circle = false});
 
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final Widget child;
   final bool circle;
 
@@ -3361,6 +3373,71 @@ class _SkyGlassCapsule extends StatelessWidget {
         ],
       ),
       child: circle ? ClipOval(child: inner) : ClipRSuperellipse(borderRadius: radius, child: inner),
+    );
+  }
+}
+
+/// 右上角、顶部进度条下方：模型端点满了、员工在排队（m2-spec D-47）。主机写好的一句话，加上排队的先后（最多列 4 位）。
+class _ContentionStrip extends StatelessWidget {
+  const _ContentionStrip({required this.snapshot, required this.onOpenAgent});
+
+  final ResourceContentionSnapshot snapshot;
+  final ValueChanged<String> onOpenAgent;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    const ink = Color(0xFF14171F);
+    final queued = [
+      for (final e in snapshot.queue)
+        if (e.disposition == ResourceQueueDisposition.queued) e,
+    ];
+    final names = queued.take(4).map((e) => state.agentName(e.agentId)).join(' › ');
+    final more = queued.length > 4 ? ' …' : '';
+    return SizedBox(
+      width: 300,
+      child: BackdropGroup(
+        child: _SkyGlassCapsule(
+          key: const ValueKey('contention-strip'),
+          onTap: queued.isEmpty ? null : () => onOpenAgent(queued.first.agentId),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(13, 9, 13, 9),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 1),
+                  child: Icon(Icons.hourglass_top_rounded, size: 15, color: ink),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        snapshot.summary,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: ink, fontSize: 12, fontWeight: FontWeight.w600, height: 1.3),
+                      ),
+                      if (names.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          tr('先后：{names}', {'names': '$names$more'}),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Color(0xA614171F), fontSize: 11, height: 1.3),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -411,6 +411,7 @@ impl App {
             .map_err(anyhow::Error::msg)
             .context("读推送订阅和 VAPID 密钥")?;
         crate::rules::load_saved(&app).await;
+        crate::star_map::load_importance(&app).await;
         for (name, channel) in &config.channels {
             let crate::config::ChannelConfig::Slack(slack) = channel;
             let (channel, settings) = slack_channel(name, slack, env)?;

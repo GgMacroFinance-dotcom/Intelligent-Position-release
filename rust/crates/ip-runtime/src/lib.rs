@@ -9,6 +9,9 @@
 mod agent;
 mod budget;
 pub mod engine;
+pub mod gate;
+#[cfg(test)]
+mod gate_tests;
 mod gateway;
 pub mod memory;
 mod memory_tools;
@@ -23,6 +26,7 @@ mod tests;
 mod work;
 mod work_tools;
 
+pub use gate::{ContentionEntry, ContentionKind, QueueDisposition, ResourceContention};
 pub use gateway::TURN_TOKEN_GRACE;
 pub use work::{NewTask, TaskUpdate};
 
@@ -30,7 +34,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock, Weak};
 
-use ip_core::{Agent, AgentId, Approval, Author, Message, Notice, OrbitPin, Role, RoleId, Task, TaskId, ThreadId};
+use ip_core::{
+    Agent, AgentId, AgentImportance, Approval, Author, Message, Notice, OrbitPin, Role, RoleId, Task, TaskId, ThreadId,
+};
 use ip_models::{ModelRegistry, Usage};
 use ip_store::Store;
 use ip_tools::Toolbox;
@@ -132,6 +138,14 @@ pub enum RuntimeEvent {
         roles: Vec<Role>,
         agents: Vec<Agent>,
     },
+    /// 人在星图上调的重要度改了（D-47）。`importance` 是改完后的整张表，各端直接换上。
+    AgentImportanceChanged {
+        importance: Vec<AgentImportance>,
+    },
+    /// 模型端点满了，员工在排队；排队的人有变化时推一次，排完了再推一次空的 `queue`（D-47）。
+    ResourceContention {
+        contention: ResourceContention,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -192,6 +206,10 @@ pub(crate) struct Shared {
     pub live: progress::Live,
     /// 各岗位的历史基线和算好的时刻，[`progress::BASELINE_TTL_MS`] 内复用。
     pub baselines: std::sync::Mutex<HashMap<RoleId, (i64, Arc<progress::Baseline>)>>,
+    /// 人在星图上调的重要度（D-47）。
+    pub importance: Arc<gate::Importance>,
+    /// 各模型端点满了时的队伍（D-47）。
+    pub gates: gate::Gates,
     agents: Weak<AgentTable>,
 }
 
@@ -287,6 +305,8 @@ impl Runtime {
     pub fn new(store: Store, models: ModelRegistry, config: RuntimeConfig) -> Self {
         let (events, _) = broadcast::channel(config.event_capacity.max(1));
         let agents = Arc::new(RwLock::new(HashMap::new()));
+        let importance = Arc::new(gate::Importance::default());
+        let gates = gate::Gates::new(Arc::clone(&importance), events.clone());
         Self {
             shared: Arc::new(Shared {
                 store,
@@ -302,6 +322,8 @@ impl Runtime {
                 mcp_url: RwLock::default(),
                 live: progress::Live::default(),
                 baselines: std::sync::Mutex::default(),
+                importance,
+                gates,
                 agents: Arc::downgrade(&agents),
             }),
             agents,
@@ -396,6 +418,17 @@ impl Runtime {
 
     pub fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
         self.shared.events.subscribe()
+    }
+
+    /// 换上人在星图上调的重要度（D-47），没调过的员工不在表里。正在排队的端点按新顺序再推一次。
+    pub fn set_importance(&self, importance: HashMap<AgentId, f64>) {
+        self.shared.importance.replace(importance);
+        self.shared.gates.republish();
+    }
+
+    /// 现在有人在排队的模型端点（D-47）。
+    pub fn contention(&self) -> Vec<ResourceContention> {
+        self.shared.gates.contended()
     }
 
     /// 启动一个数字员工。

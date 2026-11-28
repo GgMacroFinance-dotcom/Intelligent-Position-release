@@ -31,6 +31,28 @@ final class Agent {
 /// 数字员工 ID。
 typedef AgentId = String;
 
+/// 人在星图上给一位员工调的重要度（星球大小，App 桌面外壳，`docs/ip/m2-spec.md` D-47）。
+/// 没调过的员工不在这张表里，排队时按 [`DEFAULT_IMPORTANCE`] 算。
+final class AgentImportance {
+  const AgentImportance({required this.agentId, required this.importance, required this.updatedAtMs});
+
+  factory AgentImportance.fromJson(Map<String, Object?> j) => AgentImportance(
+    agentId: j['agent_id'] as String,
+    importance: j['importance'] as num,
+    updatedAtMs: j['updated_at_ms'] as num,
+  );
+
+  final AgentId agentId;
+
+  /// 0.0（最小）到 1.0（最大）。
+  final num importance;
+
+  /// 人最后一次调的时间（Unix 毫秒），App 排顺位时同重要度的先比它。
+  final num updatedAtMs;
+
+  Map<String, Object?> toJson() => {'agent_id': agentId, 'importance': importance, 'updated_at_ms': updatedAtMs};
+}
+
 /// 一位员工在干什么、手上的事做到哪了。
 final class AgentProgress {
   const AgentProgress({required this.agentId, required this.phase, this.headline, required this.tasks});
@@ -668,6 +690,55 @@ final class Condition {
 
   Map<String, Object?> toJson() => {'any': any, 'all': all, 'none': none, 'regex': ?regex, 'from': from};
 }
+
+/// 队伍里的一位员工。
+final class ContentionEntry {
+  const ContentionEntry({
+    required this.agentId,
+    required this.rank,
+    required this.effectiveImportance,
+    required this.disposition,
+    this.waitingBehindAgentId,
+    required this.reason,
+  });
+
+  factory ContentionEntry.fromJson(Map<String, Object?> j) => ContentionEntry(
+    agentId: j['agent_id'] as String,
+    rank: j['rank'] as num,
+    effectiveImportance: j['effective_importance'] as num,
+    disposition: QueueDisposition.fromJson(j['disposition']),
+    waitingBehindAgentId: j['waiting_behind_agent_id'] == null ? null : j['waiting_behind_agent_id'] as String,
+    reason: j['reason'] as String,
+  );
+
+  final AgentId agentId;
+
+  /// 排第几（从 1 起）：正在用的按拿到位置的先后，排队的接在后面按放行顺序。列不下的也算在内。
+  final num rank;
+
+  /// 排队时用的重要度（0..1），人没调过的是 0.5。
+  final num effectiveImportance;
+
+  final QueueDisposition disposition;
+
+  /// 排在谁后面：排队的人前面那一位；第一个排队的、正在用的没有。
+  final AgentId? waitingBehindAgentId;
+
+  /// 为什么排在这里。
+  final String reason;
+
+  Map<String, Object?> toJson() => {
+    'agent_id': agentId,
+    'rank': rank,
+    'effective_importance': effectiveImportance,
+    'disposition': disposition.toJson(),
+    'waiting_behind_agent_id': ?waitingBehindAgentId,
+    'reason': reason,
+  };
+}
+
+/// 争的是什么。现在只有模型端点的并发上限；限流、预算、共享工具以后再加。
+typedef ContentionKind = String;
 
 final class CorrectionView {
   const CorrectionView({
@@ -1407,6 +1478,24 @@ enum ProgressPhase {
   String toJson() => wire;
 }
 
+enum QueueDisposition {
+  prioritized('prioritized'),
+  queued('queued'),
+
+  /// 这个版本还不认识的值（主机比 App 新）。
+  unknown('');
+
+  const QueueDisposition(this.wire);
+
+  /// JSON 里的写法。
+  final String wire;
+
+  static QueueDisposition fromJson(Object? v) =>
+      values.firstWhere((e) => e != unknown && e.wire == v, orElse: () => unknown);
+
+  String toJson() => wire;
+}
+
 /// `list_reports` 的一项。
 final class ReportInfo {
   const ReportInfo({required this.agentId, required this.path, required this.bytes, required this.modifiedMs});
@@ -1524,6 +1613,10 @@ sealed class Request {
       'delete_agent' => RequestDeleteAgent.fromJson(j),
       'list_orbit_pins' => RequestListOrbitPins.fromJson(j),
       'set_orbit_pins' => RequestSetOrbitPins.fromJson(j),
+      'list_agent_importance' => RequestListAgentImportance.fromJson(j),
+      'set_agent_importance' => RequestSetAgentImportance.fromJson(j),
+      'clear_agent_importance' => RequestClearAgentImportance.fromJson(j),
+      'list_resource_contention' => RequestListResourceContention.fromJson(j),
       'send' => RequestSend.fromJson(j),
       _ => RequestUnknown(j),
     };
@@ -2297,6 +2390,62 @@ final class RequestSetOrbitPins extends Request {
   };
 }
 
+final class RequestListAgentImportance extends Request {
+  const RequestListAgentImportance();
+
+  factory RequestListAgentImportance.fromJson(Map<String, Object?> j) => const RequestListAgentImportance();
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'list_agent_importance'};
+}
+
+final class RequestSetAgentImportance extends Request {
+  const RequestSetAgentImportance({required this.agentId, required this.importance, this.updatedAtMs});
+
+  factory RequestSetAgentImportance.fromJson(Map<String, Object?> j) => RequestSetAgentImportance(
+    agentId: j['agent_id'] as String,
+    importance: j['importance'] as num,
+    updatedAtMs: j['updated_at_ms'] == null ? null : j['updated_at_ms'] as num,
+  );
+
+  final AgentId agentId;
+
+  /// 0.0（最小）到 1.0（最大）。
+  final num importance;
+
+  /// 人调的时间（Unix 毫秒）；省略时用主机收到的时间。
+  final num? updatedAtMs;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': 'set_agent_importance',
+    'agent_id': agentId,
+    'importance': importance,
+    'updated_at_ms': ?updatedAtMs,
+  };
+}
+
+final class RequestClearAgentImportance extends Request {
+  const RequestClearAgentImportance({required this.agentId});
+
+  factory RequestClearAgentImportance.fromJson(Map<String, Object?> j) =>
+      RequestClearAgentImportance(agentId: j['agent_id'] as String);
+
+  final AgentId agentId;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'clear_agent_importance', 'agent_id': agentId};
+}
+
+final class RequestListResourceContention extends Request {
+  const RequestListResourceContention();
+
+  factory RequestListResourceContention.fromJson(Map<String, Object?> j) => const RequestListResourceContention();
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'list_resource_contention'};
+}
+
 final class RequestSend extends Request {
   const RequestSend({this.agentId, this.threadId, required this.text, this.author});
 
@@ -2336,6 +2485,53 @@ final class RequestUnknown extends Request {
 
   @override
   Object? toJson() => json;
+}
+
+/// 一次资源争用（`resource_contention` 事件、`list_resource_contention` 的回复）。
+final class ResourceContention {
+  const ResourceContention({
+    required this.kind,
+    required this.endpoint,
+    required this.capacity,
+    required this.occurredAtMs,
+    required this.summary,
+    required this.queue,
+  });
+
+  factory ResourceContention.fromJson(Map<String, Object?> j) => ResourceContention(
+    kind: j['kind'] as String,
+    endpoint: j['endpoint'] as String,
+    capacity: j['capacity'] as num,
+    occurredAtMs: j['occurred_at_ms'] as num,
+    summary: j['summary'] as String,
+    queue: [for (final x in j['queue'] as List<Object?>) ContentionEntry.fromJson(x as Map<String, Object?>)],
+  );
+
+  final ContentionKind kind;
+
+  /// 哪个模型端点（ip.yaml `endpoints` 里的名字）。
+  final String endpoint;
+
+  /// 端点同时在途的上限。
+  final num capacity;
+
+  final num occurredAtMs;
+
+  /// 一句话说明，App 直接给人看。
+  final String summary;
+
+  /// 先列正在用的（`prioritized`，按拿到位置的先后），再按放行顺序列排队的（`queued`），
+  /// 各最多 [`MAX_LISTED`] 位。空的表示这个端点不挤了。
+  final List<ContentionEntry> queue;
+
+  Map<String, Object?> toJson() => {
+    'kind': kind,
+    'endpoint': endpoint,
+    'capacity': capacity,
+    'occurred_at_ms': occurredAtMs,
+    'summary': summary,
+    'queue': [for (final x in queue) x.toJson()],
+  };
 }
 
 /// 一个岗位。
@@ -2519,6 +2715,8 @@ sealed class RuntimeEvent {
       'approval_changed' => RuntimeEventApprovalChanged.fromJson(j),
       'orbit_pins_changed' => RuntimeEventOrbitPinsChanged.fromJson(j),
       'org_changed' => RuntimeEventOrgChanged.fromJson(j),
+      'agent_importance_changed' => RuntimeEventAgentImportanceChanged.fromJson(j),
+      'resource_contention' => RuntimeEventResourceContention.fromJson(j),
       _ => RuntimeEventUnknown(j),
     };
   }
@@ -2693,6 +2891,34 @@ final class RuntimeEventOrgChanged extends RuntimeEvent {
     'roles': [for (final x in roles) x.toJson()],
     'agents': [for (final x in agents) x.toJson()],
   };
+}
+
+final class RuntimeEventAgentImportanceChanged extends RuntimeEvent {
+  const RuntimeEventAgentImportanceChanged({required this.importance});
+
+  factory RuntimeEventAgentImportanceChanged.fromJson(Map<String, Object?> j) => RuntimeEventAgentImportanceChanged(
+    importance: [for (final x in j['importance'] as List<Object?>) AgentImportance.fromJson(x as Map<String, Object?>)],
+  );
+
+  final List<AgentImportance> importance;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': 'agent_importance_changed',
+    'importance': [for (final x in importance) x.toJson()],
+  };
+}
+
+final class RuntimeEventResourceContention extends RuntimeEvent {
+  const RuntimeEventResourceContention({required this.contention});
+
+  factory RuntimeEventResourceContention.fromJson(Map<String, Object?> j) =>
+      RuntimeEventResourceContention(contention: ResourceContention.fromJson(j['contention'] as Map<String, Object?>));
+
+  final ResourceContention contention;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'resource_contention', 'contention': contention.toJson()};
 }
 
 /// 这个版本还不认识的RuntimeEvent（主机比 App 新），原样留着。

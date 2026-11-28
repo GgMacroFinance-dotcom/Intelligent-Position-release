@@ -43,12 +43,33 @@ pub struct TaskUpdate {
 
 impl Shared {
     /// 同事名单，写进系统提示词，让员工知道任务可以派给谁。按 id 排序，名单不变时提示词前缀不变。
+    /// 协调岗位的员工看到的名单里，人在星图上调过重要度的同事后面写上重要度（取整到 10%，
+    /// 小改动不让提示词前缀失效，D-47）。
     pub(crate) fn roster(&self, me: &AgentId) -> String {
         let dir = self.directory();
+        let coordinator = dir
+            .agents
+            .get(me)
+            .and_then(|a| dir.roles.get(&a.role))
+            .is_some_and(|r| r.coordinator);
         let mut s = String::new();
+        let mut any_importance = false;
         for a in dir.agents.values().filter(|a| &a.id != me) {
             let role = dir.roles.get(&a.role).map_or(a.role.as_str(), |r| r.display_name());
-            s.push_str(&format!("- {}（id: {}，岗位：{}）\n", a.name, a.id, role));
+            let importance = match coordinator.then(|| self.importance.manual(&a.id)).flatten() {
+                Some(v) => {
+                    any_importance = true;
+                    format!("，重要度 {}%", importance_tenth(v))
+                }
+                None => String::new(),
+            };
+            s.push_str(&format!("- {}（id: {}，岗位：{}{}）\n", a.name, a.id, role, importance));
+        }
+        if any_importance {
+            s.push_str(&format!(
+                "重要度是人在星图上给同事定的：几件事同时要做时，先照顾重要度高的同事手上的事；没写的按 {}%。\n",
+                importance_tenth(ip_core::DEFAULT_IMPORTANCE)
+            ));
         }
         s
     }
@@ -415,4 +436,9 @@ impl Shared {
 /// 已经有结论的状态：完成、受阻、取消。受阻也要回报，派活人才能决定怎么办。
 fn finished(s: TaskStatus) -> bool {
     matches!(s, TaskStatus::Done | TaskStatus::Blocked | TaskStatus::Cancelled)
+}
+
+/// 重要度取整到 10%，写进提示词用。
+fn importance_tenth(v: f64) -> u32 {
+    ((v.clamp(0.0, 1.0) * 10.0).round() * 10.0) as u32
 }
