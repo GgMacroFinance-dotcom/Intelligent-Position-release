@@ -19,7 +19,19 @@ pub async fn send(
     text: String,
     author: String,
 ) -> Result<SendResult, String> {
-    send_as(app, agent_id, thread_id, text, Author::human(author)).await
+    send_with_attachments(app, agent_id, thread_id, text, Vec::new(), author).await
+}
+
+/// 同 [`send`]，消息带着已经上传的附件（D-51）。带了附件时文字可以为空。
+pub async fn send_with_attachments(
+    app: &App,
+    agent_id: Option<AgentId>,
+    thread_id: Option<ThreadId>,
+    text: String,
+    attachments: Vec<ip_core::Attachment>,
+    author: String,
+) -> Result<SendResult, String> {
+    send_full(app, agent_id, thread_id, text, attachments, Author::human(author)).await
 }
 
 /// 同 [`send`]，作者由调用方给出：外部渠道来的人带着 `via`，路由规则 `from` 按它匹配（D-27）。
@@ -30,7 +42,18 @@ pub async fn send_as(
     text: String,
     human: Author,
 ) -> Result<SendResult, String> {
-    if text.trim().is_empty() {
+    send_full(app, agent_id, thread_id, text, Vec::new(), human).await
+}
+
+async fn send_full(
+    app: &App,
+    agent_id: Option<AgentId>,
+    thread_id: Option<ThreadId>,
+    text: String,
+    attachments: Vec<ip_core::Attachment>,
+    human: Author,
+) -> Result<SendResult, String> {
+    if text.trim().is_empty() && attachments.is_empty() {
         return Err("消息不能为空".into());
     }
     let (author, via) = match &human {
@@ -41,7 +64,7 @@ pub async fn send_as(
     let thread_id = thread_id.unwrap_or_default(); // 新对话：Default 生成新 id
     if let Some(agent) = agent_id {
         let message = rt
-            .send(&agent, thread_id, human, text)
+            .send_attached(&agent, thread_id, human, text, attachments, false)
             .await
             .map_err(|e| e.to_string())?;
         return Ok(SendResult {
@@ -70,7 +93,7 @@ pub async fn send_as(
                 None => rt.least_busy(role).ok_or_else(|| format!("岗位 {role} 没有员工"))?,
             };
             let message = rt
-                .send_with(&agent, thread_id, human, text, *escalate)
+                .send_attached(&agent, thread_id, human, text, attachments, *escalate)
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(SendResult {
@@ -82,7 +105,7 @@ pub async fn send_as(
         }
         Decision::NeedsHuman { reason, suggested } => {
             let message = rt
-                .post(thread_id.clone(), human, text.clone())
+                .post_attached(thread_id.clone(), human, text.clone(), attachments)
                 .await
                 .map_err(|e| e.to_string())?;
             let org = app.org();

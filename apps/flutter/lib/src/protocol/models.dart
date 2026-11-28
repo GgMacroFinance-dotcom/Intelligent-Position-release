@@ -397,7 +397,10 @@ sealed class Body {
   factory Body.fromJson(Json j) => Body.fromWire(w.Body.fromJson(j));
 
   factory Body.fromWire(w.Body b) => switch (b) {
-    w.BodyText b => TextBody(b.text),
+    w.BodyText b => TextBody(
+      b.text,
+      attachments: [for (final a in b.attachments ?? const <w.Attachment>[]) Attachment.fromWire(a)],
+    ),
     w.BodyToolCall b => ToolCallBody(b.callId, b.name, b.input),
     w.BodyToolResult b => ToolResultBody(b.callId, b.ok, b.output),
     w.BodySummary b => SummaryBody(b.text),
@@ -406,8 +409,38 @@ sealed class Body {
 }
 
 class TextBody extends Body {
-  const TextBody(this.text);
+  const TextBody(this.text, {this.attachments = const []});
   final String text;
+
+  /// 人随消息发的附件（m2-spec D-51）。
+  final List<Attachment> attachments;
+}
+
+/// 消息带的一个附件（m2-spec D-51）：只是说明，内容用 `read_attachment` 取。
+class Attachment {
+  const Attachment({required this.id, required this.name, required this.mime, required this.bytes});
+
+  factory Attachment.fromJson(Json j) => Attachment.fromWire(w.Attachment.fromJson(j));
+
+  factory Attachment.fromWire(w.Attachment a) =>
+      Attachment(id: a.id, name: a.name, mime: a.mime, bytes: a.bytes.toInt());
+
+  final String id;
+  final String name;
+
+  /// 主机按内容认出来的类型，如 `image/png`、`text/plain`。
+  final String mime;
+  final int bytes;
+
+  bool get isImage => mime.startsWith('image/');
+  bool get isText => mime.startsWith('text/') || mime == 'application/json';
+
+  /// 给人看的大小。
+  String get size {
+    if (bytes < 1024) return tr('{n} 字节', {'n': bytes});
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).ceil()} KB';
+    return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+  }
 }
 
 class ToolCallBody extends Body {

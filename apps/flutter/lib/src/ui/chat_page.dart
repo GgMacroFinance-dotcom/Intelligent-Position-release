@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../app_state.dart';
 import '../l10n/l10n.dart';
+import '../attachments.dart';
 import '../protocol/client.dart';
 import '../protocol/models.dart';
 import 'common.dart';
@@ -331,15 +332,20 @@ class MessageTile extends StatelessWidget {
     final time = formatTime(m.atMs);
     return switch (m.body) {
       // 人写的消息照原样显示；员工和系统的消息按 Markdown 渲染。
-      TextBody(:final text) => _Bubble(
+      TextBody(:final text, :final attachments) => _Bubble(
         who: who,
         note: time,
         human: m.author is HumanAuthor,
-        child: switch (m.author) {
-          HumanAuthor() => SelectableText(text, style: TextStyle(color: Shell.of(context).bubbleUserInk)),
-          AgentAuthor(:final agentId) => MessageMarkdown(text, reportHint: agentId),
-          SystemAuthor() => MessageMarkdown(text),
-        },
+        child: _withAttachments(
+          text.isEmpty && attachments.isNotEmpty
+              ? null
+              : switch (m.author) {
+                  HumanAuthor() => SelectableText(text, style: TextStyle(color: Shell.of(context).bubbleUserInk)),
+                  AgentAuthor(:final agentId) => MessageMarkdown(text, reportHint: agentId),
+                  SystemAuthor() => MessageMarkdown(text),
+                },
+          attachments,
+        ),
       ),
       ToolCallBody(:final name, :final input) => _Folded(
         title: tr('调用工具 {name}', {'name': name}),
@@ -355,6 +361,23 @@ class MessageTile extends StatelessWidget {
     };
   }
 
+  /// 文字下面列附件（m2-spec D-51）：图片显示缩略图，别的显示名字和大小。只有附件、没写字时只列附件。
+  static Widget _withAttachments(Widget? text, List<Attachment> attachments) {
+    if (attachments.isEmpty) return text ?? const SizedBox.shrink();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (text != null) ...[text, const SizedBox(height: 8)],
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [for (final a in attachments) _AttachmentView(key: ValueKey('attachment-${a.id}'), attachment: a)],
+        ),
+      ],
+    );
+  }
+
   static String _pretty(Object? input) {
     if (input is String) return input;
     try {
@@ -362,6 +385,151 @@ class MessageTile extends StatelessWidget {
     } catch (_) {
       return '$input';
     }
+  }
+}
+
+/// 消息里的一个附件：图片是缩略图，点开看大图；别的是名字和大小。
+class _AttachmentView extends StatelessWidget {
+  const _AttachmentView({super.key, required this.attachment});
+
+  final Attachment attachment;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = attachment;
+    if (!a.isImage) {
+      return _FileChip(icon: a.isText ? Icons.description_outlined : Icons.attach_file, name: a.name, note: a.size);
+    }
+    final state = AppScope.of(context);
+    return FutureBuilder<Uint8List>(
+      future: state.attachmentBytes(a.id),
+      builder: (context, snap) {
+        final bytes = snap.data;
+        if (bytes == null || bytes.isEmpty) {
+          return _FileChip(icon: Icons.image_outlined, name: a.name, note: snap.hasError ? tr('图片取不到') : a.size);
+        }
+        return Tooltip(
+          message: '${a.name} · ${a.size}',
+          child: InkWell(
+            borderRadius: BorderRadius.circular(Radii.bubble),
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (_) => Dialog(
+                child: InteractiveViewer(child: Image.memory(bytes, semanticLabel: a.name)),
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(Radii.bubble),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180, maxHeight: 180),
+                child: Image.memory(
+                  bytes,
+                  fit: BoxFit.cover,
+                  semanticLabel: a.name,
+                  errorBuilder: (context, _, _) =>
+                      _FileChip(icon: Icons.broken_image_outlined, name: a.name, note: tr('显示不了')),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 一个文件的名字和大小，放在消息和输入框里。
+class _FileChip extends StatelessWidget {
+  const _FileChip({required this.icon, required this.name, required this.note, this.trailing});
+
+  final IconData icon;
+  final String name;
+  final String note;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style;
+    final ink = style.color ?? Shell.of(context).ink;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 260),
+      padding: const EdgeInsets.fromLTRB(8, 5, 6, 5),
+      decoration: BoxDecoration(
+        color: ink.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: ink.withValues(alpha: 0.14), width: 0.6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: ink.withValues(alpha: 0.8)),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: name,
+                    style: const TextStyle(fontWeight: FontWeight.w500),
+                  ),
+                  TextSpan(
+                    text: '  $note',
+                    style: TextStyle(color: ink.withValues(alpha: 0.65)),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, color: ink, height: 1.3),
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+}
+
+/// 输入框里待发的一个附件：在传时转圈，没传上去时写原因；都能去掉。
+class _DraftChip extends StatelessWidget {
+  const _DraftChip({super.key, required this.draft, required this.onRemove});
+
+  final DraftAttachment draft;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Shell.of(context);
+    final d = draft;
+    final a = d.uploaded;
+    final note = d.error ?? (d.uploading ? tr('正在上传') : a!.size);
+    final icon = d.error != null
+        ? Icons.error_outline
+        : a == null
+        ? Icons.upload_file
+        : a.isImage
+        ? Icons.image_outlined
+        : a.isText
+        ? Icons.description_outlined
+        : Icons.attach_file;
+    return DefaultTextStyle.merge(
+      style: TextStyle(color: d.error != null ? s.danger : s.ink),
+      child: _FileChip(
+        icon: icon,
+        name: d.name,
+        note: note,
+        trailing: Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: d.uploading
+              ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 1.6))
+              : InkWell(
+                  onTap: onRemove,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Icon(Icons.close, size: 14, color: s.inkSecondary),
+                ),
+        ),
+      ),
+    );
   }
 }
 
@@ -489,8 +657,9 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _send() async {
     final text = _text.text.trim();
-    if (text.isEmpty || _sending) return;
     final state = AppScope.read(context);
+    if (_sending || state.attachmentsUploading) return;
+    if (text.isEmpty && state.readyAttachments.isEmpty) return;
     setState(() => _sending = true);
     _text.clear();
     try {
@@ -500,6 +669,15 @@ class _ComposerState extends State<Composer> {
       if (mounted) showError(context, tr('发送失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  /// 选文件当附件（m2-spec D-51）：选到就上传，传好了随下一条消息发出去。
+  Future<void> _attach() async {
+    try {
+      await AppScope.read(context).attachFiles();
+    } on RequestError catch (e) {
+      if (mounted) showError(context, tr('加附件失败：{e}', {'e': e}));
     }
   }
 
@@ -523,7 +701,7 @@ class _ComposerState extends State<Composer> {
     final current = fixed ?? state.currentAgent;
     // 当前选的员工不在名单里（名单还没加载）时先显示自动分派。
     final value = state.agents.any((a) => a.id == current) ? current : null;
-    final canSend = state.connected && !_sending;
+    final canSend = state.connected && !_sending && !state.attachmentsUploading;
     // 照 dusk bot：白底圆角的输入框浮在对话底部，左边 +，右边一个实心的发送按钮。
     // “发给谁”放在输入框里左下角，像一个小胶囊。
     return Padding(
@@ -547,6 +725,22 @@ class _ComposerState extends State<Composer> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (state.draftAttachments.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final (i, d) in state.draftAttachments.indexed)
+                          _DraftChip(
+                            key: ValueKey('draft-attachment-$i'),
+                            draft: d,
+                            onRemove: () => state.removeDraftAttachment(d),
+                          ),
+                      ],
+                    ),
+                  ),
                 Focus(
                   onKeyEvent: _onKey,
                   onFocusChange: (_) => setState(() {}),
@@ -573,10 +767,11 @@ class _ComposerState extends State<Composer> {
                 Row(
                   children: [
                     Tooltip(
-                      message: tr('附件（主机还不支持）'),
+                      message: tr('附件：图片、文字等，每个最大 {n} MiB', {'n': maxAttachmentBytes ~/ 1024 ~/ 1024}),
                       child: IconButton(
-                        onPressed: null,
-                        icon: Icon(Icons.add, size: 20, color: s.inkTertiary),
+                        key: const ValueKey('composer-attach'),
+                        onPressed: state.connected ? _attach : null,
+                        icon: Icon(Icons.add, size: 20, color: state.connected ? s.inkSecondary : s.inkTertiary),
                         visualDensity: VisualDensity.compact,
                       ),
                     ),

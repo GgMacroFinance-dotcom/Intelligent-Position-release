@@ -7,6 +7,8 @@
 //! 空闲的数字员工只占一个挂起的任务和一个通道，几百个员工常驻一台机器没有压力。
 
 mod agent;
+#[cfg(test)]
+mod attachment_tests;
 mod budget;
 pub mod engine;
 pub mod gate;
@@ -616,12 +618,39 @@ impl Runtime {
         text: impl Into<String>,
         escalate: bool,
     ) -> Result<Message, RuntimeError> {
+        self.send_attached(to, thread_id, author, text, Vec::new(), escalate)
+            .await
+    }
+
+    /// 同 `send_with`，消息带着人上传的附件（D-51）。
+    pub async fn send_attached(
+        &self,
+        to: &AgentId,
+        thread_id: ThreadId,
+        author: Author,
+        text: impl Into<String>,
+        attachments: Vec<ip_core::Attachment>,
+        escalate: bool,
+    ) -> Result<Message, RuntimeError> {
         if !self.has_agent(to) {
             return Err(RuntimeError::UnknownAgent(to.clone()));
         }
-        let message = self.post(thread_id.clone(), author, text).await?;
+        let message = self.post_attached(thread_id.clone(), author, text, attachments).await?;
         self.dispatch(to, thread_id, escalate).await?;
         Ok(message)
+    }
+
+    /// 同 `post`，消息带着人上传的附件（D-51）。
+    pub async fn post_attached(
+        &self,
+        thread_id: ThreadId,
+        author: Author,
+        text: impl Into<String>,
+        attachments: Vec<ip_core::Attachment>,
+    ) -> Result<Message, RuntimeError> {
+        self.shared
+            .post(Message::with_attachments(thread_id, author, text, attachments))
+            .await
     }
 
     /// 只把消息写进对话，不通知任何员工（例如等人决定交给谁）。

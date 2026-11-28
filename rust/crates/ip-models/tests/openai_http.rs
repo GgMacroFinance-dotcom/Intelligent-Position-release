@@ -64,7 +64,7 @@ async fn collect(client: &OpenAiCompatible, request: ChatRequest) -> Vec<Result<
 }
 
 fn request() -> ChatRequest {
-    let mut request = ChatRequest::new("deepseek-chat", vec![ChatMessage::User { content: "hi".into() }]);
+    let mut request = ChatRequest::new("deepseek-chat", vec![ChatMessage::user("hi")]);
     request.tools.push(ToolSpec {
         name: "shell".into(),
         description: "run a command".into(),

@@ -1324,6 +1324,7 @@ dependencies = [
 name = "ip-runtime"
 version = "0.8.0"
 dependencies = [
+ "base64 0.22.1",
  "ip-core",
  "ip-data",
  "ip-mcp",

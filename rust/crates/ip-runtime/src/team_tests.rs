@@ -247,7 +247,7 @@ fn user_texts(messages: &[ChatMessage]) -> Vec<&str> {
     messages
         .iter()
         .filter_map(|m| match m {
-            ChatMessage::User { content } => Some(content.as_str()),
+            ChatMessage::User { content, .. } => Some(content.as_str()),
             _ => None,
         })
         .collect()
@@ -385,7 +385,7 @@ impl Engine for RecordingEngine {
                 ctx.system_prompt.to_string(),
                 ctx.input.to_string(),
             ));
-            let _ = ctx.sink.append(ip_core::Body::Text { text: "好".into() }).await;
+            let _ = ctx.sink.append(ip_core::Body::text("好")).await;
             TurnReport {
                 steps: 1,
                 usage: Usage::default(),

@@ -269,6 +269,9 @@ pub struct EndpointConfig {
     /// 只对 `responses` 生效：推理强度（`low`、`medium`、`high` 等），省略时用模型默认值。
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    /// 这个端点的模型能看图（D-51）：人发的图片附件交给模型。默认不能，图片只写一句说明。
+    #[serde(default)]
+    pub images: bool,
     /// 各模型的价格（美元 / 百万 token），用于岗位每日预算和费用显示。键是端点内的模型名。
     #[serde(default)]
     pub prices: BTreeMap<String, ip_models::Price>,

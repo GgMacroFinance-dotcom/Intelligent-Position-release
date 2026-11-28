@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# 图片附件交给模型时编成 data: 地址（D-51）。和 ip-server 用同一个版本。
+base64 = "0.22"
 ip-core.workspace = true
 ip-models.workspace = true
 ip-store.workspace = true

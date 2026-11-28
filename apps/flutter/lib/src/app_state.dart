@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'attachments.dart';
 import 'host.dart';
 import 'l10n/l10n.dart';
 import 'notifications.dart';
@@ -1842,11 +1843,87 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 发一条消息。新对话的第一条发出后，这个对话就是打开着的对话。
+  // ---------- 聊天附件（m2-spec D-51，详见 attachments.dart） ----------
+
+  /// 选文件的办法；测试里换掉，不弹系统的选文件框。
+  FilePicker pickFiles = pickFilesWithSystemDialog;
+
+  /// 输入框里待发的附件：选到就上传，发消息时一起带上。挂在 [AppState] 上，窗口在三栏和窄屏之间切换时不丢。
+  final draftAttachments = <DraftAttachment>[];
+
+  /// 取过的附件内容（显示图片用），同一个附件只取一次。
+  final _attachmentBytes = <String, Future<Uint8List>>{};
+
+  /// 待发的附件里有没有还在传的。
+  bool get attachmentsUploading => draftAttachments.any((d) => d.uploading);
+
+  /// 待发的附件里传好了的。
+  List<Attachment> get readyAttachments => [for (final d in draftAttachments) ?d.uploaded];
+
+  /// 选文件并上传，传好的加进待发的附件。太大的、超出个数的、主机拒了的也列着，带上原因，可以去掉。
+  Future<void> attachFiles() async {
+    final c = _client;
+    if (c == null || !connected) throw const RequestError('尚未连接');
+    final picked = await pickFiles();
+    final uploads = <Future<void>>[];
+    for (final f in picked) {
+      final d = DraftAttachment(f.name, f.bytes.length);
+      draftAttachments.add(d);
+      if (draftAttachments.length > maxAttachmentsPerMessage) {
+        d.error = tr('一条消息最多带 {n} 个附件', {'n': maxAttachmentsPerMessage});
+      } else if (f.bytes.length > maxAttachmentBytes) {
+        d.error = tr('太大了，最大 {n} MiB', {'n': maxAttachmentBytes ~/ 1024 ~/ 1024});
+      } else if (f.bytes.isEmpty) {
+        d.error = tr('是空文件');
+      } else {
+        uploads.add(() async {
+          try {
+            d.uploaded = await c.uploadAttachment(f.name, f.bytes);
+          } on RequestError catch (e) {
+            d.error = tr('没传上去：{e}', {'e': e});
+          }
+          notifyListeners();
+        }());
+      }
+    }
+    notifyListeners();
+    await Future.wait(uploads);
+  }
+
+  /// 去掉一个待发的附件（主机上已经存了的留着，不发就是了）。
+  void removeDraftAttachment(DraftAttachment d) {
+    if (draftAttachments.remove(d)) notifyListeners();
+  }
+
+  /// 一个附件的内容（显示图片用）；取过的直接用，取失败的下次再取。
+  Future<Uint8List> attachmentBytes(String attachmentId) {
+    final c = _client;
+    if (c == null) return Future.error(const RequestError('尚未连接'));
+    return _attachmentBytes.putIfAbsent(attachmentId, () {
+      final f = c.readAttachment(attachmentId);
+      f.catchError((_) {
+        _attachmentBytes.remove(attachmentId);
+        return Uint8List(0);
+      });
+      return f;
+    });
+  }
+
+  /// 发一条消息，带上传好的待发附件；发出去后这些附件从输入框里拿掉。新对话的第一条发出后，这个对话就是打开着的对话。
   Future<void> send(String text) async {
     final c = _client;
     if (c == null) throw RequestError(tr('尚未连接'));
-    final res = await c.send(text, agentId: currentAgent, threadId: threadId);
+    final sending = [
+      for (final d in draftAttachments)
+        if (d.uploaded != null) d,
+    ];
+    final res = await c.send(
+      text,
+      agentId: currentAgent,
+      threadId: threadId,
+      attachments: [for (final d in sending) d.uploaded!.id],
+    );
+    draftAttachments.removeWhere(sending.contains);
     final m = res.message;
     final agent = res.agentId;
     if (agent != null) threadAgent[m.threadId] = agent;

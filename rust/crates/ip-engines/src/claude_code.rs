@@ -324,7 +324,7 @@ fn parse_line(line: &str) -> Vec<Action> {
             .filter_map(|b| match str_of(b, "type") {
                 "text" => {
                     let text = str_of(b, "text");
-                    (!text.trim().is_empty()).then(|| Action::Append(Body::Text { text: text.to_string() }))
+                    (!text.trim().is_empty()).then(|| Action::Append(Body::text(text.to_string())))
                 }
                 "tool_use" => Some(Action::Append(Body::ToolCall {
                     call_id: str_of(b, "id").to_string(),
@@ -534,9 +534,7 @@ mod tests {
             parse_line(
                 r#"{"type":"assistant","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"我先跑一下。"}],"usage":{"input_tokens":1000,"output_tokens":1}},"parent_tool_use_id":null,"session_id":"s"}"#
             ),
-            [Action::Append(Body::Text {
-                text: "我先跑一下。".into()
-            })]
+            [Action::Append(Body::text("我先跑一下。"))]
         );
         assert_eq!(
             parse_line(

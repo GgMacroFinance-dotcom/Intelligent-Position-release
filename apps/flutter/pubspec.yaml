@@ -38,6 +38,9 @@ dependencies:
   camera_macos: ^0.1.1
   # 从相机画面解二维码，纯 Dart（ZXing 的移植）。BSD-3-Clause。
   zxing2: ^0.2.4
+  # 聊天附件（m2-spec D-51）：选文件。官方插件，BSD-3-Clause；桌面、Android、iOS 都用系统的选文件框。
+  # macOS 在沙盒里，两个 entitlements 加了“读用户选的文件”。
+  file_selector: ^1.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

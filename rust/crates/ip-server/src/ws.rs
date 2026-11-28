@@ -101,6 +101,9 @@ fn daily_allows(request: &Request) -> bool {
             | Request::Search { .. }
             | Request::Route { .. }
             | Request::Send { .. }
+            // 发消息时带的附件（D-51）：上传、看
+            | Request::UploadAttachment { .. }
+            | Request::ReadAttachment { .. }
             // 只读：新对话默认要不要自动分派，看有没有路由规则
             | Request::ListRules
             // 只读：对话页顶上显示这个对话进不进岗位记忆
@@ -256,6 +259,7 @@ fn sign(mut request: Request, device: Option<&Device>) -> Request {
     match &mut request {
         Request::Route { author, .. }
         | Request::Send { author, .. }
+        | Request::UploadAttachment { author, .. }
         | Request::CreateTask { author, .. }
         | Request::UpdateTask { author, .. }
         | Request::StopAgent { author, .. }
@@ -421,13 +425,28 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
             agent_id,
             thread_id,
             text,
+            attachments,
             author,
         } => {
             let author = author.unwrap_or_else(|| "用户".into());
+            let attachments = crate::attachments::resolve(app, attachments.unwrap_or_default()).await?;
             to_json(serde_json::to_value(
-                work::send(app, agent_id, thread_id, text, author).await?,
+                work::send_with_attachments(app, agent_id, thread_id, text, attachments, author).await?,
             ))
         }
+        Request::UploadAttachment {
+            name,
+            data_base64,
+            author,
+        } => {
+            let by = author.unwrap_or_else(|| "用户".into());
+            to_json(serde_json::to_value(
+                crate::attachments::upload(app, &name, &data_base64, &by).await?,
+            ))
+        }
+        Request::ReadAttachment { attachment_id } => to_json(serde_json::to_value(
+            crate::attachments::read(app, &attachment_id).await?,
+        )),
         Request::ListTasks { open_only, limit: l } => {
             let tasks = rt
                 .store()

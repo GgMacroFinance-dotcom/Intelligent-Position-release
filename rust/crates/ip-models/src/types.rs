@@ -32,6 +32,10 @@ pub enum ChatMessage {
     },
     User {
         content: String,
+        /// 随这条消息给模型看的图片（人发的附件，`docs/ip/m2-spec.md` D-51）。只在端点能看图时有；
+        /// 发给端点时这条消息的 `content` 换成文字加图片的几段。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImageInput>,
     },
     Assistant {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -43,6 +47,31 @@ pub enum ChatMessage {
         tool_call_id: String,
         content: String,
     },
+}
+
+impl ChatMessage {
+    /// 一条只有文字的 user 消息。
+    pub fn user(content: impl Into<String>) -> Self {
+        Self::User {
+            content: content.into(),
+            images: Vec::new(),
+        }
+    }
+}
+
+/// 交给模型看的一张图（D-51）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageInput {
+    /// 如 `image/png`。
+    pub mime: String,
+    pub data_base64: String,
+}
+
+impl ImageInput {
+    /// `data:` 地址，Chat Completions 和 Responses 都收这种写法。
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.data_base64)
+    }
 }
 
 /// 一个可供模型调用的工具。`parameters` 是 JSON Schema。

@@ -2122,6 +2122,114 @@ async fn agent_importance_is_shared_validated_and_kept() {
     assert_eq!(event["importance"], json!([]));
 }
 
+/// 附件（D-51）：日常设备能上传、看、随消息发；主机按内容认类型、去掉路径；不合规的不存、不发。
+#[tokio::test]
+async fn attachments_upload_read_and_ride_along_with_messages() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let s = start(Some("s3cret")).await;
+    let mut admin = connect(s.addr, "?token=s3cret").await.unwrap();
+    let (token, _) = pair_device(&s, &mut admin, "李四的电脑").await;
+    let mut phone = connect(s.addr, &format!("?token={token}")).await.unwrap();
+
+    let png = b"\x89PNG\r\n\x1a\nfake-image-bytes".to_vec();
+    let (r, _) = request(
+        &mut phone,
+        1,
+        json!({"type": "upload_attachment", "name": "../../下载/图.txt", "data_base64": b64.encode(&png)}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    let image = r["data"].clone();
+    assert_eq!(image["name"], "图.txt", "去掉路径");
+    assert_eq!(image["mime"], "image/png", "按内容认，不看扩展名");
+    assert_eq!(image["bytes"], png.len());
+    let (r, _) = request(
+        &mut phone,
+        2,
+        json!({"type": "upload_attachment", "name": "要点.md", "data_base64": b64.encode("# 要点")}),
+    )
+    .await;
+    let doc = r["data"].clone();
+    assert_eq!(doc["mime"], "text/markdown", "{r}");
+
+    // 读回来一样。
+    let (r, _) = request(
+        &mut phone,
+        3,
+        json!({"type": "read_attachment", "attachment_id": image["id"]}),
+    )
+    .await;
+    assert_eq!(r["data"]["attachment"], image, "{r}");
+    assert_eq!(b64.decode(r["data"]["data_base64"].as_str().unwrap()).unwrap(), png);
+
+    // 不合规的不存。
+    let too_big = "A".repeat(crate::attachments::MAX_BYTES / 3 * 4 + 16);
+    for (n, (data, why)) in [
+        ("不是 base64!".to_string(), "base64"),
+        (String::new(), "空"),
+        (too_big, "太大"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (r, _) = request(
+            &mut phone,
+            10 + n as u64,
+            json!({"type": "upload_attachment", "name": "x", "data_base64": data}),
+        )
+        .await;
+        assert_eq!(r["ok"], false, "{why}: {r}");
+        assert!(r["error"].as_str().unwrap().contains(why), "{why}: {r}");
+    }
+    let (r, _) = request(
+        &mut phone,
+        20,
+        json!({"type": "read_attachment", "attachment_id": "nope"}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+
+    // 随消息发：只带附件、不写字也行；消息里记着附件的说明。
+    let (r, _) = request(
+        &mut phone,
+        30,
+        json!({"type": "send", "agent_id": "macro-1", "text": "", "attachments": [image["id"], doc["id"], image["id"]]}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        r["data"]["message"]["body"]["attachments"],
+        json!([image, doc]),
+        "重复的只算一次：{r}"
+    );
+    assert_eq!(r["data"]["message"]["author"]["name"], "李四的电脑");
+
+    // 找不到的、太多的、空消息：不发。
+    let nine: Vec<Value> = (0..9).map(|i| json!(format!("a{i}"))).collect();
+    for (n, (body, why)) in [
+        (
+            json!({"type": "send", "agent_id": "macro-1", "text": "看", "attachments": ["nope"]}),
+            "找不到附件",
+        ),
+        (
+            json!({"type": "send", "agent_id": "macro-1", "text": "看", "attachments": nine}),
+            "最多带 8 个",
+        ),
+        (
+            json!({"type": "send", "agent_id": "macro-1", "text": " ", "attachments": []}),
+            "不能为空",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (r, _) = request(&mut phone, 40 + n as u64, body).await;
+        assert_eq!(r["ok"], false, "{why}: {r}");
+        assert!(r["error"].as_str().unwrap().contains(why), "{why}: {r}");
+    }
+}
+
 /// 进度表（D-43）：员工跑完一轮后记在主机上，`list_progress` 回每位员工的状态和要人看的时间点。
 #[tokio::test]
 async fn progress_board_lists_every_agent() {

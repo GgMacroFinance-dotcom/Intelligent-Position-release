@@ -264,6 +264,7 @@ impl App {
             }
             oc.api = ep.api;
             oc.reasoning_effort = ep.reasoning_effort.clone();
+            oc.images = ep.images;
             let client = OpenAiCompatible::new(oc).with_context(|| format!("创建端点 {name}"))?;
             models.insert(name.clone(), Arc::new(client));
             for (model, price) in &ep.prices {

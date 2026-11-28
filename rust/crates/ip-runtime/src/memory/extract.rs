@@ -259,10 +259,7 @@ pub(super) async fn complete(
         .map_err(|e| RuntimeError::Invalid(format!("记忆用的模型 {slot} 不可用：{e}")))?;
     let mut request = ChatRequest::new(
         model,
-        vec![
-            ChatMessage::System { content: system.into() },
-            ChatMessage::User { content: input },
-        ],
+        vec![ChatMessage::System { content: system.into() }, ChatMessage::user(input)],
     );
     request.tools = Vec::new();
 
@@ -318,7 +315,7 @@ pub(crate) fn transcript(
             Author::System => "系统".into(),
         };
         match &m.body {
-            Body::Text { text } => s.push_str(&format!("{who}：{text}\n")),
+            Body::Text { text, .. } => s.push_str(&format!("{who}：{text}\n")),
             Body::ToolCall { name, input, .. } if mine => {
                 let input = input.to_string();
                 let (args, more) = clip(&input, config.tool_result_chars);
