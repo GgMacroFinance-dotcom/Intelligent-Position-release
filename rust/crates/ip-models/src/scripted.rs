@@ -25,6 +25,7 @@ pub struct ScriptedModel {
     delay: Duration,
     usage: Usage,
     requests: Mutex<Vec<ChatRequest>>,
+    max_concurrency: Option<usize>,
 }
 
 impl ScriptedModel {
@@ -36,7 +37,15 @@ impl ScriptedModel {
             delay: Duration::ZERO,
             usage: Usage::default(),
             requests: Mutex::new(Vec::new()),
+            max_concurrency: None,
         }
+    }
+
+    /// 报给运行时的并发上限（[`ModelClient::max_concurrency`]），测试排队用。假模型自己不限。
+    #[must_use]
+    pub fn with_max_concurrency(mut self, n: usize) -> Self {
+        self.max_concurrency = Some(n.max(1));
+        self
     }
 
     /// 每片之间的延迟，模拟真实模型的输出速度。
@@ -122,5 +131,9 @@ impl ModelClient for ScriptedModel {
                 .await;
         });
         receiver
+    }
+
+    fn max_concurrency(&self) -> Option<usize> {
+        self.max_concurrency
     }
 }

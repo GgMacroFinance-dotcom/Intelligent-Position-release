@@ -206,6 +206,11 @@ impl Worker {
             .models
             .resolve(slot)
             .map_err(|e| TurnError::Model(e.to_string()))?;
+        // 端点有并发上限时，每次调模型先排队拿位置（D-47）。
+        let gate = client.max_concurrency().map(|n| {
+            let endpoint = slot.split_once('/').map_or(slot.as_str(), |(e, _)| e);
+            self.shared.gates.get(endpoint, n)
+        });
         let roster = self.shared.roster(&self.agent.id);
         let extras = self.extras().await;
         let max_steps = self.shared.config.max_steps.max(1);
@@ -235,7 +240,9 @@ impl Worker {
             let budget = self.shared.config.context_budget_chars;
             if budget > 0 && prompt::size_chars(&messages) > budget {
                 let before = *usage;
+                let permit = self.queue_for(gate.as_ref()).await;
                 let compacted = self.compact(&history, client.as_ref(), model, thread, usage).await;
+                drop(permit);
                 self.charge(slot, before, *usage, cost).await?;
                 match compacted {
                     Ok(true) => {
@@ -251,7 +258,9 @@ impl Worker {
             request.tools = self.tool_specs();
 
             let before = *usage;
+            let permit = self.queue_for(gate.as_ref()).await;
             let streamed = self.stream(client.stream(request), thread, usage).await;
+            drop(permit);
             self.charge(slot, before, *usage, cost).await?;
             let (text, calls) = streamed?;
             if !text.is_empty() {
@@ -280,6 +289,14 @@ impl Worker {
             }
         }
         Err(TurnError::TooManySteps(max_steps))
+    }
+
+    /// 在端点的队伍里拿一个位置（D-47）；端点不限并发时不用排。
+    async fn queue_for(&self, gate: Option<&Arc<crate::gate::Gate>>) -> Option<crate::gate::Permit> {
+        match gate {
+            Some(gate) => Some(gate.acquire(&self.agent.id, self.role.coordinator).await),
+            None => None,
+        }
     }
 
     /// 依次交给组织工具、数据工具、MCP、工作目录工具；谁认得这个名字谁执行。

@@ -281,6 +281,23 @@ pub enum Request {
     /// 一次拖放改动的几位员工（拖进去的和被挤出去的）一起改，回复改完后的 `OrbitPin[]`，
     /// 并以 `orbit_pins_changed` 事件推给所有连接。有一项不对就整批不改。
     SetOrbitPins { changes: Vec<OrbitPinChange> },
+    /// 回复 `AgentImportance[]`：人在星图上调过重要度的员工，按员工 id 排（D-47）。
+    ListAgentImportance,
+    /// 调一位员工的重要度（星球大小），回复改完后的 `AgentImportance[]`，并以 `agent_importance_changed`
+    /// 推给所有连接。模型端点满了时按它排队（D-47）。
+    SetAgentImportance {
+        agent_id: AgentId,
+        /// 0.0（最小）到 1.0（最大）。
+        importance: f64,
+        /// 人调的时间（Unix 毫秒）；省略时用主机收到的时间。
+        #[serde(default)]
+        #[ts(optional, type = "number")]
+        updated_at_ms: Option<i64>,
+    },
+    /// 复位成没调过（排队时按 0.5 算）。回复和推送同 `set_agent_importance`。
+    ClearAgentImportance { agent_id: AgentId },
+    /// 回复 `ResourceContention[]`：现在有员工在排队的模型端点（D-47）。之后的变化以 `resource_contention` 事件推送。
+    ListResourceContention,
     /// 回复 `SendResult`；员工的回复随后以事件推送。
     Send {
         /// 省略时由路由规则决定。
