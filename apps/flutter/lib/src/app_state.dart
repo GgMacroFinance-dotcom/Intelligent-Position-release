@@ -513,17 +513,89 @@ class AppState extends ChangeNotifier {
 
   // ---------- 组长行星麾下的执行小兵（石雕卫星 Bot，C + 甲 + 方案 1，详见 ui/shell/sub_agent.dart） ----------
   //
-  // TODO(backend-subagents) — 后端协议空缺说明：
-  // 当前主机 `Agent` 列表扁平，尚未有 `parent_agent_id` / `agent_tier` / `lifecycle` / `charm_style` 字段，
-  // 亦未开放 `spawn_sub_agent` / `update_sub_agent` / `steer_sub_agent` / `delete_sub_agent` RPC 与实时事件。
-  // 此处先在全局 [AppState] 维护本地闭环（跨 980px 窗口缩放不丢），并经 [subAgentSyncPort] 预留后端接入口。
+  // 主机上的小兵（m2-spec D-50）就是带 `lead` 的员工：主机的员工表（`list_agents`、`org_changed`）里带 `lead` 的
+  // 不放进 [agents]（不画成行星），合进 [_subAgents]。连着主机、有“管理”权限、组长在主机上时，
+  // 建、改、删经 [subAgentSyncPort] 走 `create_agent`、`update_agent`、`delete_agent`；否则只在本机。
+  // 插话（`send` 到小兵的对话）、暂停和级联全停是后面几步（docs/ip/sub-agents-design.md 第 5 节），现在还只在本机。
   final _subAgents = <SubAgentRecord>[];
+
+  /// 主机员工表里的小兵，按 id。用来认出哪些 [_subAgents] 在主机上，和改的时候比对有没有主机认的变化。
+  final _hostSubAgents = <String, Agent>{};
 
   /// 演示模式是否已完成首轮石雕小兵注入（挂在全局，避免跨 980px 重建外壳重复注入或复活已删除小兵）。
   bool demoSubAgentsSeeded = false;
 
-  /// 预留：小兵生命周期与人类插话纠偏的后端同步端口（当前默认空实现，不向主机发请求）。
-  SubAgentSyncPort subAgentSyncPort = const NoopSubAgentSyncPort();
+  /// 小兵建、改、删的同步端口。默认 [HostSubAgentSyncPort]：能建在主机上时发请求，不能时什么都不做。
+  late SubAgentSyncPort subAgentSyncPort = HostSubAgentSyncPort(this);
+
+  /// 最近一次小兵同步：完成后给出主机的错误（没出错是 null）。界面拿它弹提示。
+  Future<String?>? lastSubAgentSync;
+
+  /// 这个小兵在主机上吗。
+  bool isHostSubAgent(String id) => _hostSubAgents.containsKey(id);
+
+  /// 主机上的员工（不含小兵）。
+  Agent? hostAgent(String id) {
+    for (final a in agents) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
+  /// 主机给了整张员工表：行星放进 [agents]，小兵合进 [_subAgents]（本机的状态、步骤留着），主机上没了的小兵拿掉。
+  void _setHostAgents(List<Agent> list) {
+    agents = [
+      for (final a in list)
+        if (!a.isSubAgent) a,
+    ];
+    final subs = {
+      for (final a in list)
+        if (a.isSubAgent) a.id: a,
+    };
+    _subAgents.removeWhere((s) => _hostSubAgents.containsKey(s.id) && !subs.containsKey(s.id));
+    for (final a in subs.values) {
+      final idx = _subAgents.indexWhere((s) => s.id == a.id);
+      final cur = idx < 0 ? null : _subAgents[idx];
+      final next = SubAgentRecord(
+        id: a.id,
+        parentAgentId: a.lead!,
+        name: a.name,
+        specialty: a.specialty ?? '',
+        charm: StoneCharmStyle.fromWire(a.charmStyle),
+        tone: StoneCharmTone.fromWire(a.charmTone),
+        lifecycle: a.ephemeral ? SubAgentLifecycle.ephemeral : SubAgentLifecycle.persistent,
+        status: cur?.status ?? SubAgentStatus.idle,
+        currentAction: cur?.currentAction ?? tr('待命 · 随组长调遣'),
+        model: a.model,
+        tools: cur?.tools ?? true,
+        tokenEstimate: cur?.tokenEstimate ?? 0,
+        createdAtMs: cur?.createdAtMs ?? 0,
+        steps: cur?.steps ?? const [],
+      );
+      if (idx < 0) {
+        _subAgents.add(next);
+      } else {
+        _subAgents[idx] = next;
+      }
+    }
+    _hostSubAgents
+      ..clear()
+      ..addAll(subs);
+  }
+
+  /// 跑一次同步：出错时先 [undo]（回到主机的样子），再把错误交给 [lastSubAgentSync]。
+  void _sync(Future<void> Function() run, {VoidCallback? undo}) {
+    lastSubAgentSync = () async {
+      try {
+        await run();
+        return null;
+      } catch (e) {
+        undo?.call();
+        notifyListeners();
+        return e is RequestError ? e.message : e.toString();
+      }
+    }();
+  }
 
   List<SubAgentRecord> get subAgents => List.unmodifiable(_subAgents);
 
@@ -547,7 +619,8 @@ class AppState extends ChangeNotifier {
       throw ArgumentError(tr('小兵名称不能为空'));
     }
     final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final existingIds = {for (final s in _subAgents) s.id};
+    // 小兵在主机上也是一位员工，id 不能和任何员工重。
+    final existingIds = {for (final s in _subAgents) s.id, for (final a in allAgents) a.id, ..._hostSubAgents.keys};
     final id = generateUniqueSlug('${draft.parentAgentId}-$trimmed', prefix: 'sub', existingIds: existingIds);
     final spec = draft.specialty.trim().isEmpty ? tr('协助组长拆解并执行子任务，完成后将结构化结果汇总回报给组长。') : draft.specialty.trim();
     final isEphemeral = draft.lifecycle == SubAgentLifecycle.ephemeral;
@@ -578,7 +651,7 @@ class AppState extends ChangeNotifier {
     );
     _subAgents.add(record);
     notifyListeners();
-    unawaited(subAgentSyncPort.syncSpawned(record));
+    _sync(() => subAgentSyncPort.syncSpawned(record), undo: () => _subAgents.removeWhere((s) => s.id == id));
     return record;
   }
 
@@ -586,10 +659,17 @@ class AppState extends ChangeNotifier {
   void updateSubAgent(String id, SubAgentRecord Function(SubAgentRecord current) transform) {
     final idx = _subAgents.indexWhere((s) => s.id == id);
     if (idx < 0) return;
-    final next = transform(_subAgents[idx]);
+    final before = _subAgents[idx];
+    final next = transform(before);
     _subAgents[idx] = next;
     notifyListeners();
-    unawaited(subAgentSyncPort.syncUpdated(next));
+    _sync(
+      () => subAgentSyncPort.syncUpdated(next),
+      undo: () {
+        final i = _subAgents.indexWhere((s) => s.id == id);
+        if (i >= 0) _subAgents[i] = before;
+      },
+    );
   }
 
   /// 切换小兵运行/暂停状态（单兵容错隔离：不影响同组其他小兵）。
@@ -677,11 +757,16 @@ class AppState extends ChangeNotifier {
 
   /// 移除/解散一名小兵。
   void removeSubAgent(String id) {
-    final before = _subAgents.length;
-    _subAgents.removeWhere((s) => s.id == id);
-    if (_subAgents.length == before) return;
+    final idx = _subAgents.indexWhere((s) => s.id == id);
+    if (idx < 0) return;
+    final removed = _subAgents.removeAt(idx);
     notifyListeners();
-    unawaited(subAgentSyncPort.syncRemoved(id));
+    _sync(
+      () => subAgentSyncPort.syncRemoved(id),
+      undo: () {
+        if (!_subAgents.any((s) => s.id == id)) _subAgents.insert(idx.clamp(0, _subAgents.length), removed);
+      },
+    );
   }
 
   /// 演示模式首次进入时，为前几颗在轨组长行星自动配置一组可爱的石雕小兵卫星，便于实机直接观感验证。
@@ -1461,7 +1546,7 @@ class AppState extends ChangeNotifier {
     me = null;
     _orgRequestsOnHost = true;
     roles = [];
-    agents = [];
+    _setHostAgents(const []);
     threads = [];
     approvals = [];
     tasks = [];
@@ -1619,7 +1704,7 @@ class AppState extends ChangeNotifier {
       ]);
       if (_client != c) return;
       roles = r[0] as List<Role>;
-      agents = r[1] as List<Agent>;
+      _setHostAgents(r[1] as List<Agent>);
       _setThreads(r[2] as List<ThreadSummary>);
       hasRules = r[3] as bool;
       approvals = r[4] as List<Approval>;
@@ -2033,7 +2118,7 @@ class AppState extends ChangeNotifier {
       case OrgChanged(roles: final r, agents: final a):
         _refreshProgressSoon();
         roles = r;
-        agents = a;
+        _setHostAgents(a);
       case UnknownEvent():
         return;
     }
@@ -2065,4 +2150,71 @@ class _HostImportanceSync implements ImportanceSyncPort {
 
   @override
   Future<void> clearOverride(String agentId) => _state._syncImportance(agentId, null);
+}
+
+/// 把小兵的建、改、删发给主机（m2-spec D-50）：小兵是带 `lead` 的员工，走 `create_agent`、`update_agent`、`delete_agent`。
+/// 不能建在主机上（没连着、没有“管理”权限、组长只建在本机）时什么都不做，小兵只在本机。
+/// 插话纠偏（`send` 到小兵的对话）是第 2 步，这里先不发。主机的员工表里没有 `tools`，改工具开关不同步。
+class HostSubAgentSyncPort implements SubAgentSyncPort {
+  HostSubAgentSyncPort(this._state);
+
+  final AppState _state;
+
+  @override
+  Future<void> syncSpawned(SubAgentRecord sub) async {
+    final c = _state._client;
+    final lead = _state.hostAgent(sub.parentAgentId);
+    if (c == null || !_state.canEditOrg || lead == null) return;
+    final saved = await c.createAgent(
+      agentId: sub.id,
+      role: lead.role,
+      name: sub.name,
+      tools: sub.tools,
+      lead: lead.id,
+      ephemeral: sub.lifecycle == SubAgentLifecycle.ephemeral,
+      specialty: sub.specialty,
+      charmStyle: sub.charm.wireId,
+      charmTone: sub.tone.wireId,
+      model: sub.model,
+    );
+    _state._hostSubAgents[saved.id] = saved;
+  }
+
+  @override
+  Future<void> syncUpdated(SubAgentRecord sub) async {
+    final c = _state._client;
+    final was = _state._hostSubAgents[sub.id];
+    if (c == null || !_state.canEditOrg || was == null) return;
+    // 只发主机认的、变了的几项；字符串给空的是清掉。
+    String? changed(String? now, String? before) => (now ?? '') == (before ?? '') ? null : (now ?? '');
+    final ephemeral = sub.lifecycle == SubAgentLifecycle.ephemeral;
+    final name = sub.name == was.name ? null : sub.name;
+    final specialty = changed(sub.specialty, was.specialty);
+    final charmStyle = changed(sub.charm.wireId, was.charmStyle ?? StoneCharmStyle.fromWire(null).wireId);
+    final charmTone = changed(sub.tone.wireId, was.charmTone ?? StoneCharmTone.fromWire(null).wireId);
+    final model = changed(sub.model, was.model);
+    final lifecycle = ephemeral == was.ephemeral ? null : ephemeral;
+    if ([name, specialty, charmStyle, charmTone, model, lifecycle].every((v) => v == null)) return;
+    final saved = await c.updateAgent(
+      sub.id,
+      name: name,
+      ephemeral: lifecycle,
+      specialty: specialty,
+      charmStyle: charmStyle,
+      charmTone: charmTone,
+      model: model,
+    );
+    _state._hostSubAgents[saved.id] = saved;
+  }
+
+  @override
+  Future<void> syncSteered(String subAgentId, String instruction) async {}
+
+  @override
+  Future<void> syncRemoved(String subAgentId) async {
+    final c = _state._client;
+    if (c == null || !_state.canEditOrg || !_state.isHostSubAgent(subAgentId)) return;
+    await c.deleteAgent(subAgentId);
+    _state._hostSubAgents.remove(subAgentId);
+  }
 }

@@ -61,6 +61,7 @@ fn measure() -> anyhow::Result<Report> {
             role: RoleId::from("macro"),
             name: "宏观研究员".into(),
             celestial_style: None,
+            ..Default::default()
         })
     };
     let mut rules = Rules::default();

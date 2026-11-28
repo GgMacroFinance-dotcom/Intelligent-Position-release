@@ -576,6 +576,7 @@ mod tests {
             role: RoleId::from("macro"),
             name: "宏观研究员".into(),
             celestial_style: None,
+            ..Default::default()
         })
     }
 

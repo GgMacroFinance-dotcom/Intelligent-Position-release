@@ -31,9 +31,19 @@ pub fn system_prompt(
         role.description.trim()
     ));
     s.push_str(&format!("你是数字员工「{}」（id: {}）。", agent.name, agent.id));
+    if let Some(lead) = &agent.lead {
+        s.push_str(&format!(
+            "你是组长 {lead} 麾下的执行小兵，只接组长和人派的活。你不能把任务派给同事：\
+             需要别人帮忙时，把任务设为 blocked，在 result 里写明缺什么，由组长安排。"
+        ));
+        if let Some(specialty) = agent.specialty.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            s.push_str(&format!("\n你的专项职责：{specialty}"));
+        }
+        s.push('\n');
+    }
     s.push_str(TIME_NOTE);
     if !roster.is_empty() {
-        s.push_str("\n\n# 同事\n可以用 create_task 把任务派给他们：\n");
+        s.push_str("\n\n");
         s.push_str(roster.trim_end());
     }
     if let Some(notes) = &extras.notes {

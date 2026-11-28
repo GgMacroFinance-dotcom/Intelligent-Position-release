@@ -36,6 +36,7 @@ fn agent(id: &str, role: &str) -> Agent {
         role: role.into(),
         name: format!("员工{id}"),
         celestial_style: None,
+        ..Default::default()
     }
 }
 

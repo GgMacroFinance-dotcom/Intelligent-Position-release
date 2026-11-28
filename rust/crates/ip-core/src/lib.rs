@@ -10,8 +10,8 @@ mod work;
 pub use ids::{AgentId, ApprovalId, MessageId, RoleId, TaskId, ThreadId};
 pub use message::{Author, Body, Message, Notice, Via};
 pub use org::{
-    Agent, AgentImportance, CELESTIAL_STYLES, DEFAULT_IMPORTANCE, ModelSlot, ORBIT_TRACKS, OrbitPin, OrgError, OrgSpec,
-    Role, celestial_style_ok,
+    Agent, AgentImportance, CELESTIAL_STYLES, CHARM_STYLES, CHARM_TONES, DEFAULT_IMPORTANCE, Lifecycle, ModelSlot,
+    ORBIT_TRACKS, OrbitPin, OrgError, OrgSpec, Role, celestial_style_ok,
 };
 pub use work::{
     Approval, ApprovalOption, ApprovalState, ApprovalSubject, COMPLETION_APPROVE, COMPLETION_REWORK, PlanStep,

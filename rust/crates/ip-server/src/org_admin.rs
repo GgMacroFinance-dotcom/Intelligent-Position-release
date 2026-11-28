@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
-use ip_core::{Agent, AgentId, Role, RoleId};
+use ip_core::{Agent, AgentId, Lifecycle, Role, RoleId};
 use ip_router::Router;
 use ip_runtime::{AgentSetup, RuntimeEvent};
 use ip_store::Store;
@@ -60,6 +60,52 @@ pub struct ConsoleAgent {
     pub tools: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub celestial_style: Option<String>,
+    /// 组长麾下的小兵（D-50），和 ip.yaml 员工配置里的同名几项一样。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
+    #[serde(default, skip_serializing_if = "Lifecycle::is_persistent")]
+    pub lifecycle: Lifecycle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specialty: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charm_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charm_tone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl ConsoleAgent {
+    /// 现在生效的一位员工，拿来改。
+    fn of(a: &AgentConfig) -> Self {
+        ConsoleAgent {
+            id: a.id.clone(),
+            role: a.role.clone(),
+            name: a.name.clone(),
+            tools: a.tools,
+            celestial_style: a.celestial_style.clone(),
+            lead: a.lead.clone(),
+            lifecycle: a.lifecycle,
+            specialty: a.specialty.clone(),
+            charm_style: a.charm_style.clone(),
+            charm_tone: a.charm_tone.clone(),
+            model: a.model.clone(),
+        }
+    }
+
+    /// 写到一份员工配置上；工作目录不动。
+    fn write_to(&self, x: &mut AgentConfig) {
+        x.role.clone_from(&self.role);
+        x.name.clone_from(&self.name);
+        x.tools = self.tools;
+        x.celestial_style.clone_from(&self.celestial_style);
+        x.lead.clone_from(&self.lead);
+        x.lifecycle = self.lifecycle;
+        x.specialty.clone_from(&self.specialty);
+        x.charm_style.clone_from(&self.charm_style);
+        x.charm_tone.clone_from(&self.charm_tone);
+        x.model.clone_from(&self.model);
+    }
 }
 
 impl Overlay {
@@ -84,20 +130,25 @@ impl Overlay {
         c.agents.retain(|a| !self.removed_agents.contains(&a.id));
         for a in &self.agents {
             match c.agents.iter_mut().find(|x| x.id == a.id) {
-                Some(x) => {
-                    x.role.clone_from(&a.role);
-                    x.name.clone_from(&a.name);
-                    x.tools = a.tools;
-                    x.celestial_style.clone_from(&a.celestial_style);
+                Some(x) => a.write_to(x),
+                None => {
+                    let mut x = AgentConfig {
+                        id: a.id.clone(),
+                        role: a.role.clone(),
+                        name: a.name.clone(),
+                        tools: a.tools,
+                        workspace: None,
+                        celestial_style: None,
+                        lead: None,
+                        lifecycle: Lifecycle::Persistent,
+                        specialty: None,
+                        charm_style: None,
+                        charm_tone: None,
+                        model: None,
+                    };
+                    a.write_to(&mut x);
+                    c.agents.push(x);
                 }
-                None => c.agents.push(AgentConfig {
-                    id: a.id.clone(),
-                    role: a.role.clone(),
-                    name: a.name.clone(),
-                    tools: a.tools,
-                    workspace: None,
-                    celestial_style: a.celestial_style.clone(),
-                }),
             }
         }
         c
@@ -196,22 +247,50 @@ pub struct OrgAdmin {
     pub overlay: tokio::sync::Mutex<Overlay>,
 }
 
-/// `create_agent` 的参数。
+/// `create_agent` 的参数。带 `lead` 就是给这位组长编一个小兵（D-50）。
+#[derive(Default)]
 pub struct NewAgent {
     pub id: AgentId,
     pub role: RoleId,
     pub name: String,
     pub tools: bool,
     pub celestial_style: Option<String>,
+    pub lead: Option<AgentId>,
+    pub lifecycle: Lifecycle,
+    pub specialty: Option<String>,
+    pub charm_style: Option<String>,
+    pub charm_tone: Option<String>,
+    pub model: Option<String>,
 }
 
-/// `update_agent` 的参数；没给的不改。`celestial_style` 给空字符串是清掉（回到 App 自己挑）。
+/// `update_agent` 的参数；没给的不改。字符串的几项给空字符串是清掉（`celestial_style` 清掉是回到 App 自己挑）。
+/// 不能改 `lead`：换组长等于换一个小兵，删了重建。
 #[derive(Default)]
 pub struct AgentPatch {
     pub name: Option<String>,
     pub role: Option<RoleId>,
     pub tools: Option<bool>,
     pub celestial_style: Option<String>,
+    pub lifecycle: Option<Lifecycle>,
+    pub specialty: Option<String>,
+    pub charm_style: Option<String>,
+    pub charm_tone: Option<String>,
+    pub model: Option<String>,
+}
+
+/// 空字符串当作没写。
+fn non_empty(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// 这位员工麾下的小兵。
+fn sub_agents_of<'a>(config: &'a Config, lead: &AgentId) -> Vec<&'a str> {
+    config
+        .agents
+        .iter()
+        .filter(|a| a.lead.as_deref() == Some(lead.as_str()))
+        .map(|a| a.id.as_str())
+        .collect()
 }
 
 /// 新建一个岗位（没有员工也行），回复建好的岗位。
@@ -288,7 +367,6 @@ pub async fn create_agent(app: &App, new: NewAgent) -> Result<Agent, String> {
         if current.agents.iter().any(|a| a.id == new.id.as_str()) {
             return Err(format!("员工 {} 已经有了", new.id));
         }
-        let style = new.celestial_style.filter(|s| !s.is_empty());
         overlay.removed_agents.retain(|r| r != new.id.as_str());
         overlay.agents.retain(|a| a.id != new.id.as_str());
         overlay.agents.push(ConsoleAgent {
@@ -296,7 +374,13 @@ pub async fn create_agent(app: &App, new: NewAgent) -> Result<Agent, String> {
             role: new.role.to_string(),
             name: new.name.trim().to_string(),
             tools: new.tools,
-            celestial_style: style,
+            celestial_style: non_empty(new.celestial_style),
+            lead: new.lead.map(|l| l.to_string()),
+            lifecycle: new.lifecycle,
+            specialty: non_empty(new.specialty),
+            charm_style: non_empty(new.charm_style),
+            charm_tone: non_empty(new.charm_tone),
+            model: non_empty(new.model),
         });
         Ok(())
     })
@@ -313,17 +397,15 @@ pub async fn update_agent(app: &App, id: &AgentId, patch: AgentPatch) -> Result<
         let Some(now) = current.agents.iter().find(|a| a.id == id.as_str()) else {
             return Err(format!("找不到员工 {id}"));
         };
-        let mut next = ConsoleAgent {
-            id: now.id.clone(),
-            role: now.role.clone(),
-            name: now.name.clone(),
-            tools: now.tools,
-            celestial_style: now.celestial_style.clone(),
-        };
+        let mut next = ConsoleAgent::of(now);
         if let Some(name) = patch.name {
             next.name = name.trim().to_string();
         }
         if let Some(role) = patch.role {
+            let subs = sub_agents_of(current, id);
+            if role.as_str() != next.role && !subs.is_empty() {
+                return Err(format!("{id} 麾下还有小兵：{}，先把他们删掉再换岗位", subs.join("、")));
+            }
             next.role = role.to_string();
         }
         if let Some(tools) = patch.tools {
@@ -331,6 +413,19 @@ pub async fn update_agent(app: &App, id: &AgentId, patch: AgentPatch) -> Result<
         }
         if let Some(style) = patch.celestial_style {
             next.celestial_style = (!style.is_empty()).then_some(style);
+        }
+        if let Some(lifecycle) = patch.lifecycle {
+            next.lifecycle = lifecycle;
+        }
+        for (field, value) in [
+            (&mut next.specialty, patch.specialty),
+            (&mut next.charm_style, patch.charm_style),
+            (&mut next.charm_tone, patch.charm_tone),
+            (&mut next.model, patch.model),
+        ] {
+            if value.is_some() {
+                *field = non_empty(value);
+            }
         }
         overlay.agents.retain(|a| a.id != id.as_str());
         overlay.agents.push(next);
@@ -341,10 +436,15 @@ pub async fn update_agent(app: &App, id: &AgentId, patch: AgentPatch) -> Result<
 }
 
 /// 删掉一位员工（ip.yaml 里的也行）。他的对话、任务、记忆和工作目录都留着。
+/// 组长麾下还有小兵时拒绝删，要先删小兵（D-50，维护者 2026-11-28 定）。
 pub async fn delete_agent(app: &App, id: &AgentId) -> Result<(), String> {
     change(app, |base, current, overlay| {
         if !current.agents.iter().any(|a| a.id == id.as_str()) {
             return Err(format!("找不到员工 {id}"));
+        }
+        let subs = sub_agents_of(current, id);
+        if !subs.is_empty() {
+            return Err(format!("{id} 麾下还有小兵：{}，先把他们删掉", subs.join("、")));
         }
         overlay.agents.retain(|a| a.id != id.as_str());
         let in_yaml = base.agents.iter().any(|a| a.id == id.as_str());
@@ -414,9 +514,21 @@ fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// 改名字、岗位、工具、工作目录要重启员工；只改形态不用。
+/// 改名字、岗位、工具、工作目录、组长、专项职责、模型要重启员工；只改星图形态和石雕不用。
 fn needs_respawn(a: &AgentConfig, b: &AgentConfig) -> bool {
-    a.role != b.role || a.name != b.name || a.tools != b.tools || a.workspace != b.workspace
+    a.role != b.role
+        || a.name != b.name
+        || a.tools != b.tools
+        || a.workspace != b.workspace
+        || a.lead != b.lead
+        || a.lifecycle != b.lifecycle
+        || a.specialty != b.specialty
+        || a.model != b.model
+}
+
+/// 只给 App 画图用的几项。
+fn looks_changed(a: &AgentConfig, b: &AgentConfig) -> bool {
+    a.celestial_style != b.celestial_style || a.charm_style != b.charm_style || a.charm_tone != b.charm_tone
 }
 
 /// 一次组织改动：在改动的副本上做 `edit`，拼出完整配置整份校验，再让运行时、路由、存储跟上，推 `org_changed`。
@@ -476,9 +588,8 @@ async fn change(
             if let Some(ws) = workspace {
                 workspaces.insert(AgentId::from(*id), ws);
             }
-        } else if old.get(id).is_some_and(|a| a.celestial_style != b.celestial_style) {
-            rt.set_agent_style(&AgentId::from(*id), b.celestial_style.clone())
-                .map_err(|e| e.to_string())?;
+        } else if old.get(id).is_some_and(|a| looks_changed(a, b)) {
+            rt.set_agent_looks(&b.agent()).map_err(|e| e.to_string())?;
         }
     }
     app.set_org(org.clone());

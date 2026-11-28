@@ -513,25 +513,66 @@ extension IpRequests on IpClient {
   Future<void> deleteRole(String roleId) => rpc(w.RequestDeleteRole(roleId: roleId));
 
   /// 新建一位员工并启动他（用主机默认的工作目录），回复他的样子。
+  /// 带 [lead] 是给这位组长编一个小兵（m2-spec D-50），[role] 要和组长一样。
   Future<Agent> createAgent({
     required String agentId,
     required String role,
     required String name,
     bool tools = true,
     String? celestialStyle,
+    String? lead,
+    bool ephemeral = false,
+    String? specialty,
+    String? charmStyle,
+    String? charmTone,
+    String? model,
   }) async => Agent.fromJson(
     await _object(
-      w.RequestCreateAgent(agentId: agentId, role: role, name: name, tools: tools, celestialStyle: celestialStyle),
+      w.RequestCreateAgent(
+        agentId: agentId,
+        role: role,
+        name: name,
+        tools: tools,
+        celestialStyle: celestialStyle,
+        lead: lead,
+        lifecycle: ephemeral ? w.Lifecycle.ephemeral : null,
+        specialty: specialty,
+        charmStyle: charmStyle,
+        charmTone: charmTone,
+        model: model,
+      ),
     ),
   );
 
-  /// 改一位员工；没给的不改，[celestialStyle] 给空字符串是清掉。
-  Future<Agent> updateAgent(String agentId, {String? name, String? role, bool? tools, String? celestialStyle}) async =>
-      Agent.fromJson(
-        await _object(
-          w.RequestUpdateAgent(agentId: agentId, name: name, role: role, tools: tools, celestialStyle: celestialStyle),
-        ),
-      );
+  /// 改一位员工；没给的不改，字符串给空的是清掉（[celestialStyle] 清掉是回到 App 自己挑）。
+  /// 小兵（m2-spec D-50）还能改 [ephemeral]、[specialty]、[charmStyle]、[charmTone]、[model]。
+  Future<Agent> updateAgent(
+    String agentId, {
+    String? name,
+    String? role,
+    bool? tools,
+    String? celestialStyle,
+    bool? ephemeral,
+    String? specialty,
+    String? charmStyle,
+    String? charmTone,
+    String? model,
+  }) async => Agent.fromJson(
+    await _object(
+      w.RequestUpdateAgent(
+        agentId: agentId,
+        name: name,
+        role: role,
+        tools: tools,
+        celestialStyle: celestialStyle,
+        lifecycle: ephemeral == null ? null : (ephemeral ? w.Lifecycle.ephemeral : w.Lifecycle.persistent),
+        specialty: specialty,
+        charmStyle: charmStyle,
+        charmTone: charmTone,
+        model: model,
+      ),
+    ),
+  );
 
   /// 删掉一位员工。
   Future<void> deleteAgent(String agentId) => rpc(w.RequestDeleteAgent(agentId: agentId));

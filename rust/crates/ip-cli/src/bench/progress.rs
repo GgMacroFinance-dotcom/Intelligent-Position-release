@@ -184,6 +184,7 @@ fn baseline(seed: usize) -> Baseline {
         role: "r".into(),
         name: "x".into(),
         celestial_style: None,
+        ..Default::default()
     };
     let turns: Vec<TurnRecord> = (0..200)
         .map(|i| turn(&agent, "old", i as i64 * 100_000, 1 + (i % 9) as u32))
@@ -202,6 +203,7 @@ async fn measure() -> anyhow::Result<Report> {
             role: format!("role{}", i % ROLES).into(),
             name: format!("员工{i}"),
             celestial_style: None,
+            ..Default::default()
         })
         .collect();
     let statuses = [
@@ -331,6 +333,7 @@ async fn measure() -> anyhow::Result<Report> {
             role: format!("role{}", i % DB_ROLES).into(),
             name: format!("员工{i}"),
             celestial_style: None,
+            ..Default::default()
         })
         .collect();
     for a in &db_agents {

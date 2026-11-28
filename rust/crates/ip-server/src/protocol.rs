@@ -1,6 +1,6 @@
 //! WebSocket 协议的消息格式。类型由 ts-rs 导出到 `web/src/types`，前端直接引用。
 
-use ip_core::{AgentId, ApprovalId, Message, RoleId, TaskId, TaskStatus, ThreadId};
+use ip_core::{AgentId, ApprovalId, Lifecycle, Message, RoleId, TaskId, TaskStatus, ThreadId};
 use ip_router::{Decision, RouterSpec};
 use ip_runtime::RuntimeEvent;
 use serde::{Deserialize, Serialize};
@@ -257,6 +257,8 @@ pub enum Request {
     DeleteRole { role_id: RoleId },
     /// 新建一位员工并启动他（D-42，要“管理”权限）。在线建的员工用默认工作目录，不能指定别的目录；
     /// `tools` 省略时是 true。回复他的 `Agent`，并推 `org_changed`。
+    /// 带 `lead` 是给这位组长编一个小兵（D-50）：`role` 要和组长一样；`lifecycle`、`specialty`、`charm_style`、
+    /// `charm_tone`、`model` 只有小兵能写。
     CreateAgent {
         agent_id: AgentId,
         role: RoleId,
@@ -267,9 +269,29 @@ pub enum Request {
         #[serde(default)]
         #[ts(optional)]
         celestial_style: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        lead: Option<AgentId>,
+        #[serde(default)]
+        #[ts(optional)]
+        lifecycle: Option<Lifecycle>,
+        #[serde(default)]
+        #[ts(optional)]
+        specialty: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        charm_style: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        charm_tone: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        model: Option<String>,
     },
     /// 改一位员工（D-42，要“管理”权限），ip.yaml 里的也行；没给的不改。`celestial_style` 给空字符串是清掉。
     /// 改名字、岗位、工具要重启他，他正在干活时回错误；只改形态不用。回复改完的 `Agent`，并推 `org_changed`。
+    /// 小兵（D-50）还能改 `lifecycle`、`specialty`、`model`（要重启）和 `charm_style`、`charm_tone`（不用），
+    /// 字符串给空的是清掉。不能改 `lead`。组长麾下还有小兵时不能换岗位。
     UpdateAgent {
         agent_id: AgentId,
         #[serde(default)]
@@ -284,8 +306,24 @@ pub enum Request {
         #[serde(default)]
         #[ts(optional)]
         celestial_style: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        lifecycle: Option<Lifecycle>,
+        #[serde(default)]
+        #[ts(optional)]
+        specialty: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        charm_style: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        charm_tone: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        model: Option<String>,
     },
-    /// 删掉一位员工（D-42，要“管理”权限），ip.yaml 里的也行。他正在干活、或路由规则、定时任务、渠道还指着他时回错误。
+    /// 删掉一位员工（D-42，要“管理”权限），ip.yaml 里的也行。他正在干活、或路由规则、定时任务、渠道还指着他、
+    /// 或麾下还有小兵（D-50）时回错误。
     /// 对话、任务、记忆和工作目录都留着。回复 `null`，并推 `org_changed`。
     DeleteAgent { agent_id: AgentId },
     /// 叫停一位员工手上的工作（`docs/ip/m2-spec.md` D-49）：正在做的这一轮马上停，外部引擎整组进程终止，

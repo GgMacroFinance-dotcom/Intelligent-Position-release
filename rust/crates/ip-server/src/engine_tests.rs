@@ -130,6 +130,7 @@ async fn fixture_with(
                 role: "ops".into(),
                 name: "小维".into(),
                 celestial_style: None,
+                ..Default::default()
             },
             role: role.clone(),
             toolbox: Some(Toolbox::new(&workspace, Sandbox::None, Limits::default()).unwrap()),

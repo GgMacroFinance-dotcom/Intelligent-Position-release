@@ -12,6 +12,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../../app_state.dart';
 import '../../l10n/l10n.dart';
 import '../../star_map.dart';
 import '../common.dart';
@@ -318,7 +319,9 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
       setState(() => _error = tr('先给这颗石雕小兵起个名字吧'));
       return;
     }
-    final created = AppScope.read(context).createSubAgent(
+    final state = AppScope.read(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final created = state.createSubAgent(
       CreateSubAgentDraft(
         parentAgentId: widget.parentAgentId,
         name: name,
@@ -330,6 +333,7 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
         tools: _tools,
       ),
     );
+    _reportSyncError(state, messenger);
     Navigator.of(context).pop(created);
   }
 
@@ -1023,7 +1027,9 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                     OutlinedButton.icon(
                       key: ValueKey('subagent-remove-${sub.id}'),
                       onPressed: () {
+                        final messenger = ScaffoldMessenger.maybeOf(context);
                         state.removeSubAgent(sub.id);
+                        _reportSyncError(state, messenger);
                         widget.onBackToLead();
                       },
                       style: OutlinedButton.styleFrom(
@@ -1938,3 +1944,11 @@ Widget _subKv(Shell s, String k, String v) => Padding(
     ],
   ),
 );
+
+/// 小兵建、删要发给主机时（m2-spec D-50），主机拒绝了就弹一条提示；本机的样子已经退回去。
+void _reportSyncError(AppState state, ScaffoldMessengerState? messenger) {
+  state.lastSubAgentSync?.then((error) {
+    if (error == null) return;
+    messenger?.showSnackBar(SnackBar(content: Text(tr('主机没接受：{error}', {'error': error}))));
+  });
+}

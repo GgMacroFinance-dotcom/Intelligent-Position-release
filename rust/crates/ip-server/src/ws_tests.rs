@@ -76,6 +76,7 @@ async fn start_with_schedules(
         role: "macro".into(),
         name: "小宏".into(),
         celestial_style: None,
+        ..Default::default()
     };
     runtime
         .spawn_agent(AgentSetup {
@@ -1722,6 +1723,7 @@ async fn memory_background_task_distills_cooled_threads() {
                 role: "macro".into(),
                 name: "小宏".into(),
                 celestial_style: None,
+                ..Default::default()
             },
             role: role.clone(),
             toolbox: None,
@@ -2532,6 +2534,148 @@ async fn roles_can_be_updated_and_deleted_online() {
     let macro_role = org.role(&"macro".into()).unwrap();
     assert_eq!(macro_role.model.default, "deepseek/deepseek-reasoner");
     assert!(macro_role.approve_completion);
+    app.shutdown().await;
+}
+
+/// ip.yaml 里的小兵（D-50）：只有两层、和组长同岗位、协调员不带小兵、小兵的几项只有小兵能写、换的模型要有端点。
+#[test]
+fn sub_agents_in_ip_yaml_are_validated() {
+    let ok = EXAMPLE.to_string()
+        + "  - { id: s-1, role: macro, name: 核对兵, lead: macro-1, specialty: 只核对口径, charm_style: comet, charm_tone: gold, model: deepseek/deepseek-reasoner }\n";
+    let c = Config::from_yaml(&ok).unwrap();
+    c.validate().unwrap();
+    let a = c.agents[2].agent();
+    assert_eq!(a.lead.as_ref().map(|l| l.as_str()), Some("macro-1"));
+    assert_eq!(a.model.as_deref(), Some("deepseek/deepseek-reasoner"));
+    let coordinator = EXAMPLE.replacen(
+        "agents:",
+        "  - id: coord\n    description: 协调\n    coordinator: true\n    model: { default: deepseek/deepseek-chat }\nagents:\n  - { id: c-1, role: coord, name: 协调员 }",
+        1,
+    );
+    for (yaml, why) in [
+        (
+            EXAMPLE.to_string() + "  - { id: s-1, role: macro, name: x, lead: nobody }\n",
+            "不存在",
+        ),
+        (
+            EXAMPLE.to_string()
+                + "  - { id: s-1, role: macro, name: x, lead: macro-1 }\n  - { id: s-2, role: macro, name: y, lead: s-1 }\n",
+            "只有两层",
+        ),
+        (
+            coordinator.clone() + "  - { id: s-1, role: coord, name: x, lead: c-1 }\n",
+            "协调员不带小兵",
+        ),
+        (
+            coordinator + "  - { id: s-1, role: macro, name: x, lead: c-1 }\n",
+            "岗位要和组长",
+        ),
+        (
+            EXAMPLE.to_string() + "  - { id: s-1, role: macro, name: x, specialty: 核对 }\n",
+            "不能写 specialty",
+        ),
+        (
+            EXAMPLE.to_string() + "  - { id: s-1, role: macro, name: x, lead: macro-1, charm_style: mars }\n",
+            "charm_style",
+        ),
+        (
+            EXAMPLE.to_string() + "  - { id: s-1, role: macro, name: x, lead: macro-1, charm_tone: red }\n",
+            "charm_tone",
+        ),
+        (
+            EXAMPLE.to_string() + "  - { id: s-1, role: macro, name: x, lead: macro-1, model: nope/m }\n",
+            "端点",
+        ),
+    ] {
+        let err = Config::from_yaml(&yaml).and_then(|c| c.validate().map(|_| c));
+        let err = err.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(err.contains(why), "{why}: {err}");
+    }
+}
+
+/// 在线给组长编小兵（D-50）：带 lead 的 create_agent，改专项职责和石雕，组长有小兵时删不掉、换不了岗位。
+#[tokio::test]
+async fn sub_agents_can_be_created_updated_and_deleted_online() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_db, database) = crate::config::test_database();
+    let text = EXAMPLE.replace("api_key_env: DEEPSEEK_API_KEY, ", "").replacen(
+        "agents:",
+        "  - id: spare\n    description: 备用岗位\n    model: { default: deepseek/deepseek-chat }\nagents:",
+        1,
+    );
+    std::fs::write(dir.path().join("ip.yaml"), &text).unwrap();
+    let mut c = Config::load(&dir.path().join("ip.yaml")).unwrap();
+    c.database = database.clone();
+    let app = App::from_config(&c).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let r = router(Some(app.clone()));
+    tokio::spawn(async move { axum::serve(listener, r).await.unwrap() });
+    let mut ws = connect(addr, "").await.unwrap();
+    let mut n = 0;
+    let mut call = async |ws: &mut Ws, body: Value| {
+        n += 1;
+        request(ws, n, body).await
+    };
+
+    let (r, seen) = call(
+        &mut ws,
+        json!({"type": "create_agent", "agent_id": "s-1", "role": "macro", "name": "核对兵", "lead": "macro-1",
+               "specialty": "只核对数据口径", "charm_style": "comet", "charm_tone": "gold",
+               "model": "deepseek/deepseek-reasoner"}),
+    )
+    .await;
+    assert_eq!(r["data"]["lead"], "macro-1", "{r}");
+    assert_eq!(r["data"]["charm_style"], "comet", "{r}");
+    assert!(r["data"].get("lifecycle").is_none(), "常驻的不写：{r}");
+    wait_for(&mut ws, &seen, |e| {
+        e["type"] == "org_changed" && e["agents"].as_array().unwrap().iter().any(|a| a["id"] == "s-1")
+    })
+    .await;
+    for (body, why) in [
+        (
+            json!({"type": "create_agent", "agent_id": "s-2", "role": "spare", "name": "x", "lead": "macro-1"}),
+            "岗位要和组长",
+        ),
+        (
+            json!({"type": "create_agent", "agent_id": "s-2", "role": "macro", "name": "x", "lead": "s-1"}),
+            "只有两层",
+        ),
+        (
+            json!({"type": "create_agent", "agent_id": "s-2", "role": "macro", "name": "x", "specialty": "核对"}),
+            "不能写 specialty",
+        ),
+    ] {
+        let (r, _) = call(&mut ws, body.clone()).await;
+        assert_eq!(r["ok"], false, "{body}: {r}");
+        assert!(r["error"].as_str().unwrap().contains(why), "{body}: {r}");
+    }
+
+    // 改石雕不用重启，改专项职责要重启；清掉换的模型。
+    let (r, _) = call(
+        &mut ws,
+        json!({"type": "update_agent", "agent_id": "s-1", "charm_tone": "stone", "specialty": "核对口径和单位", "model": ""}),
+    )
+    .await;
+    assert_eq!(r["data"]["charm_tone"], "stone", "{r}");
+    assert_eq!(r["data"]["specialty"], "核对口径和单位", "{r}");
+    assert!(r["data"].get("model").is_none(), "{r}");
+
+    // 组长麾下还有小兵：删不掉，也换不了岗位。
+    let (r, _) = call(&mut ws, json!({"type": "delete_agent", "agent_id": "macro-1"})).await;
+    assert!(r["error"].as_str().unwrap().contains("麾下还有小兵：s-1"), "{r}");
+    let (r, _) = call(
+        &mut ws,
+        json!({"type": "update_agent", "agent_id": "macro-1", "role": "spare"}),
+    )
+    .await;
+    assert!(r["error"].as_str().unwrap().contains("麾下还有小兵：s-1"), "{r}");
+    // 先删小兵，再删组长。
+    let (r, _) = call(&mut ws, json!({"type": "delete_agent", "agent_id": "s-1"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let (r, _) = call(&mut ws, json!({"type": "delete_agent", "agent_id": "macro-1"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    drop(ws);
     app.shutdown().await;
 }
 

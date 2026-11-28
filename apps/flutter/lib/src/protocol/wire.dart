@@ -5,14 +5,34 @@
 // ignore_for_file: unnecessary_cast
 
 /// 一个数字员工：某个岗位的一个实例。
+///
+/// 组长麾下的执行小兵也是一位员工，多带 `lead`（`docs/ip/sub-agents-design.md`，`docs/ip/m2-spec.md` D-50）：
+/// 和组长同一个岗位，只给组长和人派活，路由、“岗位里最空闲的员工”和别人的同事名单都不算他。
 final class Agent {
-  const Agent({required this.id, required this.role, required this.name, this.celestialStyle});
+  const Agent({
+    required this.id,
+    required this.role,
+    required this.name,
+    this.celestialStyle,
+    this.lead,
+    this.lifecycle,
+    this.specialty,
+    this.charmStyle,
+    this.charmTone,
+    this.model,
+  });
 
   factory Agent.fromJson(Map<String, Object?> j) => Agent(
     id: j['id'] as String,
     role: j['role'] as String,
     name: j['name'] as String,
     celestialStyle: j['celestial_style'] == null ? null : j['celestial_style'] as String,
+    lead: j['lead'] == null ? null : j['lead'] as String,
+    lifecycle: j['lifecycle'] == null ? null : Lifecycle.fromJson(j['lifecycle']),
+    specialty: j['specialty'] == null ? null : j['specialty'] as String,
+    charmStyle: j['charm_style'] == null ? null : j['charm_style'] as String,
+    charmTone: j['charm_tone'] == null ? null : j['charm_tone'] as String,
+    model: j['model'] == null ? null : j['model'] as String,
   );
 
   final AgentId id;
@@ -25,7 +45,36 @@ final class Agent {
   /// 太阳留给协调员，不能选。
   final String? celestialStyle;
 
-  Map<String, Object?> toJson() => {'id': id, 'role': role, 'name': name, 'celestial_style': ?celestialStyle};
+  /// 归哪位组长管（D-50）。为空就是普通员工；有值的是组长麾下的小兵，只有两层。
+  final AgentId? lead;
+
+  /// 常驻还是临时（D-50）。常驻时不出现在协议里。
+  final Lifecycle? lifecycle;
+
+  /// 小兵的专项职责，一两句话，写在系统提示词的岗位说明后面（D-50）。
+  final String? specialty;
+
+  /// App 星图上小兵的石雕形态（`CHARM_STYLES` 之一，D-50），只给 App 画图用。
+  final String? charmStyle;
+
+  /// 石雕材质（`CHARM_TONES` 之一，D-50），只给 App 画图用。
+  final String? charmTone;
+
+  /// 换掉岗位的默认模型（`<端点>/<模型>`，D-50）；只有小兵能写。升级模型照旧用岗位的，花的钱照旧记在岗位上。
+  final String? model;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'role': role,
+    'name': name,
+    'celestial_style': ?celestialStyle,
+    'lead': ?lead,
+    'lifecycle': ?lifecycle?.toJson(),
+    'specialty': ?specialty,
+    'charm_style': ?charmStyle,
+    'charm_tone': ?charmTone,
+    'model': ?model,
+  };
 }
 
 /// 数字员工 ID。
@@ -1111,6 +1160,24 @@ final class LastRun {
     'duration_ms': ?durationMs,
     'running': ?running,
   };
+}
+
+/// 小兵是常驻的，还是组长拆活时临时派的（D-50）。
+enum Lifecycle {
+  persistent('persistent'),
+  ephemeral('ephemeral'),
+
+  /// 这个版本还不认识的值（主机比 App 新）。
+  unknown('');
+
+  const Lifecycle(this.wire);
+
+  /// JSON 里的写法。
+  final String wire;
+
+  static Lifecycle fromJson(Object? v) => values.firstWhere((e) => e != unknown && e.wire == v, orElse: () => unknown);
+
+  String toJson() => wire;
 }
 
 /// 上下文里人能直接改的两层。
@@ -2346,6 +2413,12 @@ final class RequestCreateAgent extends Request {
     required this.name,
     this.tools,
     this.celestialStyle,
+    this.lead,
+    this.lifecycle,
+    this.specialty,
+    this.charmStyle,
+    this.charmTone,
+    this.model,
   });
 
   factory RequestCreateAgent.fromJson(Map<String, Object?> j) => RequestCreateAgent(
@@ -2354,6 +2427,12 @@ final class RequestCreateAgent extends Request {
     name: j['name'] as String,
     tools: j['tools'] == null ? null : j['tools'] as bool,
     celestialStyle: j['celestial_style'] == null ? null : j['celestial_style'] as String,
+    lead: j['lead'] == null ? null : j['lead'] as String,
+    lifecycle: j['lifecycle'] == null ? null : Lifecycle.fromJson(j['lifecycle']),
+    specialty: j['specialty'] == null ? null : j['specialty'] as String,
+    charmStyle: j['charm_style'] == null ? null : j['charm_style'] as String,
+    charmTone: j['charm_tone'] == null ? null : j['charm_tone'] as String,
+    model: j['model'] == null ? null : j['model'] as String,
   );
 
   final AgentId agentId;
@@ -2366,6 +2445,18 @@ final class RequestCreateAgent extends Request {
 
   final String? celestialStyle;
 
+  final AgentId? lead;
+
+  final Lifecycle? lifecycle;
+
+  final String? specialty;
+
+  final String? charmStyle;
+
+  final String? charmTone;
+
+  final String? model;
+
   @override
   Map<String, Object?> toJson() => {
     'type': 'create_agent',
@@ -2374,11 +2465,28 @@ final class RequestCreateAgent extends Request {
     'name': name,
     'tools': ?tools,
     'celestial_style': ?celestialStyle,
+    'lead': ?lead,
+    'lifecycle': ?lifecycle?.toJson(),
+    'specialty': ?specialty,
+    'charm_style': ?charmStyle,
+    'charm_tone': ?charmTone,
+    'model': ?model,
   };
 }
 
 final class RequestUpdateAgent extends Request {
-  const RequestUpdateAgent({required this.agentId, this.name, this.role, this.tools, this.celestialStyle});
+  const RequestUpdateAgent({
+    required this.agentId,
+    this.name,
+    this.role,
+    this.tools,
+    this.celestialStyle,
+    this.lifecycle,
+    this.specialty,
+    this.charmStyle,
+    this.charmTone,
+    this.model,
+  });
 
   factory RequestUpdateAgent.fromJson(Map<String, Object?> j) => RequestUpdateAgent(
     agentId: j['agent_id'] as String,
@@ -2386,6 +2494,11 @@ final class RequestUpdateAgent extends Request {
     role: j['role'] == null ? null : j['role'] as String,
     tools: j['tools'] == null ? null : j['tools'] as bool,
     celestialStyle: j['celestial_style'] == null ? null : j['celestial_style'] as String,
+    lifecycle: j['lifecycle'] == null ? null : Lifecycle.fromJson(j['lifecycle']),
+    specialty: j['specialty'] == null ? null : j['specialty'] as String,
+    charmStyle: j['charm_style'] == null ? null : j['charm_style'] as String,
+    charmTone: j['charm_tone'] == null ? null : j['charm_tone'] as String,
+    model: j['model'] == null ? null : j['model'] as String,
   );
 
   final AgentId agentId;
@@ -2398,6 +2511,16 @@ final class RequestUpdateAgent extends Request {
 
   final String? celestialStyle;
 
+  final Lifecycle? lifecycle;
+
+  final String? specialty;
+
+  final String? charmStyle;
+
+  final String? charmTone;
+
+  final String? model;
+
   @override
   Map<String, Object?> toJson() => {
     'type': 'update_agent',
@@ -2406,6 +2529,11 @@ final class RequestUpdateAgent extends Request {
     'role': ?role,
     'tools': ?tools,
     'celestial_style': ?celestialStyle,
+    'lifecycle': ?lifecycle?.toJson(),
+    'specialty': ?specialty,
+    'charm_style': ?charmStyle,
+    'charm_tone': ?charmTone,
+    'model': ?model,
   };
 }
 

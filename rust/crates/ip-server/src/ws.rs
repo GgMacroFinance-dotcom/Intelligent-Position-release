@@ -581,6 +581,12 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
             name,
             tools,
             celestial_style,
+            lead,
+            lifecycle,
+            specialty,
+            charm_style,
+            charm_tone,
+            model,
         } => {
             let new = crate::org_admin::NewAgent {
                 id: agent_id,
@@ -588,6 +594,12 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
                 name,
                 tools: tools.unwrap_or(true),
                 celestial_style,
+                lead,
+                lifecycle: lifecycle.unwrap_or_default(),
+                specialty,
+                charm_style,
+                charm_tone,
+                model,
             };
             to_json(serde_json::to_value(crate::org_admin::create_agent(app, new).await?))
         }
@@ -597,12 +609,22 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
             role,
             tools,
             celestial_style,
+            lifecycle,
+            specialty,
+            charm_style,
+            charm_tone,
+            model,
         } => {
             let patch = crate::org_admin::AgentPatch {
                 name,
                 role,
                 tools,
                 celestial_style,
+                lifecycle,
+                specialty,
+                charm_style,
+                charm_tone,
+                model,
             };
             to_json(serde_json::to_value(
                 crate::org_admin::update_agent(app, &agent_id, patch).await?,

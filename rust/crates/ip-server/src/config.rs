@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use ip_core::{Agent, OrgSpec, Role, RoleId};
+use ip_core::{Agent, AgentId, OrgSpec, Role, RoleId};
 use ip_router::{Router, RouterSpec};
 use serde::Deserialize;
 
@@ -354,6 +354,24 @@ pub struct AgentConfig {
     /// App 星图上用哪种天体画他（`mercury`…`neptune`、`star`，D-42）；不写时 App 按 id 挑。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub celestial_style: Option<String>,
+    /// 组长麾下的执行小兵（D-50）：归哪位组长管，要和组长同一个岗位。下面几项只有小兵能写。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
+    /// `persistent`（默认）或 `ephemeral`。
+    #[serde(default)]
+    pub lifecycle: ip_core::Lifecycle,
+    /// 专项职责，写进小兵的系统提示词。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specialty: Option<String>,
+    /// 石雕形态：crescent、starlet、comet、cloud。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charm_style: Option<String>,
+    /// 石雕材质：stone、gold。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charm_tone: Option<String>,
+    /// 换掉岗位的默认模型，写法和岗位的一样（`<端点>/<模型>`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 fn yes() -> bool {
@@ -367,6 +385,12 @@ impl AgentConfig {
             role: self.role.as_str().into(),
             name: self.name.clone(),
             celestial_style: self.celestial_style.clone(),
+            lead: self.lead.as_deref().map(AgentId::from),
+            lifecycle: self.lifecycle,
+            specialty: self.specialty.clone(),
+            charm_style: self.charm_style.clone(),
+            charm_tone: self.charm_tone.clone(),
+            model: self.model.clone(),
         }
     }
 }
@@ -399,6 +423,8 @@ pub enum ConfigError {
     BadCelestialStyle(String, String),
     #[error("数字员工 `{0}` 的岗位 `{1}` 不存在")]
     UnknownRole(String, String),
+    #[error("小兵 `{0}`：{1}")]
+    SubAgent(String, String),
     #[error("路由规则错误：{0}")]
     Router(#[from] ip_router::RouterError),
     #[error("MCP 服务器 `{0}` 限定的岗位 `{1}` 不存在")]
@@ -610,6 +636,7 @@ impl Config {
                 return Err(ConfigError::BadCelestialStyle(a.id.clone(), style.clone()));
             }
         }
+        self.validate_sub_agents(&org, &known_model)?;
         for (name, channel) in &self.channels {
             // 渠道名会出现在 `<渠道>:<用户 id>` 里（路由规则 from、审批记录），不能含冒号。
             let ok = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
@@ -645,6 +672,72 @@ impl Config {
     }
 
     /// 团队上下文的令牌决定能看哪些范围，所以带着某个岗位令牌的 MCP 服务器只能给这个岗位用。
+    /// 组长麾下的小兵（D-50）：只有两层，和组长同一个岗位，协调员不带小兵；小兵的几项只有小兵能写。
+    fn validate_sub_agents(&self, org: &OrgSpec, known_model: &dyn Fn(&str) -> bool) -> Result<(), ConfigError> {
+        let bad = |id: &str, why: String| Err(ConfigError::SubAgent(id.to_string(), why));
+        for a in &self.agents {
+            let Some(lead_id) = &a.lead else {
+                let only = [
+                    ("lifecycle", !a.lifecycle.is_persistent()),
+                    ("specialty", a.specialty.is_some()),
+                    ("charm_style", a.charm_style.is_some()),
+                    ("charm_tone", a.charm_tone.is_some()),
+                    ("model", a.model.is_some()),
+                ];
+                if let Some((field, _)) = only.iter().find(|(_, set)| *set) {
+                    return bad(&a.id, format!("没写 lead 的不是小兵，不能写 {field}"));
+                }
+                continue;
+            };
+            let Some(lead) = self.agents.iter().find(|x| &x.id == lead_id) else {
+                return bad(&a.id, format!("lead 指着的员工 `{lead_id}` 不存在"));
+            };
+            if lead.lead.is_some() {
+                return bad(&a.id, format!("`{lead_id}` 自己是小兵，小兵不能再带小兵（只有两层）"));
+            }
+            if lead.role != a.role {
+                return bad(&a.id, format!("岗位要和组长 `{lead_id}` 一样（`{}`）", lead.role));
+            }
+            if org
+                .role(&RoleId::from(lead.role.as_str()))
+                .is_some_and(|r| r.coordinator)
+            {
+                return bad(&a.id, "协调员不带小兵".into());
+            }
+            if let Some(style) = &a.charm_style
+                && !ip_core::CHARM_STYLES.contains(&style.as_str())
+            {
+                return bad(
+                    &a.id,
+                    format!("charm_style `{style}` 不认识，只能是 crescent、starlet、comet、cloud"),
+                );
+            }
+            if let Some(tone) = &a.charm_tone
+                && !ip_core::CHARM_TONES.contains(&tone.as_str())
+            {
+                return bad(&a.id, format!("charm_tone `{tone}` 不认识，只能是 stone、gold"));
+            }
+            if let Some(model) = &a.model {
+                if self.engines.contains_key(&a.role) {
+                    return bad(&a.id, "岗位用外部引擎，不调 model 里的模型，不能换".into());
+                }
+                if !known_model(model) {
+                    return bad(
+                        &a.id,
+                        format!("model `{model}` 应写成 `<端点>/<模型>`，且端点要在 endpoints 里定义"),
+                    );
+                }
+                let budgeted = org
+                    .role(&RoleId::from(a.role.as_str()))
+                    .is_some_and(|r| r.budget_per_day_usd.is_some());
+                if budgeted && self.price(model).is_none() {
+                    return Err(ConfigError::BudgetWithoutPrice(a.role.clone(), model.clone()));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate_team_context(&self) -> Result<(), ConfigError> {
         let team = &self.team_context;
         if !ip_runtime::team::BUDGET_RANGE.contains(&team.budget_tokens) {

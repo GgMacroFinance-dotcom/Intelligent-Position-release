@@ -135,6 +135,7 @@ fn agent() -> Agent {
         role: "researcher".into(),
         name: "小宏".into(),
         celestial_style: None,
+        ..Default::default()
     }
 }
 

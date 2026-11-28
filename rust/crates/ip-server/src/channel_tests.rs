@@ -94,6 +94,7 @@ pub(crate) async fn build_with_workspace(
         role: "coordinator".into(),
         name: "小协".into(),
         celestial_style: None,
+        ..Default::default()
     }];
     for i in 1..=macros {
         agents.push(Agent {
@@ -101,6 +102,7 @@ pub(crate) async fn build_with_workspace(
             role: "macro".into(),
             name: format!("小宏{i}"),
             celestial_style: None,
+            ..Default::default()
         });
     }
     for a in &agents {
@@ -701,6 +703,7 @@ async fn t12_failed_message_is_retried_not_swallowed_as_duplicate() {
                 role: "macro".into(),
                 name: "小宏9".into(),
                 celestial_style: None,
+                ..Default::default()
             },
             role: role("macro", "research/m"),
             toolbox: None,

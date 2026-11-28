@@ -183,6 +183,7 @@ fn spawn(runtime: &Runtime, role: &Role, id: &str) -> anyhow::Result<()> {
         role: role.id.clone(),
         name: id.into(),
         celestial_style: None,
+        ..Default::default()
     };
     runtime.spawn_agent(AgentSetup {
         agent,
