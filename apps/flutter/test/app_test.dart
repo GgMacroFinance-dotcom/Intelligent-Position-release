@@ -167,19 +167,27 @@ void main() {
     expect(selected(), isTrue);
     expect(lift(), 1.0);
     expect(tester.widget<CelestialBody>(sun).frozen, isTrue);
-    expect(find.byType(AgentSheetContent), findsOneWidget);
-    // 默认的假主机没有协调员：点太阳仍然展示完整的左/中/右三栏骨架。
+    // 默认打开时右侧详情栏先收起，把宽敞空间留给中间面板；切栏按钮贴齐中间顶栏最右侧。
+    expect(find.byType(AgentSheetContent), findsNothing);
     expect(find.text('幕僚长的对话'), findsOneWidget);
     expect(find.text('还没有配置幕僚长'), findsOneWidget);
     expect(find.text('幕僚长（空位）'), findsWidgets);
-    expect(find.text('太阳的位置留给幕僚长。'), findsOneWidget);
     // 浮空窗口四边留白、至少盖住窗口高度的 2/3，太阳升到窗口上沿露出的天空里且不重叠。
     final sheet = tester.getRect(find.byType(AgentPanel));
     expect(sheet.bottom, closeTo(800 - FrostedSheet.bottomMargin, 0.5));
     expect(sheet.top, lessThanOrEqualTo(800 / 3));
     expect(tester.getRect(sun).bottom, lessThanOrEqualTo(sheet.top));
-    // 三栏顶栏（左红绿灯、中右收起按钮、右 Segmented Control）落在同一条水平中线上。
+    // 切栏按钮紧贴中间顶栏最右侧（距整个浮空窗右缘不超过 24px），且与左红绿灯在同一水平中线上。
     final tlY = tester.getCenter(find.byKey(const ValueKey('window-close'))).dy;
+    final collapsedToggle = tester.getRect(find.byTooltip('展开员工详情'));
+    expect(collapsedToggle.center.dy, closeTo(tlY, 0.5));
+    expect(sheet.right - collapsedToggle.right, lessThan(24.0));
+
+    // 手动展开右栏：展示三栏骨架，且左红绿灯、中右收起按钮、右 Segmented Control 落在同一水平中线上。
+    await tester.tap(find.byTooltip('展开员工详情'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AgentSheetContent), findsOneWidget);
+    expect(find.text('太阳的位置留给幕僚长。'), findsOneWidget);
     final toggleY = tester.getCenter(find.byTooltip('收起员工详情')).dy;
     final tabY = tester.getCenter(find.byKey(const ValueKey('agent-tab-overview'))).dy;
     expect(toggleY, closeTo(tlY, 0.5));
@@ -252,6 +260,9 @@ void main() {
     expect(find.byType(AgentPanel), findsOneWidget);
     expect(find.text('幕僚长的对话'), findsOneWidget);
     expect(find.text('未连接主机'), findsOneWidget);
+    expect(find.byType(AgentSheetContent), findsNothing);
+    await tester.tap(find.byTooltip('展开员工详情'));
+    await tester.pumpAndSettle();
     expect(find.text('当前未连接主机。'), findsOneWidget);
     expect(find.textContaining('主机上没有协调员岗位'), findsNothing);
     expect(find.byKey(const ValueKey('agent-tab-doing')), findsOneWidget);
@@ -333,16 +344,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AgentSheetContent), findsNothing);
 
-    // 对话：对话列表加对话，右栏默认开着。
+    // 对话：对话列表加对话，保持此前用户收起状态（统一默认收起且记忆偏好）。
     await tester.tap(find.byKey(const ValueKey('panel-section-chat')));
     await tester.pumpAndSettle();
     expect(find.byType(ThreadList), findsOneWidget);
     expect(find.text('最近 CPI 怎么样'), findsWidgets);
-    expect(find.byType(AgentSheetContent), findsOneWidget);
+    expect(find.byType(AgentSheetContent), findsNothing);
 
+    // 手动展开右栏后切到任务页，记住用户手动展开偏好。
+    await tester.tap(find.byTooltip('展开员工详情'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AgentSheetContent), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('panel-section-tasks')));
     await tester.pumpAndSettle();
     expect(find.byType(TasksPage), findsOneWidget);
+    expect(find.byType(AgentSheetContent), findsOneWidget);
+    await tester.tap(find.byTooltip('收起员工详情'));
+    await tester.pumpAndSettle();
     expect(find.byType(AgentSheetContent), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('panel-section-roles')));

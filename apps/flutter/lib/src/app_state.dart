@@ -14,10 +14,13 @@ import 'push/lock_push.dart';
 import 'qr/scanner.dart';
 import 'star_map.dart';
 import 'storage.dart';
+import 'ui/shell/celestial_body.dart';
 import 'ui/shell/completion_approval.dart';
 import 'ui/shell/local_bot.dart';
 import 'ui/shell/orbit.dart';
 import 'ui/shell/planet_importance.dart';
+import 'ui/shell/sub_agent.dart';
+import 'ui/shell/task_progress.dart';
 
 typedef ClientFactory = IpClient Function(HostAddress host, String token);
 typedef Pairer = Future<Claimed> Function(HostAddress host, String code);
@@ -74,6 +77,9 @@ class AppState extends ChangeNotifier {
   List<ThreadSummary> threads = [];
   List<Approval> approvals = [];
   List<Task> tasks = [];
+
+  /// 主机配置的定时任务（仅 admin 权限时自动拉取，用于顶部下缘例行护盾轨与双栏面板）。
+  List<Schedule> schedules = [];
 
   /// 员工写的报告，新改的在前。
   List<ReportInfo> reports = [];
@@ -353,13 +359,16 @@ class AppState extends ChangeNotifier {
     return record;
   }
 
-  /// 移除一条只建在本机的 Bot（同步清理其轨道固定与演示待审批记录）。主机上的员工用 [deleteHostAgent]。
+  /// 移除一条只建在本机的 Bot（同步清理其轨道固定、重要度、麾下小兵、本地进度与演示待审批记录）。主机上的员工用 [deleteHostAgent]。
   void removeLocalBot(String agentId) {
     final before = _localBots.length;
     _localBots.removeWhere((b) => b.agent.id == agentId);
     if (_localBots.length == before) return;
     manualOrbitPins.remove(agentId);
     manualImportanceOverrides.remove(agentId);
+    _subAgents.removeWhere((s) => s.parentAgentId == agentId);
+    _localProgressRuns.removeWhere((r) => r.agentId == agentId);
+    _localRoutines.removeWhere((r) => r.agentId == agentId);
     _localCompletionApprovals.removeWhere((x) => x.agentId == agentId);
     completionApprovedAtMs.remove(agentId);
     completionReworkAgents.remove(agentId);
@@ -406,7 +415,727 @@ class AppState extends ChangeNotifier {
     agents = agents.where((a) => a.id != agentId).toList();
     manualOrbitPins.remove(agentId);
     manualImportanceOverrides.remove(agentId);
+    _subAgents.removeWhere((s) => s.parentAgentId == agentId);
+    _localProgressRuns.removeWhere((r) => r.agentId == agentId);
+    _localRoutines.removeWhere((r) => r.agentId == agentId);
     notifyListeners();
+  }
+
+  // ---------- 组长行星麾下的执行小兵（石雕卫星 Bot，C + 甲 + 方案 1，详见 ui/shell/sub_agent.dart） ----------
+  //
+  // TODO(backend-subagents) — 后端协议空缺说明：
+  // 当前主机 `Agent` 列表扁平，尚未有 `parent_agent_id` / `agent_tier` / `lifecycle` / `charm_style` 字段，
+  // 亦未开放 `spawn_sub_agent` / `update_sub_agent` / `steer_sub_agent` / `delete_sub_agent` RPC 与实时事件。
+  // 此处先在全局 [AppState] 维护本地闭环（跨 980px 窗口缩放不丢），并经 [subAgentSyncPort] 预留后端接入口。
+  final _subAgents = <SubAgentRecord>[];
+
+  /// 演示模式是否已完成首轮石雕小兵注入（挂在全局，避免跨 980px 重建外壳重复注入或复活已删除小兵）。
+  bool demoSubAgentsSeeded = false;
+
+  /// 预留：小兵生命周期与人类插话纠偏的后端同步端口（当前默认空实现，不向主机发请求）。
+  SubAgentSyncPort subAgentSyncPort = const NoopSubAgentSyncPort();
+
+  List<SubAgentRecord> get subAgents => List.unmodifiable(_subAgents);
+
+  List<SubAgentRecord> subAgentsForParent(String parentAgentId) => [
+    for (final s in _subAgents)
+      if (s.parentAgentId == parentAgentId) s,
+  ];
+
+  SubAgentRecord? subAgentById(String id) {
+    for (final s in _subAgents) {
+      if (s.id == id) return s;
+    }
+    return null;
+  }
+
+  /// 为指定组长行星新增一名执行小兵（支持常驻编制或临时任务分身）。
+  /// TODO(backend-subagents)：后端补齐 `spawn_sub_agent` RPC 后改为调用远端接口。
+  SubAgentRecord createSubAgent(CreateSubAgentDraft draft, {int? nowMs}) {
+    final trimmed = draft.name.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('小兵名称不能为空');
+    }
+    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final existingIds = {for (final s in _subAgents) s.id};
+    final id = generateUniqueSlug('${draft.parentAgentId}-$trimmed', prefix: 'sub', existingIds: existingIds);
+    final spec = draft.specialty.trim().isEmpty ? '协助组长拆解并执行子任务，完成后将结构化结果汇总回报给组长。' : draft.specialty.trim();
+    final isEphemeral = draft.lifecycle == SubAgentLifecycle.ephemeral;
+    final record = SubAgentRecord(
+      id: id,
+      parentAgentId: draft.parentAgentId,
+      name: trimmed,
+      specialty: spec,
+      charm: draft.charm,
+      tone: draft.tone,
+      lifecycle: draft.lifecycle,
+      status: isEphemeral ? SubAgentStatus.running : SubAgentStatus.idle,
+      currentAction: isEphemeral ? '已接手临时子任务，准备执行' : '待命 · 随组长调遣',
+      model: (draft.model ?? '').trim().isEmpty ? null : draft.model!.trim(),
+      tools: draft.tools,
+      inheritParentBudget: true,
+      tokenEstimate: isEphemeral ? 640 : 0,
+      createdAtMs: ts,
+      steps: [
+        SubAgentStep(
+          id: '$id-init',
+          title: isEphemeral ? '已从组长上下文接收临时派单' : '已完成常驻小兵编配',
+          detail: spec,
+          atMs: ts,
+          kind: SubAgentStepKind.report,
+        ),
+      ],
+    );
+    _subAgents.add(record);
+    notifyListeners();
+    unawaited(subAgentSyncPort.syncSpawned(record));
+    return record;
+  }
+
+  /// 更新小兵属性（如切换石雕形态、启停、重试、改常驻/临时或开关沙箱工具）。
+  void updateSubAgent(String id, SubAgentRecord Function(SubAgentRecord current) transform) {
+    final idx = _subAgents.indexWhere((s) => s.id == id);
+    if (idx < 0) return;
+    final next = transform(_subAgents[idx]);
+    _subAgents[idx] = next;
+    notifyListeners();
+    unawaited(subAgentSyncPort.syncUpdated(next));
+  }
+
+  /// 切换小兵运行/暂停状态（单兵容错隔离：不影响同组其他小兵）。
+  void toggleSubAgentPause(String id) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    updateSubAgent(id, (cur) {
+      final pausing = cur.status == SubAgentStatus.running || cur.status == SubAgentStatus.waiting;
+      return cur.copyWith(
+        status: pausing ? SubAgentStatus.paused : SubAgentStatus.running,
+        currentAction: pausing ? '已人工暂停' : '已恢复执行当前子任务',
+        steps: [
+          ...cur.steps,
+          SubAgentStep(
+            id: '$id-toggle-$now',
+            title: pausing ? '已暂停执行' : '已恢复执行',
+            detail: pausing ? '已暂停该小兵的隔离执行线程，同组其余小兵不受影响。' : '继续处理所属组长分派的子任务。',
+            atMs: now,
+            kind: SubAgentStepKind.tool,
+          ),
+        ],
+      );
+    });
+  }
+
+  /// 级联暂停某位组长麾下全部活跃小兵（供组长中止控制调用）。
+  void stopSubAgentsForLead(String parentAgentId) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var changed = false;
+    for (var i = 0; i < _subAgents.length; i++) {
+      final cur = _subAgents[i];
+      if (cur.parentAgentId != parentAgentId || !cur.status.isActive) continue;
+      final next = cur.copyWith(
+        status: SubAgentStatus.paused,
+        currentAction: '随组长级联暂停',
+        steps: [
+          ...cur.steps,
+          SubAgentStep(
+            id: '${cur.id}-cascade-$now',
+            title: '随组长级联中止',
+            detail: '组长触发全部暂停，该小兵已安全停止。',
+            atMs: now,
+            kind: SubAgentStepKind.report,
+          ),
+        ],
+      );
+      _subAgents[i] = next;
+      changed = true;
+      unawaited(subAgentSyncPort.syncUpdated(next));
+    }
+    if (changed) notifyListeners();
+  }
+
+  /// 人类在小兵面板直接发出隔离插话/纠偏指令（不污染组长主对话）。
+  /// TODO(backend-subagents)：后端补齐 `steer_sub_agent` RPC 后改为实时流式回传。
+  void steerSubAgent(String id, String instruction, {int? nowMs}) {
+    final text = instruction.trim();
+    if (text.isEmpty) return;
+    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    updateSubAgent(id, (cur) {
+      return cur.copyWith(
+        status: SubAgentStatus.running,
+        currentAction: '按人工纠偏调整中',
+        tokenEstimate: cur.tokenEstimate + 420,
+        steps: [
+          ...cur.steps,
+          SubAgentStep(id: '$id-steer-$ts', title: '人工插话纠偏', detail: text, atMs: ts, kind: SubAgentStepKind.humanSteer),
+          SubAgentStep(
+            id: '$id-ack-${ts + 1}',
+            title: '已纳入隔离上下文执行（本地演示）',
+            detail: '已记录最新约束并保持上下文隔离，完成后仅将结论回报给组长（待后端接入 steer_sub_agent 后实时执行）。',
+            atMs: ts + 1,
+            kind: SubAgentStepKind.report,
+          ),
+        ],
+      );
+    });
+    unawaited(subAgentSyncPort.syncSteered(id, text));
+  }
+
+  /// 移除/解散一名小兵。
+  void removeSubAgent(String id) {
+    final before = _subAgents.length;
+    _subAgents.removeWhere((s) => s.id == id);
+    if (_subAgents.length == before) return;
+    notifyListeners();
+    unawaited(subAgentSyncPort.syncRemoved(id));
+  }
+
+  /// 演示模式首次进入时，为前几颗在轨组长行星自动配置一组可爱的石雕小兵卫星，便于实机直接观感验证。
+  void seedDemoSubAgents(List<({String agentId, String agentName})> leads, {int? nowMs}) {
+    if (demoSubAgentsSeeded || leads.isEmpty) return;
+    demoSubAgentsSeeded = true;
+    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+
+    void add(SubAgentRecord r) {
+      if (_subAgents.any((x) => x.id == r.id)) return;
+      _subAgents.add(r);
+    }
+
+    final first = leads[0];
+    add(
+      SubAgentRecord(
+        id: 'demo-sub-${first.agentId}-1',
+        parentAgentId: first.agentId,
+        name: '检索兵',
+        specialty: '负责抓取原始公告、财报附注与外部公开数据，输出带页码的核验摘录给组长。',
+        charm: StoneCharmStyle.crescent,
+        tone: StoneCharmTone.gold,
+        lifecycle: SubAgentLifecycle.persistent,
+        status: SubAgentStatus.running,
+        currentAction: '比对 Q4 公告口径中',
+        tools: true,
+        tokenEstimate: 3820,
+        createdAtMs: ts - 180000,
+        steps: [
+          SubAgentStep(
+            id: 's1-1',
+            title: '拉取近 4 季公告原文（3 个来源）',
+            detail: '已完成公告目录索引，提取营收与毛利率对照表。',
+            atMs: ts - 140000,
+            kind: SubAgentStepKind.tool,
+          ),
+          SubAgentStep(
+            id: 's1-2',
+            title: '交叉核验同比口径差异',
+            detail: '发现一处一次性补贴并表调整，正在补标注释。',
+            atMs: ts - 60000,
+            kind: SubAgentStepKind.tool,
+          ),
+          SubAgentStep(
+            id: 's1-3',
+            title: '阶段摘录已就绪，待组长汇总',
+            detail: '已生成 12 行结构化核心指标，准备在全部核验完毕后回传给「${first.agentName}」。',
+            atMs: ts - 20000,
+            kind: SubAgentStepKind.report,
+          ),
+        ],
+      ),
+    );
+    add(
+      SubAgentRecord(
+        id: 'demo-sub-${first.agentId}-2',
+        parentAgentId: first.agentId,
+        name: '核对兵',
+        specialty: '核查数据单位、折线口径与表格加总，输出干净图表草稿。',
+        charm: StoneCharmStyle.starlet,
+        lifecycle: SubAgentLifecycle.persistent,
+        status: SubAgentStatus.idle,
+        currentAction: '待命 · 等待下一批数据',
+        tools: true,
+        tokenEstimate: 1290,
+        createdAtMs: ts - 160000,
+        steps: [
+          SubAgentStep(
+            id: 's2-1',
+            title: '完成上一轮表格加总校验',
+            detail: '全部 8 张对照表误差为 0，已交回组长。',
+            atMs: ts - 90000,
+            kind: SubAgentStepKind.report,
+          ),
+        ],
+      ),
+    );
+    add(
+      SubAgentRecord(
+        id: 'demo-sub-${first.agentId}-3',
+        parentAgentId: first.agentId,
+        name: '速查兵',
+        specialty: '组长拆活时临时派出的轻量化并行搜索分身，完成后自动收起。',
+        charm: StoneCharmStyle.comet,
+        tone: StoneCharmTone.gold,
+        lifecycle: SubAgentLifecycle.ephemeral,
+        status: SubAgentStatus.running,
+        currentAction: '并行检索行业基准值',
+        tools: true,
+        tokenEstimate: 940,
+        createdAtMs: ts - 45000,
+        steps: [
+          SubAgentStep(
+            id: 's3-1',
+            title: '并行检索 5 家可比公司毛利率中位数',
+            detail: '已拉取 4 家，正在补齐最后一家数据。',
+            atMs: ts - 15000,
+            kind: SubAgentStepKind.tool,
+          ),
+        ],
+      ),
+    );
+
+    if (leads.length >= 2) {
+      final second = leads[1];
+      add(
+        SubAgentRecord(
+          id: 'demo-sub-${second.agentId}-1',
+          parentAgentId: second.agentId,
+          name: '巡检兵',
+          specialty: '负责逐项核对发布前配置、环境变量与回归用例结果。',
+          charm: StoneCharmStyle.cloud,
+          lifecycle: SubAgentLifecycle.persistent,
+          status: SubAgentStatus.running,
+          currentAction: '复核 12 项上线检查项',
+          tools: true,
+          tokenEstimate: 2150,
+          createdAtMs: ts - 120000,
+          steps: [
+            SubAgentStep(
+              id: 's4-1',
+              title: '运行配置完整性扫描',
+              detail: '已通过 10/12 项检查，剩余 2 项正在复验。',
+              atMs: ts - 30000,
+              kind: SubAgentStepKind.tool,
+            ),
+          ],
+        ),
+      );
+      add(
+        SubAgentRecord(
+          id: 'demo-sub-${second.agentId}-2',
+          parentAgentId: second.agentId,
+          name: '日志兵',
+          specialty: '压缩长段报错与构建日志，只向组长回报关键根因。',
+          charm: StoneCharmStyle.crescent,
+          lifecycle: SubAgentLifecycle.persistent,
+          status: SubAgentStatus.idle,
+          currentAction: '待命 · 监听异常日志',
+          tools: false,
+          tokenEstimate: 510,
+          createdAtMs: ts - 110000,
+          steps: [
+            SubAgentStep(
+              id: 's5-1',
+              title: '最近一轮构建零警告',
+              detail: '已归档构建日志摘要。',
+              atMs: ts - 80000,
+              kind: SubAgentStepKind.report,
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (leads.length >= 3) {
+      final third = leads[2];
+      add(
+        SubAgentRecord(
+          id: 'demo-sub-${third.agentId}-1',
+          parentAgentId: third.agentId,
+          name: '校对兵',
+          specialty: '检查术语一致性、链接有效性并整理简短变更说明。',
+          charm: StoneCharmStyle.starlet,
+          tone: StoneCharmTone.gold,
+          lifecycle: SubAgentLifecycle.persistent,
+          status: SubAgentStatus.idle,
+          currentAction: '待命 · 随时校对草稿',
+          tools: false,
+          tokenEstimate: 780,
+          createdAtMs: ts - 95000,
+          steps: [
+            SubAgentStep(
+              id: 's6-1',
+              title: '完成上期周报术语校对',
+              detail: '修正 3 处简称不统一，已回报组长。',
+              atMs: ts - 70000,
+              kind: SubAgentStepKind.report,
+            ),
+          ],
+        ),
+      );
+    }
+
+    notifyListeners();
+  }
+
+  // ---------- 并发任务进度与每日固定例行（方案 A 裸悬细条 + 下缘护盾轨，详见 ui/shell/task_progress.dart） ----------
+  //
+  // TODO(backend-task-progress) — 后端协议空缺说明：
+  // 当前 `Task` 尚无 `progress` / `step_index` / `step_summary` / `estimated_remaining_ms` / `schedule_id`，
+  // `Schedule` 也暂无在线增删改 RPC 与历史平均耗时。此处先在全局 [AppState] 维护本地闭环并与真实后端数据统一聚合。
+  final _localProgressRuns = <TaskProgressItem>[];
+  final _localRoutines = <DailyRoutineItem>[];
+
+  /// 演示模式是否已完成首轮并发进度与每日例行注入（挂在全局，避免跨 980px 缩放重复注入）。
+  bool demoTaskProgressSeeded = false;
+
+  /// 预留：并发任务进度与例行排期的后端同步端口（当前默认空实现，不向主机发额外请求）。
+  TaskProgressSyncPort taskProgressSyncPort = const NoopTaskProgressSyncPort();
+
+  List<TaskProgressItem> get localProgressRuns => List.unmodifiable(_localProgressRuns);
+  List<DailyRoutineItem> get localRoutines => List.unmodifiable(_localRoutines);
+
+  /// 顶部进度条、下拉双栏面板、天穹星球悬停 ETA 卡三处共用的统一只读快照。
+  TaskProgressSnapshot taskProgressSnapshot({required List<BotBody> bodies, int? nowMs}) =>
+      TaskProgressSnapshot.collect(
+        bodies: bodies,
+        roles: allRoles,
+        tasks: tasks,
+        agentsWorking: agentsWorking,
+        schedules: schedules,
+        subAgents: _subAgents,
+        hostProgress: progress,
+        localRuns: _localProgressRuns,
+        localRoutines: _localRoutines,
+        nowMs: nowMs,
+      );
+
+  /// 派发一条新并发任务（立即按最新时间戳压入顶部最左侧头位）。
+  TaskProgressItem dispatchLocalProgressTask(
+    CreateTaskProgressDraft draft, {
+    required List<BotBody> bodies,
+    int? nowMs,
+  }) {
+    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final body = _bodyById(bodies, draft.agentId);
+    final style = body != null ? CelestialStyle.fromCelestial(body.celestial) : CelestialStyle.oceanic;
+    final name = body?.agent.name ?? agentName(draft.agentId);
+    final role = body == null || body.agent.role == 'demo' ? '数字员工' : roleName(body.agent.role);
+    final item = TaskProgressItem(
+      id: 'local-run-$ts-${_localProgressRuns.length}',
+      title: draft.title.trim(),
+      agentId: draft.agentId,
+      agentName: name,
+      celestial: style,
+      roleLabel: role,
+      kind: TaskTrackKind.adhoc,
+      stage: TaskRunStage.running,
+      progress: 0.18,
+      stepIndex: 1,
+      stepTotal: 4,
+      stepSummary: draft.stepSummary.isNotEmpty ? draft.stepSummary : '第 1/4 步 · 已派发并开始执行',
+      etaMinutes: draft.estimatedMinutes.clamp(1, 240),
+      dueMs: draft.dueMs,
+      createdAtMs: ts,
+      startedAtMs: ts,
+      source: TaskProgressSource.localDemo,
+    );
+    _localProgressRuns.insert(0, item);
+    notifyListeners();
+    unawaited(taskProgressSyncPort.syncDispatched(item));
+    return item;
+  }
+
+  /// 新增一条每日固定例行（立即追加到下缘 3.5px 护盾例行轨）。
+  DailyRoutineItem addLocalRoutine(CreateTaskProgressDraft draft, {required List<BotBody> bodies, int? nowMs}) {
+    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final body = _bodyById(bodies, draft.agentId);
+    final style = body != null ? CelestialStyle.fromCelestial(body.celestial) : CelestialStyle.ringed;
+    final name = body?.agent.name ?? agentName(draft.agentId);
+    final mins = parseTimeOfDayMinutes(draft.timeOfDay);
+    final hh = (mins ~/ 60).toString().padLeft(2, '0');
+    final mm = (mins % 60).toString().padLeft(2, '0');
+    final routine = DailyRoutineItem(
+      id: 'local-routine-$ts-${_localRoutines.length}',
+      title: draft.title.trim(),
+      cron: '${mins % 60} ${mins ~/ 60} * * *',
+      timeLabel: '$hh:$mm',
+      sortMinutesOfDay: mins,
+      agentId: draft.agentId,
+      roleId: body?.agent.role,
+      agentName: name,
+      celestial: style,
+      status: RoutineStatus.upcoming,
+      avgMinutes: draft.estimatedMinutes.clamp(1, 120),
+      detail: '每日 $hh:$mm 自动触发 · 均耗 ~${draft.estimatedMinutes} 分钟',
+      enabled: true,
+      source: TaskProgressSource.localDemo,
+    );
+    _localRoutines.add(routine);
+    notifyListeners();
+    unawaited(taskProgressSyncPort.syncRoutineSaved(routine));
+    return routine;
+  }
+
+  /// 立即触发一条固定例行：真实主机例行走 `runSchedule` 并刷新列表，本地例行立即在顶部最左压入运行段。
+  Future<String?> triggerRoutineNow(DailyRoutineItem item, {int? nowMs}) async {
+    if (item.source == TaskProgressSource.backendSchedule && connected && item.schedule != null) {
+      final result = await client.runSchedule(item.id);
+      try {
+        schedules = await client.listSchedules();
+      } on RequestError {
+        // 刷新失败不影响本次触发结果。
+      }
+      notifyListeners();
+      unawaited(taskProgressSyncPort.syncRoutineTriggered(item));
+      return result.message.threadId;
+    }
+
+    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final rIdx = _localRoutines.indexWhere((r) => r.id == item.id);
+    if (rIdx >= 0) {
+      _localRoutines[rIdx] = _localRoutines[rIdx].copyWith(
+        status: RoutineStatus.running,
+        detail: '已手动触发 · 正在执行中（预计 ~${item.avgMinutes}m）',
+      );
+    }
+    _localProgressRuns.removeWhere((x) => x.scheduleId == item.id && x.stage != TaskRunStage.done);
+    final run = TaskProgressItem(
+      id: 'local-routine-run-${item.id}-$ts',
+      title: item.title,
+      agentId: item.agentId ?? '',
+      agentName: item.agentName,
+      celestial: item.celestial,
+      roleLabel: '每日固定例行',
+      kind: TaskTrackKind.routine,
+      stage: TaskRunStage.running,
+      progress: 0.24,
+      stepIndex: 1,
+      stepTotal: 4,
+      stepSummary: '第 1/4 步 · 例行任务已启动',
+      etaMinutes: item.avgMinutes.clamp(1, 120),
+      createdAtMs: ts,
+      startedAtMs: ts,
+      scheduleId: item.id,
+      source: TaskProgressSource.localDemo,
+    );
+    _localProgressRuns.insert(0, run);
+    notifyListeners();
+    unawaited(taskProgressSyncPort.syncRoutineTriggered(item));
+    return null;
+  }
+
+  /// 本地演示闭环：把某条并发任务标记完成（同步更新关联例行槽为绿色完成）。
+  void completeLocalProgressRun(String id, {int? nowMs}) {
+    final idx = _localProgressRuns.indexWhere((x) => x.id == id);
+    if (idx < 0) return;
+    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final cur = _localProgressRuns[idx];
+    final dur = ((ts - cur.startedAtMs) / 60000).round().clamp(1, 180);
+    final next = cur.copyWith(
+      stage: TaskRunStage.done,
+      progress: 1.0,
+      stepIndex: cur.stepTotal,
+      stepSummary: '已完成交付',
+      clearEta: true,
+      clearBlocked: true,
+      completedAtMs: ts,
+      durationMinutes: dur,
+    );
+    _localProgressRuns[idx] = next;
+    if (cur.scheduleId != null) {
+      final rIdx = _localRoutines.indexWhere((r) => r.id == cur.scheduleId);
+      if (rIdx >= 0) {
+        _localRoutines[rIdx] = _localRoutines[rIdx].copyWith(
+          status: RoutineStatus.done,
+          lastDurationMinutes: dur,
+          detail: '今日已完成（用时 ${dur}m）',
+        );
+      }
+    }
+    notifyListeners();
+    unawaited(taskProgressSyncPort.syncUpdated(next));
+  }
+
+  /// 本地演示闭环：解除一条受阻任务的阻塞并恢复推进。
+  void unblockLocalProgressRun(String id) {
+    final idx = _localProgressRuns.indexWhere((x) => x.id == id);
+    if (idx < 0) return;
+    final cur = _localProgressRuns[idx];
+    final next = cur.copyWith(
+      stage: TaskRunStage.running,
+      progress: (cur.progress + 0.16).clamp(0.45, 0.85),
+      stepIndex: (cur.stepIndex + 1).clamp(1, cur.stepTotal),
+      stepSummary: '已解除阻塞，恢复并发执行',
+      etaMinutes: 8,
+      clearBlocked: true,
+    );
+    _localProgressRuns[idx] = next;
+    notifyListeners();
+    unawaited(taskProgressSyncPort.syncUpdated(next));
+  }
+
+  /// 演示模式首次进入时，按当前在轨星球自动注入一组并发任务 + 5 项每日固定例行，方便实机立即预览。
+  void seedDemoTaskProgress(List<BotBody> bodies, {int? nowMs}) {
+    if (demoTaskProgressSeeded || bodies.isEmpty) return;
+    demoTaskProgressSeeded = true;
+    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+
+    final b0 = bodies[0];
+    final b1 = bodies.length > 1 ? bodies[1] : b0;
+    final b2 = bodies.length > 2 ? bodies[2] : b1;
+    final b3 = bodies.length > 3 ? bodies[3] : b0;
+
+    final s0 = CelestialStyle.fromCelestial(b0.celestial);
+    final s1 = CelestialStyle.fromCelestial(b1.celestial);
+    final s2 = CelestialStyle.fromCelestial(b2.celestial);
+    final s3 = CelestialStyle.fromCelestial(b3.celestial);
+
+    _localRoutines.addAll([
+      DailyRoutineItem(
+        id: 'demo-rt-morning',
+        title: '中转站早巡检',
+        cron: '0 8 * * *',
+        timeLabel: '08:00',
+        sortMinutesOfDay: 8 * 60,
+        agentId: b1.agent.id,
+        agentName: b1.agent.name,
+        celestial: s1,
+        status: RoutineStatus.done,
+        avgMinutes: 5,
+        lastDurationMinutes: 5,
+        detail: '已于 08:05 正常完成（用时 5m）',
+        enabled: true,
+        source: TaskProgressSource.localDemo,
+      ),
+      DailyRoutineItem(
+        id: 'demo-rt-data',
+        title: '公开数据校核',
+        cron: '30 9 * * 1-5',
+        timeLabel: '09:30',
+        sortMinutesOfDay: 9 * 60 + 30,
+        agentId: b1.agent.id,
+        agentName: b1.agent.name,
+        celestial: s1,
+        status: RoutineStatus.done,
+        avgMinutes: 4,
+        lastDurationMinutes: 4,
+        detail: '已于 09:34 正常完成（用时 4m）',
+        enabled: true,
+        source: TaskProgressSource.localDemo,
+      ),
+      DailyRoutineItem(
+        id: 'demo-rt-prices',
+        title: '模型价格目录校对',
+        cron: '20 14 * * *',
+        timeLabel: '14:20',
+        sortMinutesOfDay: 14 * 60 + 20,
+        agentId: b1.agent.id,
+        agentName: b1.agent.name,
+        celestial: s1,
+        status: RoutineStatus.running,
+        avgMinutes: 6,
+        detail: '正在执行中 · 预计还剩 ~2m（80%）',
+        enabled: true,
+        source: TaskProgressSource.localDemo,
+      ),
+      DailyRoutineItem(
+        id: 'demo-rt-rates',
+        title: '盘后利率纪要',
+        cron: '0 17 * * 1-5',
+        timeLabel: '17:00',
+        sortMinutesOfDay: 17 * 60,
+        agentId: b3.agent.id,
+        agentName: b3.agent.name,
+        celestial: s3,
+        status: RoutineStatus.upcoming,
+        avgMinutes: 10,
+        detail: '17:00 自动触发 · 历史均耗 ~10m',
+        enabled: true,
+        source: TaskProgressSource.localDemo,
+      ),
+      DailyRoutineItem(
+        id: 'demo-rt-nightly',
+        title: '每日用量与报错晚报',
+        cron: '0 23 * * *',
+        timeLabel: '23:00',
+        sortMinutesOfDay: 23 * 60,
+        agentId: b1.agent.id,
+        agentName: b1.agent.name,
+        celestial: s1,
+        status: RoutineStatus.upcoming,
+        avgMinutes: 6,
+        detail: '23:00 自动触发 · 历史均耗 ~6m',
+        enabled: true,
+        source: TaskProgressSource.localDemo,
+      ),
+    ]);
+
+    _localProgressRuns.addAll([
+      TaskProgressItem(
+        id: 'demo-run-cpi',
+        title: '写 10 月 CPI 点评',
+        agentId: b0.agent.id,
+        agentName: b0.agent.name,
+        celestial: s0,
+        roleLabel: b0.agent.role == 'demo' ? '宏观研究' : roleName(b0.agent.role),
+        kind: TaskTrackKind.adhoc,
+        stage: TaskRunStage.running,
+        progress: 0.68,
+        stepIndex: 3,
+        stepTotal: 4,
+        stepSummary: '第 3/4 步 · 撰写结论与图表',
+        etaMinutes: 14,
+        dueMs: ts + 3 * 3600 * 1000,
+        createdAtMs: ts - 5000,
+        startedAtMs: ts - 18 * 60000,
+        subAgentNotes: const ['检索兵 ✓', '核对兵 ✓'],
+        source: TaskProgressSource.localDemo,
+      ),
+      TaskProgressItem(
+        id: 'demo-run-prices',
+        title: '模型价格目录校对',
+        agentId: b1.agent.id,
+        agentName: b1.agent.name,
+        celestial: s1,
+        roleLabel: b1.agent.role == 'demo' ? '运维测试' : roleName(b1.agent.role),
+        kind: TaskTrackKind.routine,
+        stage: TaskRunStage.running,
+        progress: 0.80,
+        stepIndex: 3,
+        stepTotal: 4,
+        stepSummary: '通常耗时 6m · 已运行 4m',
+        etaMinutes: 2,
+        createdAtMs: ts - 18000,
+        startedAtMs: ts - 4 * 60000,
+        scheduleId: 'demo-rt-prices',
+        subAgentNotes: const ['巡检兵 运行中'],
+        source: TaskProgressSource.localDemo,
+      ),
+      TaskProgressItem(
+        id: 'demo-run-spread',
+        title: '补拉美债利差历史',
+        agentId: b2.agent.id,
+        agentName: b2.agent.name,
+        celestial: s2,
+        roleLabel: b2.agent.role == 'demo' ? '量化数据' : roleName(b2.agent.role),
+        kind: TaskTrackKind.adhoc,
+        stage: TaskRunStage.blocked,
+        progress: 0.38,
+        stepIndex: 2,
+        stepTotal: 4,
+        stepSummary: '卡在第 2/4 步 · 缺少 FRED API Key',
+        blockedMinutes: 38,
+        createdAtMs: ts - 360000,
+        startedAtMs: ts - 45 * 60000,
+        subAgentNotes: const ['校对兵 暂停'],
+        source: TaskProgressSource.localDemo,
+      ),
+    ]);
+
+    notifyListeners();
+  }
+
+  BotBody? _bodyById(List<BotBody> bodies, String id) {
+    for (final b in bodies) {
+      if (b.agent.id == id) return b;
+    }
+    return null;
   }
 
   // ---------- 通知（F-16） ----------
@@ -636,6 +1365,7 @@ class AppState extends ChangeNotifier {
     threads = [];
     approvals = [];
     tasks = [];
+    schedules = [];
     reports = [];
     spend = null;
     progress = null;
@@ -824,6 +1554,15 @@ class AppState extends ChangeNotifier {
         // 主机太旧，没有进度表：星球头顶不画进度条，待办里没有时间轴。
         progress = null;
         progressOnHost = false;
+      }
+      if (isAdmin) {
+        try {
+          schedules = await c.listSchedules();
+        } on RequestError {
+          schedules = [];
+        }
+      } else {
+        schedules = [];
       }
       if (_client != c) return;
       if (!_agentForNewChosen) agentForNew = hasRules || agents.isEmpty ? null : agents.first.id;
