@@ -31,6 +31,7 @@ import 'sub_agent_panel.dart';
 import 'tokens.dart';
 import '../rework_note.dart';
 import '../org_editor.dart';
+import '../admin/schedule_editor.dart';
 
 /// 这位员工的一个对话（左栏的一行）。
 typedef AgentThread = ({String threadId, String title, int atMs, int count, bool waiting});
@@ -1335,6 +1336,22 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
     }
   }
 
+  /// 启停（m2-spec D-46）：主机回整张表，重新筛出这位员工的。
+  Future<void> _setEnabled(Schedule sc, bool enabled) async {
+    final state = AppScope.read(context);
+    try {
+      await state.client.setScheduleEnabled(sc.id, enabled: enabled);
+      await _load();
+    } on RequestError catch (e) {
+      if (mounted) showError(context, '没改成：$e');
+    }
+  }
+
+  Future<void> _edit(Schedule sc) async {
+    final list = await showScheduleEditor(context, existing: sc);
+    if (list != null && mounted) await _load();
+  }
+
   Future<void> _runNow(Schedule sc) async {
     final state = AppScope.read(context);
     setState(() => _running.add(sc.id));
@@ -1391,6 +1408,22 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
                 ),
               ),
               const SizedBox(width: 6),
+              Transform.scale(
+                scale: 0.75,
+                child: Switch(
+                  key: ValueKey('agent-schedule-enabled-${sc.id}'),
+                  value: sc.enabled,
+                  onChanged: (v) => _setEnabled(sc, v),
+                ),
+              ),
+              IconButton(
+                key: ValueKey('agent-schedule-edit-${sc.id}'),
+                tooltip: '编辑',
+                visualDensity: VisualDensity.compact,
+                iconSize: 15,
+                onPressed: () => _edit(sc),
+                icon: Icon(Icons.edit_outlined, color: s.inkTertiary),
+              ),
               TextButton(
                 key: ValueKey('agent-schedule-run-${sc.id}'),
                 style: TextButton.styleFrom(

@@ -416,6 +416,18 @@ extension IpRequests on IpClient {
   Future<SendResult> runSchedule(String scheduleId) async =>
       SendResult.fromJson(await _object(w.RequestRunSchedule(scheduleId: scheduleId)));
 
+  /// 新建一条定时任务，或按 id 整个替换（m2-spec D-46）。回复改完后的整张表。
+  Future<List<Schedule>> saveSchedule(Schedule schedule) =>
+      _list(w.RequestSaveSchedule(schedule: schedule.toWire()), Schedule.fromJson);
+
+  /// 启用或停用一条定时任务。回复改完后的整张表。
+  Future<List<Schedule>> setScheduleEnabled(String scheduleId, {required bool enabled}) =>
+      _list(w.RequestSetScheduleEnabled(scheduleId: scheduleId, enabled: enabled), Schedule.fromJson);
+
+  /// 删掉一条定时任务。回复改完后的整张表。
+  Future<List<Schedule>> deleteSchedule(String scheduleId) =>
+      _list(w.RequestDeleteSchedule(scheduleId: scheduleId), Schedule.fromJson);
+
   // ---------- 设备管理（“管理”权限，F-18） ----------
 
   Future<List<DeviceInfo>> listDevices() => _list(const w.RequestListDevices(), DeviceInfo.fromJson);

@@ -389,7 +389,16 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
             crate::rules::save(app, spec, accepted_draft).await?,
         )),
         Request::ListRuleDrafts => to_json(serde_json::to_value(crate::rules::drafts(app).await?)),
-        Request::ListSchedules => to_json(serde_json::to_value(app.schedules.views())),
+        Request::ListSchedules => to_json(serde_json::to_value(app.schedules().views())),
+        Request::SaveSchedule { schedule } => to_json(serde_json::to_value(
+            crate::org_admin::save_schedule(app, schedule).await?,
+        )),
+        Request::SetScheduleEnabled { schedule_id, enabled } => to_json(serde_json::to_value(
+            crate::org_admin::set_schedule_enabled(app, &schedule_id, enabled).await?,
+        )),
+        Request::DeleteSchedule { schedule_id } => to_json(serde_json::to_value(
+            crate::org_admin::delete_schedule(app, &schedule_id).await?,
+        )),
         Request::RunSchedule { schedule_id } => {
             to_json(serde_json::to_value(crate::schedule::run(app, &schedule_id).await?))
         }

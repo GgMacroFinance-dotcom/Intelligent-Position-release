@@ -204,6 +204,110 @@ void main() {
     await h.stop(tester);
   });
 
+  testWidgets('定时任务页：新建一条，发给指定的员工；主机回的整张表换上（D-46）', (tester) async {
+    final h = adminHarness();
+    final schedules = <Json>[];
+    h.host.handlers.addAll({
+      'list_schedules': (_) => schedules,
+      'save_schedule': (req) {
+        final spec = req['schedule'] as Json;
+        schedules.add({'spec': spec, 'next_run_ms': 5000, 'last_run': null});
+        return schedules;
+      },
+    });
+    await h.savePaired();
+    await h.start(tester);
+    await openAdmin(tester, h, '定时任务');
+    expect(find.textContaining('ip.yaml'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('schedule-new')));
+    await tester.pumpAndSettle();
+    expect(find.text('新建定时任务').last, findsOneWidget);
+    // 缺消息：不发。
+    await tester.enterText(find.byKey(const ValueKey('schedule-id')), 'cpi-weekly');
+    await tester.tap(find.byKey(const ValueKey('schedule-save')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('都要写'), findsOneWidget);
+    expect(h.host.requests.where((r) => r['type'] == 'save_schedule'), isEmpty);
+
+    await tester.enterText(find.byKey(const ValueKey('schedule-description')), '周一 CPI 点评');
+    await tester.enterText(find.byKey(const ValueKey('schedule-cron')), '0 9 * * 1');
+    await tester.enterText(find.byKey(const ValueKey('schedule-text')), '写一份上周 CPI 的点评');
+    await tester.tap(find.byKey(const ValueKey('schedule-role')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('岗位：宏观研究').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('schedule-agent-macro')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('宏观研究员').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('schedule-save')));
+    await tester.tap(find.byKey(const ValueKey('schedule-save')));
+    await tester.pumpAndSettle();
+    final sent = h.host.requests.lastWhere((r) => r['type'] == 'save_schedule')['schedule'] as Json;
+    expect(sent, {
+      'id': 'cpi-weekly',
+      'description': '周一 CPI 点评',
+      'cron': '0 9 * * 1',
+      'utc_offset': '+08:00',
+      'to': {'role': 'macro', 'agent': 'macro-1', 'escalate': false},
+      'text': '写一份上周 CPI 的点评',
+      'enabled': true,
+    });
+    expect(find.text('周一 CPI 点评'), findsOneWidget, reason: '换上主机回的表');
+    await h.stop(tester);
+  });
+
+  testWidgets('定时任务页：主机拒了框不关；启停发 set_schedule_enabled；删除要确认', (tester) async {
+    final h = adminHarness();
+    final schedules = [schedule('cpi')];
+    h.host.handlers.addAll({
+      'list_schedules': (_) => schedules,
+      'save_schedule': (_) => throw '定时任务 `cpi` 的 cron 有误：分钟要在 0 到 59 之间',
+      'set_schedule_enabled': (req) {
+        (schedules.single['spec'] as Json)['enabled'] = req['enabled'];
+        schedules.single['next_run_ms'] = null;
+        return schedules;
+      },
+      'delete_schedule': (req) {
+        schedules.removeWhere((s) => (s['spec'] as Json)['id'] == req['schedule_id']);
+        return schedules;
+      },
+    });
+    await h.savePaired();
+    await h.start(tester);
+    await openAdmin(tester, h, '定时任务');
+
+    await tester.tap(find.byKey(const ValueKey('schedule-edit-cpi')));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑定时任务 cpi'), findsOneWidget);
+    expect(find.byKey(const ValueKey('schedule-id')), findsNothing, reason: '编辑时 id 不能改');
+    await tester.enterText(find.byKey(const ValueKey('schedule-cron')), '61 9 * * 1');
+    await tester.ensureVisible(find.byKey(const ValueKey('schedule-save')));
+    await tester.tap(find.byKey(const ValueKey('schedule-save')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('分钟要在 0 到 59 之间'), findsOneWidget);
+    expect(find.text('编辑定时任务 cpi'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('schedule-enabled-cpi')));
+    await tester.pumpAndSettle();
+    final toggle = h.host.requests.lastWhere((r) => r['type'] == 'set_schedule_enabled');
+    expect(toggle, containsPair('schedule_id', 'cpi'));
+    expect(toggle, containsPair('enabled', false));
+    expect(find.text('已停用'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('schedule-edit-cpi')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('schedule-delete')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-delete-schedule')));
+    await tester.pumpAndSettle();
+    expect(h.host.requests.last, containsPair('type', 'delete_schedule'));
+    expect(find.textContaining('还没有定时任务'), findsOneWidget);
+    await h.stop(tester);
+  });
+
   testWidgets('没有定时任务时说明在哪配', (tester) async {
     final h = adminHarness();
     h.host.handlers['list_schedules'] = (_) => <Object>[];
