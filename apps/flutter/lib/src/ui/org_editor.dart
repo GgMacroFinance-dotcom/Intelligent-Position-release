@@ -67,6 +67,7 @@ class _RoleEditorState extends State<_RoleEditor> {
     text: widget.role.budgetPerDayUsd == null ? '' : '${widget.role.budgetPerDayUsd}',
   );
   late bool _approve = widget.role.approveCompletion;
+  late bool _plan = widget.role.reportPlan;
   late bool _coordinator = widget.role.coordinator;
   bool _saving = false;
   String? _error;
@@ -99,6 +100,7 @@ class _RoleEditorState extends State<_RoleEditor> {
       escalateModel: () => escalate.isEmpty ? null : escalate,
       budgetPerDayUsd: () => budget,
       approveCompletion: _approve,
+      reportPlan: _plan,
       coordinator: _coordinator,
     );
     setState(() {
@@ -164,6 +166,15 @@ class _RoleEditorState extends State<_RoleEditor> {
                 value: _approve,
                 onChanged: (v) => setState(() => _approve = v ?? false),
                 title: const Text('派给这个岗位的任务做完要我验收'),
+              ),
+              CheckboxListTile(
+                key: const ValueKey('role-report-plan'),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _plan,
+                onChanged: (v) => setState(() => _plan = v ?? false),
+                title: const Text('员工自报计划：开工先列步骤、做一步报一步'),
+                subtitle: const Text('进度条按计划走，哪一步要你拍板会提前列出来；每个任务多几次工具调用'),
               ),
               CheckboxListTile(
                 key: const ValueKey('role-coordinator'),
