@@ -6,6 +6,8 @@
 //     三栏顶栏严格落在同一条 42px 水平中线上，窗口左上角配备原生红绿灯（红关、黄收起、绿切换标准/高视野）。
 //   - 交互：点空白天空、按 Esc、点红/黄灯、或按住顶栏空白区往下拉均可流畅收起；绿灯在 72% 与 86% 高度间切换。
 
+import '../../l10n/l10n.dart';
+
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -27,8 +29,11 @@ enum PanelSection {
   tasks('任务', Icons.task_alt_outlined),
   roles('岗位', Icons.groups_outlined);
 
-  const PanelSection(this.label, this.icon);
-  final String label;
+  const PanelSection(this._label, this.icon);
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
   final IconData icon;
 
   /// 右栏（员工详情）默认统一先收起，把宽敞主空间留给中间对话与工作区；需要时再手动展开。
@@ -336,7 +341,7 @@ class _MacTrafficLightsState extends State<MacTrafficLights> {
         children: [
           dot(
             key: const ValueKey('window-close'),
-            tooltip: '关闭面板（Esc）',
+            tooltip: tr('关闭面板（Esc）'),
             fill: const Color(0xFFFF5F57),
             ring: const Color(0x47B41912),
             glyph: _TrafficGlyph.close,
@@ -344,7 +349,7 @@ class _MacTrafficLightsState extends State<MacTrafficLights> {
           ),
           dot(
             key: const ValueKey('window-collapse'),
-            tooltip: '收起窗口',
+            tooltip: tr('收起窗口'),
             fill: const Color(0xFFFEBC2E),
             ring: const Color(0x47B47300),
             glyph: _TrafficGlyph.minimize,
@@ -352,7 +357,7 @@ class _MacTrafficLightsState extends State<MacTrafficLights> {
           ),
           dot(
             key: const ValueKey('window-expand'),
-            tooltip: widget.expanded ? '恢复标准高度' : '展开更高视野',
+            tooltip: widget.expanded ? tr('恢复标准高度') : tr('展开更高视野'),
             fill: const Color(0xFF28C840),
             ring: const Color(0x47108224),
             glyph: widget.expanded ? _TrafficGlyph.restore : _TrafficGlyph.expand,
@@ -767,7 +772,7 @@ class _TopBar extends StatelessWidget {
             ),
             GlassIconButton(
               icon: detailOpen ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-              tooltip: detailOpen ? '收起员工详情' : '展开员工详情',
+              tooltip: detailOpen ? tr('收起员工详情') : tr('展开员工详情'),
               active: detailOpen,
               onPressed: onToggleDetail,
             ),
@@ -866,7 +871,7 @@ class _Sidebar extends StatelessWidget {
     Widget agentRow(BotBody b, {required bool chief}) {
       final color = chief ? panelGold : roleColorFor(state.allRoles, b.agent.role);
       final note = b.working
-          ? Text('在做', style: TextStyle(fontSize: 11, color: s.inkTertiary))
+          ? Text(tr('在做'), style: TextStyle(fontSize: 11, color: s.inkTertiary))
           : b.urgency >= 0.6 && !chief
           ? Container(
               width: 7,
@@ -940,13 +945,13 @@ class _Sidebar extends StatelessWidget {
                         )
                       : null,
                 ),
-              heading('幕僚长'),
+              heading(tr('幕僚长')),
               if (map.chief case final c?)
                 agentRow(c, chief: true)
               else
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 2, 16, 2),
-                  child: Text('空位', style: TextStyle(fontSize: 12.5, color: s.inkTertiary)),
+                  child: Text(tr('空位'), style: TextStyle(fontSize: 12.5, color: s.inkTertiary)),
                 ),
               for (final role in roleOrder) ...[
                 heading(roleNameFor(state.allRoles, role)),
@@ -989,7 +994,9 @@ class _ChatSection extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
                 child: Text(
-                  id == null ? '新对话' : (agent == null ? '对话' : '和 ${state.agentName(agent)} 的对话'),
+                  id == null
+                      ? tr('新对话')
+                      : (agent == null ? tr('对话') : tr('和 {name} 的对话', {'name': state.agentName(agent)})),
                   style: TextStyle(fontSize: 12.5, color: s.inkSecondary, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -1056,7 +1063,7 @@ class AgentSheetContent extends StatelessWidget {
         const SizedBox(width: 9),
         Expanded(
           child: Text(
-            b != null ? b.agent.name : (state.connected ? '幕僚长（空位）' : '幕僚长'),
+            b != null ? b.agent.name : (state.connected ? tr('幕僚长（空位）') : tr('幕僚长')),
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: s.ink),
           ),
@@ -1068,14 +1075,17 @@ class AgentSheetContent extends StatelessWidget {
       spacing: 6,
       runSpacing: 6,
       children: [
-        if (b != null) panelChip(b == map.chief ? '幕僚长' : roleNameFor(state.allRoles, b.agent.role), roleColor),
+        if (b != null) panelChip(b == map.chief ? tr('幕僚长') : roleNameFor(state.allRoles, b.agent.role), roleColor),
         panelChip('${celestial.name} ${celestial.english}', panelGold),
         if (b != null && b != map.chief) ...[
           panelChip(
-            '紧急度 ${(b.urgency * 100).round()}% · ${urgencyBands.firstWhere((x) => b.urgency >= x.at).label}',
+            tr('紧急度 {percent}% · {band}', {
+              'percent': (b.urgency * 100).round(),
+              'band': urgencyBands.firstWhere((x) => b.urgency >= x.at).label,
+            }),
             urgencyColorFor(b.urgency),
           ),
-          panelChip('重要度 ${(b.importance * 100).round()}%', const Color(0xFF5A5243)),
+          panelChip(tr('重要度 {percent}%', {'percent': (b.importance * 100).round()}), const Color(0xFF5A5243)),
         ],
       ],
     );
@@ -1109,10 +1119,10 @@ class AgentSheetContent extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('[[关联]]', style: sectionTitle),
+                Text(tr('[[关联]]'), style: sectionTitle),
                 const SizedBox(height: 7),
                 if (neighborIds.isEmpty)
-                  Text('暂无', style: TextStyle(fontSize: 12, color: s.inkTertiary))
+                  Text(tr('暂无'), style: TextStyle(fontSize: 12, color: s.inkTertiary))
                 else
                   Wrap(
                     spacing: 6,
@@ -1127,10 +1137,10 @@ class AgentSheetContent extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('当前未连接主机。', style: cardTitle),
+                Text(tr('当前未连接主机。'), style: cardTitle),
                 const SizedBox(height: 6),
                 Text(
-                  '连上主机后会在这里显示幕僚长的状态、关联员工和待处理审批。',
+                  tr('连上主机后会在这里显示幕僚长的状态、关联员工和待处理审批。'),
                   style: TextStyle(fontSize: 12, color: s.inkSecondary, height: 1.5),
                 ),
               ],
@@ -1141,16 +1151,18 @@ class AgentSheetContent extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('太阳的位置留给幕僚长。', style: cardTitle),
+                Text(tr('太阳的位置留给幕僚长。'), style: cardTitle),
                 const SizedBox(height: 6),
                 Text(
-                  '主机上没有协调员岗位。在 ip.yaml 里给协调岗位写上 coordinator: true（并给它配一位员工），'
-                  '它的员工就会坐到这里，其他员工绕着它转。',
+                  tr('主机上没有协调员岗位。在 ip.yaml 里给协调岗位写上 coordinator: true（并给它配一位员工），它的员工就会坐到这里，其他员工绕着它转。'),
                   style: TextStyle(fontSize: 12, color: s.inkSecondary, height: 1.5),
                 ),
                 if (map.routingWaiting > 0) ...[
                   const SizedBox(height: 8),
-                  Text('有 ${map.routingWaiting} 条消息等你分派，在“待办”里。', style: TextStyle(fontSize: 12, color: s.warning)),
+                  Text(
+                    tr('有 {routingWaiting} 条消息等你分派，在“待办”里。', {'routingWaiting': map.routingWaiting}),
+                    style: TextStyle(fontSize: 12, color: s.warning),
+                  ),
                 ],
               ],
             ),
@@ -1160,15 +1172,18 @@ class AgentSheetContent extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(b == map.chief ? '幕僚长在中心，统筹派活。' : '为什么在这条轨道上', style: cardTitle),
+                Text(b == map.chief ? tr('幕僚长在中心，统筹派活。') : tr('为什么在这条轨道上'), style: cardTitle),
                 const SizedBox(height: 6),
                 for (final r in b.reasons) _reasonRow(context, r),
                 if (b == map.chief && map.routingWaiting > 0)
-                  _reasonRow(context, Reason('有 ${map.routingWaiting} 条消息等你分派（在“待办”里）', 0.8)),
+                  _reasonRow(
+                    context,
+                    Reason(tr('有 {routingWaiting} 条消息等你分派（在“待办”里）', {'routingWaiting': map.routingWaiting}), 0.8),
+                  ),
                 const SizedBox(height: 10),
                 Container(height: 0.5, color: s.edge),
                 const SizedBox(height: 9),
-                Text('为什么这么大', style: sectionTitle),
+                Text(tr('为什么这么大'), style: sectionTitle),
                 const SizedBox(height: 5),
                 for (final n in b.importanceNotes)
                   Padding(

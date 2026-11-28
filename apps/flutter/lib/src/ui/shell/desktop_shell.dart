@@ -15,6 +15,8 @@
 //   - 角落：左上角 Apple Liquid Glass 红绿灯待办小组件；左下角 Liquid Glass“我”与连接状态；
 //     右下角 Liquid Glass「+ 新建 Bot」（方案 1：9 种实机 GPU 星球选星新建，严格排除太阳）与暂留的“面板”入口。
 
+import '../../l10n/l10n.dart';
+
 import 'dart:async' show Timer, unawaited;
 import 'dart:io' show Platform;
 import 'dart:math' as math;
@@ -401,10 +403,16 @@ class _DesktopShellState extends State<DesktopShell> {
       _createBotOpen = false;
     });
     // 创建完成后直接回到天穹看到新星球以手选形态落入外环；只建在本机时说明是本地演示。
-    final where = created.onHost ? '已在主机上新建' : '已在本机新建（本地演示，主机上没有）';
+    final where = created.onHost ? tr('已在主机上新建') : tr('已在本机新建（本地演示，主机上没有）');
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text('$where「${created.agent.name}」（${created.celestial.name}），落在星图外环'),
+        content: Text(
+          tr('{where}「{agentName}」（{celestialName}），落在星图外环', {
+            'where': where,
+            'agentName': created.agent.name,
+            'celestialName': created.celestial.name,
+          }),
+        ),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 3),
       ),
@@ -743,8 +751,8 @@ class _DesktopShellState extends State<DesktopShell> {
                     st.triggerDemoCompletionApproval(
                       agentId: b.agent.id,
                       agentName: b.agent.name,
-                      taskTitle: i == 0 ? 'Q4 竞品调研简报整理完毕' : '新版本发布检查清单已核验',
-                      summary: i == 0 ? '已整理 6 家竞品动态并输出结论摘要，等待你的审批通过后归档。' : '全部 12 项上线前校验均已通过，请确认审批放行。',
+                      taskTitle: i == 0 ? tr('Q4 竞品调研简报整理完毕') : tr('新版本发布检查清单已核验'),
+                      summary: i == 0 ? tr('已整理 6 家竞品动态并输出结论摘要，等待你的审批通过后归档。') : tr('全部 12 项上线前校验均已通过，请确认审批放行。'),
                     );
                   }
                 });
@@ -930,10 +938,10 @@ class _DesktopShellState extends State<DesktopShell> {
               final sunCy = _open ? topCenterY : centerY;
 
               final chief = map.chief;
-              final sunLabel = chief?.agent.name ?? (state.connected ? '幕僚长' : '幕僚长');
+              final sunLabel = chief?.agent.name ?? (state.connected ? tr('幕僚长') : tr('幕僚长'));
               final sunSub = chief != null
-                  ? (chief.working ? '幕僚长 · 正在处理' : '幕僚长 · 太阳')
-                  : (state.connected ? '太阳 · 空位' : '未连接主机');
+                  ? (chief.working ? tr('幕僚长 · 正在处理') : tr('幕僚长 · 太阳'))
+                  : (state.connected ? tr('太阳 · 空位') : tr('未连接主机'));
               final sunUrgentColor = chief != null ? _statusDotColor(chief, routingWaiting: map.routingWaiting) : null;
               final allowDemoTrigger = _demoPlanetCount > 0 || _demoApprovalCount > 0;
               final panelMap = (_agent != null && _agent!.startsWith(_demoPrefix))
@@ -1027,7 +1035,10 @@ class _DesktopShellState extends State<DesktopShell> {
                               final alloc = prioritySnapshot.of(id);
                               final subAgents = state.subAgentsForParent(id);
                               final zoomPill = (!_open && !isDocked && _zoomHudAgentId == id && alloc != null)
-                                  ? '重要度 ${importancePercent(body.importance)}% · 顺位 #${alloc.rank}'
+                                  ? tr('重要度 {percent}% · 顺位 #{rank}', {
+                                      'percent': importancePercent(body.importance),
+                                      'rank': alloc.rank,
+                                    })
                                   : null;
                               return _OrbitingPlanetItem(
                                 key: ValueKey('planet-item-$id'),
@@ -1120,8 +1131,8 @@ class _DesktopShellState extends State<DesktopShell> {
                               clock: _clock,
                               onHoverChanged: (h) => setState(() => _hoveredBodyId = h ? '__sun__' : null),
                               semanticsLabel: chief != null
-                                  ? '太阳：${chief.agent.name}'
-                                  : (state.connected ? '太阳（幕僚长空位）' : '太阳（未连接）'),
+                                  ? tr('太阳：{agentName}', {'agentName': chief.agent.name})
+                                  : (state.connected ? tr('太阳（幕僚长空位）') : tr('太阳（未连接）')),
                               onTap: _toggleSun,
                             ),
                           ),
@@ -1213,7 +1224,7 @@ class _DesktopShellState extends State<DesktopShell> {
                           return const SizedBox.shrink();
                         }
                         final hoveredRole = hoveredBody.agent.role == 'demo'
-                            ? '演示星球'
+                            ? tr('演示星球')
                             : roleNameFor(state.allRoles, hoveredBody.agent.role);
                         return Positioned.fill(
                           key: ValueKey('planet-hover-eta-layer-${hoveredBody.agent.id}'),
@@ -1461,8 +1472,8 @@ List<BotBody> _demoBodiesFor(
   if (_demoPlanetCount == 0) return const [];
   final used = {for (final b in real) b.celestial.id};
   final catalog = <({Celestial celestial, String label})>[
-    for (final p in planets) (celestial: p, label: '演示·${p.name[0]}'),
-    (celestial: stars.first, label: '演示·恒星'),
+    for (final p in planets) (celestial: p, label: tr('演示·{initial}', {'initial': p.name[0]})),
+    (celestial: stars.first, label: tr('演示·恒星')),
   ];
   final missing = [
     for (final item in catalog)
@@ -1485,9 +1496,13 @@ List<BotBody> _demoBodiesFor(
           celestial: pool[i % pool.length].celestial,
           urgency: rework ? 0.52 : urgencies[i % urgencies.length],
           importance: effImp,
-          reasons: rework ? const [Reason('审批打回 · 修改中', 0.52)] : const [Reason('演示', 0)],
+          reasons: rework ? [Reason(tr('审批打回 · 修改中'), 0.52)] : [Reason(tr('演示'), 0)],
           importanceNotes: [
-            if (manualImp != null) '已手动调节重要度：${importancePercent(effImp)}%（自动参考 ${importancePercent(autoImp)}%）',
+            if (manualImp != null)
+              tr('已手动调节重要度：{manual}%（自动参考 {auto}%）', {
+                'manual': importancePercent(effImp),
+                'auto': importancePercent(autoImp),
+              }),
           ],
           focusThreadId: null,
           working: rework,
@@ -1887,8 +1902,8 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
     const radius = _OrbitingPlanetItem.bakeRadius;
     final extent = CelestialBody.extentFor(radius, style);
     final seed = w._seed;
-    final role = body.agent.role == 'demo' ? '演示星球' : roleNameFor(w.roles, body.agent.role);
-    final statusWord = w.isApprovalDocked ? '已完成 · 待审批' : (body.working ? '正在处理' : body.reasons.first.text);
+    final role = body.agent.role == 'demo' ? tr('演示星球') : roleNameFor(w.roles, body.agent.role);
+    final statusWord = w.isApprovalDocked ? tr('已完成 · 待审批') : (body.working ? tr('正在处理') : body.reasons.first.text);
     final dotColor = w.isApprovalDocked ? const Color(0xFFFEBC2E) : _statusDotColor(body);
     final isDragging = w.dragCenter != null;
     final evictTrack = w.evictTargetTrackId != null ? OrbitTrack.byId(w.evictTargetTrackId!) : null;
@@ -1924,7 +1939,10 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
       haze: _readHaze,
       repaint: _motion,
       semanticsLabel: w.isApprovalDocked
-          ? '${body.celestial.name}：${body.agent.name}（已完成，待审批）'
+          ? tr('{celestialName}：{agentName}（已完成，待审批）', {
+              'celestialName': body.celestial.name,
+              'agentName': body.agent.name,
+            })
           : '${body.celestial.name}：${body.agent.name}',
       onTap: w.onTap,
     );
@@ -2004,7 +2022,7 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
         final labelSubtitle = w.sheetOpen
             ? null
             : evictTrack != null
-            ? '将移至${evictTrack.label}'
+            ? tr('将移至{label}', {'label': evictTrack.label})
             : showBar && progress!.phase.moving
             ? '$role · ${progressCaption(progress, board, nowMs)}'
             : '$role · $statusWord';
@@ -2427,9 +2445,9 @@ class _CompletionApprovalDock extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(textStart, 0, 11, 0),
           child: Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  '完成 · 待审批',
+                  tr('完成 · 待审批'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: ink, fontSize: 12.5, fontWeight: FontWeight.w600),
@@ -2546,9 +2564,9 @@ class _CompletionApprovalPopover extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 7),
-                          const Expanded(
+                          Expanded(
                             child: Text(
-                              '完成 · 待审批',
+                              tr('完成 · 待审批'),
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
@@ -2558,7 +2576,7 @@ class _CompletionApprovalPopover extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            '${entries.length} 项',
+                            tr('{entriesCount} 项', {'entriesCount': entries.length}),
                             style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
@@ -2642,7 +2660,7 @@ class _CompletionPopoverRowState extends State<_CompletionPopoverRow> {
       await AppScope.read(context)
           .decideCompletionApproval(widget.item, decision, note: (note?.isEmpty ?? true) ? null : note);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '审批操作失败：$e');
+      if (mounted) showError(context, tr('审批操作失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -2725,7 +2743,7 @@ class _CompletionPopoverRowState extends State<_CompletionPopoverRow> {
               const SizedBox(width: 8),
               _QuickDecisionButton(
                 key: ValueKey('popover-completion-approve-${item.agentId}'),
-                tooltip: '审批通过',
+                tooltip: tr('审批通过'),
                 icon: Icons.check_rounded,
                 color: const Color(0xFF15803D),
                 bg: const Color(0x1C16A34A),
@@ -2735,7 +2753,7 @@ class _CompletionPopoverRowState extends State<_CompletionPopoverRow> {
               const SizedBox(width: 5),
               _QuickDecisionButton(
                 key: ValueKey('popover-completion-reject-${item.agentId}'),
-                tooltip: '打回修改',
+                tooltip: tr('打回修改'),
                 icon: Icons.undo_rounded,
                 color: const Color(0xFF9A5800),
                 bg: const Color(0x1414171F),
@@ -3216,10 +3234,10 @@ class _OrbitCapacityBadges extends StatelessWidget {
                   : '$curCount/${track.capacity}';
               final tag = isTarget
                   ? (isOrigin
-                        ? '当前'
+                        ? tr('当前')
                         : willReplace
-                        ? '替换'
-                        : '吸附')
+                        ? tr('替换')
+                        : tr('吸附'))
                   : null;
 
               final left = (anchor.dx + 12).clamp(12.0, math.max(12.0, stageWidth - 138.0)).toDouble();
@@ -3358,7 +3376,7 @@ class _CreateBotBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     const ink = Color(0xFF14171F);
     return Tooltip(
-      message: active ? '关闭新建 Bot 弹窗' : '选择星球形态并新建 Bot',
+      message: active ? tr('关闭新建 Bot 弹窗') : tr('选择星球形态并新建 Bot'),
       child: _SkyGlassCapsule(
         key: const ValueKey('create-bot-bubble'),
         onTap: onTap,
@@ -3372,7 +3390,7 @@ class _CreateBotBubble extends StatelessWidget {
                 Icon(active ? Icons.close_rounded : Icons.add_rounded, size: 16.5, color: ink),
                 const SizedBox(width: 5.5),
                 Text(
-                  active ? '取消新建' : '新建 Bot',
+                  active ? tr('取消新建') : tr('新建 Bot'),
                   style: const TextStyle(color: ink, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ],
@@ -3396,7 +3414,7 @@ class _PanelBubble extends StatelessWidget {
     final badge = state.inboxCount;
     const ink = Color(0xFF14171F);
     return Tooltip(
-      message: '打开面板',
+      message: tr('打开面板'),
       child: _SkyGlassCapsule(
         key: const ValueKey('panel-bubble'),
         onTap: onTap,
@@ -3409,8 +3427,8 @@ class _PanelBubble extends StatelessWidget {
               children: [
                 const Icon(Icons.space_dashboard_outlined, size: 15.5, color: ink),
                 const SizedBox(width: 7),
-                const Text(
-                  '面板',
+                Text(
+                  tr('面板'),
                   style: TextStyle(color: ink, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 if (badge > 0) ...[
@@ -3447,10 +3465,10 @@ class _Footer extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final (String label, Color color) = switch (state.status) {
-      _ when state.rejected != null => ('被主机拒绝', const Color(0xFFFF5F57)),
-      ConnStatus.open => ('已连接', const Color(0xFF28C840)),
-      ConnStatus.connecting => ('正在连接', const Color(0xFFFEBC2E)),
-      ConnStatus.closed => ('断开了', const Color(0xFFFF5F57)),
+      _ when state.rejected != null => (tr('被主机拒绝'), const Color(0xFFFF5F57)),
+      ConnStatus.open => (tr('已连接'), const Color(0xFF28C840)),
+      ConnStatus.connecting => (tr('正在连接'), const Color(0xFFFEBC2E)),
+      ConnStatus.closed => (tr('断开了'), const Color(0xFFFF5F57)),
     };
     final host = state.host?.address.origin.host ?? '';
     const ink = Color(0xFF14171F);
@@ -3491,7 +3509,7 @@ class _Footer extends StatelessWidget {
       return Row(
         children: [
           Tooltip(
-            message: '我',
+            message: tr('我'),
             child: _SkyGlassCapsule(circle: true, onTap: onSettings, child: avatarContent),
           ),
           const SizedBox(width: 8),
@@ -3505,7 +3523,7 @@ class _Footer extends StatelessWidget {
     return Row(
       children: [
         Tooltip(
-          message: '我',
+          message: tr('我'),
           child: Material(
             color: const Color(0x94FFFFFF),
             shape: const CircleBorder(side: BorderSide(color: Color(0xB3FFFFFF), width: 0.6)),

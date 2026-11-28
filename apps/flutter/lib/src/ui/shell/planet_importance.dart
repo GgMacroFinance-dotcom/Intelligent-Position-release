@@ -30,6 +30,8 @@
 //      前端届时直接订阅 [ContentionFeedbackPort] 即可在天穹和提示条中实时呈现，无需重构交互状态。
 // =============================================================================
 
+import '../../l10n/l10n.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -121,9 +123,12 @@ enum PriorityTier {
   /// 后台顺延（< 20%）：资源充足时照常运行，冲突时优先让位于大星球。
   deferred('紧张时退让');
 
-  const PriorityTier(this.label);
+  const PriorityTier(this._label);
 
-  final String label;
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
 
   static PriorityTier fromImportance(double importance) {
     final v = importance.clamp(0.0, 1.0);

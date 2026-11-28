@@ -7,6 +7,8 @@
 //   - 八大行星统一走细腻版（更小的字、`1 2 1` 插缝叠印、表面小图加密+平滑+两张之间插值）；太阳与恒星走旧版（恒星球边做平滑圆形切割）；
 //   - 选中时整体自然变亮（240ms 平滑过渡，不加外框光环）；即使天体停转（frozen），选中过渡也照常走完。
 
+import '../../l10n/l10n.dart';
+
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -32,10 +34,13 @@ enum CelestialStyle {
   gilded('金星', Color(0xFFE3B18A)),
   star('恒星', Color(0xFFD8E6FF));
 
-  const CelestialStyle(this.bodyName, this.fallbackColor);
+  const CelestialStyle(this._bodyName, this.fallbackColor);
 
   /// 天体本名（不附加修饰定语）。
-  final String bodyName;
+  final String _bodyName;
+
+  /// 显示用的天体名（跟着界面语言）。
+  String get bodyName => tr(_bodyName);
   final Color fallbackColor;
 
   /// 着色器里对应的形态编号。
@@ -364,7 +369,7 @@ class _CelestialBodyState extends State<CelestialBody> with WidgetsBindingObserv
       child: Semantics(
         button: true,
         selected: w.selected,
-        label: w.semanticsLabel,
+        label: tr(w.semanticsLabel),
         child: Stack(
           children: [
             Positioned.fill(

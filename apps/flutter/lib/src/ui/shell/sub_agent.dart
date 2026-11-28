@@ -36,6 +36,8 @@
 
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
+
 /// 小兵卫星的可爱石雕外观形态（文艺复兴暖白石灰岩 3D 厚切浮雕 + 极克制阴刻微笑，一眼与 9 大彩色组长行星区分开）。
 enum StoneCharmStyle {
   /// 石弯月（外背饱满、两头保留尖角的弯弯新月 + 闭眼浅笑阴刻）
@@ -50,9 +52,12 @@ enum StoneCharmStyle {
   /// 石小云（三瓣软萌石雕小云 + 小豆眼微笑）
   cloud('石小云', 'cloud');
 
-  const StoneCharmStyle(this.label, this.wireId);
+  const StoneCharmStyle(this._label, this.wireId);
 
-  final String label;
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
   final String wireId;
 
   static StoneCharmStyle fromWire(String? raw) {
@@ -75,9 +80,12 @@ enum StoneCharmTone {
   /// 鎏金：文艺复兴古法鎏金 3D 浮雕
   gold('鎏金', 'gold');
 
-  const StoneCharmTone(this.label, this.wireId);
+  const StoneCharmTone(this._label, this.wireId);
 
-  final String label;
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
   final String wireId;
 
   static StoneCharmTone fromWire(String? raw) {
@@ -96,9 +104,12 @@ enum SubAgentLifecycle {
   /// 临时任务兵：组长拆活时临时派出的执行分身，完成后可收起归档，视觉更轻透。
   ephemeral('临时', 'ephemeral');
 
-  const SubAgentLifecycle(this.label, this.wireId);
+  const SubAgentLifecycle(this._label, this.wireId);
 
-  final String label;
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
   final String wireId;
 }
 
@@ -111,9 +122,12 @@ enum SubAgentStatus {
   paused('已暂停'),
   failed('异常');
 
-  const SubAgentStatus(this.label);
+  const SubAgentStatus(this._label);
 
-  final String label;
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
 
   bool get isActive => this == SubAgentStatus.running || this == SubAgentStatus.waiting;
 }

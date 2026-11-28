@@ -9,6 +9,8 @@
 //     挂在底部左侧极轻文字开关处，点开才平滑展开，平时绝不打扰第一屏纯净感。
 //   - 后端协议空缺详细文档与提案字段集中在 local_bot.dart。
 
+import '../../l10n/l10n.dart';
+
 import 'dart:async' show unawaited;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -155,7 +157,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
     final state = AppScope.read(context);
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = '请填写 Bot 名字');
+      setState(() => _error = tr('请填写 Bot 名字'));
       return;
     }
 
@@ -167,7 +169,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
     if (budgetText.isNotEmpty) {
       final parsed = double.tryParse(budgetText);
       if (parsed == null || parsed <= 0 || parsed.isNaN) {
-        setState(() => _error = '每日预算需填写大于 0 的数字（美元），如 2');
+        setState(() => _error = tr('每日预算需填写大于 0 的数字（美元），如 2'));
         return;
       }
       budget = parsed;
@@ -194,7 +196,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
       final created = await state.createBot(draft);
       if (mounted) widget.onCreated(created);
     } on RequestError catch (e) {
-      if (mounted) setState(() => _error = '主机没能新建：$e');
+      if (mounted) setState(() => _error = tr('主机没能新建：{e}', {'e': e}));
     } on ArgumentError catch (e) {
       if (mounted) setState(() => _error = '${e.message}');
     } finally {
@@ -287,10 +289,10 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                       crossAxisAlignment: CrossAxisAlignment.stretch,
                                       children: [
                                         // 1. 极简顶栏：只放“新建 Bot”标题（右上角关闭按钮绝对定位对齐 duskbot）。
-                                        const Padding(
+                                        Padding(
                                           padding: EdgeInsets.fromLTRB(18, 16, 48, 6),
                                           child: Text(
-                                            '新建 Bot',
+                                            tr('新建 Bot'),
                                             style: TextStyle(
                                               fontSize: 14,
                                               fontWeight: FontWeight.w600,
@@ -321,7 +323,10 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                                 // 大球下方只标一句极轻本名（已占用时顺带轻提示，零花哨定语）
                                                 Text(
                                                   usedCount > 0
-                                                      ? '${selectedStyle.bodyName} · 在轨 $usedCount 颗'
+                                                      ? tr('{bodyName} · 在轨 {usedCount} 颗', {
+                                                          'bodyName': selectedStyle.bodyName,
+                                                          'usedCount': usedCount,
+                                                        })
                                                       : selectedStyle.bodyName,
                                                   key: const ValueKey('create-bot-selected-label'),
                                                   textAlign: TextAlign.center,
@@ -355,7 +360,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                                   decoration: InputDecoration(
                                                     counterText: '',
                                                     isDense: true,
-                                                    hintText: '给 Bot 起个名字',
+                                                    hintText: tr('给 Bot 起个名字'),
                                                     hintStyle: const TextStyle(
                                                       fontSize: 13.5,
                                                       fontWeight: FontWeight.w400,
@@ -386,10 +391,10 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                                   ),
                                                 ),
                                                 if (sameNameExists)
-                                                  const Padding(
+                                                  Padding(
                                                     padding: EdgeInsets.only(top: 2, bottom: 2),
                                                     child: Text(
-                                                      '已有同名员工，仍可继续创建',
+                                                      tr('已有同名员工，仍可继续创建'),
                                                       textAlign: TextAlign.center,
                                                       style: TextStyle(fontSize: 11.5, color: inkSecondary),
                                                     ),
@@ -466,7 +471,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                                     mainAxisSize: MainAxisSize.min,
                                                     children: [
                                                       Text(
-                                                        '岗位与高级设置',
+                                                        tr('岗位与高级设置'),
                                                         style: TextStyle(
                                                           fontSize: 12.5,
                                                           color: _advancedOpen ? ink : inkSecondary,
@@ -487,7 +492,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                               ),
                                               const Spacer(),
                                               _PillActionButton(
-                                                label: '取消',
+                                                label: tr('取消'),
                                                 background: const Color(0x16FFFFFF),
                                                 hoverBackground: const Color(0x26FFFFFF),
                                                 foreground: ink,
@@ -496,7 +501,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                               const SizedBox(width: 8),
                                               _PillActionButton(
                                                 key: const ValueKey('create-bot-submit'),
-                                                label: '创建',
+                                                label: tr('创建'),
                                                 background: canSubmit
                                                     ? const Color(0xFFF6F9FF)
                                                     : const Color(0x1AFFFFFF),
@@ -517,7 +522,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                       right: 10,
                                       top: 10,
                                       child: Tooltip(
-                                        message: '关闭',
+                                        message: tr('关闭'),
                                         child: Material(
                                           color: Colors.transparent,
                                           shape: const CircleBorder(),
@@ -837,7 +842,9 @@ class _CelestialTileState extends State<_CelestialTile> {
         : const Color(0x00EAF2FF);
 
     return Tooltip(
-      message: widget.usedCount > 0 ? '${st.bodyName} · 在轨 ${widget.usedCount} 颗' : st.bodyName,
+      message: widget.usedCount > 0
+          ? tr('{bodyName} · 在轨 {usedCount} 颗', {'bodyName': st.bodyName, 'usedCount': widget.usedCount})
+          : st.bodyName,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
@@ -1055,8 +1062,8 @@ class _RoleAndAdvancedSection extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Text(
-              '归属岗位',
+            Text(
+              tr('归属岗位'),
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: ink),
             ),
             const Spacer(),
@@ -1078,14 +1085,14 @@ class _RoleAndAdvancedSection extends StatelessWidget {
           _CompactField(
             key: const ValueKey('create-bot-role-name-input'),
             controller: roleNameCtrl,
-            hintText: '岗位名称（留空默认同 Bot 名）',
+            hintText: tr('岗位名称（留空默认同 Bot 名）'),
           ),
           const SizedBox(height: 8),
           _CompactField(
             key: const ValueKey('create-bot-role-desc-input'),
             controller: roleDescCtrl,
             maxLines: 2,
-            hintText: '职责说明（对应 ip.yaml description，参与自动路由）',
+            hintText: tr('职责说明（对应 ip.yaml description，参与自动路由）'),
           ),
           const SizedBox(height: 8),
           Row(
@@ -1094,7 +1101,7 @@ class _RoleAndAdvancedSection extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('默认模型', style: TextStyle(fontSize: 11, color: inkSecondary)),
+                    Text(tr('默认模型'), style: TextStyle(fontSize: 11, color: inkSecondary)),
                     const SizedBox(height: 4),
                     _CompactField(
                       key: const ValueKey('create-bot-model-input'),
@@ -1109,12 +1116,12 @@ class _RoleAndAdvancedSection extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('升级模型', style: TextStyle(fontSize: 11, color: inkSecondary)),
+                    Text(tr('升级模型'), style: TextStyle(fontSize: 11, color: inkSecondary)),
                     const SizedBox(height: 4),
                     _CompactField(
                       key: const ValueKey('create-bot-escalate-input'),
                       controller: escalateCtrl,
-                      hintText: '选填',
+                      hintText: tr('选填'),
                     ),
                   ],
                 ),
@@ -1128,13 +1135,13 @@ class _RoleAndAdvancedSection extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('每日预算（美元）', style: TextStyle(fontSize: 11, color: inkSecondary)),
+                    Text(tr('每日预算（美元）'), style: TextStyle(fontSize: 11, color: inkSecondary)),
                     const SizedBox(height: 4),
                     _CompactField(
                       key: const ValueKey('create-bot-budget-input'),
                       controller: budgetCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      hintText: '选填，如 2',
+                      hintText: tr('选填，如 2'),
                     ),
                   ],
                 ),
@@ -1144,12 +1151,12 @@ class _RoleAndAdvancedSection extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('工作目录', style: TextStyle(fontSize: 11, color: inkSecondary)),
+                    Text(tr('工作目录'), style: TextStyle(fontSize: 11, color: inkSecondary)),
                     const SizedBox(height: 4),
                     _CompactField(
                       key: const ValueKey('create-bot-workspace-input'),
                       controller: workspaceCtrl,
-                      hintText: '留空自动分配',
+                      hintText: tr('留空自动分配'),
                     ),
                   ],
                 ),
@@ -1159,19 +1166,19 @@ class _RoleAndAdvancedSection extends StatelessWidget {
         ],
         if (!createsNewRole) ...[
           const SizedBox(height: 8),
-          const Text('工作目录', style: TextStyle(fontSize: 11, color: inkSecondary)),
+          Text(tr('工作目录'), style: TextStyle(fontSize: 11, color: inkSecondary)),
           const SizedBox(height: 4),
           _CompactField(
             key: const ValueKey('create-bot-workspace-input'),
             controller: workspaceCtrl,
-            hintText: '留空默认 workspaces/<id>（模型与预算沿用所选岗位）',
+            hintText: tr('留空默认 workspaces/<id>（模型与预算沿用所选岗位）'),
           ),
         ],
         const SizedBox(height: 8),
         Row(
           children: [
-            const Expanded(
-              child: Text('启用沙箱工具（shell / 文件读写）', style: TextStyle(fontSize: 12, color: ink)),
+            Expanded(
+              child: Text(tr('启用沙箱工具（shell / 文件读写）'), style: TextStyle(fontSize: 12, color: ink)),
             ),
             Switch.adaptive(
               key: const ValueKey('create-bot-tools-switch'),
@@ -1182,8 +1189,8 @@ class _RoleAndAdvancedSection extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 4),
-        const Text(
-          '当前主机暂未开放 create_role / create_agent 与 celestial_style 持久化接口，提交后先在本机星图生效演示。',
+        Text(
+          tr('当前主机暂未开放 create_role / create_agent 与 celestial_style 持久化接口，提交后先在本机星图生效演示。'),
           style: TextStyle(fontSize: 10.5, color: inkTertiary, height: 1.45),
         ),
       ],
@@ -1234,8 +1241,8 @@ class _MiniSegment extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          tab(_RoleMode.existing, '已有岗位', existingEnabled, const ValueKey('create-bot-role-mode-existing')),
-          tab(_RoleMode.createNew, '新建岗位', true, const ValueKey('create-bot-role-mode-new')),
+          tab(_RoleMode.existing, tr('已有岗位'), existingEnabled, const ValueKey('create-bot-role-mode-existing')),
+          tab(_RoleMode.createNew, tr('新建岗位'), true, const ValueKey('create-bot-role-mode-new')),
         ],
       ),
     );

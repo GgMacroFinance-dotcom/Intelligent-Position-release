@@ -9,6 +9,8 @@
 //   - 点红/黄/绿灯或卡片原地展开成完整待办浮层，可直接拍板审批、改任务状态、看报告，
 //     点“去对话”自动收起待办并滑出对应员工的三栏面板。
 
+import '../../l10n/l10n.dart';
+
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -31,8 +33,11 @@ enum InboxLight {
   yellow('待定', Color(0xFFFEBC2E), Color(0x47B47300)),
   green('动态', Color(0xFF28C840), Color(0x47108224));
 
-  const InboxLight(this.label, this.color, this.border);
-  final String label;
+  const InboxLight(this._label, this.color, this.border);
+  final String _label;
+
+  /// 显示用的名字（跟着界面语言）。
+  String get label => tr(_label);
   final Color color;
   final Color border;
 }
@@ -365,9 +370,9 @@ class _InboxHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const title = Text(
-      '待办',
-      key: ValueKey('inbox-header-title'),
+    final title = Text(
+      tr('待办'),
+      key: const ValueKey('inbox-header-title'),
       style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: -0.2, color: _ink),
     );
     return Padding(
@@ -386,7 +391,7 @@ class _InboxHeader extends StatelessWidget {
               onTapLight: onTapLight,
             ),
             const SizedBox(width: 8),
-            if (expandTitle) const Expanded(child: title) else title,
+            if (expandTitle) Expanded(child: title) else title,
             if (!expandTitle) const SizedBox(width: 12),
             trailing,
           ],
@@ -408,10 +413,10 @@ class _AllClearPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final note = !connected
-        ? '未连接'
+        ? tr('未连接')
         : buckets.greenCount > 0
-        ? '${buckets.greenCount} 条动态'
-        : '暂无';
+        ? tr('{greenCount} 条动态', {'greenCount': buckets.greenCount})
+        : tr('暂无');
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
@@ -456,26 +461,34 @@ class _CompactInboxWidget extends StatelessWidget {
   List<_PreviewItem> _topItems(AppState state) {
     final out = <_PreviewItem>[];
     for (final a in buckets.agentQuestions) {
-      final who = a.subjectAgentId != null ? '${state.agentName(a.subjectAgentId!)} 提问' : '员工提问';
+      final who = a.subjectAgentId != null ? tr('{name} 提问', {'name': state.agentName(a.subjectAgentId!)}) : tr('员工提问');
       out.add((light: InboxLight.red, title: a.question, meta: '$who · ${formatTime(a.createdAtMs)}'));
     }
     for (final t in buckets.blockedTasks) {
-      final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? '任务');
-      out.add((light: InboxLight.red, title: t.title, meta: '$who · 任务受阻'));
+      final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? tr('任务'));
+      out.add((light: InboxLight.red, title: t.title, meta: tr('{who} · 任务受阻', {'who': who})));
     }
     for (final t in buckets.overdueTasks) {
-      final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? '任务');
-      out.add((light: InboxLight.red, title: t.title, meta: '$who · 已过期'));
+      final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? tr('任务'));
+      out.add((light: InboxLight.red, title: t.title, meta: tr('{who} · 已过期', {'who': who})));
     }
     for (final c in buckets.completionApprovals) {
-      out.add((light: InboxLight.yellow, title: c.taskTitle, meta: '${c.agentName} · 完成 · 待审批'));
+      out.add((
+        light: InboxLight.yellow,
+        title: c.taskTitle,
+        meta: tr('{agentName} · 完成 · 待审批', {'agentName': c.agentName}),
+      ));
     }
     for (final a in buckets.routingApprovals) {
-      out.add((light: InboxLight.yellow, title: a.question, meta: '等你决定 · ${formatTime(a.createdAtMs)}'));
+      out.add((
+        light: InboxLight.yellow,
+        title: a.question,
+        meta: tr('等你决定 · {time}', {'time': formatTime(a.createdAtMs)}),
+      ));
     }
     for (final t in buckets.dueSoonTasks) {
-      final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? '任务');
-      out.add((light: InboxLight.yellow, title: t.title, meta: '$who · 24 小时内到期'));
+      final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? tr('任务'));
+      out.add((light: InboxLight.yellow, title: t.title, meta: tr('{who} · 24 小时内到期', {'who': who})));
     }
     return out.take(3).toList();
   }
@@ -579,7 +592,7 @@ class _CompactInboxWidget extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 4, bottom: 2),
                         child: Text(
-                          '还有 $more 项待处理 ›',
+                          tr('还有 {more} 项待处理 ›', {'more': more}),
                           textAlign: TextAlign.right,
                           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: _ink3),
                         ),
@@ -637,7 +650,7 @@ class _ExpandedInboxCard extends StatelessWidget {
           _GlassTaskCard(
             key: ValueKey('inbox-t-${t.id}'),
             light: InboxLight.red,
-            badge: '受阻任务',
+            badge: tr('受阻任务'),
             task: t,
             onOpenThread: onOpenThread,
           ),
@@ -645,7 +658,7 @@ class _ExpandedInboxCard extends StatelessWidget {
           _GlassTaskCard(
             key: ValueKey('inbox-t-${t.id}'),
             light: InboxLight.red,
-            badge: '已过期',
+            badge: tr('已过期'),
             task: t,
             onOpenThread: onOpenThread,
           ),
@@ -669,7 +682,7 @@ class _ExpandedInboxCard extends StatelessWidget {
           _GlassTaskCard(
             key: ValueKey('inbox-t-${t.id}'),
             light: InboxLight.yellow,
-            badge: '24 小时内到期',
+            badge: tr('24 小时内到期'),
             task: t,
             onOpenThread: onOpenThread,
           ),
@@ -683,11 +696,11 @@ class _ExpandedInboxCard extends StatelessWidget {
     };
 
     final emptyText = !state.connected
-        ? '连上主机后，等你处理的事会显示在这里。'
+        ? tr('连上主机后，等你处理的事会显示在这里。')
         : switch (tab) {
-            InboxLight.red => '没有紧急待办。',
-            InboxLight.yellow => '没有待定或即将到期的事项。',
-            InboxLight.green => '最近 7 天还没有完成任务或新报告。',
+            InboxLight.red => tr('没有紧急待办。'),
+            InboxLight.yellow => tr('没有待定或即将到期的事项。'),
+            InboxLight.green => tr('最近 7 天还没有完成任务或新报告。'),
           };
     // 主机估出的、要人看的时间点（F-24）；红、黄两栏已经列了的过期和快到期任务不重复。旧主机没有。
     final board = state.progress;
@@ -712,7 +725,7 @@ class _ExpandedInboxCard extends StatelessWidget {
             greenOn: buckets.greenCount > 0 || buckets.actionCount == 0,
             onTapLight: onTabChanged,
             trailing: Tooltip(
-              message: '收起待办（Esc）',
+              message: tr('收起待办（Esc）'),
               child: InkWell(
                 key: const ValueKey('inbox-widget-close'),
                 customBorder: const CircleBorder(),
@@ -734,10 +747,10 @@ class _ExpandedInboxCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(left: 4, bottom: 3),
                       child: Text(
-                        '接下来要你看的',
+                        tr('接下来要你看的'),
                         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _ink2, letterSpacing: 0.3),
                       ),
                     ),
@@ -879,7 +892,7 @@ class _GlassCompletionApprovalCardState extends State<_GlassCompletionApprovalCa
       await AppScope.read(context)
           .decideCompletionApproval(widget.item, decision, note: (note?.isEmpty ?? true) ? null : note);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '审批操作失败：$e');
+      if (mounted) showError(context, tr('审批操作失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -900,7 +913,7 @@ class _GlassCompletionApprovalCardState extends State<_GlassCompletionApprovalCa
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  '${item.agentName} · 完成 · 待审批',
+                  tr('{agentName} · 完成 · 待审批', {'agentName': item.agentName}),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF9C5B00)),
@@ -939,8 +952,8 @@ class _GlassCompletionApprovalCardState extends State<_GlassCompletionApprovalCa
                     widget.onOpenThread(item.threadId!, agentId: item.agentId);
                   }
                 },
-                child: const Text(
-                  '打开工作窗 ›',
+                child: Text(
+                  tr('打开工作窗 ›'),
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF8A5A12)),
                 ),
               ),
@@ -965,8 +978,8 @@ class _GlassCompletionApprovalCardState extends State<_GlassCompletionApprovalCa
                                 dimension: 14,
                                 child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFFDFBF7)),
                               )
-                            : const Text(
-                                '审批通过',
+                            : Text(
+                                tr('审批通过'),
                                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFFFDFBF7)),
                               ),
                       ),
@@ -991,8 +1004,8 @@ class _GlassCompletionApprovalCardState extends State<_GlassCompletionApprovalCa
                                 dimension: 14,
                                 child: CircularProgressIndicator(strokeWidth: 2, color: _ink),
                               )
-                            : const Text(
-                                '打回修改',
+                            : Text(
+                                tr('打回修改'),
                                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _ink),
                               ),
                       ),
@@ -1028,7 +1041,7 @@ class _GlassApprovalCardState extends State<_GlassApprovalCard> {
     try {
       await AppScope.read(context).resolveApproval(widget.approval, i);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '操作失败：$e');
+      if (mounted) showError(context, tr('操作失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _sending = null);
     }
@@ -1039,7 +1052,9 @@ class _GlassApprovalCardState extends State<_GlassApprovalCard> {
     final state = AppScope.of(context);
     final a = widget.approval;
     final thread = a.subjectThreadId;
-    final headerLabel = a.subjectAgentId != null ? '${state.agentName(a.subjectAgentId!)} 提问' : '等你决定';
+    final headerLabel = a.subjectAgentId != null
+        ? tr('{name} 提问', {'name': state.agentName(a.subjectAgentId!)})
+        : tr('等你决定');
     return _InnerCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1081,8 +1096,8 @@ class _GlassApprovalCardState extends State<_GlassApprovalCard> {
               alignment: Alignment.centerRight,
               child: GestureDetector(
                 onTap: () => widget.onOpenThread(thread, agentId: a.subjectAgentId),
-                child: const Text(
-                  '去对话 ›',
+                child: Text(
+                  tr('去对话 ›'),
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF8A5A12)),
                 ),
               ),
@@ -1142,7 +1157,7 @@ class _GlassOptionButton extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      recommended ? '${option.label}（推荐）' : option.label,
+                      recommended ? tr('{label}（推荐）', {'label': option.label}) : option.label,
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: fg),
                     ),
                     if (option.consequence.isNotEmpty) ...[
@@ -1190,7 +1205,7 @@ class _GlassTaskCardState extends State<_GlassTaskCard> {
     try {
       await AppScope.read(context).updateTask(widget.task, status);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '改状态失败：$e');
+      if (mounted) showError(context, tr('改状态失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1200,7 +1215,7 @@ class _GlassTaskCardState extends State<_GlassTaskCard> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final t = widget.task;
-    final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? '未指派');
+    final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? tr('未指派'));
     return _InnerCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1275,8 +1290,8 @@ class _GlassTaskCardState extends State<_GlassTaskCard> {
               if (t.threadId case final tid?)
                 GestureDetector(
                   onTap: () => widget.onOpenThread(tid, agentId: t.assignee),
-                  child: const Text(
-                    '执行对话 ›',
+                  child: Text(
+                    tr('执行对话 ›'),
                     style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF8A5A12)),
                   ),
                 ),
@@ -1315,9 +1330,9 @@ class _GlassDoneTaskCardState extends State<_GlassDoneTaskCard> {
             children: [
               const _StatusDot(InboxLight.green, size: 7),
               const SizedBox(width: 7),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  '已完成',
+                  tr('已完成'),
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: _ink2),
                 ),
               ),
@@ -1325,7 +1340,7 @@ class _GlassDoneTaskCardState extends State<_GlassDoneTaskCard> {
                 GestureDetector(
                   onTap: () => setState(() => _expanded = !_expanded),
                   child: Text(
-                    _expanded ? '收起结果' : '看结果',
+                    _expanded ? tr('收起结果') : tr('看结果'),
                     style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF8A5A12)),
                   ),
                 ),
@@ -1350,8 +1365,8 @@ class _GlassDoneTaskCardState extends State<_GlassDoneTaskCard> {
                 if (t.threadId case final tid?)
                   GestureDetector(
                     onTap: () => widget.onOpenThread(tid, agentId: t.assignee),
-                    child: const Text(
-                      '执行对话 ›',
+                    child: Text(
+                      tr('执行对话 ›'),
                       style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF8A5A12)),
                     ),
                   ),
@@ -1359,8 +1374,8 @@ class _GlassDoneTaskCardState extends State<_GlassDoneTaskCard> {
                 if (t.originThreadId case final oid?)
                   GestureDetector(
                     onTap: () => widget.onOpenThread(oid, agentId: t.createdByAgent),
-                    child: const Text(
-                      '派活对话 ›',
+                    child: Text(
+                      tr('派活对话 ›'),
                       style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF8A5A12)),
                     ),
                   ),
