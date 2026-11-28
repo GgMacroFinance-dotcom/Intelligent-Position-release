@@ -9,7 +9,7 @@
 >   - **D-41（PR #76）**：第 **2 项**（`TaskStatus::PendingApproval`、`ApprovalSubject::TaskCompletion`、choice 0 通过 / 1 打回修改、打回附言 `resolve_approval.note`）。
 >   - **D-42（PR #77）**：第 **3 项**（`create_role` / `create_agent` / `update_agent` / `delete_agent`、`celestial_style`、`org_changed`，存数据库并在启动时合并到 `ip.yaml`；注：在线建员工限制用默认工作目录，不开放自定义 `workspace`）。
 >   - **D-44（PR #79）**：第 **7 项**（`update_role` / `delete_role`，App 三栏右栏「高级」页和岗位页已支持管理权限在线改岗位和员工）。
->   - **D-45（PR #81）**：第 **8 项**（`save_schedule` / `set_schedule_enabled` / `delete_schedule`，管理权限，存数据库、不写回 `ip.yaml`；定时任务表运行中可替换，调度循环常驻、换表时马上重算；App 定时任务页和员工面板能新建、编辑、启停、删除）。
+>   - **D-46（PR #81）**：第 **8 项**（`save_schedule` / `set_schedule_enabled` / `delete_schedule`，管理权限，存数据库、不写回 `ip.yaml`；定时任务表运行中可替换，调度循环常驻、换表时马上重算；App 定时任务页和员工面板能新建、编辑、启停、删除）。
 >   - **F-24 ①②（PR #78 & #80，D-43）**：主机端新增 `0003_turns.sql` 与 `ip-runtime/src/progress.rs`，提供 `list_progress -> ProgressBoard`（基于历史轮次与任务统计推算进度、ETA 与 14 种“要人看”的时间点），App 已接上 `list_progress`。
 > - **本轮桌面端新增功能 & 源码核出的剩余缺口**：新增第 **11–16 项**（执行小兵体系、顶部连续玻璃进度条与「小组进程」下拉卷帘对进度/日程的补全、轮次主动中止与级联全停、按员工/小兵粒度记账与只读模型槽查询、PG `0004` 迁移、权限矩阵审计），并同步细化了尚未落地的第 **4、6、8、10 项**。排期跟踪见 `docs/ip/backlog.md`（F-23、F-24）。
 >
@@ -28,7 +28,7 @@
 | **5** | ✅ 已做（D-40） | 协议缺口 | 对话归属员工字段（`ThreadSummary.last_agent_id`） | 主机与 App 均已接通（迁移 `0002_thread_agent.sql`） | — |
 | **6** | ⬜ 待做（P2） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 按钮已摆位并置灰提示主机暂不支持 | `ip-core/src/message.rs`、`ip-server` HTTP 上传端点、`ip-models` |
 | **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
-| **8** | ✅ 已做（D-45） | 协议缺口 | 定时任务热加载 & 客户端在线增删改启停 | 主机已提供 `save_schedule` / `set_schedule_enabled` / `delete_schedule`，换表时调度循环马上重算，App 已接入 | — |
+| **8** | ✅ 已做（D-46） | 协议缺口 | 定时任务热加载 & 客户端在线增删改启停 | 主机已提供 `save_schedule` / `set_schedule_enabled` / `delete_schedule`，换表时调度循环马上重算，App 已接入 | — |
 | **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
 | **10** | 🟡 部分完成（P2） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | `org_changed`、`orbit_pins_changed` 已落地；缺报告、费用、日程、取消与小兵事件 | `ip-runtime/src/lib.rs`、`ip-server/src/events.rs` & `reports.rs` |
 | **11** | ⬜ 待做（P1） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 前端本地闭环（4 种石雕形态 + 白石/鎏金 + 常驻/临时 + 三栏原位下钻 + `NoopSubAgentSyncPort`） | `ip-core/src/org.rs`、`ip-runtime/src/work.rs` & `progress.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
@@ -73,7 +73,7 @@
 
 #### 8. 定时任务热加载与客户端在线增删改启停（**P1**，与第 12 项协同）
 
-> **已做（PR #81，`docs/ip/m2-spec.md` D-45）**：下面三条都照做了，和建议不同的两处：启停叫 `set_schedule_enabled`（不叫 `ToggleSchedule`）；不推 `ScheduleChanged` 事件，三个请求都回复改完后的整张 `ScheduleView[]`。和第 12 项相关的日程均耗、`daily_allows` 放行 `ListSchedules` 不在这一项里，没做。
+> **已做（PR #81，`docs/ip/m2-spec.md` D-46）**：下面三条都照做了，和建议不同的两处：启停叫 `set_schedule_enabled`（不叫 `ToggleSchedule`）；不推 `ScheduleChanged` 事件，三个请求都回复改完后的整张 `ScheduleView[]`。和第 12 项相关的日程均耗、`daily_allows` 放行 `ListSchedules` 不在这一项里，没做。
 
 - **Rust 源码核实缺口**：
   - `rust/crates/ip-server/src/schedule.rs` 中 `Schedules.items: Vec<(ScheduleSpec, Cron, i64)>` 无锁且不可变；

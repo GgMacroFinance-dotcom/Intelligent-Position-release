@@ -21,7 +21,7 @@ mod writer;
 use std::sync::Arc;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
-use ip_core::{AgentId, Approval, ApprovalId, Message, MessageId, RoleId, Task, TaskId, ThreadId};
+use ip_core::{AgentId, Approval, ApprovalId, Message, MessageId, PlanStep, RoleId, Task, TaskId, ThreadId};
 use tokio::sync::oneshot;
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
@@ -262,6 +262,23 @@ impl TurnRecord {
 
 /// 失败原因最多记这么多字。
 pub const TURN_ERROR_CHARS: usize = 300;
+
+/// 员工自报的计划（`plans` 表，`docs/ip/m2-spec.md` D-45）：每个对话一份，每次整个换掉。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanRecord {
+    pub thread_id: ThreadId,
+    pub agent_id: AgentId,
+    pub steps: Vec<PlanStep>,
+    /// 员工写的这次改了什么。
+    pub explanation: Option<String>,
+    /// 第一次列计划的时刻。
+    pub created_ms: i64,
+    pub updated_ms: i64,
+    /// 交过几次（第一次列是 1）。
+    pub revisions: u32,
+    /// 第一次列的步数。
+    pub first_total: u32,
+}
 
 /// 一个对话里已经结束的各轮加起来。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -730,6 +747,47 @@ impl Store {
         let (reply, receive) = oneshot::channel();
         self.inner.writer.send(writer::Op::RecordTurn { turn, reply })?;
         receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 换上一个对话的计划：没有就新建，有了就整个换掉、`revisions` 加一，第一次的时刻和步数留着。回复存下的样子。
+    pub async fn put_plan(
+        &self,
+        thread: ThreadId,
+        agent: AgentId,
+        steps: Vec<PlanStep>,
+        explanation: Option<String>,
+        at_ms: i64,
+    ) -> Result<PlanRecord> {
+        let (reply, receive) = oneshot::channel();
+        self.inner.writer.send(writer::Op::PutPlan {
+            thread,
+            agent,
+            steps,
+            explanation,
+            at_ms,
+            reply,
+        })?;
+        receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 这些对话的计划；没有计划的对话不在结果里。
+    pub async fn plans_for_threads(
+        &self,
+        threads: &[ThreadId],
+    ) -> Result<std::collections::HashMap<ThreadId, PlanRecord>> {
+        if threads.is_empty() {
+            return Ok(Default::default());
+        }
+        let ids: Vec<&str> = threads.iter().map(ThreadId::as_str).collect();
+        let rows = self
+            .query(
+                &format!("SELECT {PLAN_COLUMNS} FROM plans WHERE thread_id = ANY($1)"),
+                &[&ids],
+            )
+            .await?;
+        rows.iter()
+            .map(|row| plan_row(row).map(|p| (p.thread_id.clone(), p)))
+            .collect()
     }
 
     /// 这些对话里已经结束的各轮加起来；还没有记录的对话不在结果里。
@@ -1218,6 +1276,22 @@ impl Store {
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) const PLAN_COLUMNS: &str =
+    "thread_id, agent_id, steps::text, explanation, created_ms, updated_ms, revisions, first_total";
+
+pub(crate) fn plan_row(row: &Row) -> Result<PlanRecord> {
+    Ok(PlanRecord {
+        thread_id: ThreadId::from(row.get::<_, String>(0)),
+        agent_id: AgentId::from(row.get::<_, String>(1)),
+        steps: serde_json::from_str(row.get::<_, &str>(2))?,
+        explanation: row.get(3),
+        created_ms: row.get(4),
+        updated_ms: row.get(5),
+        revisions: to_u32(row.get(6)),
+        first_total: to_u32(row.get(7)),
+    })
+}
 
 const TURN_COLUMNS: &str = "agent_id, role_id, thread_id, started_ms, finished_ms, steps, ok, cost_usd, error";
 

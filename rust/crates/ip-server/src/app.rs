@@ -35,7 +35,7 @@ pub struct App {
     pub(crate) closing: Arc<tokio::sync::watch::Sender<bool>>,
     /// 接上的外部渠道；关闭时先停掉它们。
     channels: Arc<tokio::sync::Mutex<Vec<crate::channels::ChannelHandle>>>,
-    /// 定时任务表：ip.yaml 加上在线改过的（D-45）。在线改了整体替换，并叫醒调度循环。
+    /// 定时任务表：ip.yaml 加上在线改过的（D-46）。在线改了整体替换，并叫醒调度循环。
     schedules: Arc<std::sync::RwLock<Arc<crate::schedule::Schedules>>>,
     pub(crate) schedules_changed: Arc<tokio::sync::Notify>,
     /// 有工作目录的员工和他们的工作目录，控制台从这里读报告（backlog F-4）。
@@ -129,7 +129,7 @@ impl App {
         self.schedules.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    /// 换上新的定时任务表（在线改过，D-45）：带上还在的定时任务的上次运行记录，叫醒调度循环按新表重算。
+    /// 换上新的定时任务表（在线改过，D-46）：带上还在的定时任务的上次运行记录，叫醒调度循环按新表重算。
     pub(crate) fn set_schedules(&self, schedules: crate::schedule::Schedules) {
         schedules.carry_last_from(&self.schedules());
         *self.schedules.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(schedules);

@@ -80,12 +80,12 @@ pub enum Request {
     ListSchedules,
     /// 立即运行一次定时任务（不影响原定的下次运行），回复 `SendResult`。
     RunSchedule { schedule_id: String },
-    /// 新建一条定时任务，或按 id 整个替换（ip.yaml 里的也行，D-45，要“管理”权限）。校验和 ip.yaml 一样，
+    /// 新建一条定时任务，或按 id 整个替换（ip.yaml 里的也行，D-46，要“管理”权限）。校验和 ip.yaml 一样，
     /// 改动存数据库、不写回 ip.yaml，立即按新的 cron 排下次运行。回复改完后的 `ScheduleView[]`。
     SaveSchedule { schedule: crate::schedule::ScheduleSpec },
-    /// 启用或停用一条定时任务（D-45，要“管理”权限）。回复改完后的 `ScheduleView[]`。
+    /// 启用或停用一条定时任务（D-46，要“管理”权限）。回复改完后的 `ScheduleView[]`。
     SetScheduleEnabled { schedule_id: String, enabled: bool },
-    /// 删掉一条定时任务（D-45，要“管理”权限），ip.yaml 里的也行。上次运行的记录留着。回复改完后的 `ScheduleView[]`。
+    /// 删掉一条定时任务（D-46，要“管理”权限），ip.yaml 里的也行。上次运行的记录留着。回复改完后的 `ScheduleView[]`。
     DeleteSchedule { schedule_id: String },
     /// 忽略一条草案，回复剩下的 `RuleDraft[]`。
     DismissRuleDraft { draft_id: String },

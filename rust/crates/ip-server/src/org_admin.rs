@@ -43,7 +43,7 @@ pub struct Overlay {
     /// 删掉的 ip.yaml 里的岗位（第 ⑦ 项，D-44）。
     #[serde(default)]
     pub removed_roles: Vec<String>,
-    /// 新建或改过的定时任务（第 ⑧ 项，D-45），按 id 整个替换 ip.yaml 里的。
+    /// 新建或改过的定时任务（第 ⑧ 项，D-46），按 id 整个替换 ip.yaml 里的。
     #[serde(default)]
     pub schedules: Vec<ScheduleSpec>,
     /// 删掉的 ip.yaml 里的定时任务。
@@ -356,7 +356,7 @@ pub async fn delete_agent(app: &App, id: &AgentId) -> Result<(), String> {
     .await
 }
 
-/// 新建一条定时任务，或按 id 整个替换（D-45）。回复改完后的整张表。
+/// 新建一条定时任务，或按 id 整个替换（D-46）。回复改完后的整张表。
 pub async fn save_schedule(app: &App, spec: ScheduleSpec) -> Result<Vec<ScheduleView>, String> {
     change(app, |_base, _current, overlay| {
         overlay.removed_schedules.retain(|s| s != &spec.id);
@@ -368,7 +368,7 @@ pub async fn save_schedule(app: &App, spec: ScheduleSpec) -> Result<Vec<Schedule
     Ok(app.schedules().views())
 }
 
-/// 启用或停用一条定时任务（D-45）。回复改完后的整张表。
+/// 启用或停用一条定时任务（D-46）。回复改完后的整张表。
 pub async fn set_schedule_enabled(app: &App, id: &str, enabled: bool) -> Result<Vec<ScheduleView>, String> {
     change(app, |_base, current, overlay| {
         let Some(now) = current.schedules.iter().find(|s| s.id == id) else {
@@ -384,7 +384,7 @@ pub async fn set_schedule_enabled(app: &App, id: &str, enabled: bool) -> Result<
     Ok(app.schedules().views())
 }
 
-/// 删掉一条定时任务（D-45），ip.yaml 里的也行。回复改完后的整张表。
+/// 删掉一条定时任务（D-46），ip.yaml 里的也行。回复改完后的整张表。
 pub async fn delete_schedule(app: &App, id: &str) -> Result<Vec<ScheduleView>, String> {
     change(app, |base, current, overlay| {
         if !current.schedules.iter().any(|s| s.id == id) {

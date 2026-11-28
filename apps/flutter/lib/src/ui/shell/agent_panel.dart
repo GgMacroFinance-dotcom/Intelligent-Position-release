@@ -1336,7 +1336,7 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
     }
   }
 
-  /// 启停（m2-spec D-45）：主机回整张表，重新筛出这位员工的。
+  /// 启停（m2-spec D-46）：主机回整张表，重新筛出这位员工的。
   Future<void> _setEnabled(Schedule sc, bool enabled) async {
     final state = AppScope.read(context);
     try {

@@ -4,7 +4,7 @@
 //! 每次运行开一段新对话，消息署名“定时任务·<id>”。服务停机期间错过的时刻不补跑；
 //! 上次运行的时间和结果存在 `settings` 表的 `schedule.last.<id>` 里，控制台任务页能看到。
 //!
-//! 控制台和 App 能在线新建、改、停用、删除定时任务（`docs/ip/m2-spec.md` D-45），改动和在线改组织一样
+//! 控制台和 App 能在线新建、改、停用、删除定时任务（`docs/ip/m2-spec.md` D-46），改动和在线改组织一样
 //! 存在数据库里叠在 ip.yaml 上（`org_admin.rs`）；改完整张表替换，调度循环马上按新表重算下次运行时间。
 
 use std::collections::HashMap;
@@ -281,7 +281,7 @@ async fn send(app: &App, spec: &ScheduleSpec) -> Result<SendResult, String> {
     })
 }
 
-/// 后台调度：到点运行，服务关闭时退出。在线改了定时任务（D-45）时被叫醒，按新表从现在起重算下次运行时间。
+/// 后台调度：到点运行，服务关闭时退出。在线改了定时任务（D-46）时被叫醒，按新表从现在起重算下次运行时间。
 pub(crate) fn spawn(app: App) {
     tokio::spawn(async move {
         let mut closing = app.closing.subscribe();
@@ -544,7 +544,7 @@ mod table_tests {
         }
     }
 
-    /// 在线改了定时任务（D-45）换表时：还在的带上上次运行记录，删掉的不带；停用的没有下次运行。
+    /// 在线改了定时任务（D-46）换表时：还在的带上上次运行记录，删掉的不带；停用的没有下次运行。
     #[test]
     fn new_table_keeps_last_runs_and_plans_from_now() {
         let org = OrgSpec::default();

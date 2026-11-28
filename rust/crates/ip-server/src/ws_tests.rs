@@ -68,6 +68,7 @@ async fn start_with_schedules(
         budget_per_day_usd: None,
         coordinator: false,
         approve_completion: false,
+        report_plan: false,
     };
     let runtime = Runtime::new(store, models, RuntimeConfig::default());
     let agent = Agent {
@@ -496,7 +497,7 @@ async fn daily_devices_only_get_daily_requests() {
         json!({"type": "create_agent", "agent_id": "x", "role": "macro", "name": "x"}),
         json!({"type": "update_agent", "agent_id": "macro-1", "celestial_style": "mars"}),
         json!({"type": "delete_agent", "agent_id": "macro-1"}),
-        // 在线改定时任务（D-45）
+        // 在线改定时任务（D-46）
         json!({"type": "save_schedule", "schedule": {"id": "x", "cron": "0 9 * * *", "text": "x"}}),
         json!({"type": "set_schedule_enabled", "schedule_id": "x", "enabled": false}),
         json!({"type": "delete_schedule", "schedule_id": "x"}),
@@ -1653,6 +1654,7 @@ async fn memory_background_task_distills_cooled_threads() {
         budget_per_day_usd: None,
         coordinator: false,
         approve_completion: false,
+        report_plan: false,
     };
     // 闲置时间设成 0，对话一结束就算凉下来，测试不用等。
     let config = RuntimeConfig {
@@ -2381,7 +2383,7 @@ async fn roles_can_be_updated_and_deleted_online() {
     app.shutdown().await;
 }
 
-/// 在线改定时任务（D-45）：新建、整份校验、停用、删 ip.yaml 里的；删掉以后它指着的员工就能删；重启后还在。
+/// 在线改定时任务（D-46）：新建、整份校验、停用、删 ip.yaml 里的；删掉以后它指着的员工就能删；重启后还在。
 #[tokio::test]
 async fn schedules_can_be_changed_online() {
     let dir = tempfile::tempdir().unwrap();

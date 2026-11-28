@@ -416,7 +416,7 @@ extension IpRequests on IpClient {
   Future<SendResult> runSchedule(String scheduleId) async =>
       SendResult.fromJson(await _object(w.RequestRunSchedule(scheduleId: scheduleId)));
 
-  /// 新建一条定时任务，或按 id 整个替换（m2-spec D-45）。回复改完后的整张表。
+  /// 新建一条定时任务，或按 id 整个替换（m2-spec D-46）。回复改完后的整张表。
   Future<List<Schedule>> saveSchedule(Schedule schedule) =>
       _list(w.RequestSaveSchedule(schedule: schedule.toWire()), Schedule.fromJson);
 

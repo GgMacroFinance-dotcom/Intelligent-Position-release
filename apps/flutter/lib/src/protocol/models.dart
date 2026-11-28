@@ -364,6 +364,7 @@ class Role {
     this.escalateModel,
     this.coordinator = false,
     this.approveCompletion = false,
+    this.reportPlan = false,
   });
 
   factory Role.fromJson(Json j) => Role.fromWire(w.Role.fromJson(j));
@@ -378,6 +379,7 @@ class Role {
       escalateModel: r.model.escalate,
       coordinator: r.coordinator ?? false,
       approveCompletion: r.approveCompletion ?? false,
+      reportPlan: r.reportPlan ?? false,
     );
   }
 
@@ -390,6 +392,7 @@ class Role {
     budgetPerDayUsd: budgetPerDayUsd,
     coordinator: coordinator ? true : null,
     approveCompletion: approveCompletion ? true : null,
+    reportPlan: reportPlan ? true : null,
   );
 
   Role copyWith({
@@ -400,6 +403,7 @@ class Role {
     double? Function()? budgetPerDayUsd,
     bool? coordinator,
     bool? approveCompletion,
+    bool? reportPlan,
   }) => Role(
     id: id,
     name: name ?? this.name,
@@ -409,10 +413,14 @@ class Role {
     budgetPerDayUsd: budgetPerDayUsd == null ? this.budgetPerDayUsd : budgetPerDayUsd(),
     coordinator: coordinator ?? this.coordinator,
     approveCompletion: approveCompletion ?? this.approveCompletion,
+    reportPlan: reportPlan ?? this.reportPlan,
   );
 
   /// 派给这个岗位员工的任务做完要人验收（`approve_completion`，m2-spec D-41）。
   final bool approveCompletion;
+
+  /// 这个岗位的员工开工先列计划、做一步报一步（`report_plan`，m2-spec D-45）。旧主机没有这一项，都是 false。
+  final bool reportPlan;
 
   /// 主机明确标了这是协调岗位（`ip.yaml` 里 `coordinator: true`，最多一个）。旧主机没有这一项，都是 false。
   final bool coordinator;
@@ -887,7 +895,7 @@ class Schedule {
   final int? nextRunMs;
   final LastRun? lastRun;
 
-  /// 发给主机的配置（`save_schedule`，m2-spec D-45）。
+  /// 发给主机的配置（`save_schedule`，m2-spec D-46）。
   w.ScheduleSpec toWire() => w.ScheduleSpec(
     id: id,
     description: description,
