@@ -3,4 +3,4 @@
 /**
  * 系统消息的类型。
  */
-export type Notice = "task_brief" | "task_report" | "approval_answer" | "turn_failed";
+export type Notice = "task_brief" | "task_report" | "approval_answer" | "turn_failed" | "turn_cancelled";

@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ip_core::{Agent, Author, Body, Message, MessageId, Notice, Role, ThreadId, now_ms};
 use ip_models::{ChatMessage, ChatRequest, StreamEvent, ToolCall, ToolSpec, Usage};
 use ip_tools::{ToolOutput, Toolbox};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::engine::{BoxFuture, Engine, McpGrant, TurnContext, TurnSink};
 use crate::gateway::{OrgTools, TURN_TOKEN_GRACE};
-use crate::{AgentSetup, RuntimeEvent, Shared, Work, memory, prompt, team};
+use crate::{AgentSetup, RuntimeEvent, Shared, StopRequest, Work, memory, prompt, team};
 
 pub(crate) struct Worker {
     shared: Arc<Shared>,
@@ -72,8 +72,11 @@ impl Worker {
         cached.1.clone()
     }
 
-    pub async fn run(self, mut inbox: mpsc::Receiver<Work>) {
+    pub async fn run(self, mut inbox: mpsc::Receiver<Work>, mut stop: watch::Receiver<Option<StopRequest>>) {
         let mut batch: Vec<Work> = Vec::new();
+        // 已经处理过的叫停请求（D-49）。`stop_agent` 只在员工手上有活时发请求；一批做完时把还没处理的也标成
+        // 已处理（做完前一刻来的，已经没有要停的了），免得留到下一批把新来的活误停。
+        let mut handled = 0u64;
         while let Some(first) = inbox.recv().await {
             // 忙的时候同一对话来了多条消息，合并成一轮处理（历史里已经包含它们）；任一条要求升级就升级。
             let mut received = 1;
@@ -85,11 +88,89 @@ impl Worker {
                     None => batch.push(more),
                 }
             }
-            for work in batch.drain(..) {
-                self.turn(&work.thread, work.escalate).await;
+            // 叫停请求和这批工作一起到的（员工还没来得及开工）：照样清掉。
+            let mut pending_stop = stop.borrow_and_update().clone().filter(|r| r.generation > handled);
+            let mut works = std::mem::take(&mut batch).into_iter();
+            while let Some(work) = works.next() {
+                // 上一轮做完、这一轮还没开始时来的叫停：这一轮算没开始，一起清掉。
+                if pending_stop.is_none() && stop.has_changed().unwrap_or(false) {
+                    pending_stop = stop.borrow_and_update().clone().filter(|r| r.generation > handled);
+                }
+                let request = match pending_stop.take() {
+                    Some(r) => Some((r, None)),
+                    None => {
+                        tokio::select! {
+                            () = self.turn(&work.thread, work.escalate) => None,
+                            Ok(()) = stop.changed() => {
+                                let r = stop.borrow_and_update().clone();
+                                r.map(|r| (r, Some(work.thread.clone())))
+                            }
+                        }
+                    }
+                };
+                let Some((request, cancelled)) = request else { continue };
+                handled = request.generation;
+                // 还没开始的：这批剩下的，加上收件箱里已经到了的。
+                let mut dropped: Vec<ThreadId> = Vec::new();
+                let first_left = if cancelled.is_some() { None } else { Some(work) };
+                for w in first_left.into_iter().chain(works.by_ref()) {
+                    self.shared.live.unqueue(&self.agent.id, &w.thread);
+                    dropped.push(w.thread);
+                }
+                while let Ok(w) = inbox.try_recv() {
+                    received += 1;
+                    self.shared.live.unqueue(&self.agent.id, &w.thread);
+                    if !dropped.contains(&w.thread) && cancelled.as_ref() != Some(&w.thread) {
+                        dropped.push(w.thread);
+                    }
+                }
+                self.cancelled(cancelled, dropped, request.by).await;
             }
             self.pending.fetch_sub(received, Ordering::Relaxed);
+            if let Some(r) = stop.borrow_and_update().as_ref() {
+                handled = handled.max(r.generation);
+            }
         }
+    }
+
+    /// 人叫停了（D-49）：`thread` 是做到一半被停的那一轮（排着的被清掉时为空），`dropped` 是清掉的。
+    /// 停下的这一轮照样记一行轮次（不算成功），在对话里留一句，发 `TurnCancelled`。任务的状态不动，交给人决定。
+    async fn cancelled(&self, thread: Option<ThreadId>, dropped: Vec<ThreadId>, by: String) {
+        let agent_id = self.agent.id.clone();
+        tracing::info!(agent = %agent_id, ?thread, dropped = dropped.len(), %by, "叫停");
+        let Some(thread) = thread.or_else(|| dropped.first().cloned()) else {
+            return;
+        };
+        let ran = self.shared.live.finish(&agent_id);
+        if let Some(run) = &ran {
+            let record = ip_store::TurnRecord {
+                agent_id: agent_id.clone(),
+                role_id: self.role.id.clone(),
+                thread_id: thread.clone(),
+                started_ms: run.started_ms,
+                finished_ms: now_ms().max(run.started_ms),
+                steps: run.step,
+                ok: false,
+                cost_usd: 0.0,
+                error: Some(format!("被 {by} 叫停")),
+            };
+            if let Err(error) = self.shared.store.record_turn(record).await {
+                tracing::warn!(agent = %agent_id, %error, "叫停的这一轮没记上");
+            }
+            let note = Message::notice(
+                thread.clone(),
+                Notice::TurnCancelled,
+                format!("{by} 叫停了 {} 的这轮工作。", self.agent.name),
+            );
+            let _ = self.append(note).await;
+        }
+        let dropped: Vec<ThreadId> = dropped.into_iter().filter(|t| ran.is_some() || t != &thread).collect();
+        self.shared.emit(RuntimeEvent::TurnCancelled {
+            agent_id,
+            thread_id: thread,
+            by,
+            dropped,
+        });
     }
 
     async fn turn(&self, thread: &ThreadId, escalate: bool) {

@@ -22,4 +22,12 @@ cost_usd: number,
 /**
  * 从开始处理到结束，不含在收件箱里排队的时间。
  */
-elapsed_ms: number, } | { "type": "turn_failed", agent_id: AgentId, thread_id: ThreadId, error: string, } | { "type": "task_changed", task: Task, } | { "type": "approval_changed", approval: Approval, } | { "type": "orbit_pins_changed", pins: Array<OrbitPin>, } | { "type": "org_changed", roles: Array<Role>, agents: Array<Agent>, } | { "type": "agent_importance_changed", importance: Array<AgentImportance>, } | { "type": "resource_contention", contention: ResourceContention, };
+elapsed_ms: number, } | { "type": "turn_failed", agent_id: AgentId, thread_id: ThreadId, error: string, } | { "type": "turn_cancelled", agent_id: AgentId, thread_id: ThreadId, 
+/**
+ * 谁叫停的。
+ */
+by: string, 
+/**
+ * 一起清掉的、还没开始的对话。
+ */
+dropped: Array<ThreadId>, } | { "type": "task_changed", task: Task, } | { "type": "approval_changed", approval: Approval, } | { "type": "orbit_pins_changed", pins: Array<OrbitPin>, } | { "type": "org_changed", roles: Array<Role>, agents: Array<Agent>, } | { "type": "agent_importance_changed", importance: Array<AgentImportance>, } | { "type": "resource_contention", contention: ResourceContention, };

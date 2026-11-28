@@ -1295,6 +1295,7 @@ enum Notice {
   taskReport('task_report'),
   approvalAnswer('approval_answer'),
   turnFailed('turn_failed'),
+  turnCancelled('turn_cancelled'),
 
   /// 这个版本还不认识的值（主机比 App 新）。
   unknown('');
@@ -1640,6 +1641,7 @@ sealed class Request {
       'create_agent' => RequestCreateAgent.fromJson(j),
       'update_agent' => RequestUpdateAgent.fromJson(j),
       'delete_agent' => RequestDeleteAgent.fromJson(j),
+      'stop_agent' => RequestStopAgent.fromJson(j),
       'list_orbit_pins' => RequestListOrbitPins.fromJson(j),
       'set_orbit_pins' => RequestSetOrbitPins.fromJson(j),
       'list_agent_importance' => RequestListAgentImportance.fromJson(j),
@@ -2418,6 +2420,20 @@ final class RequestDeleteAgent extends Request {
   Map<String, Object?> toJson() => {'type': 'delete_agent', 'agent_id': agentId};
 }
 
+final class RequestStopAgent extends Request {
+  const RequestStopAgent({required this.agentId, this.author});
+
+  factory RequestStopAgent.fromJson(Map<String, Object?> j) =>
+      RequestStopAgent(agentId: j['agent_id'] as String, author: j['author'] == null ? null : j['author'] as String);
+
+  final AgentId agentId;
+
+  final String? author;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'stop_agent', 'agent_id': agentId, 'author': ?author};
+}
+
 final class RequestListOrbitPins extends Request {
   const RequestListOrbitPins();
 
@@ -2764,6 +2780,7 @@ sealed class RuntimeEvent {
       'message' => RuntimeEventMessage.fromJson(j),
       'turn_finished' => RuntimeEventTurnFinished.fromJson(j),
       'turn_failed' => RuntimeEventTurnFailed.fromJson(j),
+      'turn_cancelled' => RuntimeEventTurnCancelled.fromJson(j),
       'task_changed' => RuntimeEventTaskChanged.fromJson(j),
       'approval_changed' => RuntimeEventApprovalChanged.fromJson(j),
       'orbit_pins_changed' => RuntimeEventOrbitPinsChanged.fromJson(j),
@@ -2884,6 +2901,41 @@ final class RuntimeEventTurnFailed extends RuntimeEvent {
 
   @override
   Map<String, Object?> toJson() => {'type': 'turn_failed', 'agent_id': agentId, 'thread_id': threadId, 'error': error};
+}
+
+final class RuntimeEventTurnCancelled extends RuntimeEvent {
+  const RuntimeEventTurnCancelled({
+    required this.agentId,
+    required this.threadId,
+    required this.by,
+    required this.dropped,
+  });
+
+  factory RuntimeEventTurnCancelled.fromJson(Map<String, Object?> j) => RuntimeEventTurnCancelled(
+    agentId: j['agent_id'] as String,
+    threadId: j['thread_id'] as String,
+    by: j['by'] as String,
+    dropped: [for (final x in j['dropped'] as List<Object?>) x as String],
+  );
+
+  final AgentId agentId;
+
+  final ThreadId threadId;
+
+  /// 谁叫停的。
+  final String by;
+
+  /// 一起清掉的、还没开始的对话。
+  final List<ThreadId> dropped;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': 'turn_cancelled',
+    'agent_id': agentId,
+    'thread_id': threadId,
+    'by': by,
+    'dropped': dropped,
+  };
 }
 
 final class RuntimeEventTaskChanged extends RuntimeEvent {
@@ -3335,6 +3387,24 @@ final class SpendToday {
     'tokens': {for (final x in tokens.entries) x.key: x.value.toJson()},
     'routing_tokens': routingTokens.toJson(),
   };
+}
+
+/// 叫停时员工手上的工作（D-49）。
+final class StopOutcome {
+  const StopOutcome({this.running, required this.queued});
+
+  factory StopOutcome.fromJson(Map<String, Object?> j) => StopOutcome(
+    running: j['running'] == null ? null : j['running'] as String,
+    queued: [for (final x in j['queued'] as List<Object?>) x as String],
+  );
+
+  /// 正在做的那一轮的对话；空闲时为空。
+  final ThreadId? running;
+
+  /// 排着、还没开始的对话。
+  final List<ThreadId> queued;
+
+  Map<String, Object?> toJson() => {'running': running, 'queued': queued};
 }
 
 final class Target {

@@ -34,6 +34,8 @@ pub enum Notice {
     ApprovalAnswer,
     /// 员工这一轮失败（费用用满、模型出错、步数超限）。
     TurnFailed,
+    /// 人叫停了员工正在做的这一轮（`docs/ip/m2-spec.md` D-49）。
+    TurnCancelled,
 }
 
 /// 消息由谁发出。

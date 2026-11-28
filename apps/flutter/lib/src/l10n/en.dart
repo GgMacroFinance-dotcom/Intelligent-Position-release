@@ -968,6 +968,7 @@ const Map<String, String> en = {
   '{name} 完成：{steps} 步，{secs} 秒，{tokens} tokens（缓存命中 {cached}%）':
       '{name} done: {steps} steps, {secs} s, {tokens} tokens ({cached}% cached)',
   '{name} 这轮失败：{error}': '{name} failed this turn: {error}',
+  '{by} 叫停了 {name} 的这轮工作': '{by} stopped {name}\'s turn',
   '主机不认这台设备的令牌：可能已经吊销了，要重新配对': "The host does not accept this device's token. It may have been revoked; pair again",
   '主机拒绝了这个连接（403），请检查主机地址和主机的访问令牌设置':
       "The host refused the connection (403). Check the host address and the host's access token settings",

@@ -121,6 +121,16 @@ pub enum RuntimeEvent {
         thread_id: ThreadId,
         error: String,
     },
+    /// 人叫停了这一轮（D-49）：模型流断开、外部引擎整组进程终止、还没开始的排队工作清掉。
+    /// 叫停的这一轮不发 `TurnFinished`、`TurnFailed`。
+    TurnCancelled {
+        agent_id: AgentId,
+        thread_id: ThreadId,
+        /// 谁叫停的。
+        by: String,
+        /// 一起清掉的、还没开始的对话。
+        dropped: Vec<ThreadId>,
+    },
     /// 任务新建或变更。
     TaskChanged {
         task: Task,
@@ -164,6 +174,23 @@ pub enum RuntimeError {
     Invalid(String),
     #[error(transparent)]
     Store(#[from] ip_store::StoreError),
+}
+
+/// 一次叫停请求（D-49）。`generation` 每次加一，员工按它分辨是不是新的请求。
+#[derive(Clone, Debug)]
+pub(crate) struct StopRequest {
+    pub generation: u64,
+    pub by: String,
+}
+
+/// 叫停时员工手上的工作（D-49）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct StopOutcome {
+    /// 正在做的那一轮的对话；空闲时为空。
+    pub running: Option<ThreadId>,
+    /// 排着、还没开始的对话。
+    pub queued: Vec<ThreadId>,
 }
 
 /// 创建一个数字员工所需的全部信息。
@@ -270,6 +297,8 @@ pub(crate) struct Work {
 struct AgentEntry {
     agent: Agent,
     inbox: mpsc::Sender<Work>,
+    /// 叫停（D-49）：发一个新的叫停请求，员工马上停掉手上这一轮、清掉排着的。
+    stop: tokio::sync::watch::Sender<Option<StopRequest>>,
     /// 已送达但还没处理完的工作数，用来挑最空闲的员工。
     pending: Arc<AtomicUsize>,
     /// 经 MCP 服务端开放给外部引擎的工具。
@@ -445,6 +474,7 @@ impl Runtime {
             return Err(RuntimeError::DuplicateAgent(setup.agent.id));
         }
         let (inbox, rx) = mpsc::channel(self.shared.config.inbox_capacity.max(1));
+        let (stop, stop_rx) = tokio::sync::watch::channel(None);
         let agent = setup.agent.clone();
         {
             let mut dir = self.shared.directory.write().unwrap_or_else(|p| p.into_inner());
@@ -456,18 +486,42 @@ impl Runtime {
         let pending = Arc::new(AtomicUsize::new(0));
         let tools = gateway::OrgTools::new(&self.shared.config, &setup);
         let worker = agent::Worker::new(self.shared.clone(), setup, pending.clone());
-        let task = tokio::spawn(worker.run(rx));
+        let task = tokio::spawn(worker.run(rx, stop_rx));
         agents.insert(
             agent.id.clone(),
             AgentEntry {
                 agent,
                 inbox,
+                stop,
                 pending,
                 tools,
                 task,
             },
         );
         Ok(())
+    }
+
+    /// 叫停员工手上的工作（D-49）：正在做的这一轮马上停（模型流断开、外部引擎整组进程终止、
+    /// 进行中的工具调用丢弃），收件箱里还没开始的也清掉。员工不停止，之后来的消息照常处理。
+    /// 手上没有工作时什么都不做。返回叫停时在做和排着的对话。
+    pub fn stop_agent(&self, id: &AgentId, by: impl Into<String>) -> Result<StopOutcome, RuntimeError> {
+        let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());
+        let entry = agents.get(id).ok_or_else(|| RuntimeError::UnknownAgent(id.clone()))?;
+        let live = self.shared.live.snapshot();
+        let outcome = StopOutcome {
+            running: live.running.get(id).map(|r| r.thread_id.clone()),
+            queued: live.queued.get(id).cloned().unwrap_or_default(),
+        };
+        if entry.pending.load(Ordering::Relaxed) > 0 || outcome.running.is_some() || !outcome.queued.is_empty() {
+            entry.stop.send_modify(|s| {
+                let generation = s.as_ref().map_or(1, |r| r.generation + 1);
+                *s = Some(StopRequest {
+                    generation,
+                    by: by.into(),
+                });
+            });
+        }
+        Ok(outcome)
     }
 
     /// 停掉一个数字员工并从组织里拿掉（在线改组织，`docs/ip/m2-spec.md` D-42）。

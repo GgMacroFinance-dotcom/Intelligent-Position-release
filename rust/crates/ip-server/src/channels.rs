@@ -461,7 +461,7 @@ impl Dispatcher {
                 };
                 let wanted = match message.author {
                     Author::Agent { .. } => true,
-                    Author::System => message.notice == Some(Notice::TurnFailed),
+                    Author::System => matches!(message.notice, Some(Notice::TurnFailed | Notice::TurnCancelled)),
                     Author::Human { .. } => false,
                 };
                 if !wanted {

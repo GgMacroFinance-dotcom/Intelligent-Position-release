@@ -98,6 +98,7 @@ sealed class RuntimeEvent {
       elapsedMs: e.elapsedMs.toInt(),
     ),
     w.RuntimeEventTurnFailed e => TurnFailed(e.agentId, e.threadId, e.error),
+    w.RuntimeEventTurnCancelled e => TurnCancelled(e.agentId, e.threadId, e.by),
     w.RuntimeEventTaskChanged e => TaskChanged(Task.fromWire(e.task)),
     w.RuntimeEventApprovalChanged e => ApprovalChanged(Approval.fromWire(e.approval)),
     w.RuntimeEventOrbitPinsChanged e => OrbitPinsChanged([for (final p in e.pins) PinnedOrbit.fromWire(p)]),
@@ -283,6 +284,16 @@ class TurnFailed extends RuntimeEvent {
   final String agentId;
   final String threadId;
   final String error;
+}
+
+/// 人叫停了这一轮（m2-spec D-49）。叫停的这一轮不再有 `TurnFinished`、`TurnFailed`。
+class TurnCancelled extends RuntimeEvent {
+  const TurnCancelled(this.agentId, this.threadId, this.by);
+  final String agentId;
+  final String threadId;
+
+  /// 谁叫停的。
+  final String by;
 }
 
 class TaskChanged extends RuntimeEvent {

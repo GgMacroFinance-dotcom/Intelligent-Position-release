@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ip_core::{Agent, Author, Body, ModelSlot, Role, RoleId, ThreadId};
+use ip_core::{Agent, AgentId, Author, Body, ModelSlot, Notice, Role, RoleId, ThreadId};
 use ip_models::{ChatMessage, ModelRegistry, ScriptedModel, ScriptedTurn, ToolCall};
 use ip_tools::{Limits, Sandbox, Toolbox};
 use tokio::sync::broadcast;
@@ -3062,4 +3062,101 @@ async fn report_plan_role_gets_update_plan_and_the_plan_is_stored() {
         .unwrap();
     until_agent_turn_end(&mut rx, "a1").await;
     assert!(g.model.requests()[0].tools.iter().all(|t| t.name != "update_plan"));
+}
+
+/// 叫停（D-49）：正在做的一轮马上停、排着的清掉，留一句说明、记一行不成功的轮次；员工照常接后来的活。
+#[tokio::test]
+async fn stop_cancels_the_running_turn_and_drops_queued_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ip_store::testing::store_at(dir.path().join("ip.db")).await;
+    // 每片之间等 300 毫秒，一轮要一秒多，来得及叫停。
+    let model = Arc::new(
+        ScriptedModel::new(vec![ScriptedTurn::Text("一二三四五六七八九十甲乙丙丁".into())])
+            .with_delay(Duration::from_millis(300)),
+    );
+    let mut models = ModelRegistry::new();
+    models.insert("fake", model.clone());
+    let f = Fixture {
+        _dir: dir,
+        runtime: Runtime::new(store, models, memory_off()),
+        model,
+        workspace: tempfile::tempdir().unwrap(),
+    };
+    f.spawn("a1", false);
+    let id = AgentId::from("a1");
+
+    // 手上没活时什么都不做。
+    let idle = f.runtime.stop_agent(&id, "张三").unwrap();
+    assert_eq!(idle, crate::StopOutcome::default());
+    assert!(f.runtime.stop_agent(&"ghost".into(), "张三").is_err());
+
+    let mut rx = f.runtime.subscribe();
+    let (a, b) = (ThreadId::new(), ThreadId::new());
+    f.runtime.send(&id, a.clone(), human(), "写长文").await.unwrap();
+    loop {
+        let e = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if matches!(&e, RuntimeEvent::TurnStarted { thread_id, .. } if thread_id == &a) {
+            break;
+        }
+    }
+    f.runtime.send(&id, b.clone(), human(), "再写一篇").await.unwrap();
+    let outcome = f.runtime.stop_agent(&id, "张三").unwrap();
+    assert_eq!(outcome.running.as_ref(), Some(&a));
+    assert_eq!(outcome.queued, vec![b.clone()]);
+
+    let cancelled = loop {
+        let e = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match e {
+            RuntimeEvent::TurnCancelled {
+                thread_id, by, dropped, ..
+            } => break (thread_id, by, dropped),
+            RuntimeEvent::TurnFinished { .. } | RuntimeEvent::TurnFailed { .. } => panic!("叫停的不该做完：{e:?}"),
+            _ => {}
+        }
+    };
+    assert_eq!(cancelled, (a.clone(), "张三".to_string(), vec![b.clone()]));
+    let history = f.runtime.store().thread_messages(&a, None, 50).await.unwrap();
+    assert!(
+        history.iter().any(|m| m.notice == Some(Notice::TurnCancelled)),
+        "对话里留一句：{history:?}"
+    );
+    assert!(
+        f.runtime
+            .store()
+            .thread_messages(&b, None, 50)
+            .await
+            .unwrap()
+            .iter()
+            .all(|m| !matches!(m.author, Author::Agent { .. })),
+        "排着的没开始"
+    );
+    let turns = f
+        .runtime
+        .store()
+        .turns_in_threads(std::slice::from_ref(&a))
+        .await
+        .unwrap();
+    assert_eq!(turns.len(), 1);
+    assert!(
+        !turns[0].ok && turns[0].error.as_deref() == Some("被 张三 叫停"),
+        "{turns:?}"
+    );
+    let live = f.runtime.live_snapshot();
+    assert!(live.running.is_empty() && live.queued.is_empty(), "{live:?}");
+
+    // 员工没停：后来的活照常做，最空闲的还是他（待办数清回 0）。
+    let c = ThreadId::new();
+    f.runtime.send(&id, c.clone(), human(), "简单说").await.unwrap();
+    let seen = until_agent_turn_end(&mut rx, "a1").await;
+    assert!(
+        matches!(seen.last(), Some(RuntimeEvent::TurnFinished { thread_id, .. }) if thread_id == &c),
+        "{seen:?}"
+    );
+    f.runtime.shutdown().await;
 }
