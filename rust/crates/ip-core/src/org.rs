@@ -62,7 +62,10 @@ pub struct ModelSlot {
 }
 
 /// 一个数字员工：某个岗位的一个实例。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+///
+/// 组长麾下的执行小兵也是一位员工，多带 `lead`（`docs/ip/sub-agents-design.md`，`docs/ip/m2-spec.md` D-50）：
+/// 和组长同一个岗位，只给组长和人派活，路由、“岗位里最空闲的员工”和别人的同事名单都不算他。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
 pub struct Agent {
     pub id: AgentId,
@@ -73,7 +76,61 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub celestial_style: Option<String>,
+    /// 归哪位组长管（D-50）。为空就是普通员工；有值的是组长麾下的小兵，只有两层。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lead: Option<AgentId>,
+    /// 常驻还是临时（D-50）。常驻时不出现在协议里。
+    #[serde(default, skip_serializing_if = "Lifecycle::is_persistent")]
+    #[ts(as = "Option<Lifecycle>", optional)]
+    pub lifecycle: Lifecycle,
+    /// 小兵的专项职责，一两句话，写在系统提示词的岗位说明后面（D-50）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub specialty: Option<String>,
+    /// App 星图上小兵的石雕形态（`CHARM_STYLES` 之一，D-50），只给 App 画图用。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub charm_style: Option<String>,
+    /// 石雕材质（`CHARM_TONES` 之一，D-50），只给 App 画图用。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub charm_tone: Option<String>,
+    /// 换掉岗位的默认模型（`<端点>/<模型>`，D-50）；只有小兵能写。升级模型照旧用岗位的，花的钱照旧记在岗位上。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
 }
+
+impl Agent {
+    /// 是组长麾下的小兵吗。
+    pub fn is_sub_agent(&self) -> bool {
+        self.lead.is_some()
+    }
+}
+
+/// 小兵是常驻的，还是组长拆活时临时派的（D-50）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum Lifecycle {
+    #[default]
+    Persistent,
+    /// 做完就收起（第 4 步的 `spawn_sub_agent`）。
+    Ephemeral,
+}
+
+impl Lifecycle {
+    pub fn is_persistent(&self) -> bool {
+        *self == Lifecycle::Persistent
+    }
+}
+
+/// 小兵能选的石雕形态：石弯月、胖石星、石彗星、石小云（D-50）。
+pub const CHARM_STYLES: [&str; 4] = ["crescent", "starlet", "comet", "cloud"];
+
+/// 小兵能选的石雕材质：白石、鎏金（D-50）。
+pub const CHARM_TONES: [&str; 2] = ["stone", "gold"];
 
 /// 员工能选的天体形态。太阳（`sun`）留给协调员，不在里面。
 pub const CELESTIAL_STYLES: [&str; 9] = [

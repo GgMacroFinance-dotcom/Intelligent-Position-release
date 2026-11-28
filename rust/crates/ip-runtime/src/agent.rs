@@ -278,9 +278,10 @@ impl Worker {
         usage: &mut Usage,
         cost: &mut f64,
     ) -> Result<u32, TurnError> {
+        // 小兵可以换掉岗位的默认模型（D-50）；升级模型照旧用岗位的。
         let slot = match (&self.role.model.escalate, escalate) {
             (Some(big), true) => big,
-            _ => &self.role.model.default,
+            _ => self.agent.model.as_ref().unwrap_or(&self.role.model.default),
         };
         let (client, model) = self
             .shared

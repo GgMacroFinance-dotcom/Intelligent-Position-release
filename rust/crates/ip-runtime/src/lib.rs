@@ -18,6 +18,8 @@ mod memory_tools;
 mod plan_tools;
 pub mod progress;
 mod prompt;
+#[cfg(test)]
+mod sub_agent_tests;
 pub mod team;
 #[cfg(test)]
 mod team_tests;
@@ -549,19 +551,24 @@ impl Runtime {
         Ok(agent)
     }
 
-    /// 改员工在星图上的天体形态。不影响他干活，忙的时候也能改。
-    pub fn set_agent_style(&self, id: &AgentId, style: Option<String>) -> Result<Agent, RuntimeError> {
+    /// 改员工在星图上的样子（天体形态、小兵的石雕形态和材质），按 `looks.id` 找人。不影响他干活，忙的时候也能改。
+    pub fn set_agent_looks(&self, looks: &Agent) -> Result<Agent, RuntimeError> {
+        let copy = |a: &mut Agent| {
+            a.celestial_style.clone_from(&looks.celestial_style);
+            a.charm_style.clone_from(&looks.charm_style);
+            a.charm_tone.clone_from(&looks.charm_tone);
+        };
         let agent = {
             let mut agents = self.agents.write().unwrap_or_else(|p| p.into_inner());
             let entry = agents
-                .get_mut(id)
-                .ok_or_else(|| RuntimeError::UnknownAgent(id.clone()))?;
-            entry.agent.celestial_style = style;
+                .get_mut(&looks.id)
+                .ok_or_else(|| RuntimeError::UnknownAgent(looks.id.clone()))?;
+            copy(&mut entry.agent);
             entry.agent.clone()
         };
         let mut dir = self.shared.directory.write().unwrap_or_else(|p| p.into_inner());
-        if let Some(a) = dir.agents.get_mut(id) {
-            a.celestial_style = agent.celestial_style.clone();
+        if let Some(a) = dir.agents.get_mut(&looks.id) {
+            copy(a);
         }
         Ok(agent)
     }
@@ -575,11 +582,12 @@ impl Runtime {
     }
 
     /// 岗位里手上待办最少的员工；一样多时取 id 最小的。岗位没有员工时返回 None。
+    /// 组长麾下的小兵不算（D-50）：他们只接组长和人派的活。
     pub fn least_busy(&self, role: &RoleId) -> Option<AgentId> {
         let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());
         agents
             .values()
-            .filter(|e| &e.agent.role == role)
+            .filter(|e| &e.agent.role == role && !e.agent.is_sub_agent())
             .min_by(|a, b| {
                 let (pa, pb) = (a.pending.load(Ordering::Relaxed), b.pending.load(Ordering::Relaxed));
                 pa.cmp(&pb).then_with(|| a.agent.id.as_str().cmp(b.agent.id.as_str()))

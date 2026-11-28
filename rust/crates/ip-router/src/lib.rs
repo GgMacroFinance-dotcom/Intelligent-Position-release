@@ -162,6 +162,8 @@ pub enum RouterError {
     UnknownAgent(String, String),
     #[error("规则 `{0}` 指定的员工 `{1}` 不属于岗位 `{2}`")]
     AgentNotInRole(String, String, String),
+    #[error("规则 `{0}` 指定的员工 `{1}` 是组长麾下的小兵，只接组长和人派的活，路由不能派给他")]
+    SubAgent(String, String),
     #[error("规则 `{0}` 要求升级模型，但岗位 `{1}` 没有配置 model.escalate")]
     NoEscalateModel(String, String),
     #[error("兜底岗位 `{0}` 不存在")]
@@ -232,6 +234,9 @@ impl Router {
                 let Some(agent) = agents.iter().find(|a| &a.id == agent_id) else {
                     return Err(RouterError::UnknownAgent(id.into(), agent_id.to_string()));
                 };
+                if agent.is_sub_agent() {
+                    return Err(RouterError::SubAgent(id.into(), agent_id.to_string()));
+                }
                 if agent.role != rule.to.role {
                     return Err(RouterError::AgentNotInRole(
                         id.into(),

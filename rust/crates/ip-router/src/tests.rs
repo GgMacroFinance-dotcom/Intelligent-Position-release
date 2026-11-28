@@ -21,6 +21,7 @@ fn org() -> (OrgSpec, Vec<Agent>) {
         role: role.into(),
         name: id.into(),
         celestial_style: None,
+        ..Default::default()
     };
     (
         OrgSpec {

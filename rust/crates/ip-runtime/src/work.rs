@@ -46,19 +46,25 @@ pub struct TaskUpdate {
 }
 
 impl Shared {
-    /// 同事名单，写进系统提示词，让员工知道任务可以派给谁。按 id 排序，名单不变时提示词前缀不变。
+    /// 同事名单，写进系统提示词，让员工知道任务可以派给谁（带标题，没有可列的人时是空的）。
+    /// 按 id 排序，名单不变时提示词前缀不变。组长的名单末尾单列麾下小兵，小兵只看得到自己的组长（D-50）。
     /// 协调岗位的员工看到的名单里，人在星图上调过重要度的同事后面写上重要度（取整到 10%，
     /// 小改动不让提示词前缀失效，D-47）。
     pub(crate) fn roster(&self, me: &AgentId) -> String {
         let dir = self.directory();
-        let coordinator = dir
-            .agents
-            .get(me)
-            .and_then(|a| dir.roles.get(&a.role))
-            .is_some_and(|r| r.coordinator);
+        let mine = dir.agents.get(me);
+        // 小兵（D-50）不派活给同事，只看得到自己的组长。
+        if let Some(lead) = mine.and_then(|a| a.lead.as_ref()) {
+            return match dir.agents.get(lead) {
+                Some(l) => format!("# 你的组长\n- {}（id: {}）\n", l.name, l.id),
+                None => String::new(),
+            };
+        }
+        let coordinator = mine.and_then(|a| dir.roles.get(&a.role)).is_some_and(|r| r.coordinator);
         let mut s = String::new();
         let mut any_importance = false;
-        for a in dir.agents.values().filter(|a| &a.id != me) {
+        // 别人麾下的小兵不列：他们只接自己组长和人派的活。
+        for a in dir.agents.values().filter(|a| &a.id != me && !a.is_sub_agent()) {
             let role = dir.roles.get(&a.role).map_or(a.role.as_str(), |r| r.display_name());
             let importance = match coordinator.then(|| self.importance.manual(&a.id)).flatten() {
                 Some(v) => {
@@ -75,6 +81,24 @@ impl Shared {
                 importance_tenth(ip_core::DEFAULT_IMPORTANCE)
             ));
         }
+        if !s.is_empty() {
+            s.insert_str(0, "# 同事\n可以用 create_task 把任务派给他们：\n");
+        }
+        let subs: Vec<&Agent> = dir.agents.values().filter(|a| a.lead.as_ref() == Some(me)).collect();
+        if !subs.is_empty() {
+            if !s.is_empty() {
+                s.push('\n');
+            }
+            s.push_str(
+                "# 你麾下的小兵\n只有你和人能给他们派活。活能拆开时，用 create_task 指定负责人派给专项对口的小兵：\n",
+            );
+            for a in subs {
+                match a.specialty.as_deref().map(str::trim).filter(|x| !x.is_empty()) {
+                    Some(sp) => s.push_str(&format!("- {}（id: {}，专项：{}）\n", a.name, a.id, sp)),
+                    None => s.push_str(&format!("- {}（id: {}）\n", a.name, a.id)),
+                }
+            }
+        }
         s
     }
 
@@ -88,6 +112,7 @@ impl Shared {
             return Err(RuntimeError::Invalid("任务标题不能为空".into()));
         }
         let (role, assignee) = self.check_assignment(new.role, new.assignee)?;
+        self.check_sub_agent(&created_by, assignee.as_ref())?;
         if let (Author::Agent { agent_id }, Some(a)) = (&created_by, &assignee)
             && agent_id == a
         {
@@ -175,6 +200,7 @@ impl Shared {
         if reassigned {
             // 换负责人时岗位跟着负责人走。
             let (role, assignee) = self.check_assignment(None, update.assignee)?;
+            self.check_sub_agent(by, assignee.as_ref())?;
             task.needs_approval |= self.role_approves(role.as_ref());
             task.role = role;
             task.assignee = assignee;
@@ -439,6 +465,29 @@ impl Shared {
             return Err(RuntimeError::Invalid(format!("员工 {a} 不属于岗位 {r}")));
         }
         Ok((Some(agent.role.clone()), Some(a)))
+    }
+
+    /// 组长麾下的小兵（D-50）：只有他的组长和人能给他派活；小兵自己不能派活给员工，只有两层。
+    fn check_sub_agent(&self, by: &Author, assignee: Option<&AgentId>) -> Result<(), RuntimeError> {
+        let Author::Agent { agent_id: by } = by else {
+            return Ok(());
+        };
+        let Some(assignee) = assignee else { return Ok(()) };
+        let dir = self.directory();
+        if dir.agents.get(by).is_some_and(Agent::is_sub_agent) {
+            return Err(RuntimeError::Invalid(
+                "你是组长麾下的小兵，不能把任务派给员工；需要别人帮忙时把任务设为 blocked，在 result 里写明缺什么"
+                    .into(),
+            ));
+        }
+        if let Some(lead) = dir.agents.get(assignee).and_then(|a| a.lead.as_ref())
+            && lead != by
+        {
+            return Err(RuntimeError::Invalid(format!(
+                "{assignee} 是 {lead} 麾下的小兵，只有他的组长和人能给他派活"
+            )));
+        }
+        Ok(())
     }
 
     async fn save_task(&self, mut task: Task) -> Result<Task, RuntimeError> {

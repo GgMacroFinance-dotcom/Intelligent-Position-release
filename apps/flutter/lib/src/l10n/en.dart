@@ -1103,4 +1103,5 @@ const Map<String, String> en = {
   '岗位没设每日预算，按中等算': 'The role has no daily budget, so it counts as medium',
   '岗位每日预算 \${budget}（最高的是 \${max}）': 'Role daily budget \${budget} (highest is \${max})',
   '岗位每日预算 \${budget}': 'Role daily budget \${budget}',
+  '主机没接受：{error}': 'The host refused: {error}',
 };

@@ -556,11 +556,33 @@ class Role {
 }
 
 class Agent {
-  const Agent({required this.id, required this.role, required this.name, this.celestialStyle});
+  const Agent({
+    required this.id,
+    required this.role,
+    required this.name,
+    this.celestialStyle,
+    this.lead,
+    this.ephemeral = false,
+    this.specialty,
+    this.charmStyle,
+    this.charmTone,
+    this.model,
+  });
 
   factory Agent.fromJson(Json j) => Agent.fromWire(w.Agent.fromJson(j));
 
-  factory Agent.fromWire(w.Agent a) => Agent(id: a.id, role: a.role, name: a.name, celestialStyle: a.celestialStyle);
+  factory Agent.fromWire(w.Agent a) => Agent(
+    id: a.id,
+    role: a.role,
+    name: a.name,
+    celestialStyle: a.celestialStyle,
+    lead: a.lead,
+    ephemeral: a.lifecycle == w.Lifecycle.ephemeral,
+    specialty: a.specialty,
+    charmStyle: a.charmStyle,
+    charmTone: a.charmTone,
+    model: a.model,
+  );
 
   final String id;
   final String role;
@@ -568,6 +590,24 @@ class Agent {
 
   /// 星图上用哪种天体画他（`mercury`…`neptune`、`star`，m2-spec D-42）；没设时按 id 自己挑。
   final String? celestialStyle;
+
+  /// 归哪位组长管（m2-spec D-50）。有值的是组长麾下的小兵，星图上画成组长旁的石雕卫星，不是行星。
+  final String? lead;
+
+  /// 临时小兵（做完就收起）；常驻的是 false。
+  final bool ephemeral;
+
+  /// 小兵的专项职责。
+  final String? specialty;
+
+  /// 小兵的石雕形态（crescent、starlet、comet、cloud）和材质（stone、gold）。
+  final String? charmStyle;
+  final String? charmTone;
+
+  /// 小兵换掉岗位默认模型时的模型（`<端点>/<模型>`）。
+  final String? model;
+
+  bool get isSubAgent => lead != null;
 }
 
 // ---------- 审批和任务 ----------

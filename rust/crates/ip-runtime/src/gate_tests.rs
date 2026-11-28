@@ -65,6 +65,7 @@ async fn fixture() -> Fixture {
                     role: role_id.into(),
                     name: format!("员工{id}"),
                     celestial_style: None,
+                    ..Default::default()
                 },
                 role: role(role_id, coordinator),
                 toolbox: None,

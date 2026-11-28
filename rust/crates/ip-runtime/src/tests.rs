@@ -37,6 +37,7 @@ fn agent(id: &str) -> Agent {
         role: "researcher".into(),
         name: format!("员工{id}"),
         celestial_style: None,
+        ..Default::default()
     }
 }
 
@@ -716,6 +717,7 @@ async fn delegated_task_reports_back_to_the_coordinator() {
                     role: r.id.clone(),
                     name: format!("员工{id}"),
                     celestial_style: None,
+                    ..Default::default()
                 },
                 role: r,
                 toolbox: None,
@@ -962,6 +964,7 @@ async fn coordinator_wakes_once_all_tasks_are_back() {
                     role: r.id.clone(),
                     name: format!("员工{id}"),
                     celestial_style: None,
+                    ..Default::default()
                 },
                 role: r,
                 toolbox: None,
@@ -2723,6 +2726,7 @@ async fn completion_waits_for_human_review() {
                     role: r.id.clone(),
                     name: format!("员工{id}"),
                     celestial_style: None,
+                    ..Default::default()
                 },
                 role: r,
                 toolbox: None,
@@ -2936,7 +2940,12 @@ async fn agents_can_be_removed_when_idle_and_restyled_anytime() {
         runtime.remove_agent(&"a1".into()).await,
         Err(RuntimeError::AgentBusy(_))
     ));
-    let styled = runtime.set_agent_style(&"a1".into(), Some("saturn".into())).unwrap();
+    let looks = Agent {
+        id: "a1".into(),
+        celestial_style: Some("saturn".into()),
+        ..Default::default()
+    };
+    let styled = runtime.set_agent_looks(&looks).unwrap();
     assert_eq!(styled.celestial_style.as_deref(), Some("saturn"));
     until_agent_turn_end(&mut rx, "a1").await;
     let listed = runtime.agents();

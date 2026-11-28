@@ -513,6 +513,7 @@ async fn agent_gets_tools_of_a_server_that_reconnects() {
             role: "macro".into(),
             name: "小宏".into(),
             celestial_style: None,
+            ..Default::default()
         },
         role,
         toolbox: None,
