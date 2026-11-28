@@ -172,7 +172,7 @@ async fn thread_starting(app: &App, first: &str) -> Option<ThreadId> {
     let store = app.runtime().store();
     for t in store.recent_threads(50).await.unwrap() {
         let all = store.thread_messages(&t.thread_id, None, 500).await.unwrap();
-        if matches!(all.first().map(|m| &m.body), Some(Body::Text { text }) if text == first) {
+        if matches!(all.first().map(|m| &m.body), Some(Body::Text { text, .. }) if text == first) {
             return Some(t.thread_id);
         }
     }
@@ -186,7 +186,7 @@ async fn wait_for_text(app: &App, thread: &ThreadId, want: &str) {
         let all = app.runtime().store().thread_messages(thread, None, 500).await.unwrap();
         if all
             .iter()
-            .any(|m| matches!(&m.body, Body::Text { text } if text == want))
+            .any(|m| matches!(&m.body, Body::Text { text, .. } if text == want))
         {
             return;
         }

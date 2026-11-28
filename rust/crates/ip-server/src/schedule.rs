@@ -410,6 +410,8 @@ pub async fn run(app: &App, id: &str) -> Result<SendResult, String> {
     {
         tracing::warn!(schedule = id, error = %e, "定时任务的运行记录没存上");
     }
+    // 上次运行变了：各端重拉定时任务表（D-52）。
+    app.runtime.publish(ip_runtime::RuntimeEvent::SchedulesChanged);
     result
 }
 

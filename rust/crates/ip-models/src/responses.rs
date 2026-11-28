@@ -32,7 +32,18 @@ pub(crate) fn wire_request<'a>(request: &'a ChatRequest, reasoning_effort: Optio
         .iter()
         .flat_map(|message| match message {
             ChatMessage::System { content } => vec![json!({"role": "system", "content": content})],
-            ChatMessage::User { content } => vec![json!({"role": "user", "content": content})],
+            ChatMessage::User { content, images } if images.is_empty() => {
+                vec![json!({"role": "user", "content": content})]
+            }
+            ChatMessage::User { content, images } => {
+                let mut parts = vec![json!({"type": "input_text", "text": content})];
+                parts.extend(
+                    images
+                        .iter()
+                        .map(|i| json!({"type": "input_image", "image_url": i.data_url()})),
+                );
+                vec![json!({"role": "user", "content": parts})]
+            }
             ChatMessage::Assistant { content, tool_calls } => {
                 let mut items = Vec::new();
                 if let Some(text) = content.as_deref().filter(|text| !text.is_empty()) {
@@ -309,12 +320,34 @@ mod tests {
     }
 
     #[test]
+    fn user_images_become_input_image_parts() {
+        let request = ChatRequest::new(
+            "gpt-6-luna",
+            vec![ChatMessage::User {
+                content: "看图".into(),
+                images: vec![crate::ImageInput {
+                    mime: "image/jpeg".into(),
+                    data_base64: "/9j/".into(),
+                }],
+            }],
+        );
+        let wire = serde_json::to_value(wire_request(&request, None)).unwrap();
+        assert_eq!(
+            wire["input"][0],
+            json!({"role": "user", "content": [
+                {"type": "input_text", "text": "看图"},
+                {"type": "input_image", "image_url": "data:image/jpeg;base64,/9j/"},
+            ]})
+        );
+    }
+
+    #[test]
     fn converts_history_to_input_items() {
         let mut request = ChatRequest::new(
             "gpt-6-luna",
             vec![
                 ChatMessage::System { content: "sys".into() },
-                ChatMessage::User { content: "hi".into() },
+                ChatMessage::user("hi"),
                 ChatMessage::Assistant {
                     content: Some("查一下".into()),
                     tool_calls: vec![ToolCall {

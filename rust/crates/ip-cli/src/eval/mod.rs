@@ -4,8 +4,11 @@
 //! 评测集的格式见 `evals/macro-smoke.yaml`（看报告）和 `evals/team-context.yaml`（看回复）。
 //! 题目按顺序跑，共用一个数据目录。`remember` 这一步不发问题，而是马上跑一轮岗位记忆的提炼和合并，
 //! 让后面的题在新对话里带上新的记忆摘要，见 `evals/memory-follow.yaml`（`docs/ip/context-memory-design.md` 第 7 节）。
+//! `task` 题把问题当成人派的任务交给员工，边跑边记主机的进度估计，最后汇总估得准不准，见 `evals/progress-accuracy.yaml`
+//! 和 `progress.rs`（backlog F-24 ③）。
 
 pub mod checks;
+pub mod progress;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -77,10 +80,26 @@ struct Case {
     /// 能追溯到工具结果的数字占比下限，默认 1（全部）。
     #[serde(default = "one")]
     min_traceable: f64,
+    /// 当成人派的任务交给员工（`question` 是任务说明），等任务结束，边跑边记进度估计。
+    #[serde(default)]
+    task: bool,
+    /// `task` 题的任务标题，默认用 id。
+    #[serde(default)]
+    title: Option<String>,
+    /// `task` 题里员工发了选择卡片，过几秒按推荐项替人回答。
+    #[serde(default = "five")]
+    answer_after_secs: f64,
+    /// `task` 题只用来攒历史（岗位做完的任务不到 3 个时估不出），不算进准确度统计。
+    #[serde(default)]
+    warmup: bool,
 }
 
 fn one() -> f64 {
     1.0
+}
+
+fn five() -> f64 {
+    5.0
 }
 
 /// `must_contain` 的一项：一种说法，或几种说法里出现其一。
@@ -146,6 +165,9 @@ struct CaseResult {
     tools_used: Vec<String>,
     checks: Vec<Check>,
     untraceable: Vec<String>,
+    /// `task` 题：任务的全过程和一路记下的进度估计。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<progress::Trace>,
 }
 
 pub fn run(args: EvalArgs) -> anyhow::Result<()> {
@@ -168,7 +190,11 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
     }
     for case in &cases {
         let shape_ok = if case.remember {
-            case.question.is_empty() && case.tools_any.is_empty() && case.sections.is_empty() && !case.reply
+            case.question.is_empty()
+                && case.tools_any.is_empty()
+                && case.sections.is_empty()
+                && !case.reply
+                && !case.task
         } else {
             !case.question.trim().is_empty()
         };
@@ -177,6 +203,12 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
                 "题目 {}：remember 这一步只能写 agent、must_contain、must_not_contain；其他题要写 question",
                 case.id
             );
+        }
+        if !case.task && (case.title.is_some() || case.warmup) {
+            bail!("题目 {}：title、warmup 只用于 task 题", case.id);
+        }
+        if !(case.answer_after_secs.is_finite() && case.answer_after_secs >= 0.0) {
+            bail!("题目 {}：answer_after_secs 要是不小于 0 的秒数", case.id);
         }
     }
 
@@ -226,15 +258,24 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
             .clone()
             .unwrap_or_else(|| dir.join("workspaces").join(&case.agent));
         println!("▶ {}（{}，{model}）", case.id, case.agent);
+        let timeout = Duration::from_secs(args.timeout_secs);
         let result = if case.remember {
             remember(&app, case, model, role).await?
+        } else if case.task {
+            run_task(&app, case, model, &workspace, timeout).await?
         } else {
-            run_case(&app, case, model, &workspace, Duration::from_secs(args.timeout_secs)).await?
+            run_case(&app, case, model, &workspace, timeout).await?
         };
         print_case(&result);
         results.push(result);
     }
     app.shutdown().await;
+
+    let traces: Vec<&progress::Trace> = results.iter().filter_map(|r| r.progress.as_ref()).collect();
+    let accuracy = (!traces.is_empty()).then(|| progress::accuracy(traces.iter().copied()));
+    if let Some(acc) = &accuracy {
+        progress::print_accuracy(acc);
+    }
 
     let passed = results.iter().filter(|r| r.pass).count();
     let cost: f64 = results.iter().map(|r| r.cost_usd).sum();
@@ -251,7 +292,14 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
         tokens_line(&usage)
     );
     if let Some(out) = &args.out {
-        let json = serde_json::json!({ "passed": passed, "total": results.len(), "cost_usd": cost, "usage": usage, "cases": results });
+        let json = serde_json::json!({
+            "passed": passed,
+            "total": results.len(),
+            "cost_usd": cost,
+            "usage": usage,
+            "progress": accuracy,
+            "cases": results,
+        });
         std::fs::write(out, serde_json::to_string_pretty(&json)?).with_context(|| format!("写入 {}", out.display()))?;
         println!("结果已写入 {}", out.display());
     }
@@ -318,7 +366,68 @@ async fn run_case(
         }
     }
     let elapsed_ms = started.elapsed().as_millis() as u64;
+    let outcome = Outcome {
+        thread,
+        cost,
+        usage,
+        steps,
+        error,
+        elapsed_ms,
+    };
+    check_case(app, case, model, workspace, outcome, None).await
+}
 
+/// `task` 题：建任务、等它结束，查的和普通题一样（看的是任务的执行对话），另外查员工有没有自己把任务设成 done。
+async fn run_task(
+    app: &ip_server::App,
+    case: &Case,
+    model: &str,
+    workspace: &Path,
+    timeout: Duration,
+) -> anyhow::Result<CaseResult> {
+    let agent = AgentId::from(case.agent.as_str());
+    let title = case.title.as_deref().unwrap_or(&case.id);
+    let answer_after = Duration::from_secs_f64(case.answer_after_secs);
+    let d = progress::drive(app, &agent, title, &case.question, answer_after, case.warmup, timeout).await?;
+    let outcome = Outcome {
+        thread: d.thread,
+        cost: d.cost,
+        usage: d.usage,
+        steps: d.steps,
+        error: d.error,
+        elapsed_ms: d.elapsed_ms,
+    };
+    check_case(app, case, model, workspace, outcome, Some(d.trace)).await
+}
+
+/// 一题跑完的情况，交给 [`check_case`] 打分。
+struct Outcome {
+    thread: ThreadId,
+    cost: f64,
+    usage: Usage,
+    steps: u32,
+    error: Option<String>,
+    elapsed_ms: u64,
+}
+
+async fn check_case(
+    app: &ip_server::App,
+    case: &Case,
+    model: &str,
+    workspace: &Path,
+    outcome: Outcome,
+    trace: Option<progress::Trace>,
+) -> anyhow::Result<CaseResult> {
+    let runtime = app.runtime();
+    let agent = AgentId::from(case.agent.as_str());
+    let Outcome {
+        thread,
+        cost,
+        usage,
+        steps,
+        error,
+        elapsed_ms,
+    } = outcome;
     let messages = runtime.store().thread_messages(&thread, None, 10_000).await?;
     let mut outputs = Vec::new();
     let mut calls = std::collections::HashMap::new();
@@ -330,7 +439,7 @@ async fn run_case(
     };
     for message in &messages {
         match &message.body {
-            Body::Text { text } if message.author == me => reply = Some(text.clone()),
+            Body::Text { text, .. } if message.author == me => reply = Some(text.clone()),
             Body::ToolCall { call_id, name, input } => {
                 calls.insert(call_id.clone(), name.clone());
                 if name == "write_file"
@@ -375,6 +484,13 @@ async fn run_case(
         pass: error.is_none(),
         detail: error.clone().unwrap_or_default(),
     });
+    if let Some(trace) = &trace {
+        checks.push(Check {
+            name: "员工自己把任务设成了 done",
+            pass: trace.closed_by_agent && trace.status == ip_core::TaskStatus::Done,
+            detail: format!("任务现在是 {:?}", trace.status),
+        });
+    }
     if !case.tools_any.is_empty() {
         let used: Vec<&String> = case.tools_any.iter().filter(|t| ok_tools.contains(t)).collect();
         checks.push(Check {
@@ -505,6 +621,7 @@ async fn run_case(
         tools_used: unique(&ok_tools),
         checks,
         untraceable,
+        progress: trace,
     })
 }
 
@@ -601,6 +718,7 @@ async fn remember(app: &ip_server::App, case: &Case, model: &str, role: &RoleId)
         tools_used: Vec::new(),
         checks,
         untraceable: Vec::new(),
+        progress: None,
     })
 }
 
@@ -634,6 +752,9 @@ fn print_case(result: &CaseResult) {
     }
     if let Some(path) = &result.report_path {
         println!("  报告：{path}");
+    }
+    if let Some(trace) = &result.progress {
+        progress::print_trace(trace);
     }
     if !result.tools_used.is_empty() {
         println!("  用过的工具：{}", result.tools_used.join("、"));
@@ -694,6 +815,8 @@ mod tests {
             "macro.yaml",
             "team-context.yaml",
             "memory-follow.yaml",
+            "plan-follow.yaml",
+            "progress-accuracy.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));

@@ -21,7 +21,10 @@ mod writer;
 use std::sync::Arc;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
-use ip_core::{AgentId, Approval, ApprovalId, Message, MessageId, PlanStep, RoleId, Task, TaskId, ThreadId};
+use ip_core::{
+    AgentId, Approval, ApprovalId, Attachment, AttachmentId, Message, MessageId, PlanStep, RoleId, Task, TaskId,
+    ThreadId,
+};
 use tokio::sync::oneshot;
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
@@ -89,13 +92,13 @@ pub struct ThreadSummary {
     pub preview: Option<String>,
     /// 最后回复的员工；还没有员工说过话（比如刚发出、员工还没回）时为空。
     pub last_agent_id: Option<AgentId>,
-    /// 这个对话是怎么来的（`docs/ip/m2-spec.md` D-51）。存储只分得出 `direct` 和 `task`，
+    /// 这个对话是怎么来的（`docs/ip/m2-spec.md` D-53）。存储只分得出 `direct` 和 `task`，
     /// `schedule`、`sub_agent` 由主机按定时任务表和员工表补上。旧主机没有这一项。
     #[ts(as = "Option<ThreadKind>", optional)]
     pub kind: ThreadKind,
 }
 
-/// 对话从哪来（D-51）。
+/// 对话从哪来（D-53）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -111,7 +114,7 @@ pub enum ThreadKind {
     SubAgent,
 }
 
-/// `list_threads` 怎么筛（D-51）。
+/// `list_threads` 怎么筛（D-53）。
 #[derive(Clone, Debug, Default)]
 pub struct ThreadFilter {
     /// 只要最后回复的是这位员工的。
@@ -799,6 +802,62 @@ impl Store {
         receive.await.map_err(|_| StoreError::Closed)?
     }
 
+    /// 存一个附件（D-51）。`attachment.id` 要是新的；内容上传以后不改。
+    pub async fn put_attachment(
+        &self,
+        attachment: Attachment,
+        sha256: String,
+        data: Vec<u8>,
+        uploaded_by: impl Into<String>,
+        at_ms: i64,
+    ) -> Result<()> {
+        let (reply, receive) = oneshot::channel();
+        self.inner.writer.send(writer::Op::PutAttachment {
+            attachment,
+            sha256,
+            data,
+            uploaded_by: uploaded_by.into(),
+            at_ms,
+            reply,
+        })?;
+        receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 附件的说明，不带内容；没有这个附件时为 `None`。
+    pub async fn attachment(&self, id: &AttachmentId) -> Result<Option<Attachment>> {
+        let row = self
+            .query_opt(
+                "SELECT id, name, mime, bytes FROM attachments WHERE id = $1",
+                &[&id.as_str()],
+            )
+            .await?;
+        Ok(row.map(|r| attachment_row(&r)))
+    }
+
+    /// 这些附件的说明和内容；找不到的不在结果里。
+    pub async fn attachment_data(
+        &self,
+        ids: &[AttachmentId],
+    ) -> Result<std::collections::HashMap<AttachmentId, (Attachment, Vec<u8>)>> {
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
+        let ids: Vec<&str> = ids.iter().map(AttachmentId::as_str).collect();
+        let rows = self
+            .query(
+                "SELECT id, name, mime, bytes, data FROM attachments WHERE id = ANY($1)",
+                &[&ids],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                let a = attachment_row(r);
+                (a.id.clone(), (a, r.get::<_, Vec<u8>>(4)))
+            })
+            .collect())
+    }
+
     /// 这些对话的计划；没有计划的对话不在结果里。
     pub async fn plans_for_threads(
         &self,
@@ -1217,7 +1276,7 @@ impl Store {
         self.threads_where(limit, &ThreadFilter::default()).await
     }
 
-    /// 按 [`ThreadFilter`] 筛过的最近 `limit` 个对话，新的在前；带上是不是任务的执行对话（D-51）。
+    /// 按 [`ThreadFilter`] 筛过的最近 `limit` 个对话，新的在前；带上是不是任务的执行对话（D-53）。
     /// 是不是任务对话按任务 JSON 的 `thread_id` 查（`tasks_by_thread` 索引）。
     pub async fn threads_where(&self, limit: usize, filter: &ThreadFilter) -> Result<Vec<ThreadSummary>> {
         let agent = filter.agent.as_ref().map(AgentId::as_str);
@@ -1325,6 +1384,15 @@ mod tests;
 
 pub(crate) const PLAN_COLUMNS: &str =
     "thread_id, agent_id, steps::text, explanation, created_ms, updated_ms, revisions, first_total";
+
+fn attachment_row(row: &Row) -> Attachment {
+    Attachment {
+        id: AttachmentId::from(row.get::<_, String>(0)),
+        name: row.get(1),
+        mime: row.get(2),
+        bytes: u64::try_from(row.get::<_, i64>(3)).unwrap_or(0),
+    }
+}
 
 pub(crate) fn plan_row(row: &Row) -> Result<PlanRecord> {
     Ok(PlanRecord {

@@ -153,7 +153,7 @@ fn client(base: String, api: WireApi) -> OpenAiCompatible {
 }
 
 fn request() -> ChatRequest {
-    ChatRequest::new("m", vec![ChatMessage::User { content: "hi".into() }])
+    ChatRequest::new("m", vec![ChatMessage::user("hi")])
 }
 
 async fn next_seen(rx: &mut mpsc::UnboundedReceiver<Seen>) -> Seen {

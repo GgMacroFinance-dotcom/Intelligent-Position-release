@@ -814,7 +814,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
     }
   }
 
-  /// 主机上的小兵：打开面板时拉他最近的对话（m2-spec D-51）。
+  /// 主机上的小兵：打开面板时拉他最近的对话（m2-spec D-53）。
   void _pull() {
     final id = widget.subAgent.id;
     WidgetsBinding.instance.addPostFrameCallback((_) {

@@ -232,7 +232,11 @@ async fn resumes_events_after_reconnect() {
         json!({"type": "send", "agent_id": "macro-1", "text": "第一轮"}),
     )
     .await;
-    let events = until_turn_finished(&mut ws, events).await;
+    let mut events = until_turn_finished(&mut ws, events).await;
+    // 小宏的工作目录里有一份报告：这一轮结束后主机第一次看到，跟着推一条 `reports_changed`（D-52）。
+    while !events.iter().any(|e| e["event"]["type"] == "reports_changed") {
+        events.push(next_json(&mut ws).await);
+    }
     let seqs: Vec<u64> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
     assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>(), "序号从 1 起、连续");
     let seen = *seqs.last().unwrap();
@@ -1597,6 +1601,98 @@ fn acceptance_runbook_phrases_route_as_described() {
     }
 }
 
+/// 推送事件（D-52）：一轮结束时费用先于结束事件推来；员工的报告变了才推 `reports_changed`；
+/// 定时任务跑了一次推 `schedules_changed`。
+#[tokio::test]
+async fn turn_ends_push_spend_reports_and_schedules() {
+    let schedules = r#"
+- id: weekly
+  cron: "0 9 * * 1"
+  to: { role: macro }
+  text: 写本周宏观周报
+"#;
+    let s = start_with_schedules(None, None, Some(schedules), vec![ScriptedTurn::Text("好".into())]).await;
+    let mut ws = connect(s.addr, "").await.unwrap();
+
+    /// 发一条消息给小宏，收事件直到这一轮结束，回途中的事件类型和事件。
+    async fn one_turn(ws: &mut Ws, id: u64) -> Vec<Value> {
+        let (r, mut seen) = request(
+            ws,
+            id,
+            json!({"type": "send", "agent_id": "macro-1", "text": "看下 CPI"}),
+        )
+        .await;
+        assert_eq!(r["ok"], true, "{r}");
+        loop {
+            if seen
+                .iter()
+                .any(|v| v["type"] == "event" && v["event"]["type"] == "turn_finished")
+            {
+                return seen
+                    .into_iter()
+                    .filter(|v| v["type"] == "event")
+                    .map(|v| v["event"].clone())
+                    .collect();
+            }
+            seen.push(next_json(ws).await);
+        }
+    }
+
+    // 第一轮：费用在 turn_finished 之前；小宏已有一份报告，第一次看到就推。
+    let events = one_turn(&mut ws, 1).await;
+    let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    let spend = kinds.iter().position(|k| *k == "spend_changed").expect("推了费用");
+    let finished = kinds.iter().position(|k| *k == "turn_finished").unwrap();
+    assert!(spend < finished, "费用先于结束事件：{kinds:?}");
+    assert_eq!(
+        events[spend]["spend"]["tokens"]["macro"]["prompt_tokens"], 1000,
+        "{}",
+        events[spend]
+    );
+    let reports = wait_event(&mut ws, "reports_changed").await;
+    assert_eq!(reports["agent_id"], "macro-1");
+    assert_eq!(reports["reports"][0]["path"], "reports/2026-11-16-cpi.md");
+
+    // 第二轮之前员工的工作目录里多了一份：结束后推两份。
+    std::fs::write(s._dir.path().join("ws-macro-1/reports/2026-11-17-ppi.md"), "# PPI").unwrap();
+    one_turn(&mut ws, 2).await;
+    let reports = wait_event(&mut ws, "reports_changed").await;
+    let paths: Vec<&str> = reports["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths.len(), 2, "{reports}");
+    assert!(paths.contains(&"reports/2026-11-17-ppi.md"), "{reports}");
+
+    // 第三轮报告没变：不推。用紧接着的定时任务事件作分界：它之前不该有 reports_changed。
+    let mut seen = one_turn(&mut ws, 3).await;
+    let (r, frames) = request(&mut ws, 4, json!({"type": "run_schedule", "schedule_id": "weekly"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    seen.extend(
+        frames
+            .into_iter()
+            .filter(|v| v["type"] == "event")
+            .map(|v| v["event"].clone()),
+    );
+    loop {
+        if seen.iter().any(|e| e["type"] == "schedules_changed") {
+            break;
+        }
+        let v = next_json(&mut ws).await;
+        if v["type"] == "event" {
+            seen.push(v["event"].clone());
+        }
+    }
+    let cut = seen.iter().position(|e| e["type"] == "schedules_changed").unwrap();
+    assert!(
+        !seen[..cut].iter().any(|e| e["type"] == "reports_changed"),
+        "报告没变不推：{:?}",
+        seen.iter().map(|e| e["type"].clone()).collect::<Vec<_>>()
+    );
+}
+
 #[tokio::test]
 async fn schedules_list_and_run_now() {
     let schedules = r#"
@@ -1656,7 +1752,7 @@ async fn schedules_list_and_run_now() {
     assert_eq!(r["data"][0]["today_runs"].as_array().unwrap().len(), 1, "{r}");
     let stored = s.app.runtime().store().setting("schedule.runs.weekly").await.unwrap();
     assert_eq!(stored.unwrap()[0]["thread_id"], thread);
-    // 对话列表标出定时任务开的对话（D-51）。
+    // 对话列表标出定时任务开的对话（D-53）。
     let (r, _) = request(&mut ws, 6, json!({"type": "list_threads"})).await;
     let listed = r["data"]
         .as_array()
@@ -2129,6 +2225,114 @@ async fn agent_importance_is_shared_validated_and_kept() {
     assert_eq!(r["data"], json!([]), "{r}");
     let event = wait_event(&mut admin, "agent_importance_changed").await;
     assert_eq!(event["importance"], json!([]));
+}
+
+/// 附件（D-51）：日常设备能上传、看、随消息发；主机按内容认类型、去掉路径；不合规的不存、不发。
+#[tokio::test]
+async fn attachments_upload_read_and_ride_along_with_messages() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let s = start(Some("s3cret")).await;
+    let mut admin = connect(s.addr, "?token=s3cret").await.unwrap();
+    let (token, _) = pair_device(&s, &mut admin, "李四的电脑").await;
+    let mut phone = connect(s.addr, &format!("?token={token}")).await.unwrap();
+
+    let png = b"\x89PNG\r\n\x1a\nfake-image-bytes".to_vec();
+    let (r, _) = request(
+        &mut phone,
+        1,
+        json!({"type": "upload_attachment", "name": "../../下载/图.txt", "data_base64": b64.encode(&png)}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    let image = r["data"].clone();
+    assert_eq!(image["name"], "图.txt", "去掉路径");
+    assert_eq!(image["mime"], "image/png", "按内容认，不看扩展名");
+    assert_eq!(image["bytes"], png.len());
+    let (r, _) = request(
+        &mut phone,
+        2,
+        json!({"type": "upload_attachment", "name": "要点.md", "data_base64": b64.encode("# 要点")}),
+    )
+    .await;
+    let doc = r["data"].clone();
+    assert_eq!(doc["mime"], "text/markdown", "{r}");
+
+    // 读回来一样。
+    let (r, _) = request(
+        &mut phone,
+        3,
+        json!({"type": "read_attachment", "attachment_id": image["id"]}),
+    )
+    .await;
+    assert_eq!(r["data"]["attachment"], image, "{r}");
+    assert_eq!(b64.decode(r["data"]["data_base64"].as_str().unwrap()).unwrap(), png);
+
+    // 不合规的不存。
+    let too_big = "A".repeat(crate::attachments::MAX_BYTES / 3 * 4 + 16);
+    for (n, (data, why)) in [
+        ("不是 base64!".to_string(), "base64"),
+        (String::new(), "空"),
+        (too_big, "太大"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (r, _) = request(
+            &mut phone,
+            10 + n as u64,
+            json!({"type": "upload_attachment", "name": "x", "data_base64": data}),
+        )
+        .await;
+        assert_eq!(r["ok"], false, "{why}: {r}");
+        assert!(r["error"].as_str().unwrap().contains(why), "{why}: {r}");
+    }
+    let (r, _) = request(
+        &mut phone,
+        20,
+        json!({"type": "read_attachment", "attachment_id": "nope"}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+
+    // 随消息发：只带附件、不写字也行；消息里记着附件的说明。
+    let (r, _) = request(
+        &mut phone,
+        30,
+        json!({"type": "send", "agent_id": "macro-1", "text": "", "attachments": [image["id"], doc["id"], image["id"]]}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        r["data"]["message"]["body"]["attachments"],
+        json!([image, doc]),
+        "重复的只算一次：{r}"
+    );
+    assert_eq!(r["data"]["message"]["author"]["name"], "李四的电脑");
+
+    // 找不到的、太多的、空消息：不发。
+    let nine: Vec<Value> = (0..9).map(|i| json!(format!("a{i}"))).collect();
+    for (n, (body, why)) in [
+        (
+            json!({"type": "send", "agent_id": "macro-1", "text": "看", "attachments": ["nope"]}),
+            "找不到附件",
+        ),
+        (
+            json!({"type": "send", "agent_id": "macro-1", "text": "看", "attachments": nine}),
+            "最多带 8 个",
+        ),
+        (
+            json!({"type": "send", "agent_id": "macro-1", "text": " ", "attachments": []}),
+            "不能为空",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (r, _) = request(&mut phone, 40 + n as u64, body).await;
+        assert_eq!(r["ok"], false, "{why}: {r}");
+        assert!(r["error"].as_str().unwrap().contains(why), "{why}: {r}");
+    }
 }
 
 /// 进度表（D-43）：员工跑完一轮后记在主机上，`list_progress` 回每位员工的状态和要人看的时间点。
@@ -2783,7 +2987,7 @@ async fn schedules_can_be_changed_online() {
     app.shutdown().await;
 }
 
-/// 对话列表（D-51）：每个对话带 `kind`；默认不带小兵的对话，`include_sub_agents` 带上，`agent_id` 只要这位员工的。
+/// 对话列表（D-53）：每个对话带 `kind`；默认不带小兵的对话，`include_sub_agents` 带上，`agent_id` 只要这位员工的。
 #[tokio::test]
 async fn thread_list_marks_kinds_and_hides_sub_agent_threads() {
     let turns = (0..6).map(|i| ScriptedTurn::Text(format!("好的 {i}"))).collect();

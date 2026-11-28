@@ -150,12 +150,7 @@ async fn text_reply_is_streamed_and_stored() {
 
     let stored = f.runtime.store().thread_messages(&thread, None, 10).await.unwrap();
     assert_eq!(stored.len(), 2);
-    assert_eq!(
-        stored[1].body,
-        Body::Text {
-            text: "收到，开始写研报".into()
-        }
-    );
+    assert_eq!(stored[1].body, Body::text("收到，开始写研报"));
 
     let req = &f.model.requests()[0];
     assert_eq!(req.model, "m");
@@ -184,9 +179,7 @@ async fn text_reply_is_streamed_and_stored() {
     assert!(content.contains("发送时间和时区"), "{content}");
     assert_eq!(
         req.messages[1],
-        ChatMessage::User {
-            content: format!("[{}] 写一份 CPI 点评", prompt::sent_at(stored[0].at_ms, 0))
-        }
+        ChatMessage::user(format!("[{}] 写一份 CPI 点评", prompt::sent_at(stored[0].at_ms, 0)))
     );
 }
 
@@ -397,12 +390,7 @@ fn history_keeps_only_own_tool_traffic_and_repairs_gaps() {
                 output: "截断前的结果".into(),
             },
         ),
-        msg(
-            &other,
-            Body::Text {
-                text: "数据我已经整理好".into(),
-            },
-        ),
+        msg(&other, Body::text("数据我已经整理好")),
         msg(
             &other,
             Body::ToolCall {
@@ -411,12 +399,7 @@ fn history_keeps_only_own_tool_traffic_and_repairs_gaps() {
                 input: serde_json::json!({}),
             },
         ),
-        msg(
-            &mine,
-            Body::Text {
-                text: "我先看一下".into(),
-            },
-        ),
+        msg(&mine, Body::text("我先看一下")),
         msg(
             &mine,
             Body::ToolCall {
@@ -425,15 +408,13 @@ fn history_keeps_only_own_tool_traffic_and_repairs_gaps() {
                 input: "坏 json".into(),
             },
         ),
-        msg(&Author::System, Body::Text { text: "重启".into() }),
+        msg(&Author::System, Body::text("重启")),
     ];
     let out = prompt::history(&me, &history, 0);
     assert_eq!(
         out,
         vec![
-            ChatMessage::User {
-                content: "[1970-01-01 周四 00:00 UTC] [同事 other] 数据我已经整理好".into()
-            },
+            ChatMessage::user("[1970-01-01 周四 00:00 UTC] [同事 other] 数据我已经整理好"),
             ChatMessage::Assistant {
                 content: Some("我先看一下".into()),
                 tool_calls: vec![ToolCall {
@@ -446,9 +427,7 @@ fn history_keeps_only_own_tool_traffic_and_repairs_gaps() {
                 tool_call_id: "c1".into(),
                 content: "[失败] 工具没有返回结果".into()
             },
-            ChatMessage::User {
-                content: "[1970-01-01 周四 00:00 UTC] [系统] 重启".into()
-            },
+            ChatMessage::user("[1970-01-01 周四 00:00 UTC] [系统] 重启"),
         ]
     );
 }
@@ -556,11 +535,11 @@ async fn long_history_is_compacted_into_a_summary() {
 
     let second = stored
         .iter()
-        .find(|m| matches!(&m.body, Body::Text { text } if text == "再补一段 PPI"))
+        .find(|m| matches!(&m.body, Body::Text { text, .. } if text == "再补一段 PPI"))
         .expect("应存了第二条消息");
     let requests = f.model.requests();
     assert_eq!(requests.len(), 3);
-    let ChatMessage::User { content } = &requests[1].messages[1] else {
+    let ChatMessage::User { content, .. } = &requests[1].messages[1] else {
         panic!("压缩请求应把对话记录作为用户消息")
     };
     assert!(content.contains(&long) && !content.contains("第一轮回复"), "{content}");
@@ -568,16 +547,12 @@ async fn long_history_is_compacted_into_a_summary() {
     assert_eq!(
         requests[2].messages[1..],
         [
-            ChatMessage::User {
-                content: "[之前对话的摘要]\n摘要：用户要 CPI 点评，已交初稿".into()
-            },
+            ChatMessage::user("[之前对话的摘要]\n摘要：用户要 CPI 点评，已交初稿"),
             ChatMessage::Assistant {
                 content: Some("第一轮回复".into()),
                 tool_calls: Vec::new(),
             },
-            ChatMessage::User {
-                content: format!("[{}] 再补一段 PPI", prompt::sent_at(second.at_ms, 0))
-            },
+            ChatMessage::user(format!("[{}] 再补一段 PPI", prompt::sent_at(second.at_ms, 0))),
         ]
     );
 }
@@ -751,7 +726,9 @@ async fn delegated_task_reports_back_to_the_coordinator() {
 
     let work_thread = task.thread_id.clone().unwrap();
     let work = runtime.store().thread_messages(&work_thread, None, 10).await.unwrap();
-    let Body::Text { text } = &work[0].body else { panic!() };
+    let Body::Text { text, .. } = &work[0].body else {
+        panic!()
+    };
     assert!(
         text.contains("你被分派了任务「查 10 月 CPI」") && text.contains("说明：要同比"),
         "{text}"
@@ -780,7 +757,7 @@ async fn delegated_task_reports_back_to_the_coordinator() {
     let texts: Vec<String> = back
         .iter()
         .filter_map(|m| match &m.body {
-            Body::Text { text } => Some(text.clone()),
+            Body::Text { text, .. } => Some(text.clone()),
             _ => None,
         })
         .collect();
@@ -1020,7 +997,7 @@ async fn coordinator_wakes_once_all_tasks_are_back() {
         .unwrap()
         .into_iter()
         .filter_map(|m| match m.body {
-            Body::Text { text } if m.author == Author::System => Some(text),
+            Body::Text { text, .. } if m.author == Author::System => Some(text),
             _ => None,
         })
         .collect();
@@ -1277,7 +1254,7 @@ async fn failed_turn_blocks_the_task() {
         .unwrap();
     assert!(
         work.iter().any(|m| m.notice == Some(ip_core::Notice::TurnFailed)
-            && matches!(&m.body, Body::Text { text } if text.contains("的这轮工作失败"))),
+            && matches!(&m.body, Body::Text { text, .. } if text.contains("的这轮工作失败"))),
         "{work:?}"
     );
 }
@@ -1598,7 +1575,7 @@ async fn cooled_threads_are_distilled_once_per_role_and_again_after_new_messages
     // 发给模型的是：提炼用的系统提示词 + 这个岗位看到的对话记录，不带工具，密钥已抹掉。
     let request = &f.model.requests()[1];
     assert!(request.tools.is_empty());
-    let (ChatMessage::System { content: system }, ChatMessage::User { content: record }) =
+    let (ChatMessage::System { content: system }, ChatMessage::User { content: record, .. }) =
         (&request.messages[0], &request.messages[1])
     else {
         panic!("应该是一条系统提示词加一条对话记录");
@@ -1641,7 +1618,7 @@ async fn cooled_threads_are_distilled_once_per_role_and_again_after_new_messages
 
 /// 第 `index` 次模型请求里交给模型的用户内容。
 fn user_input(f: &Fixture, index: usize) -> String {
-    let ChatMessage::User { content } = &f.model.requests()[index].messages[1] else {
+    let ChatMessage::User { content, .. } = &f.model.requests()[index].messages[1] else {
         panic!("第二条应该是用户内容");
     };
     content.clone()
@@ -2553,12 +2530,7 @@ fn distilling_input_is_the_roles_own_view_and_output_parsing_is_forgiving() {
     };
     let long_output = "数".repeat(600);
     let messages = vec![
-        message(
-            human(),
-            Body::Text {
-                text: "看一下 10 年期收益率".into(),
-            },
-        ),
+        message(human(), Body::text("看一下 10 年期收益率")),
         message(
             me(),
             Body::ToolCall {
@@ -2591,12 +2563,7 @@ fn distilling_input_is_the_roles_own_view_and_output_parsing_is_forgiving() {
                 output: "同事的输出".into(),
             },
         ),
-        message(
-            colleague(),
-            Body::Text {
-                text: "环境没问题".into(),
-            },
-        ),
+        message(colleague(), Body::text("环境没问题")),
     ];
     let config = MemoryConfig::default();
     let record = transcript(&role("fake/m"), &BTreeSet::from(["a1".into()]), &messages, &config);
@@ -2760,7 +2727,9 @@ async fn completion_waits_for_human_review() {
     drop(events);
     let work_thread = task.thread_id.clone().unwrap();
     let brief = runtime.store().thread_messages(&work_thread, None, 10).await.unwrap();
-    let Body::Text { text } = &brief[0].body else { panic!() };
+    let Body::Text { text, .. } = &brief[0].body else {
+        panic!()
+    };
     assert!(text.contains("这个任务做完要人验收"), "{text}");
 
     let w1 = Author::Agent { agent_id: "w1".into() };
@@ -2815,7 +2784,7 @@ async fn completion_waits_for_human_review() {
     let rework_note = work
         .iter()
         .find_map(|m| match (&m.body, m.notice) {
-            (Body::Text { text }, Some(ip_core::Notice::ApprovalAnswer)) => Some(text.clone()),
+            (Body::Text { text, .. }, Some(ip_core::Notice::ApprovalAnswer)) => Some(text.clone()),
             _ => None,
         })
         .expect("打回的意见写进了负责人的对话");
@@ -2836,7 +2805,7 @@ async fn completion_waits_for_human_review() {
     let report = back
         .iter()
         .find_map(|m| match (&m.body, m.notice) {
-            (Body::Text { text }, Some(ip_core::Notice::TaskReport)) => Some(text.clone()),
+            (Body::Text { text, .. }, Some(ip_core::Notice::TaskReport)) => Some(text.clone()),
             _ => None,
         })
         .expect("通过后回报派活的对话");

@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'attachments.dart';
 import 'host.dart';
 import 'l10n/l10n.dart';
 import 'notifications.dart';
@@ -516,7 +517,7 @@ class AppState extends ChangeNotifier {
   // 主机上的小兵（m2-spec D-50）就是带 `lead` 的员工：主机的员工表（`list_agents`、`org_changed`）里带 `lead` 的
   // 不放进 [agents]（不画成行星），合进 [_subAgents]。连着主机、有“管理”权限、组长在主机上时，
   // 建、改、删经 [subAgentSyncPort] 走 `create_agent`、`update_agent`、`delete_agent`；否则只在本机。
-  // 插话发到小兵最近的对话（`send`，D-51），面板的步骤从主机拉。暂停和级联全停是第 3 步，现在还只在本机。
+  // 插话发到小兵最近的对话（`send`，D-53），面板的步骤从主机拉。暂停和级联全停是第 3 步，现在还只在本机。
   final _subAgents = <SubAgentRecord>[];
 
   /// 主机员工表里的小兵，按 id。用来认出哪些 [_subAgents] 在主机上，和改的时候比对有没有主机认的变化。
@@ -723,7 +724,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// 人类在小兵面板直接发出隔离插话/纠偏指令（不污染组长主对话）。
-  /// 主机上的小兵：经 [subAgentSyncPort] 发到他当前的对话（m2-spec D-51，就是普通的 `send`），回复后 [refreshSubAgentFromHost] 拉回来。
+  /// 主机上的小兵：经 [subAgentSyncPort] 发到他当前的对话（m2-spec D-53，就是普通的 `send`），回复后 [refreshSubAgentFromHost] 拉回来。
   void steerSubAgent(String id, String instruction, {int? nowMs}) {
     final text = instruction.trim();
     if (text.isEmpty) return;
@@ -783,7 +784,7 @@ class AppState extends ChangeNotifier {
     unawaited(subAgentSyncPort.syncSteered(id, text));
   }
 
-  /// 从主机拉这个小兵最近的对话，换成小兵面板的步骤（m2-spec D-51）。不是主机上的小兵、没连着时什么都不做。
+  /// 从主机拉这个小兵最近的对话，换成小兵面板的步骤（m2-spec D-53）。不是主机上的小兵、没连着时什么都不做。
   Future<void> refreshSubAgentFromHost(String id) async {
     final c = _client;
     if (c == null || !isHostSubAgent(id)) return;
@@ -1621,6 +1622,7 @@ class AppState extends ChangeNotifier {
     schedules = [];
     reports = [];
     spend = null;
+    _hostPushesTurnUpdates = false;
     progress = null;
     progressOnHost = false;
     importanceOnHost = false;
@@ -1910,11 +1912,87 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 发一条消息。新对话的第一条发出后，这个对话就是打开着的对话。
+  // ---------- 聊天附件（m2-spec D-51，详见 attachments.dart） ----------
+
+  /// 选文件的办法；测试里换掉，不弹系统的选文件框。
+  FilePicker pickFiles = pickFilesWithSystemDialog;
+
+  /// 输入框里待发的附件：选到就上传，发消息时一起带上。挂在 [AppState] 上，窗口在三栏和窄屏之间切换时不丢。
+  final draftAttachments = <DraftAttachment>[];
+
+  /// 取过的附件内容（显示图片用），同一个附件只取一次。
+  final _attachmentBytes = <String, Future<Uint8List>>{};
+
+  /// 待发的附件里有没有还在传的。
+  bool get attachmentsUploading => draftAttachments.any((d) => d.uploading);
+
+  /// 待发的附件里传好了的。
+  List<Attachment> get readyAttachments => [for (final d in draftAttachments) ?d.uploaded];
+
+  /// 选文件并上传，传好的加进待发的附件。太大的、超出个数的、主机拒了的也列着，带上原因，可以去掉。
+  Future<void> attachFiles() async {
+    final c = _client;
+    if (c == null || !connected) throw const RequestError('尚未连接');
+    final picked = await pickFiles();
+    final uploads = <Future<void>>[];
+    for (final f in picked) {
+      final d = DraftAttachment(f.name, f.bytes.length);
+      draftAttachments.add(d);
+      if (draftAttachments.length > maxAttachmentsPerMessage) {
+        d.error = tr('一条消息最多带 {n} 个附件', {'n': maxAttachmentsPerMessage});
+      } else if (f.bytes.length > maxAttachmentBytes) {
+        d.error = tr('太大了，最大 {n} MiB', {'n': maxAttachmentBytes ~/ 1024 ~/ 1024});
+      } else if (f.bytes.isEmpty) {
+        d.error = tr('是空文件');
+      } else {
+        uploads.add(() async {
+          try {
+            d.uploaded = await c.uploadAttachment(f.name, f.bytes);
+          } on RequestError catch (e) {
+            d.error = tr('没传上去：{e}', {'e': e});
+          }
+          notifyListeners();
+        }());
+      }
+    }
+    notifyListeners();
+    await Future.wait(uploads);
+  }
+
+  /// 去掉一个待发的附件（主机上已经存了的留着，不发就是了）。
+  void removeDraftAttachment(DraftAttachment d) {
+    if (draftAttachments.remove(d)) notifyListeners();
+  }
+
+  /// 一个附件的内容（显示图片用）；取过的直接用，取失败的下次再取。
+  Future<Uint8List> attachmentBytes(String attachmentId) {
+    final c = _client;
+    if (c == null) return Future.error(const RequestError('尚未连接'));
+    return _attachmentBytes.putIfAbsent(attachmentId, () {
+      final f = c.readAttachment(attachmentId);
+      f.catchError((_) {
+        _attachmentBytes.remove(attachmentId);
+        return Uint8List(0);
+      });
+      return f;
+    });
+  }
+
+  /// 发一条消息，带上传好的待发附件；发出去后这些附件从输入框里拿掉。新对话的第一条发出后，这个对话就是打开着的对话。
   Future<void> send(String text) async {
     final c = _client;
     if (c == null) throw RequestError(tr('尚未连接'));
-    final res = await c.send(text, agentId: currentAgent, threadId: threadId);
+    final sending = [
+      for (final d in draftAttachments)
+        if (d.uploaded != null) d,
+    ];
+    final res = await c.send(
+      text,
+      agentId: currentAgent,
+      threadId: threadId,
+      attachments: [for (final d in sending) d.uploaded!.id],
+    );
+    draftAttachments.removeWhere(sending.contains);
     final m = res.message;
     final agent = res.agentId;
     if (agent != null) threadAgent[m.threadId] = agent;
@@ -1999,6 +2077,10 @@ class AppState extends ChangeNotifier {
 
   Timer? _reportsTimer;
   Timer? _spendTimer;
+
+  /// 这台主机会不会在一轮结束时推费用和报告（D-52）。收到过 `spend_changed` 或 `reports_changed` 才算；
+  /// 旧主机不推，App 照旧在一轮结束后重拉。换主机、重连时重来。
+  bool _hostPushesTurnUpdates = false;
   Timer? _progressTimer;
   Timer? _progressTicker;
 
@@ -2036,6 +2118,24 @@ class AppState extends ChangeNotifier {
       if (c == null || !connected) return;
       try {
         spend = await c.spendToday();
+        notifyListeners();
+      } on RequestError {
+        // 断线重连后会整个重新拉。
+      }
+    });
+  }
+
+  Timer? _schedulesTimer;
+
+  /// 主机推了 `schedules_changed`（D-52）：管理设备重拉定时任务表（合并短时间内的多次）。
+  void _refreshSchedulesSoon() {
+    if (!isAdmin) return;
+    _schedulesTimer?.cancel();
+    _schedulesTimer = Timer(const Duration(milliseconds: 300), () async {
+      final c = _client;
+      if (c == null || !connected) return;
+      try {
+        schedules = await c.listSchedules();
         notifyListeners();
       } on RequestError {
         // 断线重连后会整个重新拉。
@@ -2140,8 +2240,11 @@ class AppState extends ChangeNotifier {
         turnNote[threadId] = tr('{name} 开始处理…', {'name': agentName(agentId)});
       case TurnFinished():
         if (isHostSubAgent(e.agentId)) unawaited(refreshSubAgentFromHost(e.agentId).catchError((_) {}));
-        _refreshReportsSoon();
-        _refreshSpendSoon();
+        // 主机会推费用和报告（D-52）时不再重拉；旧主机照旧在一轮结束后拉。
+        if (!_hostPushesTurnUpdates) {
+          _refreshReportsSoon();
+          _refreshSpendSoon();
+        }
         _refreshProgressSoon();
         drafts.remove(e.agentId);
         agentsWorking.remove(e.agentId);
@@ -2159,7 +2262,7 @@ class AppState extends ChangeNotifier {
             }) +
             cost;
       case TurnFailed(:final agentId, :final threadId, :final error):
-        _refreshSpendSoon();
+        if (!_hostPushesTurnUpdates) _refreshSpendSoon();
         _refreshProgressSoon();
         drafts.remove(agentId);
         agentsWorking.remove(agentId);
@@ -2188,6 +2291,16 @@ class AppState extends ChangeNotifier {
         _refreshProgressSoon();
         roles = r;
         _setHostAgents(a);
+      case SpendChanged(spend: final s):
+        // 推费用的主机在结束事件之前推（D-52），收到一次就知道这台主机会推，之后不再在一轮结束后重拉。
+        _hostPushesTurnUpdates = true;
+        spend = s;
+      case ReportsChanged(:final agentId, reports: final list):
+        _hostPushesTurnUpdates = true;
+        reports = [...reports.where((r) => r.agentId != agentId), ...list]
+          ..sort((a, b) => b.modifiedMs.compareTo(a.modifiedMs));
+      case SchedulesChanged():
+        _refreshSchedulesSoon();
       case UnknownEvent():
         return;
     }
@@ -2199,6 +2312,7 @@ class AppState extends ChangeNotifier {
     _threadsTimer?.cancel();
     _reportsTimer?.cancel();
     _spendTimer?.cancel();
+    _schedulesTimer?.cancel();
     _progressTimer?.cancel();
     _progressTicker?.cancel();
     _presenceTimer?.cancel();
@@ -2223,7 +2337,7 @@ class _HostImportanceSync implements ImportanceSyncPort {
 
 /// 把小兵的建、改、删发给主机（m2-spec D-50）：小兵是带 `lead` 的员工，走 `create_agent`、`update_agent`、`delete_agent`。
 /// 不能建在主机上（没连着、没有“管理”权限、组长只建在本机）时什么都不做，小兵只在本机。
-/// 插话纠偏发到小兵最近的对话（`send`，m2-spec D-51）。主机的员工表里没有 `tools`，改工具开关不同步。
+/// 插话纠偏发到小兵最近的对话（`send`，m2-spec D-53）。主机的员工表里没有 `tools`，改工具开关不同步。
 class HostSubAgentSyncPort implements SubAgentSyncPort {
   HostSubAgentSyncPort(this._state);
 
@@ -2278,7 +2392,7 @@ class HostSubAgentSyncPort implements SubAgentSyncPort {
 
   @override
   Future<void> syncSteered(String subAgentId, String instruction) async {
-    // 插话是日常操作（`send`），不要“管理”权限；发到小兵最近的对话，没有就开一个新的（m2-spec D-51）。
+    // 插话是日常操作（`send`），不要“管理”权限；发到小兵最近的对话，没有就开一个新的（m2-spec D-53）。
     final c = _state._client;
     if (c == null || !_state.isHostSubAgent(subAgentId)) return;
     final threads = await c.listThreads(limit: 1, agentId: subAgentId);

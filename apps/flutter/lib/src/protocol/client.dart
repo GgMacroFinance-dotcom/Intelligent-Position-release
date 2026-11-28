@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../l10n/l10n.dart';
 import '../progress.dart';
@@ -314,7 +315,7 @@ extension IpRequests on IpClient {
 
   Future<List<Agent>> listAgents() => _list(const w.RequestListAgents(), Agent.fromJson);
 
-  /// 最近的对话（m2-spec D-51）：主机默认不带小兵的对话；[agentId] 只要这位员工的，[includeSubAgents] 带上小兵的。
+  /// 最近的对话（m2-spec D-53）：主机默认不带小兵的对话；[agentId] 只要这位员工的，[includeSubAgents] 带上小兵的。
   Future<List<ThreadSummary>> listThreads({int limit = 100, String? agentId, bool? includeSubAgents}) => _list(
     w.RequestListThreads(limit: limit, agentId: agentId, includeSubAgents: includeSubAgents),
     ThreadSummary.fromJson,
@@ -617,6 +618,30 @@ extension IpRequests on IpClient {
 
   /// 省略 `agentId` 时由路由规则决定；省略 `threadId` 时开一个新对话。
   /// 用设备令牌连上时，主机按设备名署名，不用带 `author`（apps-plan 4.4）。
-  Future<SendResult> send(String text, {String? agentId, String? threadId}) async =>
-      SendResult.fromJson(await _object(w.RequestSend(text: text, agentId: agentId, threadId: threadId)));
+  /// [attachments] 是先用 [uploadAttachment] 传上去的附件 id（m2-spec D-51）；带了附件时 [text] 可以为空。
+  Future<SendResult> send(
+    String text, {
+    String? agentId,
+    String? threadId,
+    List<String> attachments = const [],
+  }) async => SendResult.fromJson(
+    await _object(
+      w.RequestSend(
+        text: text,
+        agentId: agentId,
+        threadId: threadId,
+        attachments: attachments.isEmpty ? null : attachments,
+      ),
+    ),
+  );
+
+  /// 上传一个附件（m2-spec D-51），最大 8 MiB；类型由主机按内容认。
+  Future<Attachment> uploadAttachment(String name, List<int> bytes) async =>
+      Attachment.fromJson(await _object(w.RequestUploadAttachment(name: name, dataBase64: base64Encode(bytes))));
+
+  /// 取一个附件的内容。
+  Future<Uint8List> readAttachment(String attachmentId) async {
+    final data = w.AttachmentData.fromJson(await _object(w.RequestReadAttachment(attachmentId: attachmentId)));
+    return base64Decode(data.dataBase64);
+  }
 }

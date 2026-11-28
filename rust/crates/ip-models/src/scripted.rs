@@ -26,6 +26,7 @@ pub struct ScriptedModel {
     usage: Usage,
     requests: Mutex<Vec<ChatRequest>>,
     max_concurrency: Option<usize>,
+    images: bool,
 }
 
 impl ScriptedModel {
@@ -38,7 +39,15 @@ impl ScriptedModel {
             usage: Usage::default(),
             requests: Mutex::new(Vec::new()),
             max_concurrency: None,
+            images: false,
         }
+    }
+
+    /// 报给运行时“能看图”（[`ModelClient::accepts_images`]），测试附件用。
+    #[must_use]
+    pub fn with_images(mut self) -> Self {
+        self.images = true;
+        self
     }
 
     /// 报给运行时的并发上限（[`ModelClient::max_concurrency`]），测试排队用。假模型自己不限。
@@ -135,5 +144,9 @@ impl ModelClient for ScriptedModel {
 
     fn max_concurrency(&self) -> Option<usize> {
         self.max_concurrency
+    }
+
+    fn accepts_images(&self) -> bool {
+        self.images
     }
 }

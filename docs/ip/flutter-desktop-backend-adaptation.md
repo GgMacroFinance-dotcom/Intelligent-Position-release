@@ -26,11 +26,11 @@
 | **3** | ✅ 已做（D-42） | 第二批适配 | `+ 新建 Bot` 动态增删岗位/员工 & 星球形态持久化 | 主机已提供 `create_role` / `create_agent` / `update_agent` / `delete_agent` / `celestial_style` / `org_changed`，App 已接入 | — |
 | **4** | 🟡 第一步已做（D-47） | 显式预留 | 星球滚轮/左栏调重要度 → AI 优先级并发/预算调度 & 冲突反馈 | 重要度存在主机上、各端同步；模型端点满了按重要度排队并推 `resource_contention`，App 两个端口都接上了；预算倾斜、模型降级没做 | `ip-runtime/src/budget.rs`（第二步） |
 | **5** | ✅ 已做（D-40） | 协议缺口 | 对话归属员工字段（`ThreadSummary.last_agent_id`） | 主机与 App 均已接通（迁移 `0002_thread_agent.sql`） | — |
-| **6** | ⬜ 待做（P2） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 按钮已摆位并置灰提示主机暂不支持 | `ip-core/src/message.rs`、`ip-server` HTTP 上传端点、`ip-models` |
+| **6** | 🟡 第一步已做（D-51） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 能选文件、经 `/ws` 上传、随消息发；文字附件和（能看图的端点）图片交给模型；PDF 转文字、工作目录、引擎和 Slack 还没做 | `ip-runtime`（第二步） |
 | **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
 | **8** | ✅ 已做（D-46） | 协议缺口 | 定时任务热加载 & 客户端在线增删改启停 | 主机已提供 `save_schedule` / `set_schedule_enabled` / `delete_schedule`，换表时调度循环马上重算，App 已接入 | — |
 | **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
-| **10** | 🟡 部分完成（P2） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | `org_changed`、`orbit_pins_changed` 已落地；缺报告、费用、日程、取消与小兵事件 | `ip-runtime/src/lib.rs`、`ip-server/src/events.rs` & `reports.rs` |
+| **10** | 🟡 大部分已做（D-49、D-52） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | 费用、报告、定时任务、叫停都推了，App 不再在一轮结束后重拉；小兵事件随第 11 项 | `ip-runtime`（随 ⑪） |
 | **11** | ⬜ 待做（P1） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 前端本地闭环（4 种石雕形态 + 白石/鎏金 + 常驻/临时 + 三栏原位下钻 + `NoopSubAgentSyncPort`） | `ip-core/src/org.rs`、`ip-runtime/src/work.rs` & `progress.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
 | **12** | 🟡 部分完成（D-48） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
 | **13** | 🟡 部分完成（D-49） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | `Worker` 无 `CancellationToken`，轮次/外部引擎开始后无法中止或清空队列 | `ip-runtime/src/agent.rs` & `lib.rs`、`ip-engines`、`ip-server/src/protocol.rs` |
@@ -93,7 +93,7 @@
 
 #### 11. 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离执行流与人工插话纠偏（`TODO(backend-subagents)`，**P1**）
 
-> **主机方案见 [sub-agents-design.md](sub-agents-design.md)**（2026-11-28）：小兵就是同岗位的普通员工，多一个 `lead`；插话走现有的 `send`，状态走 `list_progress`，生成、收起走 `org_changed`，不另加五种小兵事件。维护者 2026-11-28 定了方案第 7 节的问题（小兵能换模型、保持两层），按第 5 节分四步做。第一步（组织字段和隔离）见 m2-spec D-50，第二步（对话列表、插话）见 D-51。
+> **主机方案见 [sub-agents-design.md](sub-agents-design.md)**（2026-11-28）：小兵就是同岗位的普通员工，多一个 `lead`；插话走现有的 `send`，状态走 `list_progress`，生成、收起走 `org_changed`，不另加五种小兵事件。维护者 2026-11-28 定了方案第 7 节的问题（小兵能换模型、保持两层），按第 5 节分四步做。第一步（组织字段和隔离）见 m2-spec D-50，第二步（对话列表、插话）见 D-53。
 
 - **产品行为**：
   - 宇宙层级扩展为三层：**太阳（幕僚长） → 行星（组长级 Bot） → 石雕小卫星（执行小兵 Bot）**。
@@ -182,12 +182,20 @@
 
 #### 6. 聊天多模态附件上传与透传（**P2**）
 
+> **第一步已做（`docs/ip/m2-spec.md` D-51）**：和建议不同的几处：
+> - 上传和下载没开 HTTP 端点，走 `/ws` 的 `upload_attachment`、`read_attachment`（内容 base64，单个最大 8 MiB），鉴权和权限检查和别的请求一样；
+> - 内容存在数据库的 `attachments` 表里（迁移 0005），不存 `<data_dir>/attachments/`；
+> - 附件引用加在 `Body::Text.attachments` 上，`send` 加 `attachments`；`SteerSubAgent` 还没有，等第 11 项；
+> - 交给模型：文字附件写进消息，图片只交给 ip.yaml 写了 `images: true` 的端点，别的文件只写一句说明。
+
 - **现状缺口**：`apps/flutter/lib/src/ui/chat_page.dart`（L559–L566）左下角 `+` 按钮置灰占位；`rust/crates/ip-core/src/message.rs` 的 `Body` 仅含 `Text / ToolCall / ToolResult / Summary`。
 - **需后端增进**：新增受鉴权 HTTP 上传/下载端点（`POST /attachments`、`GET /attachments/:id`，校验 MIME 与体积并存 `<data_dir>/attachments/`）；`Request::Send`（及 `SteerSubAgent`）与 `Body` 增加附件引用并在 `ip-models` 转为多模态内容透传。
 
 ---
 
 #### 10. 补齐剩余实时推送事件（**P2**）
+
+> **已做（`docs/ip/m2-spec.md` D-52；叫停在 D-49）**：`spend_changed`（带整张表，一轮结束前推）、`reports_changed`（员工的报告变了才推，带他的全部报告）、`schedules_changed`（不带内容，各端重拉）。和建议不同：`ScheduleChanged` 叫 `schedules_changed`、不带内容。小兵的事件随第 11 项。
 
 - **现状**：`OrgChanged`（D-42）与 `OrbitPinsChanged`（D-40）已补齐；但报告新增、费用变动、定时任务变更、轮次取消仍缺少事件，前端靠防抖定时器重拉。
 - **需后端增进**：`RuntimeEvent` 按需补齐 `ReportChanged`、`SpendChanged`、`ScheduleChanged`、`TurnCancelled` 及第 11 项小兵事件，并纳入 `EventLog` 序号体系以支持断线 `since` 补发。

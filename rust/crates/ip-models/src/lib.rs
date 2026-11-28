@@ -19,7 +19,7 @@ pub use openai::{OpenAiCompatible, OpenAiConfig, WireApi};
 pub use pricing::Price;
 pub use registry::{ModelRegistry, ResolveError};
 pub use scripted::{ScriptedModel, ScriptedTurn};
-pub use types::{ChatMessage, ChatRequest, FinishReason, StreamEvent, ToolCall, ToolSpec, Usage};
+pub use types::{ChatMessage, ChatRequest, FinishReason, ImageInput, StreamEvent, ToolCall, ToolSpec, Usage};
 
 use tokio::sync::mpsc;
 
@@ -41,6 +41,11 @@ pub type EventStream = mpsc::Receiver<Result<StreamEvent, ModelError>>;
 /// 一个模型端点。实现必须在后台任务里完成请求，`stream` 本身立刻返回。
 pub trait ModelClient: Send + Sync + 'static {
     fn stream(&self, request: ChatRequest) -> EventStream;
+
+    /// 端点的模型能不能看图（D-51）。能看时人发的图片附件交给模型，不能时只告诉模型有这张图。
+    fn accepts_images(&self) -> bool {
+        false
+    }
 
     /// 端点同时在途的请求上限；`None` 是不限。运行时按它给员工排队（`docs/ip/m2-spec.md` D-47）。
     fn max_concurrency(&self) -> Option<usize> {

@@ -258,7 +258,7 @@ async fn codex_turns_resume_with_only_new_messages() {
     let bodies: Vec<String> = messages
         .iter()
         .map(|m| match &m.body {
-            Body::Text { text } => format!("text:{text}"),
+            Body::Text { text, .. } => format!("text:{text}"),
             Body::ToolCall { name, .. } => format!("call:{name}"),
             Body::ToolResult { ok, .. } => format!("result:{ok}"),
             Body::Summary { .. } => "summary".into(),
@@ -602,7 +602,7 @@ async fn claude_code_turns_resume_with_only_new_messages() {
     let bodies: Vec<String> = messages
         .iter()
         .map(|m| match &m.body {
-            Body::Text { text } => format!("text:{text}"),
+            Body::Text { text, .. } => format!("text:{text}"),
             Body::ToolCall { name, .. } => format!("call:{name}"),
             Body::ToolResult { ok, .. } => format!("result:{ok}"),
             Body::Summary { .. } => "summary".into(),

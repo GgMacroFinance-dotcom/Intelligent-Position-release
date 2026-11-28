@@ -114,7 +114,7 @@ pub(crate) fn task_text<'a>(me: &Agent, messages: impl IntoIterator<Item = &'a M
         agent_id: me.id.clone(),
     };
     messages.into_iter().find_map(|m| match &m.body {
-        Body::Text { text } if m.author != me && !text.trim().is_empty() => {
+        Body::Text { text, .. } if m.author != me && !text.trim().is_empty() => {
             Some(text.trim().chars().take(MAX_TASK_CHARS).collect())
         }
         _ => None,
