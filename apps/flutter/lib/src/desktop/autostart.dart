@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../l10n/l10n.dart';
+
 /// 开机启动时带的参数：窗口不弹出来，只在托盘里。
 const kHiddenArg = '--hidden';
 
@@ -48,7 +50,7 @@ class LinuxAutoStart implements AutoStart {
       '[Desktop Entry]\n'
       'Type=Application\n'
       'Name=intelligent-position\n'
-      'Comment=开机启动，只在托盘里\n'
+      'Comment=开机启动，只在托盘里\n' // l10n: 不翻译（写进 .desktop 文件）
       'Exec=${quote(executable)} $kHiddenArg\n'
       'Terminal=false\n'
       'X-GNOME-Autostart-enabled=true\n';
@@ -117,9 +119,9 @@ class MacAutoStart implements AutoStart {
   Future<String?> unavailableReason() async {
     try {
       final ok = await _channel.invokeMethod<bool>('available') ?? false;
-      return ok ? null : '要 macOS 13 以上';
+      return ok ? null : tr('要 macOS 13 以上');
     } on Object {
-      return '这个版本不支持';
+      return tr('这个版本不支持');
     }
   }
 

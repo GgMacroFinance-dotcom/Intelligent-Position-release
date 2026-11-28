@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'host.dart';
+import 'l10n/l10n.dart';
 import 'notifications.dart';
 import 'pairing.dart';
 import 'progress.dart';
@@ -253,10 +254,10 @@ class AppState extends ChangeNotifier {
       return (agent: r.agent, celestial: r.celestial, onHost: false);
     }
     final name = draft.name.trim();
-    if (name.isEmpty) throw const RequestError('Bot 名称不能为空');
-    if (draft.celestial.kind == CelestialKind.sun) throw const RequestError('太阳仅保留给中心幕僚长，不可用于新建普通 Bot');
+    if (name.isEmpty) throw RequestError(tr('Bot 名称不能为空'));
+    if (draft.celestial.kind == CelestialKind.sun) throw RequestError(tr('太阳仅保留给中心幕僚长，不可用于新建普通 Bot'));
     if ((draft.workspace ?? '').trim().isNotEmpty) {
-      throw const RequestError('在线新建的员工用主机默认的工作目录；要指定目录请改主机的 ip.yaml');
+      throw RequestError(tr('在线新建的员工用主机默认的工作目录；要指定目录请改主机的 ip.yaml'));
     }
     final roleIds = {for (final r in allRoles) r.id};
     final agentIds = {for (final a in allAgents) a.id};
@@ -272,7 +273,7 @@ class AppState extends ChangeNotifier {
         final role = await c.createRole(
           id: generateUniqueSlug(roleName, prefix: 'role', existingIds: roleIds),
           name: roleName,
-          description: desc.isNotEmpty ? desc : '$roleName的岗位职责',
+          description: desc.isNotEmpty ? desc : tr('{roleName}的岗位职责', {'roleName': roleName}),
           model: draft.modelDefault.trim().isNotEmpty ? draft.modelDefault.trim() : 'openai/gpt-6-luna',
           escalateModel: escalate.isEmpty ? null : escalate,
           budgetPerDayUsd: (budget != null && budget > 0) ? budget : null,
@@ -292,7 +293,7 @@ class AppState extends ChangeNotifier {
       return (agent: agent, celestial: draft.celestial, onHost: true);
     } on RequestError catch (e) {
       // 旧主机不认这些请求：之后只建在本机，这一次也建在本机。
-      if (e.message.startsWith('请求格式错误')) {
+      if (e.message.startsWith(tr('请求格式错误'))) {
         _orgRequestsOnHost = false;
         final r = createLocalBot(draft);
         return (agent: r.agent, celestial: r.celestial, onHost: false);
@@ -314,10 +315,10 @@ class AppState extends ChangeNotifier {
   LocalBotRecord createLocalBot(CreateBotDraft draft, {int? nowMs}) {
     final trimmedName = draft.name.trim();
     if (trimmedName.isEmpty) {
-      throw ArgumentError('Bot 名称不能为空');
+      throw ArgumentError(tr('Bot 名称不能为空'));
     }
     if (draft.celestial.kind == CelestialKind.sun) {
-      throw ArgumentError('太阳仅保留给中心幕僚长，不可用于新建普通 Bot');
+      throw ArgumentError(tr('太阳仅保留给中心幕僚长，不可用于新建普通 Bot'));
     }
 
     final existingRoleIds = {for (final r in allRoles) r.id};
@@ -338,7 +339,7 @@ class AppState extends ChangeNotifier {
       createdRole = Role(
         id: roleId,
         name: displayRole,
-        description: desc.isNotEmpty ? desc : '$displayRole（本地新建岗位，待主机接入动态创建接口后同步）',
+        description: desc.isNotEmpty ? desc : tr('{displayRole}（本地新建岗位，待主机接入动态创建接口后同步）', {'displayRole': displayRole}),
         model: model,
         escalateModel: escalate.isEmpty ? null : escalate,
         budgetPerDayUsd: (budget != null && budget > 0) ? budget : null,
@@ -381,7 +382,7 @@ class AppState extends ChangeNotifier {
   /// 改一个岗位（m2-spec D-44），回复改完的岗位并换进列表。
   Future<Role> updateRole(Role role) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     final saved = await c.updateRole(role);
     roles = [for (final r in roles) r.id == saved.id ? saved : r];
     notifyListeners();
@@ -391,7 +392,7 @@ class AppState extends ChangeNotifier {
   /// 删掉一个岗位（m2-spec D-44）。
   Future<void> deleteRole(String roleId) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     await c.deleteRole(roleId);
     roles = roles.where((r) => r.id != roleId).toList();
     notifyListeners();
@@ -400,7 +401,7 @@ class AppState extends ChangeNotifier {
   /// 改一位主机上的员工（m2-spec D-42）：没给的不改，[celestialStyle] 给空字符串是清掉。
   Future<Agent> updateHostAgent(String agentId, {String? name, String? role, String? celestialStyle}) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     final saved = await c.updateAgent(agentId, name: name, role: role, celestialStyle: celestialStyle);
     agents = [for (final a in agents) a.id == saved.id ? saved : a];
     notifyListeners();
@@ -410,7 +411,7 @@ class AppState extends ChangeNotifier {
   /// 在主机上删掉一位员工（m2-spec D-42，要“管理”权限）。主机推 `org_changed` 后列表跟着换。
   Future<void> deleteHostAgent(String agentId) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     await c.deleteAgent(agentId);
     agents = agents.where((a) => a.id != agentId).toList();
     manualOrbitPins.remove(agentId);
@@ -454,12 +455,12 @@ class AppState extends ChangeNotifier {
   SubAgentRecord createSubAgent(CreateSubAgentDraft draft, {int? nowMs}) {
     final trimmed = draft.name.trim();
     if (trimmed.isEmpty) {
-      throw ArgumentError('小兵名称不能为空');
+      throw ArgumentError(tr('小兵名称不能为空'));
     }
     final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final existingIds = {for (final s in _subAgents) s.id};
     final id = generateUniqueSlug('${draft.parentAgentId}-$trimmed', prefix: 'sub', existingIds: existingIds);
-    final spec = draft.specialty.trim().isEmpty ? '协助组长拆解并执行子任务，完成后将结构化结果汇总回报给组长。' : draft.specialty.trim();
+    final spec = draft.specialty.trim().isEmpty ? tr('协助组长拆解并执行子任务，完成后将结构化结果汇总回报给组长。') : draft.specialty.trim();
     final isEphemeral = draft.lifecycle == SubAgentLifecycle.ephemeral;
     final record = SubAgentRecord(
       id: id,
@@ -470,7 +471,7 @@ class AppState extends ChangeNotifier {
       tone: draft.tone,
       lifecycle: draft.lifecycle,
       status: isEphemeral ? SubAgentStatus.running : SubAgentStatus.idle,
-      currentAction: isEphemeral ? '已接手临时子任务，准备执行' : '待命 · 随组长调遣',
+      currentAction: isEphemeral ? tr('已接手临时子任务，准备执行') : tr('待命 · 随组长调遣'),
       model: (draft.model ?? '').trim().isEmpty ? null : draft.model!.trim(),
       tools: draft.tools,
       inheritParentBudget: true,
@@ -479,7 +480,7 @@ class AppState extends ChangeNotifier {
       steps: [
         SubAgentStep(
           id: '$id-init',
-          title: isEphemeral ? '已从组长上下文接收临时派单' : '已完成常驻小兵编配',
+          title: isEphemeral ? tr('已从组长上下文接收临时派单') : tr('已完成常驻小兵编配'),
           detail: spec,
           atMs: ts,
           kind: SubAgentStepKind.report,
@@ -509,13 +510,13 @@ class AppState extends ChangeNotifier {
       final pausing = cur.status == SubAgentStatus.running || cur.status == SubAgentStatus.waiting;
       return cur.copyWith(
         status: pausing ? SubAgentStatus.paused : SubAgentStatus.running,
-        currentAction: pausing ? '已人工暂停' : '已恢复执行当前子任务',
+        currentAction: pausing ? tr('已人工暂停') : tr('已恢复执行当前子任务'),
         steps: [
           ...cur.steps,
           SubAgentStep(
             id: '$id-toggle-$now',
-            title: pausing ? '已暂停执行' : '已恢复执行',
-            detail: pausing ? '已暂停该小兵的隔离执行线程，同组其余小兵不受影响。' : '继续处理所属组长分派的子任务。',
+            title: pausing ? tr('已暂停执行') : tr('已恢复执行'),
+            detail: pausing ? tr('已暂停该小兵的隔离执行线程，同组其余小兵不受影响。') : tr('继续处理所属组长分派的子任务。'),
             atMs: now,
             kind: SubAgentStepKind.tool,
           ),
@@ -533,13 +534,13 @@ class AppState extends ChangeNotifier {
       if (cur.parentAgentId != parentAgentId || !cur.status.isActive) continue;
       final next = cur.copyWith(
         status: SubAgentStatus.paused,
-        currentAction: '随组长级联暂停',
+        currentAction: tr('随组长级联暂停'),
         steps: [
           ...cur.steps,
           SubAgentStep(
             id: '${cur.id}-cascade-$now',
-            title: '随组长级联中止',
-            detail: '组长触发全部暂停，该小兵已安全停止。',
+            title: tr('随组长级联中止'),
+            detail: tr('组长触发全部暂停，该小兵已安全停止。'),
             atMs: now,
             kind: SubAgentStepKind.report,
           ),
@@ -561,15 +562,21 @@ class AppState extends ChangeNotifier {
     updateSubAgent(id, (cur) {
       return cur.copyWith(
         status: SubAgentStatus.running,
-        currentAction: '按人工纠偏调整中',
+        currentAction: tr('按人工纠偏调整中'),
         tokenEstimate: cur.tokenEstimate + 420,
         steps: [
           ...cur.steps,
-          SubAgentStep(id: '$id-steer-$ts', title: '人工插话纠偏', detail: text, atMs: ts, kind: SubAgentStepKind.humanSteer),
+          SubAgentStep(
+            id: '$id-steer-$ts',
+            title: tr('人工插话纠偏'),
+            detail: text,
+            atMs: ts,
+            kind: SubAgentStepKind.humanSteer,
+          ),
           SubAgentStep(
             id: '$id-ack-${ts + 1}',
-            title: '已纳入隔离上下文执行（本地演示）',
-            detail: '已记录最新约束并保持上下文隔离，完成后仅将结论回报给组长（待后端接入 steer_sub_agent 后实时执行）。',
+            title: tr('已纳入隔离上下文执行（本地演示）'),
+            detail: tr('已记录最新约束并保持上下文隔离，完成后仅将结论回报给组长（待后端接入 steer_sub_agent 后实时执行）。'),
             atMs: ts + 1,
             kind: SubAgentStepKind.report,
           ),
@@ -604,35 +611,35 @@ class AppState extends ChangeNotifier {
       SubAgentRecord(
         id: 'demo-sub-${first.agentId}-1',
         parentAgentId: first.agentId,
-        name: '检索兵',
-        specialty: '负责抓取原始公告、财报附注与外部公开数据，输出带页码的核验摘录给组长。',
+        name: tr('检索兵'),
+        specialty: tr('负责抓取原始公告、财报附注与外部公开数据，输出带页码的核验摘录给组长。'),
         charm: StoneCharmStyle.crescent,
         tone: StoneCharmTone.gold,
         lifecycle: SubAgentLifecycle.persistent,
         status: SubAgentStatus.running,
-        currentAction: '比对 Q4 公告口径中',
+        currentAction: tr('比对 Q4 公告口径中'),
         tools: true,
         tokenEstimate: 3820,
         createdAtMs: ts - 180000,
         steps: [
           SubAgentStep(
             id: 's1-1',
-            title: '拉取近 4 季公告原文（3 个来源）',
-            detail: '已完成公告目录索引，提取营收与毛利率对照表。',
+            title: tr('拉取近 4 季公告原文（3 个来源）'),
+            detail: tr('已完成公告目录索引，提取营收与毛利率对照表。'),
             atMs: ts - 140000,
             kind: SubAgentStepKind.tool,
           ),
           SubAgentStep(
             id: 's1-2',
-            title: '交叉核验同比口径差异',
-            detail: '发现一处一次性补贴并表调整，正在补标注释。',
+            title: tr('交叉核验同比口径差异'),
+            detail: tr('发现一处一次性补贴并表调整，正在补标注释。'),
             atMs: ts - 60000,
             kind: SubAgentStepKind.tool,
           ),
           SubAgentStep(
             id: 's1-3',
-            title: '阶段摘录已就绪，待组长汇总',
-            detail: '已生成 12 行结构化核心指标，准备在全部核验完毕后回传给「${first.agentName}」。',
+            title: tr('阶段摘录已就绪，待组长汇总'),
+            detail: tr('已生成 12 行结构化核心指标，准备在全部核验完毕后回传给「{agentName}」。', {'agentName': first.agentName}),
             atMs: ts - 20000,
             kind: SubAgentStepKind.report,
           ),
@@ -643,20 +650,20 @@ class AppState extends ChangeNotifier {
       SubAgentRecord(
         id: 'demo-sub-${first.agentId}-2',
         parentAgentId: first.agentId,
-        name: '核对兵',
-        specialty: '核查数据单位、折线口径与表格加总，输出干净图表草稿。',
+        name: tr('核对兵'),
+        specialty: tr('核查数据单位、折线口径与表格加总，输出干净图表草稿。'),
         charm: StoneCharmStyle.starlet,
         lifecycle: SubAgentLifecycle.persistent,
         status: SubAgentStatus.idle,
-        currentAction: '待命 · 等待下一批数据',
+        currentAction: tr('待命 · 等待下一批数据'),
         tools: true,
         tokenEstimate: 1290,
         createdAtMs: ts - 160000,
         steps: [
           SubAgentStep(
             id: 's2-1',
-            title: '完成上一轮表格加总校验',
-            detail: '全部 8 张对照表误差为 0，已交回组长。',
+            title: tr('完成上一轮表格加总校验'),
+            detail: tr('全部 8 张对照表误差为 0，已交回组长。'),
             atMs: ts - 90000,
             kind: SubAgentStepKind.report,
           ),
@@ -667,21 +674,21 @@ class AppState extends ChangeNotifier {
       SubAgentRecord(
         id: 'demo-sub-${first.agentId}-3',
         parentAgentId: first.agentId,
-        name: '速查兵',
-        specialty: '组长拆活时临时派出的轻量化并行搜索分身，完成后自动收起。',
+        name: tr('速查兵'),
+        specialty: tr('组长拆活时临时派出的轻量化并行搜索分身，完成后自动收起。'),
         charm: StoneCharmStyle.comet,
         tone: StoneCharmTone.gold,
         lifecycle: SubAgentLifecycle.ephemeral,
         status: SubAgentStatus.running,
-        currentAction: '并行检索行业基准值',
+        currentAction: tr('并行检索行业基准值'),
         tools: true,
         tokenEstimate: 940,
         createdAtMs: ts - 45000,
         steps: [
           SubAgentStep(
             id: 's3-1',
-            title: '并行检索 5 家可比公司毛利率中位数',
-            detail: '已拉取 4 家，正在补齐最后一家数据。',
+            title: tr('并行检索 5 家可比公司毛利率中位数'),
+            detail: tr('已拉取 4 家，正在补齐最后一家数据。'),
             atMs: ts - 15000,
             kind: SubAgentStepKind.tool,
           ),
@@ -695,20 +702,20 @@ class AppState extends ChangeNotifier {
         SubAgentRecord(
           id: 'demo-sub-${second.agentId}-1',
           parentAgentId: second.agentId,
-          name: '巡检兵',
-          specialty: '负责逐项核对发布前配置、环境变量与回归用例结果。',
+          name: tr('巡检兵'),
+          specialty: tr('负责逐项核对发布前配置、环境变量与回归用例结果。'),
           charm: StoneCharmStyle.cloud,
           lifecycle: SubAgentLifecycle.persistent,
           status: SubAgentStatus.running,
-          currentAction: '复核 12 项上线检查项',
+          currentAction: tr('复核 12 项上线检查项'),
           tools: true,
           tokenEstimate: 2150,
           createdAtMs: ts - 120000,
           steps: [
             SubAgentStep(
               id: 's4-1',
-              title: '运行配置完整性扫描',
-              detail: '已通过 10/12 项检查，剩余 2 项正在复验。',
+              title: tr('运行配置完整性扫描'),
+              detail: tr('已通过 10/12 项检查，剩余 2 项正在复验。'),
               atMs: ts - 30000,
               kind: SubAgentStepKind.tool,
             ),
@@ -719,20 +726,20 @@ class AppState extends ChangeNotifier {
         SubAgentRecord(
           id: 'demo-sub-${second.agentId}-2',
           parentAgentId: second.agentId,
-          name: '日志兵',
-          specialty: '压缩长段报错与构建日志，只向组长回报关键根因。',
+          name: tr('日志兵'),
+          specialty: tr('压缩长段报错与构建日志，只向组长回报关键根因。'),
           charm: StoneCharmStyle.crescent,
           lifecycle: SubAgentLifecycle.persistent,
           status: SubAgentStatus.idle,
-          currentAction: '待命 · 监听异常日志',
+          currentAction: tr('待命 · 监听异常日志'),
           tools: false,
           tokenEstimate: 510,
           createdAtMs: ts - 110000,
           steps: [
             SubAgentStep(
               id: 's5-1',
-              title: '最近一轮构建零警告',
-              detail: '已归档构建日志摘要。',
+              title: tr('最近一轮构建零警告'),
+              detail: tr('已归档构建日志摘要。'),
               atMs: ts - 80000,
               kind: SubAgentStepKind.report,
             ),
@@ -747,21 +754,21 @@ class AppState extends ChangeNotifier {
         SubAgentRecord(
           id: 'demo-sub-${third.agentId}-1',
           parentAgentId: third.agentId,
-          name: '校对兵',
-          specialty: '检查术语一致性、链接有效性并整理简短变更说明。',
+          name: tr('校对兵'),
+          specialty: tr('检查术语一致性、链接有效性并整理简短变更说明。'),
           charm: StoneCharmStyle.starlet,
           tone: StoneCharmTone.gold,
           lifecycle: SubAgentLifecycle.persistent,
           status: SubAgentStatus.idle,
-          currentAction: '待命 · 随时校对草稿',
+          currentAction: tr('待命 · 随时校对草稿'),
           tools: false,
           tokenEstimate: 780,
           createdAtMs: ts - 95000,
           steps: [
             SubAgentStep(
               id: 's6-1',
-              title: '完成上期周报术语校对',
-              detail: '修正 3 处简称不统一，已回报组长。',
+              title: tr('完成上期周报术语校对'),
+              detail: tr('修正 3 处简称不统一，已回报组长。'),
               atMs: ts - 70000,
               kind: SubAgentStepKind.report,
             ),
@@ -815,7 +822,7 @@ class AppState extends ChangeNotifier {
     final body = _bodyById(bodies, draft.agentId);
     final style = body != null ? CelestialStyle.fromCelestial(body.celestial) : CelestialStyle.oceanic;
     final name = body?.agent.name ?? agentName(draft.agentId);
-    final role = body == null || body.agent.role == 'demo' ? '数字员工' : roleName(body.agent.role);
+    final role = body == null || body.agent.role == 'demo' ? tr('数字员工') : roleName(body.agent.role);
     final item = TaskProgressItem(
       id: 'local-run-$ts-${_localProgressRuns.length}',
       title: draft.title.trim(),
@@ -828,7 +835,7 @@ class AppState extends ChangeNotifier {
       progress: 0.18,
       stepIndex: 1,
       stepTotal: 4,
-      stepSummary: draft.stepSummary.isNotEmpty ? draft.stepSummary : '第 1/4 步 · 已派发并开始执行',
+      stepSummary: draft.stepSummary.isNotEmpty ? draft.stepSummary : tr('第 1/4 步 · 已派发并开始执行'),
       etaMinutes: draft.estimatedMinutes.clamp(1, 240),
       dueMs: draft.dueMs,
       createdAtMs: ts,
@@ -862,7 +869,11 @@ class AppState extends ChangeNotifier {
       celestial: style,
       status: RoutineStatus.upcoming,
       avgMinutes: draft.estimatedMinutes.clamp(1, 120),
-      detail: '每日 $hh:$mm 自动触发 · 均耗 ~${draft.estimatedMinutes} 分钟',
+      detail: tr('每日 {hh}:{mm} 自动触发 · 均耗 ~{estimatedMinutes} 分钟', {
+        'hh': hh,
+        'mm': mm,
+        'estimatedMinutes': draft.estimatedMinutes,
+      }),
       enabled: true,
       source: TaskProgressSource.localDemo,
     );
@@ -891,7 +902,7 @@ class AppState extends ChangeNotifier {
     if (rIdx >= 0) {
       _localRoutines[rIdx] = _localRoutines[rIdx].copyWith(
         status: RoutineStatus.running,
-        detail: '已手动触发 · 正在执行中（预计 ~${item.avgMinutes}m）',
+        detail: tr('已手动触发 · 正在执行中（预计 ~{avgMinutes}m）', {'avgMinutes': item.avgMinutes}),
       );
     }
     _localProgressRuns.removeWhere((x) => x.scheduleId == item.id && x.stage != TaskRunStage.done);
@@ -901,13 +912,13 @@ class AppState extends ChangeNotifier {
       agentId: item.agentId ?? '',
       agentName: item.agentName,
       celestial: item.celestial,
-      roleLabel: '每日固定例行',
+      roleLabel: tr('每日固定例行'),
       kind: TaskTrackKind.routine,
       stage: TaskRunStage.running,
       progress: 0.24,
       stepIndex: 1,
       stepTotal: 4,
-      stepSummary: '第 1/4 步 · 例行任务已启动',
+      stepSummary: tr('第 1/4 步 · 例行任务已启动'),
       etaMinutes: item.avgMinutes.clamp(1, 120),
       createdAtMs: ts,
       startedAtMs: ts,
@@ -931,7 +942,7 @@ class AppState extends ChangeNotifier {
       stage: TaskRunStage.done,
       progress: 1.0,
       stepIndex: cur.stepTotal,
-      stepSummary: '已完成交付',
+      stepSummary: tr('已完成交付'),
       clearEta: true,
       clearBlocked: true,
       completedAtMs: ts,
@@ -944,7 +955,7 @@ class AppState extends ChangeNotifier {
         _localRoutines[rIdx] = _localRoutines[rIdx].copyWith(
           status: RoutineStatus.done,
           lastDurationMinutes: dur,
-          detail: '今日已完成（用时 ${dur}m）',
+          detail: tr('今日已完成（用时 {dur}m）', {'dur': dur}),
         );
       }
     }
@@ -961,7 +972,7 @@ class AppState extends ChangeNotifier {
       stage: TaskRunStage.running,
       progress: (cur.progress + 0.16).clamp(0.45, 0.85),
       stepIndex: (cur.stepIndex + 1).clamp(1, cur.stepTotal),
-      stepSummary: '已解除阻塞，恢复并发执行',
+      stepSummary: tr('已解除阻塞，恢复并发执行'),
       etaMinutes: 8,
       clearBlocked: true,
     );
@@ -989,7 +1000,7 @@ class AppState extends ChangeNotifier {
     _localRoutines.addAll([
       DailyRoutineItem(
         id: 'demo-rt-morning',
-        title: '中转站早巡检',
+        title: tr('中转站早巡检'),
         cron: '0 8 * * *',
         timeLabel: '08:00',
         sortMinutesOfDay: 8 * 60,
@@ -999,13 +1010,13 @@ class AppState extends ChangeNotifier {
         status: RoutineStatus.done,
         avgMinutes: 5,
         lastDurationMinutes: 5,
-        detail: '已于 08:05 正常完成（用时 5m）',
+        detail: tr('已于 08:05 正常完成（用时 5m）'),
         enabled: true,
         source: TaskProgressSource.localDemo,
       ),
       DailyRoutineItem(
         id: 'demo-rt-data',
-        title: '公开数据校核',
+        title: tr('公开数据校核'),
         cron: '30 9 * * 1-5',
         timeLabel: '09:30',
         sortMinutesOfDay: 9 * 60 + 30,
@@ -1015,13 +1026,13 @@ class AppState extends ChangeNotifier {
         status: RoutineStatus.done,
         avgMinutes: 4,
         lastDurationMinutes: 4,
-        detail: '已于 09:34 正常完成（用时 4m）',
+        detail: tr('已于 09:34 正常完成（用时 4m）'),
         enabled: true,
         source: TaskProgressSource.localDemo,
       ),
       DailyRoutineItem(
         id: 'demo-rt-prices',
-        title: '模型价格目录校对',
+        title: tr('模型价格目录校对'),
         cron: '20 14 * * *',
         timeLabel: '14:20',
         sortMinutesOfDay: 14 * 60 + 20,
@@ -1030,13 +1041,13 @@ class AppState extends ChangeNotifier {
         celestial: s1,
         status: RoutineStatus.running,
         avgMinutes: 6,
-        detail: '正在执行中 · 预计还剩 ~2m（80%）',
+        detail: tr('正在执行中 · 预计还剩 ~2m（80%）'),
         enabled: true,
         source: TaskProgressSource.localDemo,
       ),
       DailyRoutineItem(
         id: 'demo-rt-rates',
-        title: '盘后利率纪要',
+        title: tr('盘后利率纪要'),
         cron: '0 17 * * 1-5',
         timeLabel: '17:00',
         sortMinutesOfDay: 17 * 60,
@@ -1045,13 +1056,13 @@ class AppState extends ChangeNotifier {
         celestial: s3,
         status: RoutineStatus.upcoming,
         avgMinutes: 10,
-        detail: '17:00 自动触发 · 历史均耗 ~10m',
+        detail: tr('17:00 自动触发 · 历史均耗 ~10m'),
         enabled: true,
         source: TaskProgressSource.localDemo,
       ),
       DailyRoutineItem(
         id: 'demo-rt-nightly',
-        title: '每日用量与报错晚报',
+        title: tr('每日用量与报错晚报'),
         cron: '0 23 * * *',
         timeLabel: '23:00',
         sortMinutesOfDay: 23 * 60,
@@ -1060,7 +1071,7 @@ class AppState extends ChangeNotifier {
         celestial: s1,
         status: RoutineStatus.upcoming,
         avgMinutes: 6,
-        detail: '23:00 自动触发 · 历史均耗 ~6m',
+        detail: tr('23:00 自动触发 · 历史均耗 ~6m'),
         enabled: true,
         source: TaskProgressSource.localDemo,
       ),
@@ -1069,61 +1080,61 @@ class AppState extends ChangeNotifier {
     _localProgressRuns.addAll([
       TaskProgressItem(
         id: 'demo-run-cpi',
-        title: '写 10 月 CPI 点评',
+        title: tr('写 10 月 CPI 点评'),
         agentId: b0.agent.id,
         agentName: b0.agent.name,
         celestial: s0,
-        roleLabel: b0.agent.role == 'demo' ? '宏观研究' : roleName(b0.agent.role),
+        roleLabel: b0.agent.role == 'demo' ? tr('宏观研究') : roleName(b0.agent.role),
         kind: TaskTrackKind.adhoc,
         stage: TaskRunStage.running,
         progress: 0.68,
         stepIndex: 3,
         stepTotal: 4,
-        stepSummary: '第 3/4 步 · 撰写结论与图表',
+        stepSummary: tr('第 3/4 步 · 撰写结论与图表'),
         etaMinutes: 14,
         dueMs: ts + 3 * 3600 * 1000,
         createdAtMs: ts - 5000,
         startedAtMs: ts - 18 * 60000,
-        subAgentNotes: const ['检索兵 ✓', '核对兵 ✓'],
+        subAgentNotes: [tr('检索兵 ✓'), tr('核对兵 ✓')],
         source: TaskProgressSource.localDemo,
       ),
       TaskProgressItem(
         id: 'demo-run-prices',
-        title: '模型价格目录校对',
+        title: tr('模型价格目录校对'),
         agentId: b1.agent.id,
         agentName: b1.agent.name,
         celestial: s1,
-        roleLabel: b1.agent.role == 'demo' ? '运维测试' : roleName(b1.agent.role),
+        roleLabel: b1.agent.role == 'demo' ? tr('运维测试') : roleName(b1.agent.role),
         kind: TaskTrackKind.routine,
         stage: TaskRunStage.running,
         progress: 0.80,
         stepIndex: 3,
         stepTotal: 4,
-        stepSummary: '通常耗时 6m · 已运行 4m',
+        stepSummary: tr('通常耗时 6m · 已运行 4m'),
         etaMinutes: 2,
         createdAtMs: ts - 18000,
         startedAtMs: ts - 4 * 60000,
         scheduleId: 'demo-rt-prices',
-        subAgentNotes: const ['巡检兵 运行中'],
+        subAgentNotes: [tr('巡检兵 运行中')],
         source: TaskProgressSource.localDemo,
       ),
       TaskProgressItem(
         id: 'demo-run-spread',
-        title: '补拉美债利差历史',
+        title: tr('补拉美债利差历史'),
         agentId: b2.agent.id,
         agentName: b2.agent.name,
         celestial: s2,
-        roleLabel: b2.agent.role == 'demo' ? '量化数据' : roleName(b2.agent.role),
+        roleLabel: b2.agent.role == 'demo' ? tr('量化数据') : roleName(b2.agent.role),
         kind: TaskTrackKind.adhoc,
         stage: TaskRunStage.blocked,
         progress: 0.38,
         stepIndex: 2,
         stepTotal: 4,
-        stepSummary: '卡在第 2/4 步 · 缺少 FRED API Key',
+        stepSummary: tr('卡在第 2/4 步 · 缺少 FRED API Key'),
         blockedMinutes: 38,
         createdAtMs: ts - 360000,
         startedAtMs: ts - 45 * 60000,
-        subAgentNotes: const ['校对兵 暂停'],
+        subAgentNotes: [tr('校对兵 暂停')],
         source: TaskProgressSource.localDemo,
       ),
     ]);
@@ -1166,7 +1177,7 @@ class AppState extends ChangeNotifier {
   /// 连着的客户端，给“管理”的各页直接发请求用（F-18）；没连上时抛错。
   IpClient get client {
     final c = _client;
-    if (c == null || c.status != ConnStatus.open) throw const RequestError('尚未连接');
+    if (c == null || c.status != ConnStatus.open) throw RequestError(tr('尚未连接'));
     return c;
   }
 
@@ -1220,8 +1231,8 @@ class AppState extends ChangeNotifier {
         id: 'demo:$agentId:$ts',
         agentId: agentId,
         agentName: agentName,
-        taskTitle: taskTitle ?? '$agentName 提交的阶段交付物',
-        summary: summary ?? '任务执行完毕，结果已整理就绪，等待你的审批验收后归档。',
+        taskTitle: taskTitle ?? tr('{agentName} 提交的阶段交付物', {'agentName': agentName}),
+        summary: summary ?? tr('任务执行完毕，结果已整理就绪，等待你的审批验收后归档。'),
         createdAtMs: ts,
         source: CompletionSource.localDemo,
       ),
@@ -1305,7 +1316,7 @@ class AppState extends ChangeNotifier {
     try {
       await store.probe();
     } catch (e) {
-      throw PairingError('系统的安全存储用不了，令牌没地方放：$e');
+      throw PairingError(tr('系统的安全存储用不了，令牌没地方放：{e}', {'e': e}));
     }
     final claimed = await _pairer(address, code);
     final entry = HostEntry(address: address, deviceName: claimed.device.name, trusted: trusted);
@@ -1494,7 +1505,7 @@ class AppState extends ChangeNotifier {
   /// 改这台设备的通知设置。
   Future<void> saveNotify(NotifySettings s) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     notify = await c.setNotifySettings(s);
     notifyListeners();
   }
@@ -1572,7 +1583,7 @@ class AppState extends ChangeNotifier {
     } on RequestError catch (e) {
       // 连接断了的话重连后会再拉一遍。
       if (_client == c && c.status == ConnStatus.open) {
-        loadError = '加载失败：$e';
+        loadError = tr('加载失败：{e}', {'e': e});
         notifyListeners();
       }
     }
@@ -1640,15 +1651,18 @@ class AppState extends ChangeNotifier {
   /// 发一条消息。新对话的第一条发出后，这个对话就是打开着的对话。
   Future<void> send(String text) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     final res = await c.send(text, agentId: currentAgent, threadId: threadId);
     final m = res.message;
     final agent = res.agentId;
     if (agent != null) threadAgent[m.threadId] = agent;
     if (res.routedReason != null && agent != null) {
-      turnNote[m.threadId] = '自动分派给 ${agentName(agent)}。${res.routedReason}';
+      turnNote[m.threadId] = tr('自动分派给 {name}。{routedReason}', {
+        'name': agentName(agent),
+        'routedReason': res.routedReason,
+      });
     } else if (res.approvalId != null) {
-      turnNote[m.threadId] = '路由拿不准，已在“待办”里发起决策卡片，选定岗位后员工会接着处理。';
+      turnNote[m.threadId] = tr('路由拿不准，已在“待办”里发起决策卡片，选定岗位后员工会接着处理。');
     }
     threadId ??= m.threadId;
     if (threadId == m.threadId && !messages.any((x) => x.id == m.id)) messages = [...messages, m];
@@ -1657,7 +1671,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> resolveApproval(Approval a, int choice, {String? note}) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     _upsertApproval(await c.resolveApproval(a.id, choice, note: note));
     notifyListeners();
   }
@@ -1675,7 +1689,7 @@ class AppState extends ChangeNotifier {
     bool needsApproval = false,
   }) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     final t = await c.createTask(
       title,
       description: description,
@@ -1691,7 +1705,7 @@ class AppState extends ChangeNotifier {
   /// 改任务的状态（待办里受阻的任务、完成的任务）。
   Future<void> updateTask(Task t, String status) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     final next = await c.updateTask(t.id, status: status);
     tasks = [next, ...tasks.where((x) => x.id != next.id)]..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
     notifyListeners();
@@ -1708,7 +1722,7 @@ class AppState extends ChangeNotifier {
   /// 读一份报告。列表里还没有这份时先刷新一次列表。
   Future<ReportText> readReport(String path, {String? hint}) async {
     final c = _client;
-    if (c == null) throw const RequestError('尚未连接');
+    if (c == null) throw RequestError(tr('尚未连接'));
     if (!reports.any((r) => r.path == path)) {
       try {
         reports = await c.listReports();
@@ -1717,7 +1731,7 @@ class AppState extends ChangeNotifier {
       }
     }
     final agent = reportOwner(path, hint);
-    if (agent == null) throw RequestError('找不到报告 $path');
+    if (agent == null) throw RequestError(tr('找不到报告 {path}', {'path': path}));
     return c.readReport(agent, path);
   }
 
@@ -1861,7 +1875,7 @@ class AppState extends ChangeNotifier {
       case TurnStarted(:final agentId, :final threadId):
         _refreshProgressSoon();
         agentsWorking.add(agentId);
-        turnNote[threadId] = '${agentName(agentId)} 开始处理…';
+        turnNote[threadId] = tr('{name} 开始处理…', {'name': agentName(agentId)});
       case TurnFinished():
         _refreshReportsSoon();
         _refreshSpendSoon();
@@ -1871,17 +1885,23 @@ class AppState extends ChangeNotifier {
         agentFailures.remove(e.agentId);
         final u = e.usage;
         final cached = u.promptTokens > 0 ? (100 * u.cachedTokens / u.promptTokens).round() : 0;
-        final cost = e.costUsd > 0 ? '，约 \$${e.costUsd.toStringAsFixed(4)}' : '';
+        final cost = e.costUsd > 0 ? tr('，约 \${cost}', {'cost': e.costUsd.toStringAsFixed(4)}) : '';
         turnNote[e.threadId] =
-            '${agentName(e.agentId)} 完成：${e.steps} 步，${(e.elapsedMs / 1000).toStringAsFixed(1)} 秒，'
-            '${u.promptTokens + u.completionTokens} tokens（缓存命中 $cached%）$cost';
+            tr('{name} 完成：{steps} 步，{secs} 秒，{tokens} tokens（缓存命中 {cached}%）', {
+              'name': agentName(e.agentId),
+              'steps': e.steps,
+              'secs': (e.elapsedMs / 1000).toStringAsFixed(1),
+              'tokens': u.promptTokens + u.completionTokens,
+              'cached': cached,
+            }) +
+            cost;
       case TurnFailed(:final agentId, :final threadId, :final error):
         _refreshSpendSoon();
         _refreshProgressSoon();
         drafts.remove(agentId);
         agentsWorking.remove(agentId);
         agentFailures[agentId] = error.split('\n').first;
-        turnNote[threadId] = '${agentName(agentId)} 这轮失败：$error';
+        turnNote[threadId] = tr('{name} 这轮失败：{error}', {'name': agentName(agentId), 'error': error});
       case TaskChanged(:final task):
         _refreshProgressSoon();
         tasks = [task, ...tasks.where((t) => t.id != task.id)]..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));

@@ -1115,7 +1115,7 @@ class _StarMapPageState extends State<StarMapPage> with SingleTickerProviderStat
             children: [
               if (b != map.chief) ...[
                 _chip(
-                  tr('紧急度 {percent}% · {band}', {'percent': (b.urgency * 100).round(), 'band': band.label}),
+                  tr('紧急度 {percent}% · {band}', {'percent': (b.urgency * 100).round(), 'band': tr(band.label)}),
                   _urgencyColor(b.urgency),
                 ),
                 const SizedBox(width: 6),
@@ -1502,7 +1502,7 @@ class _SkyPainter extends CustomPainter {
           ], true),
           ring,
         );
-        _label(canvas, b.label, sunPos + Offset(0, -r), _urgencyColor(b.at).withValues(alpha: 0.75), 10);
+        _label(canvas, tr(b.label), sunPos + Offset(0, -r), _urgencyColor(b.at).withValues(alpha: 0.75), 10);
       }
     }
 

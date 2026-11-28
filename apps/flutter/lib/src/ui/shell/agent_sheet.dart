@@ -1081,7 +1081,7 @@ class AgentSheetContent extends StatelessWidget {
           panelChip(
             tr('紧急度 {percent}% · {band}', {
               'percent': (b.urgency * 100).round(),
-              'band': urgencyBands.firstWhere((x) => b.urgency >= x.at).label,
+              'band': tr(urgencyBands.firstWhere((x) => b.urgency >= x.at).label),
             }),
             urgencyColorFor(b.urgency),
           ),

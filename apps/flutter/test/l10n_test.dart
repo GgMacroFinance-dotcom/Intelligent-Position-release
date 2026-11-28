@@ -9,10 +9,15 @@ import 'package:ip_app/src/l10n/l10n.dart';
 
 import 'harness.dart';
 
-/// 已经接入 tr() 的文件：这里面每句中文都要在 en.dart 里有英文。
-/// 接入新的文件时加到这里。
+/// 要查的文件：App 的全部代码，每句中文都要在 en.dart 里有英文。
 List<File> _covered() =>
-    Directory('lib/src/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')).toList();
+    Directory('lib')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'))
+        // 对照表本身，和从 Rust 生成的协议类型（只有注释是中文）。
+        .where((f) => !f.path.contains('/l10n/') && !f.path.endsWith('wire.dart'))
+        .toList();
 
 final _cjk = RegExp(r'[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]');
 final _placeholder = RegExp(r'\{(\w+)\}');
@@ -57,6 +62,15 @@ List<String> _literals(String line) {
         j = k;
         continue;
       }
+      if (line[j] == r'$' && !raw && j + 1 < line.length && RegExp(r'[A-Za-z_]').hasMatch(line[j + 1])) {
+        // 简单插值 $name。
+        buf.write(r'${}');
+        j++;
+        while (j < line.length && RegExp(r'\w').hasMatch(line[j])) {
+          j++;
+        }
+        continue;
+      }
       buf.write(line[j]);
       j++;
     }
@@ -92,7 +106,7 @@ void main() {
     final missing = <String>[];
     for (final MapEntry(key: lit, value: where) in _chineseLiterals().entries) {
       // 带 ${} 的中文没法查表：要写成 tr('… {名字} …', {'名字': 值})。
-      if (lit.contains(r'${}') || lit.contains(r'$')) {
+      if (lit.contains(r'${}')) {
         missing.add('$where 插值拼的中文，改成占位符：$lit');
       } else if (!en.containsKey(lit)) {
         missing.add('$where 缺英文：$lit');

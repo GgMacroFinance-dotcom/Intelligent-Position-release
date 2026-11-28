@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'l10n/l10n.dart';
 import 'protocol/models.dart';
 
 /// 点了一条通知：去 `threadId` 那个对话，为空时去“待办”。
@@ -54,15 +55,16 @@ int alertId(String tag) {
   return h & 0x7fffffff;
 }
 
-/// Android 的通知渠道。要人处理的和其余的分开，人可以在系统设置里分别关。
-const _channelNeedsMe = AndroidNotificationDetails(
+/// Android 的通知渠道。要人处理的和其余的分开，人可以在系统设置里分别关。名字跟着界面语言。
+AndroidNotificationDetails get _channelNeedsMe => AndroidNotificationDetails(
   'needs_me',
-  '要我处理的',
-  channelDescription: '审批卡、员工提问、一轮失败、任务受阻',
+  tr('要我处理的'),
+  channelDescription: tr('审批卡、员工提问、一轮失败、任务受阻'),
   importance: Importance.high,
   priority: Priority.high,
 );
-const _channelAll = AndroidNotificationDetails('all', '员工回复和任务完成', channelDescription: '通知设置选了“全部”时才有');
+AndroidNotificationDetails get _channelAll =>
+    AndroidNotificationDetails('all', tr('员工回复和任务完成'), channelDescription: tr('通知设置选了“全部”时才有'));
 
 /// 用 flutter_local_notifications 弹：Android、iOS、macOS、Windows、Linux 都支持。
 class LocalNotifier implements SystemNotifier {
@@ -80,7 +82,7 @@ class LocalNotifier implements SystemNotifier {
 
     try {
       await _plugin.initialize(
-        settings: const InitializationSettings(
+        settings: InitializationSettings(
           android: AndroidInitializationSettings('@mipmap/ic_launcher'),
           // 权限在连上主机后再要（requestPermission），不在启动时就弹框。
           iOS: DarwinInitializationSettings(
@@ -93,7 +95,7 @@ class LocalNotifier implements SystemNotifier {
             requestBadgePermission: false,
             requestSoundPermission: false,
           ),
-          linux: LinuxInitializationSettings(defaultActionName: '打开'),
+          linux: LinuxInitializationSettings(defaultActionName: tr('打开')),
           windows: WindowsInitializationSettings(
             appName: 'intelligent-position',
             appUserModelId: 'IntelligentPosition.IpApp',
