@@ -192,7 +192,7 @@ impl Rules {
                 None
             }
             RuntimeEvent::Message { message } => {
-                if let (Author::Agent { .. }, Body::Text { text }, None) =
+                if let (Author::Agent { .. }, Body::Text { text, .. }, None) =
                     (&message.author, &message.body, message.notice)
                     && !text.trim().is_empty()
                 {
@@ -589,7 +589,7 @@ mod tests {
                 author: Author::Agent {
                     agent_id: "macro-1".into(),
                 },
-                body: Body::Text { text: text.into() },
+                body: Body::text(text),
                 notice: None,
             },
         }

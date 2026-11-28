@@ -33,10 +33,7 @@ async fn guess(app: &App, spec: &SemanticSpec, text: &str) -> Result<Guess, Stri
     let (system, user) = semantic::prompt(&app.org(), text);
     let mut request = ChatRequest::new(
         model,
-        vec![
-            ChatMessage::System { content: system },
-            ChatMessage::User { content: user },
-        ],
+        vec![ChatMessage::System { content: system }, ChatMessage::user(user)],
     );
     request.max_tokens = Some(200);
     request.temperature = Some(0.0);

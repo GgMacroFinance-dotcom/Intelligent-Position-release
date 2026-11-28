@@ -990,3 +990,47 @@ async fn plans_upsert_keep_first_and_count_revisions() {
     assert_eq!(p.explanation.as_deref(), Some("口径人已经定了，去掉那一步"));
     assert!(store.plans_for_threads(&[]).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn attachments_keep_their_bytes_and_messages_keep_only_the_reference() {
+    use ip_core::{Attachment, Author, Message};
+    let store = crate::testing::store().await;
+    let png = Attachment {
+        id: "att-1".into(),
+        name: "图.png".into(),
+        mime: "image/png".into(),
+        bytes: 4,
+    };
+    store
+        .put_attachment(
+            png.clone(),
+            "abcd".into(),
+            vec![0x89, b'P', b'N', b'G'],
+            "张三的电脑",
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.attachment(&"att-1".into()).await.unwrap(), Some(png.clone()));
+    assert_eq!(store.attachment(&"nope".into()).await.unwrap(), None);
+    let data = store.attachment_data(&["att-1".into(), "nope".into()]).await.unwrap();
+    assert_eq!(data.len(), 1);
+    assert_eq!(data[&"att-1".into()], (png.clone(), vec![0x89, b'P', b'N', b'G']));
+    // 同一个 id 不能再存一次。
+    assert!(
+        store
+            .put_attachment(png.clone(), "abcd".into(), vec![1], "x", 101)
+            .await
+            .is_err()
+    );
+
+    // 消息里只有引用；读回来一样，旧消息（没有 attachments）照旧能读。
+    let m = Message::with_attachments("t1".into(), Author::human("张三"), "看图", vec![png]);
+    store.append_message(m.clone()).await.unwrap();
+    let back = store.thread_messages(&"t1".into(), None, 10).await.unwrap();
+    assert_eq!(back, vec![m]);
+    let json = serde_json::to_value(&back[0].body).unwrap();
+    assert_eq!(json["attachments"][0]["id"], "att-1");
+    let plain = serde_json::to_value(ip_core::Body::text("你好")).unwrap();
+    assert!(plain.get("attachments").is_none(), "没有附件时不写这一项：{plain}");
+}

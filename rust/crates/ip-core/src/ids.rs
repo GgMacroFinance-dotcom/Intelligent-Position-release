@@ -86,3 +86,7 @@ id_type!(
     /// 审批（决策卡片）ID。
     ApprovalId
 );
+id_type!(
+    /// 附件 ID（`docs/ip/m2-spec.md` D-51）。
+    AttachmentId
+);

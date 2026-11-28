@@ -128,9 +128,7 @@ fn event(i: u32, reply: &str) -> RuntimeEvent {
                 thread_id: thread.into(),
                 at_ms: i64::from(i),
                 author: Author::Agent { agent_id },
-                body: Body::Text {
-                    text: reply.to_string(),
-                },
+                body: Body::text(reply.to_string()),
                 notice: None,
             },
         },

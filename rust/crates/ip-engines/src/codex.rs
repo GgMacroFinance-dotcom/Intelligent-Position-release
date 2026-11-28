@@ -308,7 +308,7 @@ fn item(item: &Value) -> Vec<Action> {
             if text.trim().is_empty() {
                 vec![]
             } else {
-                vec![Action::Append(Body::Text { text: text.to_string() })]
+                vec![Action::Append(Body::text(text.to_string()))]
             }
         }
         "command_execution" => {
@@ -492,9 +492,7 @@ mod tests {
         );
         assert_eq!(
             parse_line(r#"{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"修好了"}}"#),
-            [Action::Append(Body::Text {
-                text: "修好了".into()
-            })]
+            [Action::Append(Body::text("修好了"))]
         );
         let shell = parse_line(
             r#"{"type":"item.completed","item":{"id":"i2","type":"command_execution","command":"sh test.sh","aggregated_output":"FAIL","exit_code":1,"status":"failed"}}"#,

@@ -51,6 +51,14 @@ pub enum Op {
         turn: TurnRecord,
         reply: oneshot::Sender<Result<()>>,
     },
+    PutAttachment {
+        attachment: ip_core::Attachment,
+        sha256: String,
+        data: Vec<u8>,
+        uploaded_by: String,
+        at_ms: i64,
+        reply: oneshot::Sender<Result<()>>,
+    },
     PutPlan {
         thread: ip_core::ThreadId,
         agent: ip_core::AgentId,
@@ -304,6 +312,35 @@ async fn run_batch(
             Op::RecordTurn { turn, reply } => {
                 step!(transaction, cache, finishes, reply, |c| record_turn(&c, &turn))
             }
+            Op::PutAttachment {
+                attachment,
+                sha256,
+                data,
+                uploaded_by,
+                at_ms,
+                reply,
+            } => step!(transaction, cache, finishes, reply, |c| async {
+                // 事件里只记说明，不记内容：一个附件最大好几 MiB。
+                let payload = to_jsonb(&serde_json::json!({ "attachment": &attachment, "sha256": &sha256 }))?;
+                event(&c, "attachment.put", &payload).await?;
+                let bytes = i64::try_from(attachment.bytes).unwrap_or(i64::MAX);
+                c.execute(
+                    "INSERT INTO attachments (id, name, mime, bytes, sha256, data, created_ms, uploaded_by)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                    &[
+                        &clean_text(attachment.id.as_str()),
+                        &clean_text(&attachment.name),
+                        &clean_text(&attachment.mime),
+                        &bytes,
+                        &sha256,
+                        &data,
+                        &at_ms,
+                        &clean_text(&uploaded_by),
+                    ],
+                )
+                .await?;
+                Ok(())
+            }),
             Op::PutPlan {
                 thread,
                 agent,

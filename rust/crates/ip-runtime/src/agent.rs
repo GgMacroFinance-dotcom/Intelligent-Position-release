@@ -296,12 +296,18 @@ impl Worker {
         let roster = self.shared.roster(&self.agent.id);
         let extras = self.extras().await;
         let max_steps = self.shared.config.max_steps.max(1);
+        // 人发的附件（D-51）：一轮里取过的内容留着，下一步不再取。
+        let mut files = prompt::Files {
+            images: client.accepts_images(),
+            ..prompt::Files::default()
+        };
         // 团队上下文要看对话里的任务描述，第一步读出历史以后再拼系统提示词；一轮之内不变。
         let mut prompt_parts: Option<(String, Option<String>)> = None;
 
         for step in 1..=max_steps {
             self.shared.live.step(&self.agent.id, step);
             let mut history = self.load(thread).await?;
+            self.fetch_files(&history, &mut files).await;
             if prompt_parts.is_none() {
                 let team = self.team_context(thread, team::task_text(&self.agent, &history)).await;
                 let system = prompt::system_prompt(
@@ -317,7 +323,7 @@ impl Worker {
             let Some((system, opening)) = &prompt_parts else {
                 unreachable!("上面刚拼好")
             };
-            let mut messages = self.build(system, opening.as_deref(), &history);
+            let mut messages = self.build(system, opening.as_deref(), &history, &files);
             self.check_budget().await?;
             let budget = self.shared.config.context_budget_chars;
             if budget > 0 && prompt::size_chars(&messages) > budget {
@@ -329,7 +335,7 @@ impl Worker {
                 match compacted {
                     Ok(true) => {
                         history = self.load(thread).await?;
-                        messages = self.build(system, opening.as_deref(), &history);
+                        messages = self.build(system, opening.as_deref(), &history, &files);
                     }
                     Ok(false) => {}
                     // 压缩失败不影响这一轮，照原样发；端点若拒绝过长的请求，会作为模型错误报出来。
@@ -346,7 +352,7 @@ impl Worker {
             self.charge(slot, before, *usage, cost).await?;
             let (text, calls) = streamed?;
             if !text.is_empty() {
-                self.append(self.message(thread, Body::Text { text })).await?;
+                self.append(self.message(thread, Body::text(text))).await?;
             }
             if calls.is_empty() {
                 return Ok(step);
@@ -401,21 +407,41 @@ impl Worker {
             .await?)
     }
 
+    /// 取这一轮要交给模型的附件内容（D-51）：只取还没取过的。取不到时只记日志，附件那里写一句“读不出来”。
+    async fn fetch_files(&self, history: &[Message], files: &mut prompt::Files) {
+        let missing: Vec<_> = prompt::wanted_attachments(history, files.images)
+            .into_iter()
+            .filter(|id| !files.data.contains_key(id))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        match self.shared.store.attachment_data(&missing).await {
+            Ok(found) => files.data.extend(found.into_iter().map(|(id, (_, data))| (id, data))),
+            Err(e) => tracing::warn!(agent = %self.agent.id, error = %e, "读附件失败，这一轮附件只写名字"),
+        }
+    }
+
     /// 系统提示词、对话开头的团队上下文（有的话），然后是历史。
-    fn build(&self, system: &str, opening: Option<&str>, history: &[Message]) -> Vec<ChatMessage> {
+    fn build(
+        &self,
+        system: &str,
+        opening: Option<&str>,
+        history: &[Message],
+        files: &prompt::Files,
+    ) -> Vec<ChatMessage> {
         let mut messages = Vec::with_capacity(history.len() + 2);
         messages.push(ChatMessage::System {
             content: system.to_string(),
         });
         if let Some(opening) = opening {
-            messages.push(ChatMessage::User {
-                content: opening.to_string(),
-            });
+            messages.push(ChatMessage::user(opening.to_string()));
         }
-        messages.extend(prompt::history(
+        messages.extend(prompt::history_with(
             &self.agent,
             history,
             self.shared.config.utc_offset_minutes,
+            files,
         ));
         messages
     }
@@ -465,13 +491,11 @@ impl Worker {
                 ChatMessage::System {
                     content: prompt::SUMMARY_PROMPT.into(),
                 },
-                ChatMessage::User {
-                    content: prompt::transcript(
-                        prompt::latest_summary(history).map(|(t, _)| t),
-                        &history[range],
-                        self.shared.config.utc_offset_minutes,
-                    ),
-                },
+                ChatMessage::user(prompt::transcript(
+                    prompt::latest_summary(history).map(|(t, _)| t),
+                    &history[range],
+                    self.shared.config.utc_offset_minutes,
+                )),
             ],
         );
         request.tools = Vec::new();

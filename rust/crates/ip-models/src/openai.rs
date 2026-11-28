@@ -34,6 +34,8 @@ pub struct OpenAiConfig {
     pub api: WireApi,
     /// 只对 Responses 生效：`reasoning.effort`，省略时用模型默认值。
     pub reasoning_effort: Option<String>,
+    /// 端点的模型能看图（D-51）：人发的图片附件交给模型。
+    pub images: bool,
 }
 
 impl OpenAiConfig {
@@ -46,6 +48,7 @@ impl OpenAiConfig {
             connect_timeout: Duration::from_secs(30),
             api: WireApi::ChatCompletions,
             reasoning_effort: None,
+            images: false,
         }
     }
 }
@@ -109,12 +112,16 @@ impl ModelClient for OpenAiCompatible {
     fn max_concurrency(&self) -> Option<usize> {
         Some(self.inner.config.max_concurrency.max(1))
     }
+
+    fn accepts_images(&self) -> bool {
+        self.inner.config.images
+    }
 }
 
 #[derive(Serialize)]
 struct WireRequest<'a> {
     model: &'a str,
-    messages: &'a [ChatMessage],
+    messages: WireMessages<'a>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<WireTool<'a>>,
     stream: bool,
@@ -123,6 +130,31 @@ struct WireRequest<'a> {
     max_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
+}
+
+/// 带图片的 user 消息发出去时 `content` 是几段：先文字，再每张图一段 `image_url`（D-51）；其余照原样。
+struct WireMessages<'a>(&'a [ChatMessage]);
+
+impl Serialize for WireMessages<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for message in self.0 {
+            match message {
+                ChatMessage::User { content, images } if !images.is_empty() => {
+                    let mut parts = vec![serde_json::json!({"type": "text", "text": content})];
+                    parts.extend(
+                        images
+                            .iter()
+                            .map(|i| serde_json::json!({"type": "image_url", "image_url": {"url": i.data_url()}})),
+                    );
+                    seq.serialize_element(&serde_json::json!({"role": "user", "content": parts}))?;
+                }
+                other => seq.serialize_element(other)?,
+            }
+        }
+        seq.end()
+    }
 }
 
 #[derive(Serialize)]
@@ -148,7 +180,7 @@ impl Inner {
             WireApi::ChatCompletions => {
                 let body = WireRequest {
                     model: &request.model,
-                    messages: &request.messages,
+                    messages: WireMessages(&request.messages),
                     tools: request
                         .tools
                         .iter()
@@ -299,5 +331,28 @@ mod tests {
         }
         assert_eq!(retry_backoff(0, Some(Duration::ZERO)), Duration::ZERO);
         assert_eq!(retry_backoff(0, Some(Duration::from_secs(60))), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn user_messages_with_images_become_content_parts() {
+        let messages = vec![
+            ChatMessage::user("只有字"),
+            ChatMessage::User {
+                content: "看图".into(),
+                images: vec![crate::ImageInput {
+                    mime: "image/png".into(),
+                    data_base64: "iVBO".into(),
+                }],
+            },
+        ];
+        let wire = serde_json::to_value(WireMessages(&messages)).unwrap();
+        assert_eq!(wire[0], serde_json::json!({"role": "user", "content": "只有字"}));
+        assert_eq!(
+            wire[1],
+            serde_json::json!({"role": "user", "content": [
+                {"type": "text", "text": "看图"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBO"}},
+            ]})
+        );
     }
 }

@@ -456,7 +456,7 @@ impl Dispatcher {
                 let Ok(message) = serde_json::from_str::<Message>(&event.payload) else {
                     return Ok(vec![]);
                 };
-                let Body::Text { text } = &message.body else {
+                let Body::Text { text, .. } = &message.body else {
                     return Ok(vec![]);
                 };
                 let wanted = match message.author {
