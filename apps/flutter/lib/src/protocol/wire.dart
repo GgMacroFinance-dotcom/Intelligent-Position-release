@@ -1436,6 +1436,9 @@ sealed class Request {
       'list_rule_drafts' => RequestListRuleDrafts.fromJson(j),
       'list_schedules' => RequestListSchedules.fromJson(j),
       'run_schedule' => RequestRunSchedule.fromJson(j),
+      'save_schedule' => RequestSaveSchedule.fromJson(j),
+      'set_schedule_enabled' => RequestSetScheduleEnabled.fromJson(j),
+      'delete_schedule' => RequestDeleteSchedule.fromJson(j),
       'dismiss_rule_draft' => RequestDismissRuleDraft.fromJson(j),
       'list_tasks' => RequestListTasks.fromJson(j),
       'create_task' => RequestCreateTask.fromJson(j),
@@ -1632,6 +1635,44 @@ final class RequestRunSchedule extends Request {
 
   @override
   Map<String, Object?> toJson() => {'type': 'run_schedule', 'schedule_id': scheduleId};
+}
+
+final class RequestSaveSchedule extends Request {
+  const RequestSaveSchedule({required this.schedule});
+
+  factory RequestSaveSchedule.fromJson(Map<String, Object?> j) =>
+      RequestSaveSchedule(schedule: ScheduleSpec.fromJson(j['schedule'] as Map<String, Object?>));
+
+  final ScheduleSpec schedule;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'save_schedule', 'schedule': schedule.toJson()};
+}
+
+final class RequestSetScheduleEnabled extends Request {
+  const RequestSetScheduleEnabled({required this.scheduleId, required this.enabled});
+
+  factory RequestSetScheduleEnabled.fromJson(Map<String, Object?> j) =>
+      RequestSetScheduleEnabled(scheduleId: j['schedule_id'] as String, enabled: j['enabled'] as bool);
+
+  final String scheduleId;
+
+  final bool enabled;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'set_schedule_enabled', 'schedule_id': scheduleId, 'enabled': enabled};
+}
+
+final class RequestDeleteSchedule extends Request {
+  const RequestDeleteSchedule({required this.scheduleId});
+
+  factory RequestDeleteSchedule.fromJson(Map<String, Object?> j) =>
+      RequestDeleteSchedule(scheduleId: j['schedule_id'] as String);
+
+  final String scheduleId;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'delete_schedule', 'schedule_id': scheduleId};
 }
 
 final class RequestDismissRuleDraft extends Request {

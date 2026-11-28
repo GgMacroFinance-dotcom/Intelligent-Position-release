@@ -886,6 +886,17 @@ class Schedule {
   /// 下次运行的时间；停用或 cron 永远不会命中时为空。
   final int? nextRunMs;
   final LastRun? lastRun;
+
+  /// 发给主机的配置（`save_schedule`，m2-spec D-45）。
+  w.ScheduleSpec toWire() => w.ScheduleSpec(
+    id: id,
+    description: description,
+    cron: cron,
+    utcOffset: utcOffset,
+    to: to == null ? null : w.Target(role: to!.role, agent: to!.agent, escalate: to!.escalate),
+    text: text,
+    enabled: enabled,
+  );
 }
 
 /// 定时任务上次运行的情况。

@@ -341,6 +341,7 @@ void main() {
         'modified_ms': 3000,
         'truncated': false,
       },
+      'set_schedule_enabled': (_) => <Object>[],
       'list_schedules': (_) => [
         {
           'spec': {
@@ -441,6 +442,13 @@ void main() {
     // 概况里有属于小维的定时任务。
     expect(find.text('每日巡检'), findsOneWidget);
     expect(find.byKey(const ValueKey('agent-schedule-run-morning-ops')), findsOneWidget);
+    // 能在这里停用、编辑（D-45）。
+    expect(find.byKey(const ValueKey('agent-schedule-edit-morning-ops')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('agent-schedule-enabled-morning-ops')));
+    await tester.pumpAndSettle();
+    final toggle = h.host.requests.lastWhere((r) => r['type'] == 'set_schedule_enabled');
+    expect(toggle, containsPair('schedule_id', 'morning-ops'));
+    expect(toggle, containsPair('enabled', false));
 
     // “在做什么”里可以直接改任务状态、打开这位员工的报告。
     await tester.tap(find.byKey(const ValueKey('agent-tab-doing')));
