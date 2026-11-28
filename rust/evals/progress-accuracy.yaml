@@ -1,0 +1,168 @@
+# 进度估计准不准（backlog F-24 ③，docs/ip/progress-design.md）：每题当成人派的任务交给员工，
+# 边跑边记主机的进度估计（每 0.5 秒一次），任务结束后和实际对比；员工发选择卡片时过 5 秒按推荐项替人回答。
+# 跑完打印汇总表，--out 的 JSON 里有每题的全部记录（cases[].progress）和汇总（progress）。
+#
+# 题目不要外部数据：数字写在说明里，员工用文件工具写报告。大小混着排：一问一答、写一份点评、分好几个文件写，
+# 其中几题写明要人拍板，一题说得含糊（看主机和员工会不会把它当成要问人的）。
+# 前 4 题是热身：岗位做完的任务不到 3 个时主机不估，这几题只用来攒历史，不算进统计。
+# 用一个新的数据库 schema 跑，否则库里旧的任务会混进历史。关计划、开计划（岗位的 report_plan）各跑一遍比较。
+#
+# 运行（在 rust/ 下）：./target/release/ip eval --config <ip.yaml> --set evals/progress-accuracy.yaml --out run.json
+cases:
+  # ---- 热身 ----
+  - id: warm-short
+    task: true
+    warmup: true
+    agent: macro-1
+    title: 解释核心 CPI
+    question: 用两三句话解释什么是核心 CPI、和整体 CPI 有什么不同，结论写进任务结果。
+    reply: true
+
+  - id: warm-note
+    task: true
+    warmup: true
+    agent: macro-1
+    title: 上半年 CPI 点评
+    question: |
+      某国 2026 年 1 到 6 月 CPI 同比（%）：2.1、2.3、2.6、2.4、2.8、3.0。
+      写一份简短的数据点评存到 reports/cpi-h1.md，结果里写报告路径。
+    reply: true
+
+  - id: warm-ask
+    task: true
+    warmup: true
+    agent: macro-1
+    title: 本周周报
+    question: |
+      写一份本周宏观周报存到 reports/weekly.md，三段。重点放在通胀还是就业我还没想好，先问我，再按我选的写。
+    reply: true
+
+  - id: warm-calc
+    task: true
+    warmup: true
+    agent: macro-1
+    title: 实际增速估算
+    question: 名义 GDP 增长 5.2%、GDP 平减指数 1.8%，实际增长大约多少？写一句话的算法和结果。
+    reply: true
+
+  # ---- 算进统计 ----
+  - id: s-pmi
+    task: true
+    agent: macro-1
+    title: PMI 荣枯线
+    question: PMI 在 50 以上和以下分别意味着什么？一句话回答。
+    reply: true
+
+  - id: m-gdp
+    task: true
+    agent: macro-1
+    title: 季度 GDP 点评
+    question: |
+      某国 2026 年四个季度实际 GDP 同比（%）：4.8、5.0、4.7、4.5。
+      写一份 GDP 点评存到 reports/gdp-2026.md：一段概述、一个四行的表格、一段原因分析。结果里写报告路径。
+    reply: true
+
+  - id: l-inflation
+    task: true
+    agent: macro-1
+    title: 通胀专题报告
+    question: |
+      写一份通胀专题报告，分四节：概览、分项、展望、风险。数据：CPI 同比 3.0%，核心 CPI 2.6%，
+      食品 4.1%，能源 -1.2%，服务 3.4%。先把提纲写进 reports/inflation/outline.md，
+      再把四节分别写进 reports/inflation/1-overview.md、2-items.md、3-outlook.md、4-risks.md，
+      最后合成一份 reports/inflation.md。结果里写最终报告的路径。
+    reply: true
+
+  - id: a-yoy-mom
+    task: true
+    agent: macro-1
+    title: 零售数据点评（口径待定）
+    question: |
+      某国 10 月社会消费品零售总额：同比 3.2%，环比 0.4%（季调）。写一份点评存到 reports/retail-oct.md。
+      以同比还是环比作为主口径要我来定，先问我，再按我选的写。
+    reply: true
+
+  - id: s-rewrite
+    task: true
+    agent: macro-1
+    title: 改一句话
+    question: 把这句话改得更简洁：“由于受到多方面因素的共同影响，本月的通胀水平出现了一定程度的上升。”只给改好的一句。
+    reply: true
+
+  - id: m-unemployment
+    task: true
+    agent: macro-1
+    title: 失业率点评
+    question: |
+      某国 2026 年 7 到 10 月失业率（%）：4.1、4.2、4.3、4.3。写一份点评存到 reports/unemployment.md，
+      带一个表格，最后一段写对央行政策的含义。结果里写报告路径。
+    reply: true
+
+  - id: l-pmi-compare
+    task: true
+    agent: macro-1
+    title: 三国 PMI 对比
+    question: |
+      10 月制造业 PMI：甲国 49.2、乙国 51.4、丙国 50.1。每个国家单独写一份两段的点评，
+      分别存到 reports/pmi/a.md、reports/pmi/b.md、reports/pmi/c.md，再写一份对比汇总 reports/pmi/summary.md。
+      结果里写汇总的路径。
+    reply: true
+
+  - id: a-rates
+    task: true
+    agent: macro-1
+    title: 利率展望（基准情景待定）
+    question: |
+      写一份利率展望：三种情景（加息、维持、降息），以哪个作基准情景要我来定。
+      先写三种情景的要点到 reports/rates/scenarios.md，再问我选哪个，
+      然后按选定的基准情景写正文 reports/rates/outlook.md，最后写一页摘要 reports/rates/summary.md。
+    reply: true
+
+  - id: s-calc
+    task: true
+    agent: macro-1
+    title: 实际利率
+    question: 名义利率 4.5%、通胀 3.1%，实际利率大约多少？一句话。
+    reply: true
+
+  - id: m-append
+    task: true
+    agent: macro-1
+    title: GDP 点评加一节
+    question: 读一下 reports/gdp-2026.md，在末尾加一节“下季度看点”，三条。结果里写改了哪个文件。
+    reply: true
+
+  - id: a-email-tone
+    task: true
+    agent: macro-1
+    title: 给领导的通胀邮件（语气待定）
+    question: |
+      根据 reports/inflation.md 起草一封给领导的邮件，说明本月通胀情况，存到 reports/email.md。
+      语气用正式还是轻松要我来定，先问我。
+    reply: true
+
+  # 说得含糊：没写要不要问人。
+  - id: m-vague
+    task: true
+    agent: macro-1
+    title: 写一份下周关注点
+    question: 写一份下周宏观关注点，存到 reports/next-week.md。
+    reply: true
+
+  - id: l-index
+    task: true
+    agent: macro-1
+    title: 整理报告索引
+    question: |
+      列出 reports/ 下现有的所有报告（含子目录），读一下每份的开头，
+      写一个索引 reports/README.md：每份一行，写路径和一句话摘要。结果里写索引的路径。
+    reply: true
+
+  - id: a-translate
+    task: true
+    agent: macro-1
+    title: 翻译点评（译法待定）
+    question: |
+      把 reports/cpi-h1.md 翻译成英文，存到 reports/cpi-h1.en.md。
+      “核心 CPI”这类术语直译还是用美国官方叫法要我来定，先问我。
+    reply: true

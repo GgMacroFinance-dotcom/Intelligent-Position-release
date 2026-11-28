@@ -35,6 +35,8 @@ use tokio::net::TcpListener;
 
 pub use app::App;
 pub use config::Config;
+/// 人建任务、人选定审批卡片，和 `/ws` 走的是同一条路；`ip eval` 的任务题用它们派活、替人回答卡片。
+pub use work::{create_task, resolve_approval};
 
 /// 启动完成后打印到标准输出的那一行的前缀，`ip bench` 靠它拿到端口。
 pub const LISTENING_PREFIX: &str = "listening ";
