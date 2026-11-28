@@ -935,6 +935,7 @@ class _SidebarImportanceControl extends StatelessWidget {
     final s = Shell.of(context);
     final id = body.agent.id;
     final isManual = state.hasManualImportance(id);
+    final queued = state.contentionFeed.queuedFor(id);
     final value = body.importance.clamp(0.0, 1.0);
     final pct = importancePercent(value);
 
@@ -993,7 +994,11 @@ class _SidebarImportanceControl extends StatelessWidget {
                 ),
                 const Spacer(),
                 Tooltip(
-                  message: isManual ? '恢复按任务与预算自动计算的大小' : '当前为自动大小',
+                  message: isManual
+                      ? '恢复按任务与预算自动计算的大小'
+                      : state.importanceOnHost
+                      ? '当前为自动大小；模型端点满了时主机按 50% 排队'
+                      : '当前为自动大小',
                   child: InkWell(
                     key: ValueKey('agent-importance-reset-$id'),
                     onTap: isManual ? () => state.resetManualImportance(id) : null,
@@ -1061,6 +1066,16 @@ class _SidebarImportanceControl extends StatelessWidget {
                 ),
               ],
             ),
+            if (queued != null) ...[
+              const SizedBox(height: 3),
+              Text(
+                '在排队：${queued.snapshot.source} 满了，排第 ${queued.entry.rank} 位 · ${queued.entry.reason}',
+                key: ValueKey('agent-importance-queue-$id'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, color: s.inkSecondary, height: 1.3),
+              ),
+            ],
           ],
         ),
       ),

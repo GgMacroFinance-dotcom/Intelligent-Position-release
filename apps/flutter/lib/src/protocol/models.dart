@@ -104,6 +104,10 @@ sealed class RuntimeEvent {
       roles: [for (final r in e.roles) Role.fromWire(r)],
       agents: [for (final a in e.agents) Agent.fromWire(a)],
     ),
+    w.RuntimeEventAgentImportanceChanged e => AgentImportanceChanged([
+      for (final i in e.importance) HostImportance.fromWire(i),
+    ]),
+    w.RuntimeEventResourceContention e => ContentionChanged(Contention.fromWire(e.contention)),
     w.RuntimeEventUnknown e => UnknownEvent('${(e.json as Map?)?['type']}'),
   };
 }
@@ -130,6 +134,104 @@ class PinnedOrbit {
 class OrbitPinsChanged extends RuntimeEvent {
   const OrbitPinsChanged(this.pins);
   final List<PinnedOrbit> pins;
+}
+
+/// 人在主机上给一位员工调的重要度（星球大小，m2-spec D-47）。没调过的员工不在表里。
+class HostImportance {
+  const HostImportance({required this.agentId, required this.importance, required this.updatedAtMs});
+
+  factory HostImportance.fromJson(Json j) => HostImportance.fromWire(w.AgentImportance.fromJson(j));
+
+  factory HostImportance.fromWire(w.AgentImportance i) =>
+      HostImportance(agentId: i.agentId, importance: i.importance.toDouble(), updatedAtMs: i.updatedAtMs.toInt());
+
+  final String agentId;
+
+  /// 0.0..1.0。
+  final double importance;
+
+  /// 人最后一次调的时间（Unix 毫秒）。
+  final int updatedAtMs;
+}
+
+/// 主机上的重要度表改了（别的设备调了，或者这台自己的改动生效了）。`importance` 是整张表。
+class AgentImportanceChanged extends RuntimeEvent {
+  const AgentImportanceChanged(this.importance);
+  final List<HostImportance> importance;
+}
+
+/// 模型端点满了时的队伍（m2-spec D-47）：先列正在用的，再按放行顺序列排队的；`queue` 为空表示不挤了。
+class Contention {
+  const Contention({
+    required this.kind,
+    required this.endpoint,
+    required this.capacity,
+    required this.occurredAtMs,
+    required this.summary,
+    required this.queue,
+  });
+
+  factory Contention.fromJson(Json j) => Contention.fromWire(w.ResourceContention.fromJson(j));
+
+  factory Contention.fromWire(w.ResourceContention c) => Contention(
+    kind: c.kind,
+    endpoint: c.endpoint,
+    capacity: c.capacity.toInt(),
+    occurredAtMs: c.occurredAtMs.toInt(),
+    summary: c.summary,
+    queue: [
+      for (final e in c.queue)
+        ContentionSlot(
+          agentId: e.agentId,
+          rank: e.rank.toInt(),
+          effectiveImportance: e.effectiveImportance.toDouble(),
+          running: e.disposition == w.QueueDisposition.prioritized,
+          waitingBehindAgentId: e.waitingBehindAgentId,
+          reason: e.reason,
+        ),
+    ],
+  );
+
+  /// 争的是什么：现在只有 `concurrency_cap`（模型端点的并发上限）。
+  final String kind;
+
+  /// 哪个模型端点（ip.yaml `endpoints` 里的名字）。
+  final String endpoint;
+  final int capacity;
+  final int occurredAtMs;
+
+  /// 主机写好的一句话，直接给人看。
+  final String summary;
+  final List<ContentionSlot> queue;
+}
+
+/// 队伍里的一位员工。
+class ContentionSlot {
+  const ContentionSlot({
+    required this.agentId,
+    required this.rank,
+    required this.effectiveImportance,
+    required this.running,
+    this.waitingBehindAgentId,
+    required this.reason,
+  });
+
+  final String agentId;
+
+  /// 排第几（从 1 起），正在用的在前。
+  final int rank;
+  final double effectiveImportance;
+
+  /// true 是正在用，false 是在排队。
+  final bool running;
+  final String? waitingBehindAgentId;
+  final String reason;
+}
+
+/// 某个模型端点的队伍变了（m2-spec D-47）。
+class ContentionChanged extends RuntimeEvent {
+  const ContentionChanged(this.contention);
+  final Contention contention;
 }
 
 /// 主机上的组织在线改了（m2-spec D-42）：改完后的全部岗位和员工，直接换上。

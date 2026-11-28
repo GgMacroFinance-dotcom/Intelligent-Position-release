@@ -146,17 +146,27 @@ class AppState extends ChangeNotifier {
   /// 主机有没有星图轨道表；旧主机没有时为 false，拖好的轨道只留在本机。
   bool orbitPinsOnHost = false;
 
-  // ---------- 星球重要度手动调节与预留传导/冲突接口（方案 A，后端暂不执行，详见 planet_importance.dart） ----------
+  // ---------- 星球重要度和模型端点排队（m2-spec D-47，详见 planet_importance.dart） ----------
 
   /// 用户通过滚轮或三栏左栏手动调节的重要度覆盖表（`agentId -> PlanetImportanceOverride`）。
   /// 挂在全局 [AppState] 上，窗口跨 980px 缩放切换后完整保留每颗星球调好的大小。
+  /// 主机上的员工以主机的表为准（`list_agent_importance`、`agent_importance_changed`）；本地新建的 Bot、演示星球只留在这里。
   final manualImportanceOverrides = <String, PlanetImportanceOverride>{};
 
-  /// 预留：重要度变更传导至后端/AI 调度的同步端口（当前默认空实现，不发任何后端请求）。
-  ImportanceSyncPort importanceSyncPort = const NoopImportanceSyncPort();
+  /// 重要度改了交给谁：默认交给主机（主机上的员工、主机认这些请求时），测试里可以换掉。
+  late ImportanceSyncPort importanceSyncPort = _HostImportanceSync(this);
 
-  /// 预留：未来资源紧张/争用时的先后顺序反馈端口（当前默认空实现，不弹任何占位提示）。
-  ContentionFeedbackPort contentionFeedbackPort = const NoopContentionFeedbackPort();
+  /// 主机有没有重要度表；旧主机没有时为 false，调好的大小只留在本机。
+  bool importanceOnHost = false;
+
+  /// 滚轮还在滚、还没交给主机的员工：这期间收到的主机表不盖掉本机刚调的大小。
+  final _importanceDirty = <String>{};
+
+  /// 主机推来的模型端点排队（`resource_contention`）。
+  final contentionFeed = LiveContentionFeed();
+
+  /// 资源争用时的先后顺序。
+  ContentionFeedbackPort get contentionFeedbackPort => contentionFeed;
 
   /// 供 [buildStarMap] 直接消费的 `agentId -> importance(0..1)` 视图。
   Map<String, double> get importanceOverrideValues => {
@@ -182,6 +192,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     if (notifySync) {
       unawaited(importanceSyncPort.syncOverride(override));
+    } else {
+      _importanceDirty.add(agentId);
     }
     return clamped;
   }
@@ -199,6 +211,83 @@ class AppState extends ChangeNotifier {
     if (manualImportanceOverrides.remove(agentId) == null) return;
     notifyListeners();
     unawaited(importanceSyncPort.clearOverride(agentId));
+  }
+
+  /// 换上主机的重要度表：只换主机上的员工，本地新建的 Bot 和演示星球照旧；滚轮还在滚的员工先不换。
+  void _applyHostImportance(List<HostImportance> table) {
+    final byId = {for (final i in table) i.agentId: i};
+    for (final a in agents) {
+      if (_importanceDirty.contains(a.id)) continue;
+      final host = byId[a.id];
+      if (host == null) {
+        manualImportanceOverrides.remove(a.id);
+      } else {
+        manualImportanceOverrides[a.id] = PlanetImportanceOverride(
+          agentId: a.id,
+          importance: host.importance.clamp(0.0, 1.0),
+          updatedAtMs: host.updatedAtMs,
+        );
+      }
+    }
+  }
+
+  /// 把一位员工调好的重要度（[override] 为空是复位）交给主机，换上回复的表，别的设备随后收到 `agent_importance_changed`。
+  /// 本地已经先改好了；主机拒了就重新拉一遍主机的表盖回去。旧主机、没连上、只建在本机的 Bot 只留在本机。
+  Future<void> _syncImportance(String agentId, PlanetImportanceOverride? override) async {
+    _importanceDirty.remove(agentId);
+    final c = _client;
+    if (c == null || !connected || !importanceOnHost || !agents.any((a) => a.id == agentId)) return;
+    try {
+      final table = override == null
+          ? await c.clearAgentImportance(agentId)
+          : await c.setAgentImportance(
+              agentId,
+              double.parse(override.importance.toStringAsFixed(4)),
+              updatedAtMs: override.updatedAtMs,
+            );
+      if (_client != c) return;
+      _applyHostImportance(table);
+    } on RequestError {
+      try {
+        final table = await c.listAgentImportance();
+        if (_client != c) return;
+        _applyHostImportance(table);
+      } on RequestError {
+        // 断线了：重连后会整个重新拉。
+        return;
+      }
+    }
+    notifyListeners();
+  }
+
+  /// 主机的排队快照换成星图用的样子；认不出的种类不显示。
+  static ResourceContentionSnapshot? _contentionSnapshot(Contention c) {
+    final kind = switch (c.kind) {
+      'concurrency_cap' => ResourceContentionKind.concurrencyCap,
+      'model_rate_limit' => ResourceContentionKind.modelRateLimit,
+      'shared_budget_pool' => ResourceContentionKind.sharedBudgetPool,
+      'role_budget_cap' => ResourceContentionKind.roleBudgetCap,
+      'shared_tool_slot' => ResourceContentionKind.sharedToolSlot,
+      _ => null,
+    };
+    if (kind == null) return null;
+    return ResourceContentionSnapshot(
+      kind: kind,
+      source: c.endpoint,
+      occurredAtMs: c.occurredAtMs,
+      summary: c.summary,
+      queue: [
+        for (final e in c.queue)
+          ResourceQueueEntry(
+            agentId: e.agentId,
+            rank: e.rank,
+            effectiveImportance: e.effectiveImportance,
+            disposition: e.running ? ResourceQueueDisposition.prioritized : ResourceQueueDisposition.queued,
+            waitingBehindAgentId: e.waitingBehindAgentId,
+            reason: e.reason,
+          ),
+      ],
+    );
   }
 
   // ---------- 新建 Bot（详见 ui/shell/local_bot.dart） ----------
@@ -1370,6 +1459,9 @@ class AppState extends ChangeNotifier {
     spend = null;
     progress = null;
     progressOnHost = false;
+    importanceOnHost = false;
+    _importanceDirty.clear();
+    contentionFeed.clear();
     hasRules = false;
     threadId = null;
     messages = [];
@@ -1543,6 +1635,23 @@ class AppState extends ChangeNotifier {
       } on RequestError {
         // 主机太旧，没有星图轨道表：拖好的轨道只留在本机。
         orbitPinsOnHost = false;
+      }
+      try {
+        final table = await c.listAgentImportance();
+        if (_client != c) return;
+        importanceOnHost = true;
+        _applyHostImportance(table);
+      } on RequestError {
+        // 主机太旧，没有重要度表：调好的星球大小只留在本机，主机排队不看它。
+        importanceOnHost = false;
+      }
+      try {
+        final queues = await c.listResourceContention();
+        if (_client != c) return;
+        contentionFeed.replaceAll([for (final q in queues) ?_contentionSnapshot(q)]);
+      } on RequestError {
+        // 主机太旧，不会排队。
+        contentionFeed.clear();
       }
       try {
         final board = await c.listProgress();
@@ -1890,6 +1999,12 @@ class AppState extends ChangeNotifier {
         _upsertApproval(approval);
       case OrbitPinsChanged(:final pins):
         _applyHostOrbitPins(pins);
+      case AgentImportanceChanged(:final importance):
+        _applyHostImportance(importance);
+      case ContentionChanged(:final contention):
+        final snapshot = _contentionSnapshot(contention);
+        if (snapshot == null) return;
+        contentionFeed.apply(snapshot);
       case OrgChanged(roles: final r, agents: final a):
         _refreshProgressSoon();
         roles = r;
@@ -1909,6 +2024,20 @@ class AppState extends ChangeNotifier {
     _progressTicker?.cancel();
     _presenceTimer?.cancel();
     unawaited(_disconnect());
+    unawaited(contentionFeed.close());
     super.dispose();
   }
+}
+
+/// 把重要度交给主机的同步端口（m2-spec D-47）。主机上的员工交给主机；只建在本机的 Bot、旧主机、没连上时什么都不做。
+class _HostImportanceSync implements ImportanceSyncPort {
+  const _HostImportanceSync(this._state);
+
+  final AppState _state;
+
+  @override
+  Future<void> syncOverride(PlanetImportanceOverride override) => _state._syncImportance(override.agentId, override);
+
+  @override
+  Future<void> clearOverride(String agentId) => _state._syncImportance(agentId, null);
 }

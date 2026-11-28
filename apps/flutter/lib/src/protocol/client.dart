@@ -545,6 +545,24 @@ extension IpRequests on IpClient {
     PinnedOrbit.fromJson,
   );
 
+  /// 人在星图上调过重要度的员工（m2-spec D-47）。
+  Future<List<HostImportance>> listAgentImportance() =>
+      _list(const w.RequestListAgentImportance(), HostImportance.fromJson);
+
+  /// 调一位员工的重要度（0.0..1.0），回复改完后的整张表。
+  Future<List<HostImportance>> setAgentImportance(String agentId, double importance, {int? updatedAtMs}) => _list(
+    w.RequestSetAgentImportance(agentId: agentId, importance: importance, updatedAtMs: updatedAtMs),
+    HostImportance.fromJson,
+  );
+
+  /// 复位成没调过，回复改完后的整张表。
+  Future<List<HostImportance>> clearAgentImportance(String agentId) =>
+      _list(w.RequestClearAgentImportance(agentId: agentId), HostImportance.fromJson);
+
+  /// 现在有员工在排队的模型端点（m2-spec D-47）。
+  Future<List<Contention>> listResourceContention() =>
+      _list(const w.RequestListResourceContention(), Contention.fromJson);
+
   /// 读一份报告；`path` 是 `list_reports` 给的 `reports/<文件名>.md`。
   Future<ReportText> readReport(String agentId, String path) async =>
       ReportText.fromJson(await _object(w.RequestReadReport(agentId: agentId, path: path)));
