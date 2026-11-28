@@ -9,8 +9,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use ip_core::{Agent, AgentId, Approval, ApprovalSubject, Author, Role, RoleId, Task, TaskId, TaskStatus, ThreadId};
-use ip_store::{TurnRecord, TurnTotals};
+use ip_core::{
+    Agent, AgentId, Approval, ApprovalSubject, Author, PlanStep, PlanStepStatus, Role, RoleId, Task, TaskId,
+    TaskStatus, ThreadId,
+};
+use ip_store::{PlanRecord, TurnRecord, TurnTotals};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -338,6 +341,8 @@ pub struct Estimate {
     pub samples: u32,
     /// 估算依据，给人看的一句话。
     pub basis: String,
+    /// 员工自报的计划（D-45）；岗位没开 `report_plan`、或员工还没列时为空。
+    pub plan: Option<Vec<PlanStep>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -360,6 +365,8 @@ pub enum AttentionKind {
     Due,
     /// 按历史，这类任务走到某一步时常会问人。
     LikelyQuestion,
+    /// 员工自报的计划里，某一步要人拍板（D-45）：按这件事的速度估出那一步大约什么时候开始。
+    PlannedQuestion,
     /// 人派的任务预计交回结果。
     Result,
     /// 员工在和人的对话里派出去的任务都回来后，汇总回复。
@@ -420,6 +427,8 @@ pub struct Inputs<'a> {
     pub spent_today: &'a HashMap<RoleId, f64>,
     /// 各岗位最近 [`SPEND_WINDOW_MS`] 里结束的轮次花的美元。
     pub spent_recent: &'a HashMap<RoleId, f64>,
+    /// 员工自报的计划，按对话（D-45）。
+    pub plans: &'a HashMap<ThreadId, PlanRecord>,
 }
 
 /// 一个任务算到的结果，委派的父任务要用子任务的。
@@ -428,6 +437,8 @@ struct TaskEst {
     estimate: Estimate,
     /// 还剩几步的历史样本，算“赶不上截止”的可能性用：开始的时刻、每步用时、剩下的步数。
     residual: Option<Residual>,
+    /// 按计划估时间时：在时间轴上开始的时刻、计划里每一步的用时（毫秒）。
+    plan_pace: Option<(f64, f64)>,
 }
 
 #[derive(Clone)]
@@ -510,27 +521,41 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             match task {
                 Some(task) => {
                     let live_steps = running.filter(|_| is_running).map(|r| live_steps(r, now, &base));
-                    let est = task_estimate(
+                    let totals = input.totals.get(thread).copied().unwrap_or_default();
+                    let mut est = task_estimate(
                         task,
                         if is_running {
                             ProgressPhase::Working
                         } else {
                             ProgressPhase::Queued
                         },
-                        input.totals.get(thread).copied().unwrap_or_default(),
+                        totals,
                         live_steps.unwrap_or(0),
                         &base,
                         &rname,
                         offset,
                     );
+                    if let Some(plan) = input.plans.get(thread).filter(|p| p.agent_id == agent.id) {
+                        let live_ms = running
+                            .filter(|_| is_running)
+                            .map_or(0, |r| (now - r.started_ms).max(0));
+                        apply_plan(&mut est, plan, (totals.active_ms + live_ms) as f64, offset);
+                    }
+                    // 按计划估的只有预计时刻，没有最晚时刻：后面排着的两条线都从预计时刻接着算。
                     offset = match (offset, est.estimate.eta_ms, est.estimate.eta_late_ms) {
-                        (Some(_), Some(e), Some(l)) => Some((e as f64, l as f64)),
+                        (Some(_), Some(e), l) => Some((e as f64, l.unwrap_or(e) as f64)),
                         _ => None,
                     };
                     by_task.insert(task.id.clone(), est);
                 }
                 None => {
-                    let est = turn_estimate(thread, running.filter(|_| is_running), now, &base, &rname, offset);
+                    let mut est = turn_estimate(thread, running.filter(|_| is_running), now, &base, &rname, offset);
+                    // 没挂任务的对话（比如人直接和幕僚长聊）也可能列了计划：只附上给人看，进度和时间照旧按这一轮估。
+                    est.plan = input
+                        .plans
+                        .get(thread)
+                        .filter(|p| p.agent_id == agent.id)
+                        .map(|p| p.steps.clone());
                     offset = match (offset, est.eta_ms, est.eta_late_ms) {
                         (Some(_), Some(e), Some(l)) => Some((e as f64, l as f64)),
                         _ => None,
@@ -585,8 +610,9 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             let mut latest: Option<(i64, i64)> = Some((now, now));
             for c in &open_children {
                 latest = match (latest, by_task.get(&c.id)) {
+                    // 按计划估的子任务只有预计时刻，最晚的那条线也用它。
                     (Some((e, l)), Some(ce)) => match (ce.estimate.eta_ms, ce.estimate.eta_late_ms) {
-                        (Some(ce_e), Some(ce_l)) => Some((e.max(ce_e), l.max(ce_l))),
+                        (Some(ce_e), ce_l) => Some((e.max(ce_e), l.max(ce_l.unwrap_or(ce_e)))),
                         _ => None,
                     },
                     _ => None,
@@ -604,6 +630,12 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             } else {
                 est.estimate.basis = format!("等 {} 件子任务做完；子任务有估不出的，先不估", open_children.len());
             }
+        }
+        // 计划只改进度和依据；不在时间轴上，不按计划估时间。
+        if let (Some(th), Some(a)) = (thread, task.assignee.as_ref())
+            && let Some(plan) = input.plans.get(th).filter(|p| &p.agent_id == a)
+        {
+            apply_plan(&mut est, plan, totals.active_ms as f64, None);
         }
         by_task.insert(task.id.clone(), est);
     }
@@ -850,8 +882,49 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                 ));
             }
         }
+        // 计划里要人拍板的那一步（D-45）：员工自己说的，按这件事的速度估出那一步大约什么时候开始。
+        // 列了这样的步骤，就不再按历史猜这个任务会不会问人。
+        let planned_ask = e.plan.as_ref().and_then(|steps| {
+            steps
+                .iter()
+                .position(|s| s.needs_human && s.status != PlanStepStatus::Completed)
+                .map(|i| (steps, i))
+        });
+        if let Some((steps, i)) = planned_ask
+            && matches!(e.phase, ProgressPhase::Working | ProgressPhase::Queued)
+            && !task.thread_id.as_ref().is_some_and(|th| questions_on.contains(th))
+        {
+            let at = if steps[i].status == PlanStepStatus::InProgress {
+                Some(now)
+            } else {
+                // 它前面还没做完的步骤：正在做的算半步。
+                let before: f64 = steps[..i]
+                    .iter()
+                    .map(|s| match s.status {
+                        PlanStepStatus::Completed => 0.0,
+                        PlanStepStatus::InProgress => 0.5,
+                        PlanStepStatus::Pending => 1.0,
+                    })
+                    .sum();
+                est.plan_pace.map(|(start, pace)| (start + before * pace) as i64)
+            };
+            if let Some(at) = at {
+                attention.push(point(
+                    AttentionKind::PlannedQuestion,
+                    at,
+                    None,
+                    None,
+                    format!(
+                        "{who} 计划在第 {} 步“{}”要你拍板：{title}",
+                        i + 1,
+                        short(&steps[i].step, 24)
+                    ),
+                ));
+            }
+        }
         // 可能会问你：这个任务还没问过人，按历史上比它走得长的任务里、走过这一步以后还问过人的比例。
-        if matches!(e.phase, ProgressPhase::Working | ProgressPhase::Queued)
+        if planned_ask.is_none()
+            && matches!(e.phase, ProgressPhase::Working | ProgressPhase::Queued)
             && !task.thread_id.as_ref().is_some_and(|th| input.asked.contains(th))
         {
             let role = task.role.as_ref().or_else(|| role_of.get(assignee).copied());
@@ -886,12 +959,12 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
         // 交回结果：人派的任务，和做完要人验收的任务（谁派的都一样）。
         // 员工派、不用验收的回到派活的员工那里，由下面的“汇总回复”算。
         if (matches!(task.created_by, Author::Human { .. }) || task.needs_approval)
-            && let (Some(eta), Some(late)) = (e.eta_ms, e.eta_late_ms)
+            && let Some(eta) = e.eta_ms
         {
             attention.push(point(
                 AttentionKind::Result,
                 eta,
-                Some(late),
+                e.eta_late_ms,
                 Some(1.0),
                 if task.needs_approval {
                     format!("{who} 交回结果，等你验收：{title}")
@@ -923,10 +996,11 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
         let mut latest = (now, now);
         let mut known = true;
         for t in &open {
-            match by_task
-                .get(&t.id)
-                .and_then(|e| e.estimate.eta_ms.zip(e.estimate.eta_late_ms))
-            {
+            match by_task.get(&t.id).and_then(|e| {
+                e.estimate
+                    .eta_ms
+                    .map(|eta| (eta, e.estimate.eta_late_ms.unwrap_or(eta)))
+            }) {
                 Some((e, l)) => latest = (latest.0.max(e), latest.1.max(l)),
                 None => known = false,
             }
@@ -1004,11 +1078,13 @@ fn task_estimate(
         eta_late_ms: None,
         samples: 0,
         basis: format!("{role_name}做完的任务还不到 {MIN_TASK_SAMPLES} 个，先不估"),
+        plan: None,
     };
     if !base.has_tasks() {
         return TaskEst {
             estimate,
             residual: None,
+            plan_pace: None,
         };
     }
     let rem = remaining(&base.task_steps, s, 1.0);
@@ -1040,7 +1116,65 @@ fn task_estimate(
         basis.push_str("；已经比以往都长");
     }
     estimate.basis = basis;
-    TaskEst { estimate, residual }
+    TaskEst {
+        estimate,
+        residual,
+        plan_pace: None,
+    }
+}
+
+/// 员工自报的计划改写一项任务的估算（D-45）。进度按“做完几步 / 一共几步”，正在做的那一步算半步，没做完时最多 95%。
+/// 在时间轴上、且至少做完了一步时，时间按这件事自己的速度：干活的时间 ÷ 做完的步数 = 每步多久，乘剩下的步数；
+/// 只有这一个点估计，不给最晚时刻。第一步还没做完、或不在时间轴上时，时间照旧（按历史、按子任务，或不估）。
+/// [active_ms] 是这件事到现在干活的时间（各轮用时之和，加上正在跑的这一轮）。
+fn apply_plan(est: &mut TaskEst, plan: &PlanRecord, active_ms: f64, start: Option<(f64, f64)>) {
+    let steps = &plan.steps;
+    if steps.is_empty() {
+        return;
+    }
+    let total = steps.len() as f64;
+    let done = steps.iter().filter(|s| s.status == PlanStepStatus::Completed).count();
+    let current = steps.iter().find(|s| s.status == PlanStepStatus::InProgress);
+    let half = if current.is_some() { 0.5 } else { 0.0 };
+    let e = &mut est.estimate;
+    e.plan = Some(steps.clone());
+    e.fraction = Some(round2(((done as f64 + half) / total).min(MAX_FRACTION)));
+    let mut basis = format!("按员工自报的计划：做完 {done}/{} 步", steps.len());
+    if let Some(c) = current {
+        basis.push_str(&format!("，正在做“{}”", c.step));
+    }
+    let left = (total - done as f64 - half).max(0.0);
+    match start {
+        Some((s50, _)) if done > 0 => {
+            let pace = active_ms / done as f64;
+            e.eta_ms = Some((s50 + left * pace) as i64);
+            e.eta_late_ms = None;
+            est.residual = None;
+            est.plan_pace = Some((s50, pace));
+            basis.push_str(&format!("；按这件事前 {done} 步的速度，每步约 {}", duration_text(pace)));
+        }
+        Some((s50, _)) => {
+            // 第一步还没做完：时间沿用原来的估法；要人拍板的那一步按平均分摊估。
+            if let Some(eta) = e.eta_ms
+                && left > 0.0
+            {
+                est.plan_pace = Some((s50, (eta as f64 - s50).max(0.0) / left));
+            }
+            basis.push_str("；第一步还没做完，时间");
+            basis.push_str(if e.eta_ms.is_some() {
+                "照以往的任务估"
+            } else {
+                "还估不出"
+            });
+        }
+        None => {}
+    }
+    if start.is_none() || done == 0 {
+        // 原来的依据接在后面（按历史、等子任务、或为什么不估）。
+        basis.push('。');
+        basis.push_str(&e.basis);
+    }
+    e.basis = basis;
 }
 
 fn turn_estimate(
@@ -1070,6 +1204,7 @@ fn turn_estimate(
         eta_late_ms: None,
         samples: 0,
         basis: format!("{role_name}记下的轮次还不到 {MIN_TURN_SAMPLES} 个，先不估"),
+        plan: None,
     };
     let (Some(msps), true) = (base.ms_per_step, base.has_turns()) else {
         return estimate;
@@ -1280,6 +1415,13 @@ impl crate::Runtime {
         }
         let spent_today = shared.ledger.today(store).await?.spent;
         let spent_recent = store.turn_cost_since(now_ms - SPEND_WINDOW_MS).await?;
+        // 计划：没结束的任务的执行对话，加上正在跑、排着的对话（没挂任务的也可能列了计划）。
+        let mut plan_threads: Vec<ThreadId> = threads.clone();
+        plan_threads.extend(live.running.values().map(|r| r.thread_id.clone()));
+        plan_threads.extend(live.queued.values().flatten().cloned());
+        plan_threads.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        plan_threads.dedup();
+        let plans = store.plans_for_threads(&plan_threads).await?;
         Ok(estimate(&Inputs {
             now_ms,
             max_steps: shared.config.max_steps.max(1),
@@ -1295,6 +1437,7 @@ impl crate::Runtime {
             baselines: &baselines,
             spent_today: &spent_today,
             spent_recent: &spent_recent,
+            plans: &plans,
         }))
     }
 

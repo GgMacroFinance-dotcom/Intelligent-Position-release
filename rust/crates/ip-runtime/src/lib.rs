@@ -12,6 +12,7 @@ pub mod engine;
 mod gateway;
 pub mod memory;
 mod memory_tools;
+mod plan_tools;
 pub mod progress;
 mod prompt;
 pub mod team;

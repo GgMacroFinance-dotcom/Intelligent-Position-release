@@ -25,6 +25,7 @@ Map<String, Object?> estimate({
   int? late,
   int samples = 5,
   String basis = '按宏观研究员最近 5 个做完的任务：中位数 8 步，每步约 1 秒',
+  List<Map<String, Object?>>? plan,
 }) => {
   'scope': scope,
   'thread_id': thread,
@@ -39,6 +40,7 @@ Map<String, Object?> estimate({
   'eta_late_ms': late,
   'samples': samples,
   'basis': basis,
+  'plan': plan,
 };
 
 Map<String, Object?> point(
@@ -129,6 +131,8 @@ Harness withProgress() {
 int progressRequests(Harness h) => h.host.requests.where((r) => r['type'] == 'list_progress').length;
 
 void main() {
+  group('员工自报计划', planTests);
+
   group('解析和计算', () {
     // 主机的时钟比这台设备快 49 秒：表里的时刻都按主机的算。
     final b = ProgressBoard.fromJson({
@@ -253,6 +257,23 @@ void main() {
       await h.stop(tester);
     });
 
+    testWidgets('列了计划：气泡里列出步骤和要你拍板的那一步，时间轴标“员工自己说的”', (tester) async {
+      final h = withPlan();
+      await h.savePaired();
+      await h.start(tester, size: const Size(390, 844));
+      expect(find.text('小宏 计划在第 3 步“选口径”要你拍板：整理本周的 CPI'), findsOneWidget);
+      expect(find.text('员工自己说的'), findsOneWidget);
+      await tester.tap(find.text('星图'));
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('star-macro-1')));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('plan-step-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('plan-step-2')), findsOneWidget);
+      expect(find.textContaining('计划做完 1/3 步'), findsOneWidget);
+      expect(find.textContaining('要你拍板', findRichText: true), findsWidgets);
+      await h.stop(tester);
+    });
+
     testWidgets('点时间轴里的一项打开它的对话', (tester) async {
       final h = withProgress();
       await h.savePaired();
@@ -316,3 +337,75 @@ void main() {
 
 /// 测试里直接从 JSON 拼一项时间点。
 w2.AttentionPoint w(Map<String, Object?> j) => w2.AttentionPoint.fromJson(j);
+
+/// 小宏列了计划：做完 1/3 步、正在取数，第 3 步要你拍板。
+Harness withPlan() {
+  final h = staffed();
+  h.host.handlers['list_progress'] = (_) {
+    final now = _now();
+    final cpi = estimate(
+      eta: now + 240000,
+      late: null,
+      fraction: 0.5,
+      basis: '按员工自报的计划：做完 1/3 步，正在做“取数”；按这件事前 1 步的速度，每步约 2 分钟',
+      plan: [
+        {'step': '看清要什么', 'status': 'completed'},
+        {'step': '取数', 'status': 'in_progress'},
+        {'step': '选口径', 'status': 'pending', 'needs_human': true},
+      ],
+    );
+    return {
+      ...board(now),
+      'agents': [
+        {
+          'agent_id': 'macro-1',
+          'phase': 'working',
+          'headline': cpi,
+          'tasks': [cpi],
+        },
+      ],
+      'attention': [
+        point(
+          'planned_question',
+          now + 180000,
+          likelihood: null,
+          agent: 'macro-1',
+          task: 'k2',
+          thread: 'tcpi',
+          text: '小宏 计划在第 3 步“选口径”要你拍板：整理本周的 CPI',
+        ),
+      ],
+    };
+  };
+  return h;
+}
+
+void planTests() {
+  test('计划里要你拍板：算估出来的，标“员工自己说的”', () {
+    final b = ProgressBoard.fromJson({
+      'now_ms': 0,
+      'agents': [
+        {
+          'agent_id': 'a',
+          'phase': 'working',
+          'headline': estimate(
+            plan: [
+              {'step': 'x', 'status': 'completed'},
+              {'step': 'y', 'status': 'in_progress'},
+            ],
+          ),
+          'tasks': <Object>[],
+        },
+      ],
+      'attention': [point('planned_question', 10, likelihood: null, task: 'k', thread: 't')],
+    }, receivedAtMs: 0);
+    final item = b.attention.single;
+    expect(item.predicted, isTrue);
+    expect(likelihoodText(item), '员工自己说的');
+    expect(item.kind.label, '计划里要你拍板');
+    expect(timelineItems(b), hasLength(1));
+    final e = b.of('a')!.headline!;
+    expect((e.plan!.length, e.planDone), (2, 1));
+    expect(e.plan![1].status, PlanStepStatus.inProgress);
+  });
+}

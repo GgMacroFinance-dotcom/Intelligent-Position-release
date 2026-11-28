@@ -11,7 +11,7 @@ Color attentionColor(AttentionKind kind) => switch (kind) {
   AttentionKind.failed || AttentionKind.overdue || AttentionKind.dueRisk => const Color(0xFFEF4444),
   AttentionKind.stalled => progressColor(ProgressPhase.stalled),
   AttentionKind.stepLimit || AttentionKind.budget || AttentionKind.due => const Color(0xFFF59E0B),
-  AttentionKind.likelyQuestion => const Color(0xFFEAB308),
+  AttentionKind.likelyQuestion || AttentionKind.plannedQuestion => const Color(0xFFEAB308),
   AttentionKind.result || AttentionKind.reply => const Color(0xFF10B981),
   _ => const Color(0xFF64748B),
 };

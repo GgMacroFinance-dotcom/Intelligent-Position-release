@@ -8,7 +8,7 @@ import 'dart:math' as math;
 import 'protocol/models.dart' show Json;
 import 'protocol/wire.dart' as w;
 
-export 'protocol/wire.dart' show AttentionKind, ProgressPhase;
+export 'protocol/wire.dart' show AttentionKind, PlanStep, PlanStepStatus, ProgressPhase;
 
 /// 没做完时进度最多显示到这里（和主机一致）。
 const maxFraction = 0.95;
@@ -29,6 +29,7 @@ class ProgressEstimate {
     required this.etaLateMs,
     required this.samples,
     required this.basis,
+    this.plan,
   });
 
   factory ProgressEstimate.fromWire(w.Estimate e) => ProgressEstimate(
@@ -45,6 +46,7 @@ class ProgressEstimate {
     etaLateMs: e.etaLateMs?.toInt(),
     samples: e.samples.toInt(),
     basis: e.basis,
+    plan: e.plan,
   );
 
   final bool isTask;
@@ -72,6 +74,12 @@ class ProgressEstimate {
 
   /// 估算依据，给人看的一句话。
   final String basis;
+
+  /// 员工自报的计划（m2-spec D-45）；岗位没开、员工还没列、或主机太旧时为空。
+  final List<w.PlanStep>? plan;
+
+  /// 计划做完了几步。
+  int get planDone => plan?.where((s) => s.status == w.PlanStepStatus.completed).length ?? 0;
 }
 
 /// 一位员工在干什么、手上的事做到哪了。
@@ -147,6 +155,7 @@ extension AttentionKindLabel on w.AttentionKind {
     w.AttentionKind.dueRisk ||
     w.AttentionKind.due ||
     w.AttentionKind.likelyQuestion ||
+    w.AttentionKind.plannedQuestion ||
     w.AttentionKind.result ||
     w.AttentionKind.reply ||
     w.AttentionKind.stepLimit ||
@@ -166,6 +175,7 @@ extension AttentionKindLabel on w.AttentionKind {
     w.AttentionKind.dueRisk => '可能赶不上',
     w.AttentionKind.due => '快到截止',
     w.AttentionKind.likelyQuestion => '可能会问你',
+    w.AttentionKind.plannedQuestion => '计划里要你拍板',
     w.AttentionKind.result => '交回结果',
     w.AttentionKind.reply => '回复你',
     w.AttentionKind.stepLimit => '可能中断',
@@ -283,10 +293,10 @@ String attentionTimeText(AttentionItem item, ProgressBoard board, DateTime now) 
   return '约 ${start.day}${start.hm}–${end.day == start.day ? '' : end.day}${end.hm}';
 }
 
-/// “可能 67%”“按速度估”；确定的为空。
+/// “可能 67%”“按速度估”“员工自己说的”；确定的为空。
 String? likelihoodText(AttentionItem item) {
   final p = item.likelihood;
-  if (p == null) return '按速度估';
+  if (p == null) return item.kind == w.AttentionKind.plannedQuestion ? '员工自己说的' : '按速度估';
   if (p >= 1) return null;
   return '可能 ${(p * 100).round()}%';
 }
