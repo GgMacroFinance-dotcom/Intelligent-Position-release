@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/client.dart';
 import 'common.dart';
 import 'task_card.dart';
@@ -36,8 +37,8 @@ class _TasksPageState extends State<TasksPage> {
           children: [
             SegmentedButton<bool>(
               segments: [
-                ButtonSegment(value: true, label: Text('未完成（${open.length}）')),
-                ButtonSegment(value: false, label: Text('已结束（${closed.length}）')),
+                ButtonSegment(value: true, label: Text(tr('未完成（{openCount}）', {'openCount': open.length}))),
+                ButtonSegment(value: false, label: Text(tr('已结束（{closedCount}）', {'closedCount': closed.length}))),
               ],
               selected: {_open},
               onSelectionChanged: (v) => setState(() => _open = v.first),
@@ -45,7 +46,7 @@ class _TasksPageState extends State<TasksPage> {
             FilledButton.icon(
               onPressed: state.connected ? () => showNewTask(context) : null,
               icon: const Icon(Icons.add),
-              label: const Text('新建任务'),
+              label: Text(tr('新建任务')),
             ),
           ],
         ),
@@ -54,7 +55,7 @@ class _TasksPageState extends State<TasksPage> {
           Padding(
             padding: const EdgeInsets.all(24),
             child: Text(
-              _open ? '没有未完成的任务。' : '没有已结束的任务。',
+              _open ? tr('没有未完成的任务。') : tr('没有已结束的任务。'),
               textAlign: TextAlign.center,
               style: TextStyle(color: Theme.of(context).hintColor),
             ),
@@ -121,7 +122,7 @@ class _NewTaskFormState extends State<NewTaskForm> {
       firstDate: DateTime(now.year, now.month, now.day),
       lastDate: now.add(const Duration(days: 365 * 2)),
       initialDate: _due ?? now,
-      helpText: '截止日期',
+      helpText: tr('截止日期'),
     );
     // 和控制台一样，截止到那天的 23:59:59（本机时区）。
     if (day != null) setState(() => _due = DateTime(day.year, day.month, day.day, 23, 59, 59));
@@ -130,7 +131,7 @@ class _NewTaskFormState extends State<NewTaskForm> {
   Future<void> _create() async {
     final title = _title.text.trim();
     if (title.isEmpty) {
-      setState(() => _error = '请写任务标题');
+      setState(() => _error = tr('请写任务标题'));
       return;
     }
     setState(() {
@@ -149,9 +150,9 @@ class _NewTaskFormState extends State<NewTaskForm> {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      messenger.showSnackBar(SnackBar(content: Text('已新建任务：$title')));
+      messenger.showSnackBar(SnackBar(content: Text(tr('已新建任务：{title}', {'title': title}))));
     } on RequestError catch (e) {
-      if (mounted) setState(() => _error = '新建失败：$e');
+      if (mounted) setState(() => _error = tr('新建失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -168,14 +169,14 @@ class _NewTaskFormState extends State<NewTaskForm> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('新建任务', style: theme.textTheme.titleLarge),
+          Text(tr('新建任务'), style: theme.textTheme.titleLarge),
           const SizedBox(height: 16),
           TextField(
             controller: _title,
             autofocus: true,
-            decoration: const InputDecoration(
-              labelText: '标题',
-              hintText: '例如：写 10 月 CPI 点评',
+            decoration: InputDecoration(
+              labelText: tr('标题'),
+              hintText: tr('例如：写 10 月 CPI 点评'),
               border: OutlineInputBorder(),
             ),
           ),
@@ -184,16 +185,17 @@ class _NewTaskFormState extends State<NewTaskForm> {
             controller: _description,
             minLines: 2,
             maxLines: 5,
-            decoration: const InputDecoration(labelText: '说明（可选）', border: OutlineInputBorder()),
+            decoration: InputDecoration(labelText: tr('说明（可选）'), border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String?>(
             initialValue: _assignee,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: '负责人', border: OutlineInputBorder()),
+            decoration: InputDecoration(labelText: tr('负责人'), border: OutlineInputBorder()),
             items: [
-              const DropdownMenuItem<String?>(value: null, child: Text('暂不指定负责人')),
-              for (final a in state.agents) DropdownMenuItem<String?>(value: a.id, child: Text('${a.name}（${a.role}）')),
+              DropdownMenuItem<String?>(value: null, child: Text(tr('暂不指定负责人'))),
+              for (final a in state.agents)
+                DropdownMenuItem<String?>(value: a.id, child: Text(tr('{name}（{id}）', {'name': a.name, 'id': a.role}))),
             ],
             onChanged: (v) => setState(() => _assignee = v),
           ),
@@ -204,12 +206,16 @@ class _NewTaskFormState extends State<NewTaskForm> {
                 child: OutlinedButton.icon(
                   onPressed: _pickDue,
                   icon: const Icon(Icons.event),
-                  label: Text(due == null ? '截止日期：不设' : '截止 ${due.year}-${due.month}-${due.day}'),
+                  label: Text(
+                    due == null
+                        ? tr('截止日期：不设')
+                        : tr('截止 {year}-{month}-{day}', {'year': due.year, 'month': due.month, 'day': due.day}),
+                  ),
                 ),
               ),
               if (due != null)
                 IconButton(
-                  tooltip: '不设截止日期',
+                  tooltip: tr('不设截止日期'),
                   onPressed: () => setState(() => _due = null),
                   icon: const Icon(Icons.close),
                 ),
@@ -217,15 +223,15 @@ class _NewTaskFormState extends State<NewTaskForm> {
           ),
           if (_assignee != null) ...[
             const SizedBox(height: 8),
-            Text('建好后主机会另开一个对话，把任务交给这位员工。', style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor)),
+            Text(tr('建好后主机会另开一个对话，把任务交给这位员工。'), style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor)),
             CheckboxListTile(
               key: const ValueKey('new-task-needs-approval'),
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
               value: _needsApproval,
               onChanged: (v) => setState(() => _needsApproval = v ?? false),
-              title: const Text('做完要我验收'),
-              subtitle: const Text('员工交回后先发一张验收卡片，你通过才算完成；打回时可以写要改什么。'),
+              title: Text(tr('做完要我验收')),
+              subtitle: Text(tr('员工交回后先发一张验收卡片，你通过才算完成；打回时可以写要改什么。')),
             ),
           ],
           if (_error != null) ...[
@@ -237,7 +243,7 @@ class _NewTaskFormState extends State<NewTaskForm> {
             onPressed: _saving || !state.connected ? null : _create,
             child: _saving
                 ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Text('新建'),
+                : Text(tr('新建')),
           ),
         ],
       ),

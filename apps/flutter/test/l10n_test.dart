@@ -12,9 +12,9 @@ import 'harness.dart';
 /// 已经接入 tr() 的文件：这里面每句中文都要在 en.dart 里有英文。
 /// 接入新的文件时加到这里。
 List<File> _covered() =>
-    Directory('lib/src/ui/shell').listSync().whereType<File>().where((f) => f.path.endsWith('.dart')).toList();
+    Directory('lib/src/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')).toList();
 
-final _cjk = RegExp(r'[一-鿿]');
+final _cjk = RegExp(r'[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]');
 final _placeholder = RegExp(r'\{(\w+)\}');
 
 /// 一行里的单行字符串字面量（不含引号），插值 ${...} 里套着的字符串也算。
@@ -73,7 +73,8 @@ Map<String, String> _chineseLiterals() {
     final lines = f.readAsLinesSync();
     for (var n = 0; n < lines.length; n++) {
       final line = lines[n];
-      if (line.trimLeft().startsWith('//') || line.contains('debugPrint(')) continue;
+      // 行尾写了“l10n: 不翻译”的（正则、分隔符）跳过。
+      if (line.trimLeft().startsWith('//') || line.contains('debugPrint(') || line.contains('l10n: 不翻译')) continue;
       for (final lit in _literals(line)) {
         if (_cjk.hasMatch(lit.replaceAll(r'${}', ''))) found.putIfAbsent(lit, () => '${f.path}:${n + 1}');
       }

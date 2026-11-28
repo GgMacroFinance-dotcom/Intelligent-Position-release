@@ -833,7 +833,7 @@ class _HudTaskHoverCard extends StatelessWidget {
           ),
           const SizedBox(height: 3),
           Text(
-            '${item.stepSummary}（${item.progressPercent}%）',
+            tr('{summary}（{percent}%）', {'summary': item.stepSummary, 'percent': item.progressPercent}),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 10.5, color: _ink2),

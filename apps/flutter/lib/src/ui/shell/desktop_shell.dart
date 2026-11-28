@@ -1943,7 +1943,7 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
               'celestialName': body.celestial.name,
               'agentName': body.agent.name,
             })
-          : '${body.celestial.name}：${body.agent.name}',
+          : tr('{celestialName}：{agentName}', {'celestialName': body.celestial.name, 'agentName': body.agent.name}),
       onTap: w.onTap,
     );
 

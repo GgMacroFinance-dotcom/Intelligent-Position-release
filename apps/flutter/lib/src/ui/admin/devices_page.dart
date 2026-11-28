@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/l10n.dart';
 import '../../protocol/client.dart';
 import '../../protocol/models.dart';
 import '../common.dart';
@@ -49,7 +50,7 @@ class _DevicesPageState extends State<DevicesPage> {
         _error = null;
       });
     } on RequestError catch (e) {
-      if (mounted) setState(() => _error = '读不到设备列表：$e');
+      if (mounted) setState(() => _error = tr('读不到设备列表：{e}', {'e': e}));
     }
   }
 
@@ -60,7 +61,7 @@ class _DevicesPageState extends State<DevicesPage> {
       final list = await f(state.client);
       if (mounted) setState(() => _devices = list);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '$what失败：$e');
+      if (mounted) showError(context, tr('{what}失败：{e}', {'what': what, 'e': e}));
     }
   }
 
@@ -76,7 +77,7 @@ class _DevicesPageState extends State<DevicesPage> {
       _name.clear();
       _watchPairing();
     } on RequestError catch (e) {
-      if (mounted) showError(context, '生成配对码失败：$e');
+      if (mounted) showError(context, tr('生成配对码失败：{e}', {'e': e}));
     }
   }
 
@@ -106,7 +107,7 @@ class _DevicesPageState extends State<DevicesPage> {
           title: Text(title),
           content: Text(body),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
             FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(ok)),
           ],
         ),
@@ -115,12 +116,13 @@ class _DevicesPageState extends State<DevicesPage> {
 
   Future<void> _setScope(DeviceInfo d, Scope scope) async {
     if (scope == d.scope) return;
-    if (scope == Scope.admin && !await _confirm('给「${d.name}」“管理”权限？', '它就能改路由规则、定时任务、记忆，管理所有设备。', '给管理权限')) {
+    if (scope == Scope.admin &&
+        !await _confirm(tr('给「{dName}」“管理”权限？', {'dName': d.name}), tr('它就能改路由规则、定时任务、记忆，管理所有设备。'), tr('给管理权限'))) {
       return;
     }
     if (!mounted) return;
     final state = AppScope.read(context);
-    await _apply((c) => c.setDeviceScope(d.id, scope), '改权限');
+    await _apply((c) => c.setDeviceScope(d.id, scope), tr('改权限'));
     // 改的是这台自己：权限跟着变，降成“日常”后这一页就不该再看了。
     if (d.id == state.me?.device?.id) {
       try {
@@ -139,12 +141,12 @@ class _DevicesPageState extends State<DevicesPage> {
     );
     final n = name?.trim();
     if (n == null || n.isEmpty || n == d.name) return;
-    await _apply((c) => c.renameDevice(d.id, n), '改名');
+    await _apply((c) => c.renameDevice(d.id, n), tr('改名'));
   }
 
   Future<void> _revoke(DeviceInfo d) async {
-    if (!await _confirm('吊销「${d.name}」？', '它的连接会立即断开，要再用得重新配对。', '吊销')) return;
-    await _apply((c) => c.revokeDevice(d.id), '吊销');
+    if (!await _confirm(tr('吊销「{dName}」？', {'dName': d.name}), tr('它的连接会立即断开，要再用得重新配对。'), tr('吊销'))) return;
+    await _apply((c) => c.revokeDevice(d.id), tr('吊销'));
   }
 
   @override
@@ -167,19 +169,22 @@ class _DevicesPageState extends State<DevicesPage> {
                   child: TextField(
                     controller: _name,
                     maxLength: 40,
-                    decoration: const InputDecoration(labelText: '添加设备', hintText: '设备名，例如：张三的手机'),
+                    decoration: InputDecoration(labelText: tr('添加设备'), hintText: tr('设备名，例如：张三的手机')),
                     onSubmitted: (_) => _createPairing(),
                   ),
                 ),
                 const SizedBox(width: 12),
-                FilledButton(onPressed: _createPairing, child: const Text('生成配对码')),
+                FilledButton(onPressed: _createPairing, child: Text(tr('生成配对码'))),
               ],
             ),
           ),
         const Divider(),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Text(devices == null ? '配对过的设备' : '配对过的设备（${devices.length}）', style: theme.textTheme.titleMedium),
+          child: Text(
+            devices == null ? tr('配对过的设备') : tr('配对过的设备（{devicesCount}）', {'devicesCount': devices.length}),
+            style: theme.textTheme.titleMedium,
+          ),
         ),
         if (_error != null)
           ListTile(
@@ -191,16 +196,19 @@ class _DevicesPageState extends State<DevicesPage> {
             child: Center(child: CircularProgressIndicator()),
           )
         else if (devices.isEmpty)
-          const ListTile(title: Text('还没有。'))
+          ListTile(title: Text(tr('还没有。')))
         else
           for (final d in devices)
             ListTile(
               key: ValueKey(d.id),
-              title: Text(d.id == myId ? '${d.name}（这台）' : d.name),
+              title: Text(d.id == myId ? tr('{dName}（这台）', {'dName': d.name}) : d.name),
               subtitle: Text(
                 [
-                  if (d.online) '在线' else if (d.lastSeenMs != null) '最后在线 ${formatTime(d.lastSeenMs!)}',
-                  if (d.pairedAtMs != null) '${formatTime(d.pairedAtMs!)} 配对',
+                  if (d.online)
+                    tr('在线')
+                  else if (d.lastSeenMs != null)
+                    tr('最后在线 {time}', {'time': formatTime(d.lastSeenMs!)}),
+                  if (d.pairedAtMs != null) tr('{time} 配对', {'time': formatTime(d.pairedAtMs!)}),
                 ].join(' · '),
               ),
               leading: Icon(
@@ -216,11 +224,11 @@ class _DevicesPageState extends State<DevicesPage> {
                     items: [for (final s in Scope.values) DropdownMenuItem(value: s, child: Text(s.label))],
                   ),
                   PopupMenuButton<String>(
-                    tooltip: '更多',
+                    tooltip: tr('更多'),
                     onSelected: (v) => v == 'rename' ? _rename(d) : _revoke(d),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'rename', child: Text('改名')),
-                      PopupMenuItem(value: 'revoke', child: Text('吊销')),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: 'rename', child: Text(tr('改名'))),
+                      PopupMenuItem(value: 'revoke', child: Text(tr('吊销'))),
                     ],
                   ),
                 ],
@@ -229,8 +237,7 @@ class _DevicesPageState extends State<DevicesPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: Text(
-            '新配对的设备是“日常”权限：对话、审批、处理任务、看报告。“管理”另外能改路由规则、定时任务、记忆，管理设备。'
-            '手机要能访问这台主机：用公网 HTTPS 或 Tailscale，见部署文档。',
+            tr('新配对的设备是“日常”权限：对话、审批、处理任务、看报告。“管理”另外能改路由规则、定时任务、记忆，管理设备。手机要能访问这台主机：用公网 HTTPS 或 Tailscale，见部署文档。'),
             style: theme.textTheme.bodySmall,
           ),
         ),
@@ -258,7 +265,7 @@ class _PairingCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('给「${pairing.name}」配对', style: theme.textTheme.titleMedium),
+            Text(tr('给「{pairingName}」配对', {'pairingName': pairing.name}), style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             SelectableText(
               pairing.code,
@@ -266,7 +273,7 @@ class _PairingCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              '${until.format(context)} 前有效，只能用一次。在那台设备上打开 App 或控制台，填主机地址和这 6 位数字；或者扫下面的二维码。',
+              tr('{time} 前有效，只能用一次。在那台设备上打开 App 或控制台，填主机地址和这 6 位数字；或者扫下面的二维码。', {'time': until.format(context)}),
               style: theme.textTheme.bodySmall,
             ),
             if (qr != null && qr.isNotEmpty) ...[const SizedBox(height: 12), Center(child: QrView(rows: qr))],
@@ -276,7 +283,7 @@ class _PairingCard extends StatelessWidget {
                 children: [
                   Expanded(child: SelectableText(link, style: theme.textTheme.bodySmall)),
                   IconButton(
-                    tooltip: '复制配对链接',
+                    tooltip: tr('复制配对链接'),
                     icon: const Icon(Icons.copy),
                     onPressed: () => Clipboard.setData(ClipboardData(text: link)),
                   ),
@@ -286,7 +293,7 @@ class _PairingCard extends StatelessWidget {
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton(onPressed: onDone, child: const Text('完成')),
+              child: TextButton(onPressed: onDone, child: Text(tr('完成'))),
             ),
           ],
         ),
@@ -306,7 +313,7 @@ class QrView extends StatelessWidget {
   Widget build(BuildContext context) {
     final n = rows.length + 8;
     return Semantics(
-      label: '配对二维码',
+      label: tr('配对二维码'),
       child: CustomPaint(size: Size.square(n * cell), painter: _QrPainter(rows, cell)),
     );
   }
@@ -356,17 +363,17 @@ class _RenameDialogState extends State<_RenameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('改设备名'),
+    title: Text(tr('改设备名')),
     content: TextField(
       controller: _controller,
       autofocus: true,
       maxLength: 40,
-      decoration: const InputDecoration(labelText: '新的设备名'),
+      decoration: InputDecoration(labelText: tr('新的设备名')),
       onSubmitted: (v) => Navigator.pop(context, v),
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-      FilledButton(onPressed: () => Navigator.pop(context, _controller.text), child: const Text('保存')),
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('取消'))),
+      FilledButton(onPressed: () => Navigator.pop(context, _controller.text), child: Text(tr('保存'))),
     ],
   );
 }

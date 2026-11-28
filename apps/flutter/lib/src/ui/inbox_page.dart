@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../l10n/l10n.dart';
 import '../progress.dart' show AttentionItem, timelineItems;
 import '../protocol/client.dart';
 import '../protocol/models.dart';
@@ -40,7 +41,7 @@ class InboxPage extends StatelessWidget {
     final board = state.progress;
     final upcoming = board == null ? const <AttentionItem>[] : timelineItems(board);
     if (!state.connected && !hasAction && done.isEmpty && reports.isEmpty) {
-      return const EmptyHint('连上主机后，等你处理的事会显示在这里。');
+      return EmptyHint(tr('连上主机后，等你处理的事会显示在这里。'));
     }
     final theme = Theme.of(context);
     Widget heading(String text) => Padding(
@@ -54,19 +55,19 @@ class InboxPage extends StatelessWidget {
         if (!hasAction)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 20, 4, 4),
-            child: Text('没有等你处理的事。', style: muted),
+            child: Text(tr('没有等你处理的事。'), style: muted),
           ),
-        if (completion.isNotEmpty) heading('已完成 · 待审批（${completion.length}）'),
+        if (completion.isNotEmpty) heading(tr('已完成 · 待审批（{completionCount}）', {'completionCount': completion.length})),
         for (final c in completion)
           _CompletionApprovalCard(key: ValueKey('page-c-${c.id}'), item: c, onOpenThread: onOpenThread),
-        if (questions.isNotEmpty) heading('员工在问你（${questions.length}）'),
+        if (questions.isNotEmpty) heading(tr('员工在问你（{questionsCount}）', {'questionsCount': questions.length})),
         for (final a in questions) ApprovalCard(approval: a, onOpenThread: onOpenThread),
-        if (decisions.isNotEmpty) heading('等你决定（${decisions.length}）'),
+        if (decisions.isNotEmpty) heading(tr('等你决定（{decisionsCount}）', {'decisionsCount': decisions.length})),
         for (final a in decisions) ApprovalCard(approval: a, onOpenThread: onOpenThread),
-        if (blocked.isNotEmpty) heading('受阻的任务（${blocked.length}）'),
+        if (blocked.isNotEmpty) heading(tr('受阻的任务（{blockedCount}）', {'blockedCount': blocked.length})),
         for (final t in blocked) TaskCard(key: ValueKey(t.id), task: t, onOpenThread: onOpenThread),
         if (board != null && upcoming.isNotEmpty) ...[
-          heading('接下来要你看的（${upcoming.length}）'),
+          heading(tr('接下来要你看的（{upcomingCount}）', {'upcomingCount': upcoming.length})),
           Card(
             margin: const EdgeInsets.only(bottom: 4),
             child: Padding(
@@ -82,17 +83,17 @@ class InboxPage extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 2, 4, 0),
-            child: Text('时刻是主机按同岗位以往的任务估的，只作参考。', style: muted.copyWith(fontSize: 11.5)),
+            child: Text(tr('时刻是主机按同岗位以往的任务估的，只作参考。'), style: muted.copyWith(fontSize: 11.5)),
           ),
         ],
-        heading('最近 7 天'),
+        heading(tr('最近 7 天')),
         Card(
           margin: const EdgeInsets.only(bottom: 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ListTile(title: Text('完成的任务', style: theme.textTheme.titleSmall)),
-              if (done.isEmpty) ListTile(dense: true, title: Text('没有。', style: muted)),
+              ListTile(title: Text(tr('完成的任务'), style: theme.textTheme.titleSmall)),
+              if (done.isEmpty) ListTile(dense: true, title: Text(tr('没有。'), style: muted)),
               for (final t in done) _DoneTask(task: t, state: state, onOpenThread: onOpenThread),
             ],
           ),
@@ -102,8 +103,8 @@ class InboxPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ListTile(title: Text('新报告', style: theme.textTheme.titleSmall)),
-              if (reports.isEmpty) ListTile(dense: true, title: Text('没有。', style: muted)),
+              ListTile(title: Text(tr('新报告'), style: theme.textTheme.titleSmall)),
+              if (reports.isEmpty) ListTile(dense: true, title: Text(tr('没有。'), style: muted)),
               for (final r in reports)
                 ListTile(
                   leading: const Icon(Icons.description_outlined),
@@ -145,7 +146,7 @@ class _CompletionApprovalCardState extends State<_CompletionApprovalCard> {
       await AppScope.read(context)
           .decideCompletionApproval(widget.item, decision, note: (note?.isEmpty ?? true) ? null : note);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '审批操作失败：$e');
+      if (mounted) showError(context, tr('审批操作失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -178,7 +179,7 @@ class _CompletionApprovalCardState extends State<_CompletionApprovalCard> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '${item.agentName} · 完成 · 待审批',
+                        tr('{agentName} · 完成 · 待审批', {'agentName': item.agentName}),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFFB45309)),
@@ -199,7 +200,7 @@ class _CompletionApprovalCardState extends State<_CompletionApprovalCard> {
                 child: TextButton(
                   style: TextButton.styleFrom(padding: EdgeInsets.zero),
                   onPressed: () => widget.onOpenThread(tid),
-                  child: const Text('查看对话'),
+                  child: Text(tr('查看对话')),
                 ),
               ),
             const SizedBox(height: 12),
@@ -209,14 +210,14 @@ class _CompletionApprovalCardState extends State<_CompletionApprovalCard> {
                   onPressed: canAct ? () => _decide(CompletionDecision.approve) : null,
                   child: _busy == CompletionDecision.approve
                       ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Text('审批通过'),
+                      : Text(tr('审批通过')),
                 ),
                 const SizedBox(width: 10),
                 OutlinedButton(
                   onPressed: canAct ? () => _decide(CompletionDecision.reject) : null,
                   child: _busy == CompletionDecision.reject
                       ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Text('打回修改'),
+                      : Text(tr('打回修改')),
                 ),
               ],
             ),
@@ -281,7 +282,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
     try {
       await AppScope.read(context).resolveApproval(widget.approval, i);
     } on RequestError catch (e) {
-      if (mounted) showError(context, '操作失败：$e');
+      if (mounted) showError(context, tr('操作失败：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _sending = null);
     }
@@ -309,7 +310,11 @@ class _ApprovalCardState extends State<ApprovalCard> {
                 child: TextButton(
                   style: TextButton.styleFrom(padding: EdgeInsets.zero),
                   onPressed: () => widget.onOpenThread(thread),
-                  child: Text(a.subjectAgentId != null ? '${state.agentName(a.subjectAgentId!)} 提问 · 查看对话' : '查看对话'),
+                  child: Text(
+                    a.subjectAgentId != null
+                        ? tr('{name} 提问 · 查看对话', {'name': state.agentName(a.subjectAgentId!)})
+                        : tr('查看对话'),
+                  ),
                 ),
               ),
             const SizedBox(height: 8),
@@ -327,11 +332,15 @@ class _ApprovalCardState extends State<ApprovalCard> {
               ),
             if (a.resolution case final r?)
               Text(
-                '${r.by} 于 ${formatTime(r.atMs)} 选了「${r.choice < a.options.length ? a.options[r.choice].label : r.choice}」',
+                tr('{by} 于 {time} 选了「{choice}」', {
+                  'by': r.by,
+                  'time': formatTime(r.atMs),
+                  'choice': r.choice < a.options.length ? a.options[r.choice].label : r.choice,
+                }),
                 style: muted,
               ),
             Text(
-              '发起于 ${formatTime(a.createdAtMs)}',
+              tr('发起于 {time}', {'time': formatTime(a.createdAtMs)}),
               style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
             ),
           ],
@@ -374,7 +383,7 @@ class _OptionButton extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      recommended ? '${option.label}（推荐）' : option.label,
+                      recommended ? tr('{label}（推荐）', {'label': option.label}) : option.label,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     if (option.consequence.isNotEmpty)

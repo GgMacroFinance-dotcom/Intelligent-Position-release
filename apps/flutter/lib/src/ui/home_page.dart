@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/client.dart';
 import 'chat_page.dart';
 import 'common.dart';
@@ -63,7 +64,7 @@ class _HomePageState extends State<HomePage> {
   void _openMe() => Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('我')),
+        appBar: AppBar(title: Text(tr('我'))),
         body: const MePage(),
       ),
     ),
@@ -120,7 +121,7 @@ class _HomePageState extends State<HomePage> {
       TasksPage(onOpenThread: _openThread),
       RolesPage(onChat: _chatWith),
     ];
-    const titles = ['待办', '星图', '对话', '任务', '岗位'];
+    final titles = [tr('待办'), tr('星图'), tr('对话'), tr('任务'), tr('岗位')];
     final icons = [
       (inboxIcon(Icons.inbox_outlined), inboxIcon(Icons.inbox)),
       (const Icon(Icons.auto_awesome_outlined), const Icon(Icons.auto_awesome)),
@@ -128,7 +129,7 @@ class _HomePageState extends State<HomePage> {
       (const Icon(Icons.task_alt_outlined), const Icon(Icons.task_alt)),
       (const Icon(Icons.groups_outlined), const Icon(Icons.groups)),
     ];
-    final me = IconButton(tooltip: '我', onPressed: _openMe, icon: const Icon(Icons.account_circle_outlined));
+    final me = IconButton(tooltip: tr('我'), onPressed: _openMe, icon: const Icon(Icons.account_circle_outlined));
     final body = Column(
       children: [
         const ConnectionBanner(),
@@ -171,7 +172,7 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
       floatingActionButton: !wide && !phoneDetail && _tab == kTabChat
-          ? FloatingActionButton(tooltip: '新对话', onPressed: _newChat, child: const Icon(Icons.edit))
+          ? FloatingActionButton(tooltip: tr('新对话'), onPressed: _newChat, child: const Icon(Icons.edit))
           : null,
       bottomNavigationBar: wide || phoneDetail
           ? null
@@ -197,9 +198,18 @@ class ConnectionBanner extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final (String? text, bool bad) = switch (state) {
       _ when state.rejected != null => (state.rejected!.message, true),
-      _ when state.outdated => ('主机的协议版本是 ${state.serverProtocol}，这个 App 说的是 $kProtocol：请把 App 和主机升到同一版', true),
-      _ when state.status == ConnStatus.connecting => ('正在连接 ${state.host?.address.text ?? ''}…', false),
-      _ when state.status == ConnStatus.closed => ('连接断开了，正在重连…', false),
+      _ when state.outdated => (
+        tr('主机的协议版本是 {serverProtocol}，这个 App 说的是 {kProtocol}：请把 App 和主机升到同一版', {
+          'serverProtocol': state.serverProtocol,
+          'kProtocol': kProtocol,
+        }),
+        true,
+      ),
+      _ when state.status == ConnStatus.connecting => (
+        tr('正在连接 {host}…', {'host': state.host?.address.text ?? ''}),
+        false,
+      ),
+      _ when state.status == ConnStatus.closed => (tr('连接断开了，正在重连…'), false),
       _ when state.loadError != null => (state.loadError, true),
       _ => (null, false),
     };
@@ -214,7 +224,7 @@ class ConnectionBanner extends StatelessWidget {
               child: Text(text, style: TextStyle(color: bad ? scheme.onErrorContainer : scheme.onSecondaryContainer)),
             ),
             if (state.rejected != null)
-              TextButton(onPressed: () => AppScope.read(context).forgetHost(), child: const Text('重新配对')),
+              TextButton(onPressed: () => AppScope.read(context).forgetHost(), child: Text(tr('重新配对'))),
           ],
         ),
       ),

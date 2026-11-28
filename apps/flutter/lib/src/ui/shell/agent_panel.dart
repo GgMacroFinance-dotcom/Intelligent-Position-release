@@ -584,7 +584,11 @@ class _LocalBotBody extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 _kv(s, tr('员工 ID'), record.agent.id),
-                _kv(s, tr('所属岗位'), r == null ? record.agent.role : '${r.displayName}（${r.id}）'),
+                _kv(
+                  s,
+                  tr('所属岗位'),
+                  r == null ? record.agent.role : tr('{name}（{id}）', {'name': r.displayName, 'id': r.id}),
+                ),
                 if (r != null) _kv(s, tr('模型'), r.escalateModel == null ? r.model : '${r.model} → ${r.escalateModel}'),
                 if (r?.budgetPerDayUsd case final b?) _kv(s, tr('每日预算'), usd(b)),
                 _kv(s, tr('沙箱工具'), record.tools ? tr('已开启（shell / 文件读写）') : tr('已关闭')),
@@ -1296,7 +1300,7 @@ extension on String {
 String _cacheHitText(Usage? u) {
   if (u == null || u.promptTokens == 0) return tr('还没有调用');
   final rate = (100 * u.cachedTokens / u.promptTokens).round();
-  return '$rate%（${u.cachedTokens} / ${u.promptTokens}）';
+  return tr('{rate}%（{cached} / {prompt}）', {'rate': rate, 'cached': u.cachedTokens, 'prompt': u.promptTokens});
 }
 
 /// 概况里这位员工 / 岗位相关的定时任务（仅“管理”权限可见，可立即运行）。

@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../protocol/client.dart' show IpRequests, RequestError;
 import '../../protocol/models.dart';
 import '../common.dart';
@@ -59,7 +60,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
       final list = await work();
       if (mounted) Navigator.pop(context, list);
     } on RequestError catch (e) {
-      if (mounted) setState(() => _error = '主机没有保存：$e');
+      if (mounted) setState(() => _error = tr('主机没有保存：{e}', {'e': e}));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -68,7 +69,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   Future<void> _save() async {
     final id = _id.text.trim();
     if (id.isEmpty || _cron.text.trim().isEmpty || _text.text.trim().isEmpty) {
-      setState(() => _error = 'id、cron 和消息都要写');
+      setState(() => _error = tr('id、cron 和消息都要写'));
       return;
     }
     final schedule = Schedule(
@@ -91,14 +92,14 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('删掉定时任务「${s.description.isEmpty ? s.id : s.description}」？'),
-        content: const Text('之后不会再按它发消息；已经发出的对话和上次运行的记录留着。'),
+        title: Text(tr('删掉定时任务「{name}」？', {'name': s.description.isEmpty ? s.id : s.description})),
+        content: Text(tr('之后不会再按它发消息；已经发出的对话和上次运行的记录留着。')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
           FilledButton(
             key: const ValueKey('confirm-delete-schedule'),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删掉'),
+            child: Text(tr('删掉')),
           ),
         ],
       ),
@@ -116,7 +117,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
         InputDecoration(labelText: label, hintText: hint, border: const OutlineInputBorder(), isDense: true);
     final staff = state.agents.where((a) => a.role == _role).toList();
     return AlertDialog(
-      title: Text(_isNew ? '新建定时任务' : '编辑定时任务 ${widget.existing!.id}'),
+      title: Text(_isNew ? tr('新建定时任务') : tr('编辑定时任务 {id}', {'id': widget.existing!.id})),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
@@ -128,14 +129,14 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                 TextField(
                   key: const ValueKey('schedule-id'),
                   controller: _id,
-                  decoration: field('id', hint: '字母、数字、- 和 _，如 morning-report'),
+                  decoration: field('id', hint: tr('字母、数字、- 和 _，如 morning-report')),
                 ),
                 const SizedBox(height: 10),
               ],
               TextField(
                 key: const ValueKey('schedule-description'),
                 controller: _description,
-                decoration: field('说明（可选）'),
+                decoration: field(tr('说明（可选）')),
               ),
               const SizedBox(height: 10),
               Row(
@@ -145,7 +146,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                     child: TextField(
                       key: const ValueKey('schedule-cron'),
                       controller: _cron,
-                      decoration: field('cron：分 时 日 月 周', hint: '工作日 9 点：0 9 * * 1-5'),
+                      decoration: field(tr('cron：分 时 日 月 周'), hint: tr('工作日 9 点：0 9 * * 1-5')),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -154,7 +155,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                     child: TextField(
                       key: const ValueKey('schedule-offset'),
                       controller: _offset,
-                      decoration: field('时区', hint: '北京时间 +08:00'),
+                      decoration: field(tr('时区'), hint: tr('北京时间 +08:00')),
                     ),
                   ),
                 ],
@@ -165,17 +166,18 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                 controller: _text,
                 minLines: 2,
                 maxLines: 6,
-                decoration: field('到点发出的消息'),
+                decoration: field(tr('到点发出的消息')),
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 key: const ValueKey('schedule-role'),
                 initialValue: _role == _auto || state.roles.any((r) => r.id == _role) ? _role : _auto,
                 isExpanded: true,
-                decoration: field('发给'),
+                decoration: field(tr('发给')),
                 items: [
-                  const DropdownMenuItem(value: _auto, child: Text('按路由规则分派')),
-                  for (final r in state.roles) DropdownMenuItem(value: r.id, child: Text('岗位：${r.displayName}')),
+                  DropdownMenuItem(value: _auto, child: Text(tr('按路由规则分派'))),
+                  for (final r in state.roles)
+                    DropdownMenuItem(value: r.id, child: Text(tr('岗位：{displayName}', {'displayName': r.displayName}))),
                 ],
                 onChanged: (v) => setState(() {
                   _role = v ?? _auto;
@@ -188,9 +190,9 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                   key: ValueKey('schedule-agent-$_role'),
                   initialValue: staff.any((a) => a.id == _agent) ? _agent : '',
                   isExpanded: true,
-                  decoration: field('员工'),
+                  decoration: field(tr('员工')),
                   items: [
-                    const DropdownMenuItem(value: '', child: Text('岗位里当前最空闲的')),
+                    DropdownMenuItem(value: '', child: Text(tr('岗位里当前最空闲的'))),
                     for (final a in staff) DropdownMenuItem(value: a.id, child: Text(a.name)),
                   ],
                   onChanged: (v) => setState(() => _agent = v ?? ''),
@@ -201,7 +203,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                   controlAffinity: ListTileControlAffinity.leading,
                   value: _escalate,
                   onChanged: (v) => setState(() => _escalate = v ?? false),
-                  title: const Text('用岗位的升级模型'),
+                  title: Text(tr('用岗位的升级模型')),
                 ),
               ],
               SwitchListTile(
@@ -209,10 +211,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                 contentPadding: EdgeInsets.zero,
                 value: _enabled,
                 onChanged: (v) => setState(() => _enabled = v),
-                title: const Text('启用'),
+                title: Text(tr('启用')),
               ),
               Text(
-                '改动存在主机上，不写回 ip.yaml；保存后马上按新的 cron 排下次运行，服务停机期间错过的不补跑。',
+                tr('改动存在主机上，不写回 ip.yaml；保存后马上按新的 cron 排下次运行，服务停机期间错过的不补跑。'),
                 style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
               ),
               if (_error != null) ...[
@@ -229,15 +231,15 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
             key: const ValueKey('schedule-delete'),
             onPressed: _saving ? null : _delete,
             style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
-            child: const Text('删掉'),
+            child: Text(tr('删掉')),
           ),
-        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('取消')),
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: Text(tr('取消'))),
         FilledButton(
           key: const ValueKey('schedule-save'),
           onPressed: _saving ? null : _save,
           child: _saving
               ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Text('保存'),
+              : Text(tr('保存')),
         ),
       ],
     );
