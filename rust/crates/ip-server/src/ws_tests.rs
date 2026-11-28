@@ -496,6 +496,10 @@ async fn daily_devices_only_get_daily_requests() {
         json!({"type": "create_agent", "agent_id": "x", "role": "macro", "name": "x"}),
         json!({"type": "update_agent", "agent_id": "macro-1", "celestial_style": "mars"}),
         json!({"type": "delete_agent", "agent_id": "macro-1"}),
+        // 在线改定时任务（D-45）
+        json!({"type": "save_schedule", "schedule": {"id": "x", "cron": "0 9 * * *", "text": "x"}}),
+        json!({"type": "set_schedule_enabled", "schedule_id": "x", "enabled": false}),
+        json!({"type": "delete_schedule", "schedule_id": "x"}),
     ]
     .into_iter()
     .enumerate()
@@ -2374,5 +2378,100 @@ async fn roles_can_be_updated_and_deleted_online() {
     let macro_role = org.role(&"macro".into()).unwrap();
     assert_eq!(macro_role.model.default, "deepseek/deepseek-reasoner");
     assert!(macro_role.approve_completion);
+    app.shutdown().await;
+}
+
+/// 在线改定时任务（D-45）：新建、整份校验、停用、删 ip.yaml 里的；删掉以后它指着的员工就能删；重启后还在。
+#[tokio::test]
+async fn schedules_can_be_changed_online() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_db, database) = crate::config::test_database();
+    let text = EXAMPLE.replace("api_key_env: DEEPSEEK_API_KEY, ", "")
+        + "schedules:\n  - { id: daily, cron: \"0 9 * * *\", to: { role: macro, agent: macro-2 }, text: 早报 }\n";
+    std::fs::write(dir.path().join("ip.yaml"), &text).unwrap();
+    let mut c = Config::load(&dir.path().join("ip.yaml")).unwrap();
+    c.database = database.clone();
+    let app = App::from_config(&c).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let r = router(Some(app.clone()));
+    tokio::spawn(async move { axum::serve(listener, r).await.unwrap() });
+    let mut ws = connect(addr, "").await.unwrap();
+    let mut n = 0;
+    let mut call = async |ws: &mut Ws, body: Value| {
+        n += 1;
+        request(ws, n, body).await
+    };
+    let ids = |r: &Value| -> Vec<String> {
+        r["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["spec"]["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // 新建：立即排上下次运行。
+    let weekly = json!({"id": "weekly", "description": "周报", "cron": "0 9 * * 1", "utc_offset": "+08:00",
+        "to": {"role": "macro", "agent": "macro-1"}, "text": "写本周宏观周报"});
+    let (r, _) = call(&mut ws, json!({"type": "save_schedule", "schedule": weekly})).await;
+    assert_eq!(ids(&r), ["daily", "weekly"], "{r}");
+    assert!(r["data"][1]["next_run_ms"].as_i64().is_some(), "{r}");
+    // 校验和 ip.yaml 一样，不过就不动。
+    for (spec, why) in [
+        (json!({"id": "x", "cron": "61 * * * *", "text": "x"}), "cron"),
+        (json!({"id": "x", "cron": "0 9 * * *", "text": " "}), "消息不能为空"),
+        (json!({"id": "a b", "cron": "0 9 * * *", "text": "x"}), "只能包含"),
+        (
+            json!({"id": "x", "cron": "0 9 * * *", "text": "x", "to": {"role": "macro", "agent": "nobody"}}),
+            "nobody",
+        ),
+        (
+            json!({"id": "x", "cron": "0 9 * * *", "utc_offset": "8", "text": "x"}),
+            "utc_offset",
+        ),
+    ] {
+        let (r, _) = call(&mut ws, json!({"type": "save_schedule", "schedule": spec.clone()})).await;
+        assert_eq!(r["ok"], false, "{spec}: {r}");
+        assert!(r["error"].as_str().unwrap().contains(why), "{why}: {r}");
+    }
+    assert_eq!(app.schedules().views().len(), 2);
+
+    // 停用 ip.yaml 里的：没有下次运行了。
+    let (r, _) = call(
+        &mut ws,
+        json!({"type": "set_schedule_enabled", "schedule_id": "daily", "enabled": false}),
+    )
+    .await;
+    assert_eq!(r["data"][0]["spec"]["enabled"], false, "{r}");
+    assert!(r["data"][0]["next_run_ms"].is_null(), "{r}");
+    let (r, _) = call(
+        &mut ws,
+        json!({"type": "set_schedule_enabled", "schedule_id": "nope", "enabled": true}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+
+    // 定时任务还指着 macro-2 时删不掉他；把 ip.yaml 里的定时任务删掉以后就能删。
+    let (r, _) = call(&mut ws, json!({"type": "delete_agent", "agent_id": "macro-2"})).await;
+    assert_eq!(r["ok"], false, "{r}");
+    let (r, _) = call(&mut ws, json!({"type": "delete_schedule", "schedule_id": "daily"})).await;
+    assert_eq!(ids(&r), ["weekly"], "{r}");
+    let (r, _) = call(&mut ws, json!({"type": "delete_agent", "agent_id": "macro-2"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    // 整个替换：改 cron、改成按路由分派。
+    let replaced = json!({"id": "weekly", "cron": "30 8 * * 1-5", "text": "工作日早报"});
+    let (r, _) = call(&mut ws, json!({"type": "save_schedule", "schedule": replaced})).await;
+    assert_eq!(r["data"][0]["spec"]["cron"], "30 8 * * 1-5", "{r}");
+    assert!(r["data"][0]["spec"].get("to").is_none(), "{r}");
+    drop(ws);
+    app.shutdown().await;
+
+    // 重启后照旧：ip.yaml 的 daily 删掉了，weekly 是改过的。
+    let app = App::from_config(&c).await.unwrap();
+    let views = app.schedules().views();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].spec.id, "weekly");
+    assert_eq!(views[0].spec.cron, "30 8 * * 1-5");
     app.shutdown().await;
 }

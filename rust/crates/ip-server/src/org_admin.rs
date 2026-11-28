@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::App;
 use crate::config::{AgentConfig, Config};
+use crate::schedule::{ScheduleSpec, ScheduleView};
 
 const KEY: &str = "org.console";
 
@@ -42,6 +43,12 @@ pub struct Overlay {
     /// 删掉的 ip.yaml 里的岗位（第 ⑦ 项，D-44）。
     #[serde(default)]
     pub removed_roles: Vec<String>,
+    /// 新建或改过的定时任务（第 ⑧ 项，D-45），按 id 整个替换 ip.yaml 里的。
+    #[serde(default)]
+    pub schedules: Vec<ScheduleSpec>,
+    /// 删掉的 ip.yaml 里的定时任务。
+    #[serde(default)]
+    pub removed_schedules: Vec<String>,
 }
 
 /// 控制台建的或改过的一位员工。没有工作目录这一项：在线建的员工用默认工作目录。
@@ -65,6 +72,13 @@ impl Overlay {
             match c.roles.iter_mut().find(|r| r.id == role.id) {
                 Some(r) => *r = role.clone(),
                 None => c.roles.push(role.clone()),
+            }
+        }
+        c.schedules.retain(|s| !self.removed_schedules.contains(&s.id));
+        for spec in &self.schedules {
+            match c.schedules.iter_mut().find(|s| s.id == spec.id) {
+                Some(s) => *s = spec.clone(),
+                None => c.schedules.push(spec.clone()),
             }
         }
         c.agents.retain(|a| !self.removed_agents.contains(&a.id));
@@ -117,7 +131,8 @@ pub fn merge_at_startup(base: &Config, overlay: Overlay) -> (Config, Overlay) {
             tracing::info!(
                 roles = overlay.roles.len(),
                 agents = overlay.agents.len(),
-                removed = overlay.removed_agents.len() + overlay.removed_roles.len(),
+                schedules = overlay.schedules.len(),
+                removed = overlay.removed_agents.len() + overlay.removed_roles.len() + overlay.removed_schedules.len(),
                 "使用控制台改过的组织"
             );
             (merged, overlay)
@@ -341,6 +356,51 @@ pub async fn delete_agent(app: &App, id: &AgentId) -> Result<(), String> {
     .await
 }
 
+/// 新建一条定时任务，或按 id 整个替换（D-45）。回复改完后的整张表。
+pub async fn save_schedule(app: &App, spec: ScheduleSpec) -> Result<Vec<ScheduleView>, String> {
+    change(app, |_base, _current, overlay| {
+        overlay.removed_schedules.retain(|s| s != &spec.id);
+        overlay.schedules.retain(|s| s.id != spec.id);
+        overlay.schedules.push(spec);
+        Ok(())
+    })
+    .await?;
+    Ok(app.schedules().views())
+}
+
+/// 启用或停用一条定时任务（D-45）。回复改完后的整张表。
+pub async fn set_schedule_enabled(app: &App, id: &str, enabled: bool) -> Result<Vec<ScheduleView>, String> {
+    change(app, |_base, current, overlay| {
+        let Some(now) = current.schedules.iter().find(|s| s.id == id) else {
+            return Err(format!("没有定时任务 {id}"));
+        };
+        let mut next = now.clone();
+        next.enabled = enabled;
+        overlay.schedules.retain(|s| s.id != id);
+        overlay.schedules.push(next);
+        Ok(())
+    })
+    .await?;
+    Ok(app.schedules().views())
+}
+
+/// 删掉一条定时任务（D-45），ip.yaml 里的也行。回复改完后的整张表。
+pub async fn delete_schedule(app: &App, id: &str) -> Result<Vec<ScheduleView>, String> {
+    change(app, |base, current, overlay| {
+        if !current.schedules.iter().any(|s| s.id == id) {
+            return Err(format!("没有定时任务 {id}"));
+        }
+        overlay.schedules.retain(|s| s.id != id);
+        let in_yaml = base.schedules.iter().any(|s| s.id == id);
+        if in_yaml && !overlay.removed_schedules.iter().any(|s| s == id) {
+            overlay.removed_schedules.push(id.to_string());
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(app.schedules().views())
+}
+
 fn find_agent(app: &App, id: &AgentId) -> Result<Agent, String> {
     app.runtime
         .agents()
@@ -377,6 +437,7 @@ async fn change(
     edit(&admin.base, &current, &mut next_overlay)?;
     let next = next_overlay.apply(&admin.base);
     next.validate().map_err(|e| e.to_string())?;
+    let schedules = next.schedules().map_err(|e| e.to_string())?;
     let org = next.org();
     let agents: Vec<Agent> = next.agents.iter().map(AgentConfig::agent).collect();
     let router = Router::new(app.router().spec().clone(), &org, &agents)
@@ -423,13 +484,18 @@ async fn change(
     app.set_org(org.clone());
     app.set_router(router);
     app.set_workspaces(workspaces);
+    app.set_schedules(schedules);
+    let org_changed = current.roles != next.roles || current.agents != next.agents;
     let value = serde_json::to_value(&next_overlay).map_err(|e| e.to_string())?;
     let saved = rt.store().put_setting(KEY, value).await;
     *overlay = next_overlay;
-    rt.publish(RuntimeEvent::OrgChanged {
-        roles: org.roles.clone(),
-        agents: rt.agents(),
-    });
+    // 只改了定时任务时不推 org_changed：岗位和员工没变。
+    if org_changed {
+        rt.publish(RuntimeEvent::OrgChanged {
+            roles: org.roles.clone(),
+            agents: rt.agents(),
+        });
+    }
     saved
         .map(|_| ())
         .map_err(|e| format!("已经生效，但没能存下，重启后会回到原来的样子：{e}"))

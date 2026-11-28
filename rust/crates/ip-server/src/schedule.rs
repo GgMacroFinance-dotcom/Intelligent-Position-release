@@ -3,6 +3,9 @@
 //!
 //! 每次运行开一段新对话，消息署名“定时任务·<id>”。服务停机期间错过的时刻不补跑；
 //! 上次运行的时间和结果存在 `settings` 表的 `schedule.last.<id>` 里，控制台任务页能看到。
+//!
+//! 控制台和 App 能在线新建、改、停用、删除定时任务（`docs/ip/m2-spec.md` D-45），改动和在线改组织一样
+//! 存在数据库里叠在 ip.yaml 上（`org_admin.rs`）；改完整张表替换，调度循环马上按新表重算下次运行时间。
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -144,6 +147,29 @@ impl Schedules {
         self.items.iter().map(|(s, ..)| s).find(|s| s.id == id)
     }
 
+    /// 换表时带上旧表里还在的定时任务的上次运行记录。
+    pub(crate) fn carry_last_from(&self, old: &Schedules) {
+        let old = old.last.lock().unwrap_or_else(|p| p.into_inner());
+        let mut last = self.last.lock().unwrap_or_else(|p| p.into_inner());
+        for (spec, ..) in &self.items {
+            if let Some(run) = old.get(&spec.id) {
+                last.entry(spec.id.clone()).or_insert_with(|| run.clone());
+            }
+        }
+    }
+
+    /// 每条定时任务 `after_ms` 之后的下次运行时间。
+    fn plan(&self, after_ms: i64) -> Vec<(String, Option<i64>)> {
+        (0..self.items.len())
+            .map(|i| (self.items[i].0.id.clone(), self.next(i, after_ms)))
+            .collect()
+    }
+
+    fn next_for(&self, id: &str, after_ms: i64) -> Option<i64> {
+        let i = self.items.iter().position(|(s, ..)| s.id == id)?;
+        self.next(i, after_ms)
+    }
+
     /// `after_ms` 之后（不含）第一次运行的时间。
     fn next(&self, i: usize, after_ms: i64) -> Option<i64> {
         let (spec, cron, offset) = &self.items[i];
@@ -174,11 +200,12 @@ fn last_key(id: &str) -> String {
 
 /// 读回上次运行的记录（服务重启后控制台仍能看到）。
 pub(crate) async fn load_last(app: &App) {
-    for (spec, ..) in &app.schedules.items {
+    let schedules = app.schedules();
+    for (spec, ..) in &schedules.items {
         if let Ok(Some(v)) = app.runtime.store().setting(&last_key(&spec.id)).await
             && let Ok(run) = serde_json::from_value::<LastRun>(v)
         {
-            app.schedules
+            schedules
                 .last
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -190,7 +217,7 @@ pub(crate) async fn load_last(app: &App) {
 /// 立即运行一次（到点运行和控制台“立即运行”都走这里），记下结果。
 pub async fn run(app: &App, id: &str) -> Result<SendResult, String> {
     let spec = app
-        .schedules
+        .schedules()
         .get(id)
         .cloned()
         .ok_or_else(|| format!("没有定时任务 {id}"))?;
@@ -216,7 +243,7 @@ pub async fn run(app: &App, id: &str) -> Result<SendResult, String> {
     {
         tracing::warn!(schedule = id, error = %e, "定时任务的运行记录没存上");
     }
-    app.schedules
+    app.schedules()
         .last
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -254,30 +281,31 @@ async fn send(app: &App, spec: &ScheduleSpec) -> Result<SendResult, String> {
     })
 }
 
-/// 后台调度：到点运行，服务关闭时退出。没有定时任务时不启动。
+/// 后台调度：到点运行，服务关闭时退出。在线改了定时任务（D-45）时被叫醒，按新表从现在起重算下次运行时间。
 pub(crate) fn spawn(app: App) {
-    if app.schedules.is_empty() {
-        return;
-    }
     tokio::spawn(async move {
         let mut closing = app.closing.subscribe();
-        let n = app.schedules.items.len();
-        let start = now_ms();
-        let mut next: Vec<Option<i64>> = (0..n).map(|i| app.schedules.next(i, start)).collect();
+        let mut table = app.schedules();
+        let mut next = table.plan(now_ms());
         loop {
+            let current = app.schedules();
+            if !std::sync::Arc::ptr_eq(&current, &table) {
+                table = current;
+                next = table.plan(now_ms());
+            }
             let now = now_ms();
-            for (i, slot) in next.iter_mut().enumerate() {
+            for (id, slot) in &mut next {
                 if slot.is_some_and(|t| t <= now) {
-                    let id = app.schedules.items[i].0.id.clone();
-                    let _ = run(&app, &id).await;
-                    *slot = app.schedules.next(i, now);
+                    let _ = run(&app, id).await;
+                    *slot = table.next_for(id, now);
                 }
             }
             // 最多睡一分钟就重新看一次时钟，系统时间被调整时也不会错过太久。
-            let wake = next.iter().flatten().min().copied();
+            let wake = next.iter().filter_map(|(_, t)| *t).min();
             let wait = wake.map_or(60_000, |t| (t - now_ms()).clamp(0, 60_000));
             tokio::select! {
                 () = tokio::time::sleep(Duration::from_millis(wait.unsigned_abs())) => {}
+                () = app.schedules_changed.notified() => {}
                 _ = closing.wait_for(|c| *c) => return,
             }
         }
@@ -497,5 +525,56 @@ mod tests {
         for bad in ["08:00", "+8", "+08:60", "+15:00", "+08:00:00"] {
             assert_eq!(parse_offset(bad), None, "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    fn spec(id: &str, cron: &str, enabled: bool) -> ScheduleSpec {
+        ScheduleSpec {
+            id: id.into(),
+            description: String::new(),
+            cron: cron.into(),
+            utc_offset: "+00:00".into(),
+            to: None,
+            text: "x".into(),
+            enabled,
+        }
+    }
+
+    /// 在线改了定时任务（D-45）换表时：还在的带上上次运行记录，删掉的不带；停用的没有下次运行。
+    #[test]
+    fn new_table_keeps_last_runs_and_plans_from_now() {
+        let org = OrgSpec::default();
+        let old = Schedules::new(
+            vec![spec("a", "0 9 * * *", true), spec("b", "0 9 * * *", true)],
+            &org,
+            &[],
+        )
+        .unwrap();
+        let run = |at_ms| LastRun {
+            at_ms,
+            ok: true,
+            detail: "已交给 x".into(),
+            thread_id: None,
+        };
+        old.last.lock().unwrap().insert("a".into(), run(1));
+        old.last.lock().unwrap().insert("b".into(), run(2));
+        let new = Schedules::new(
+            vec![spec("a", "*/5 * * * *", true), spec("c", "0 9 * * *", false)],
+            &org,
+            &[],
+        )
+        .unwrap();
+        new.carry_last_from(&old);
+        let views = new.views();
+        assert_eq!(views[0].last_run.as_ref().map(|r| r.at_ms), Some(1));
+        assert!(views[1].last_run.is_none());
+        let plan = new.plan(0);
+        assert_eq!(plan[0], ("a".to_string(), Some(5 * 60_000)), "按新的 cron 从现在算");
+        assert_eq!(plan[1], ("c".to_string(), None), "停用的没有下次运行");
+        assert_eq!(new.next_for("b", 0), None, "删掉的不在新表里");
     }
 }
