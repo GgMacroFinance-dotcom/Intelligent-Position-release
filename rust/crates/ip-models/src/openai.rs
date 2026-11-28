@@ -105,6 +105,10 @@ impl ModelClient for OpenAiCompatible {
         });
         receiver
     }
+
+    fn max_concurrency(&self) -> Option<usize> {
+        Some(self.inner.config.max_concurrency.max(1))
+    }
 }
 
 #[derive(Serialize)]

@@ -1,35 +1,32 @@
-// 星球重要度缩放、AI 资源分配顺位传导与未来资源争用反馈的预留接口契约（2026-11-27）。
+// 星球重要度缩放、AI 资源分配顺位，和模型端点满了时谁先用的反馈（2026-11-27 预留，2026-11-28 接上主机）。
 //
 // =============================================================================
-// 【后端协议与调度空缺说明（BACKEND / WIRE GAP）—— 后端暂未执行，接口先行预留】
+// 【和主机的对接（m2-spec D-47，backlog F-23 ④）】
 // =============================================================================
 // 1. 交互与物理维度（与 orbit.dart 的三条轨道正交）：
 //    - 离太阳远近（轨道 0/1/2）= 紧急度（何时做）；
-//    - 星球体积大小（滚轮缩放 / 三栏左栏调节）= 重要度权重（0.0..1.0，给多少资源、冲突时谁先上）。
+//    - 星球体积大小（滚轮缩放 / 三栏左栏调节）= 重要度权重（0.0..1.0，冲突时谁先上）。
 //    - 太阳（幕僚长）是总调度中枢，不参与普通员工之间的大小缩放与顺位竞争。
 //
-// 2. WebSocket / 存储协议预留（`rust/crates/ip-core/src/org.rs` & `ip-server/src/protocol.rs`）：
-//    - 目前 `Agent` 只有 `{ id, role, name }`，尚未记录用户手动调节的重要度权重；
-//    - 建议后续在 `Agent` / 星图偏好中增加可选字段：
-//        * `importance: Option<f64>`          // 0.0..1.0，null 表示恢复系统自动计算
-//        * `importance_updated_at: Option<i64>` // Unix ms，同权重并发冲突时作为稳定破平依据
-//    - 建议后端开放两个管理/操控请求（由前端 [ImportanceSyncPort] 在防抖停手后调用）：
-//        * `set_agent_importance`：{ agent_id, importance, updated_at_ms } -> Agent
-//        * `clear_agent_importance`：{ agent_id } -> Agent
+// 2. 已接上：
+//    - 人调的重要度存在主机上（`list_agent_importance`、`set_agent_importance`、`clear_agent_importance`，
+//      事件 `agent_importance_changed`），各设备共用、重启后还在；旧主机没有这些请求时只留在本机。
+//      [ImportanceSyncPort] 的真实现在 `app_state.dart`。
+//    - 主机上每个模型端点满了时按重要度排队：协调员先，等了两分钟的其次，再按重要度，最后先来后到；
+//      人没调过的按 50% 算（这里按任务负荷算出的“自动大小”只在星图上用，主机不知道）。
+//    - 协调员的同事名单里写上人调过的重要度（取整到 10%），派活时参考。
+//    - 排队的样子以 `resource_contention` 事件推来（`list_resource_contention` 连上时拉一次），
+//      [LiveContentionFeed] 收着，天穹顶上和员工三栏窗口的重要度卡片里显示。
 //
-// 3. AI 资源分配与并发调度传导预留（`rust/crates/ip-runtime/src/agent.rs` & `budget.rs`）：
-//    - 未来后端接通后，可按 [PriorityAllocator] 的确定性规则将重要度传导至：
-//        (a) 全局优先级顺位（`#1, #2, ...`）：并发池/模型限流/共享工具槽位争用时按顺位放行；
-//        (b) 配额与模型倾斜：总预算池紧张时按 [PriorityAllocation.resourceShare] 加权分配，
-//            高顺位优先保留 `model.escalate` 资格，低顺位自动收紧至轻量默认模型；
-//        (c) 幕僚长调度上下文：将当前顺位注入太阳提示词，使 AI 拆活派单自然偏向大星球。
-//
-// 4. 未来资源分配冲突反馈预留（`RuntimeEvent::ResourceContention` -> [ContentionFeedbackPort]）：
-//    - 当出现全局并发上限、API 限流（429/RPM）、共享预算见底或单岗预算触顶时，后端可广播
-//      [ResourceContentionSnapshot]，明确列出“冲突原因 + 按重要度排出的先后队列 + 被顺延等待的星球”，
-//      前端届时直接订阅 [ContentionFeedbackPort] 即可在天穹和提示条中实时呈现，无需重构交互状态。
+// 3. 还没做（等维护者定）：
+//    - 配额与模型倾斜：总预算紧张时按 [PriorityAllocation.resourceShare] 加权，高顺位保留 `model.escalate`、
+//      低顺位收紧到默认模型（会改花费和质量）；
+//    - 模型限流（429）、共享预算见底、单岗预算触顶、共享工具争用这几种冲突的反馈（[ResourceContentionKind]
+//      里已经留了名字）；
+//    - [ResourceQueueDisposition.downgraded]、[ResourceQueueDisposition.paused] 两种结果。
 // =============================================================================
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -76,7 +73,7 @@ class PlanetImportanceOverride {
     'updated_at_ms': updatedAtMs,
   };
 
-  /// 预留给未来后端 WebSocket RPC 的建议载荷格式（当前不发送）。
+  /// `set_agent_importance` 请求的样子（真的请求由 `protocol/client.dart` 拼）。
   Map<String, Object?> toPlannedWireJson() => {
     'type': 'set_agent_importance',
     'agent_id': agentId,
@@ -257,10 +254,10 @@ class PriorityAllocator {
 }
 
 // =============================================================================
-// 预留传导接口 1：重要度同步端口（当前默认空实现，后端暂不执行）
+// 传导接口 1：重要度同步端口（真实现在 app_state.dart，m2-spec D-47）
 // =============================================================================
 
-/// 面向未来后端 `set_agent_importance` / `clear_agent_importance` RPC 的同步接口。
+/// 把人调的重要度交给主机（`set_agent_importance` / `clear_agent_importance`）的同步接口。
 abstract interface class ImportanceSyncPort {
   /// 用户通过滚轮（防抖停手后）或三栏左侧控件调整了某颗星球的重要度。
   Future<void> syncOverride(PlanetImportanceOverride override);
@@ -269,7 +266,7 @@ abstract interface class ImportanceSyncPort {
   Future<void> clearOverride(String agentId);
 }
 
-/// 当前阶段默认空实现：不向主机发送任何请求，仅保留本地前端缩放与顺位闭环。
+/// 空实现：不向主机发送任何请求，只留在本机（测试用）。
 class NoopImportanceSyncPort implements ImportanceSyncPort {
   const NoopImportanceSyncPort();
 
@@ -281,10 +278,10 @@ class NoopImportanceSyncPort implements ImportanceSyncPort {
 }
 
 // =============================================================================
-// 预留反馈接口 2：未来资源分配冲突与先后顺序反馈（当前仅定义契约，不渲染占位弹窗）
+// 反馈接口 2：资源争用时的先后顺序（主机 `resource_contention` 推送，m2-spec D-47）
 // =============================================================================
 
-/// 未来触发资源先后顺序调度的冲突类型。
+/// 触发资源先后顺序调度的冲突类型。主机现在只推 [concurrencyCap]，其余的名字先留着。
 enum ResourceContentionKind {
   /// 全局并发执行槽位已满。
   concurrencyCap,
@@ -337,7 +334,7 @@ class ResourceQueueEntry {
   final String reason;
 }
 
-/// 一次资源分配冲突的完整反馈快照（供未来天穹让行状态与队列浮条直接消费）。
+/// 一次资源分配冲突的完整反馈快照（天穹顶上的排队提示和员工三栏窗口的重要度卡片用）。
 @immutable
 class ResourceContentionSnapshot {
   const ResourceContentionSnapshot({
@@ -345,24 +342,96 @@ class ResourceContentionSnapshot {
     required this.occurredAtMs,
     required this.summary,
     required this.queue,
+    this.source = '',
   });
 
   final ResourceContentionKind kind;
+
+  /// 争的是哪一份资源，如模型端点名；同一份资源的新快照换掉旧的。
+  final String source;
   final int occurredAtMs;
   final String summary;
   final List<ResourceQueueEntry> queue;
 }
 
-/// 面向未来后端 `RuntimeEvent::ResourceContention` 推送流的反馈订阅端口。
+/// 接主机 `resource_contention` 推送的反馈订阅端口。
 abstract interface class ContentionFeedbackPort {
   /// 当前正在发生的资源冲突快照；无冲突时为 null。
   ResourceContentionSnapshot? get current;
 
-  /// 资源冲突状态变更流（未来接入 WebSocket 事件推送）。
+  /// 资源冲突状态变更流（WebSocket 事件推送）。
   Stream<ResourceContentionSnapshot?> get updates;
 }
 
-/// 当前阶段默认空实现：不产生任何模拟告警，界面保持安静。
+/// 按来源（模型端点）记着现在有人排队的快照（m2-spec D-47）。新快照换掉同一来源的旧快照，
+/// `queue` 为空的快照表示这个来源不挤了。
+class LiveContentionFeed implements ContentionFeedbackPort {
+  final _bySource = <String, ResourceContentionSnapshot>{};
+  final _updates = StreamController<ResourceContentionSnapshot?>.broadcast();
+
+  /// 现在有人排队的全部来源，最近变的在前。
+  List<ResourceContentionSnapshot> get active =>
+      _bySource.values.toList()..sort((a, b) => b.occurredAtMs.compareTo(a.occurredAtMs));
+
+  /// 最近变的那个来源；都不挤时为 null。
+  @override
+  ResourceContentionSnapshot? get current {
+    final all = active;
+    return all.isEmpty ? null : all.first;
+  }
+
+  @override
+  Stream<ResourceContentionSnapshot?> get updates => _updates.stream;
+
+  /// 这位员工在哪个来源的队伍里排队（不含正在用的），找不到时为 null。
+  ({ResourceContentionSnapshot snapshot, ResourceQueueEntry entry})? queuedFor(String agentId) {
+    for (final s in active) {
+      for (final e in s.queue) {
+        if (e.agentId == agentId && e.disposition == ResourceQueueDisposition.queued) {
+          return (snapshot: s, entry: e);
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 收到一个来源的新快照。
+  void apply(ResourceContentionSnapshot snapshot) {
+    if (snapshot.queue.isEmpty) {
+      _bySource.remove(snapshot.source);
+    } else {
+      _bySource[snapshot.source] = snapshot;
+    }
+    _emit(current);
+  }
+
+  /// 连上时整个换掉（主机只给现在有人排队的）。
+  void replaceAll(Iterable<ResourceContentionSnapshot> snapshots) {
+    _bySource
+      ..clear()
+      ..addEntries([
+        for (final s in snapshots)
+          if (s.queue.isNotEmpty) MapEntry(s.source, s),
+      ]);
+    _emit(current);
+  }
+
+  /// 断开或换主机时清空。
+  void clear() {
+    if (_bySource.isEmpty) return;
+    _bySource.clear();
+    _emit(null);
+  }
+
+  void _emit(ResourceContentionSnapshot? snapshot) {
+    if (!_updates.isClosed) _updates.add(snapshot);
+  }
+
+  /// 不再用时关掉推送流。
+  Future<void> close() => _updates.close();
+}
+
+/// 空实现：没有任何冲突（测试用）。
 class NoopContentionFeedbackPort implements ContentionFeedbackPort {
   const NoopContentionFeedbackPort();
 

@@ -122,6 +122,11 @@ fn daily_allows(request: &Request) -> bool {
             // 星图上拖员工换轨道：日常使用，各设备共用一张表（D-40）
             | Request::ListOrbitPins
             | Request::SetOrbitPins { .. }
+            // 星图上调星球大小（重要度）、看谁在排队：和轨道一样日常使用（D-47）
+            | Request::ListAgentImportance
+            | Request::SetAgentImportance { .. }
+            | Request::ClearAgentImportance { .. }
+            | Request::ListResourceContention
     )
 }
 
@@ -591,6 +596,18 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
         }
         Request::ListOrbitPins => to_json(serde_json::to_value(crate::star_map::list(app).await?)),
         Request::SetOrbitPins { changes } => to_json(serde_json::to_value(crate::star_map::set(app, changes).await?)),
+        Request::ListAgentImportance => to_json(serde_json::to_value(crate::star_map::list_importance(app).await?)),
+        Request::SetAgentImportance {
+            agent_id,
+            importance,
+            updated_at_ms,
+        } => to_json(serde_json::to_value(
+            crate::star_map::set_importance(app, agent_id, Some(importance), updated_at_ms).await?,
+        )),
+        Request::ClearAgentImportance { agent_id } => to_json(serde_json::to_value(
+            crate::star_map::set_importance(app, agent_id, None, None).await?,
+        )),
+        Request::ListResourceContention => to_json(serde_json::to_value(app.runtime.contention())),
         Request::ReadReport { agent_id, path } => {
             to_json(serde_json::to_value(crate::reports::read(app, &agent_id, &path).await?))
         }

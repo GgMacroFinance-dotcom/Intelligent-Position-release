@@ -41,4 +41,9 @@ pub type EventStream = mpsc::Receiver<Result<StreamEvent, ModelError>>;
 /// 一个模型端点。实现必须在后台任务里完成请求，`stream` 本身立刻返回。
 pub trait ModelClient: Send + Sync + 'static {
     fn stream(&self, request: ChatRequest) -> EventStream;
+
+    /// 端点同时在途的请求上限；`None` 是不限。运行时按它给员工排队（`docs/ip/m2-spec.md` D-47）。
+    fn max_concurrency(&self) -> Option<usize> {
+        None
+    }
 }
