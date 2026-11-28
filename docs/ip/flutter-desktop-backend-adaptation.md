@@ -1,160 +1,233 @@
 # Flutter 桌面宽屏外壳新功能与后端适配清单
 
-> 范围：本轮 `design/dusk-shell` 宽屏桌面外壳重构（全部前端改动位于 `apps/flutter/`，不涉及 `rust/` 与 `apps/desktop/`）。
-> 目的：汇总新加入的桌面端交互功能、代码里预留的 `TODO(backend-*)` / `BACKEND / WIRE GAP` 接口位置，以及全库扫描发现的隐性协议缺口，便于后端按需排期适配。
+> 范围：宽屏桌面外壳重构与持续迭代（全部前端改动位于 `apps/flutter/`，不涉及 `rust/` 与 `apps/desktop/`）。
+> 目的：基于最新 `main`（已含 PR #74–#80）与 Rust 后端源码逐项核对，明确哪些适配已经落地、哪些仍是当前真实存在的协议/运行时/存储缺口，便于后端按批次精准排期。
 >
-> **进展（2026-11-27）**：第一批（第 5、9、1 项）主机端已做，App 也接上了，规格见 `docs/ip/m2-spec.md` D-40；第 2 项也已做，规格见 D-41（任务和审批卡片的字段和这里建议的一致：`pending_approval`、`task_completion`，choice 0 通过、1 打回修改）。排期跟踪在 `docs/ip/backlog.md` F-23。第 3 项也已做，规格见 D-42（`create_role`、`create_agent`、`update_agent`、`delete_agent`、`celestial_style`、`org_changed`；和这里的建议不同：在线建的员工不能指定 `workspace`，事件合成一个 `org_changed`）；第 7 项也已做，规格见 D-44（`update_role` 整个替换岗位、`delete_role`，照第 3 项存数据库、不写回 ip.yaml；App 的“高级”页和岗位页能改岗位和员工）。第 8 项也已做，规格见 D-45（名字和这里建议的一样：`save_schedule`、`toggle` 叫 `set_schedule_enabled`、`delete_schedule`，存数据库、不写回 ip.yaml）。下面各项的“当前前端状态”是 PR #74 合并时的样子，已做的在总览表里标了。
+> **进展（2026-11-28 校准，基于 `origin/main` @ PR #80）**：
+> - **已落地并接入 App**：
+>   - **D-40（PR #75）**：第 **5 项**（`ThreadSummary.last_agent_id`）、第 **9 项**（`Role.coordinator`）、第 **1 项**（`list_orbit_pins` / `set_orbit_pins` + `orbit_pins_changed`）。
+>   - **D-41（PR #76）**：第 **2 项**（`TaskStatus::PendingApproval`、`ApprovalSubject::TaskCompletion`、choice 0 通过 / 1 打回修改、打回附言 `resolve_approval.note`）。
+>   - **D-42（PR #77）**：第 **3 项**（`create_role` / `create_agent` / `update_agent` / `delete_agent`、`celestial_style`、`org_changed`，存数据库并在启动时合并到 `ip.yaml`；注：在线建员工限制用默认工作目录，不开放自定义 `workspace`）。
+>   - **D-44（PR #79）**：第 **7 项**（`update_role` / `delete_role`，App 三栏右栏「高级」页和岗位页已支持管理权限在线改岗位和员工）。
+>   - **D-45（PR #81）**：第 **8 项**（`save_schedule` / `set_schedule_enabled` / `delete_schedule`，管理权限，存数据库、不写回 `ip.yaml`；定时任务表运行中可替换，调度循环常驻、换表时马上重算；App 定时任务页和员工面板能新建、编辑、启停、删除）。
+>   - **F-24 ①②（PR #78 & #80，D-43）**：主机端新增 `0003_turns.sql` 与 `ip-runtime/src/progress.rs`，提供 `list_progress -> ProgressBoard`（基于历史轮次与任务统计推算进度、ETA 与 14 种“要人看”的时间点），App 已接上 `list_progress`。
+> - **本轮桌面端新增功能 & 源码核出的剩余缺口**：新增第 **11–16 项**（执行小兵体系、顶部连续玻璃进度条与「小组进程」下拉卷帘对进度/日程的补全、轮次主动中止与级联全停、按员工/小兵粒度记账与只读模型槽查询、PG `0004` 迁移、权限矩阵审计），并同步细化了尚未落地的第 **4、6、8、10 项**。排期跟踪见 `docs/ip/backlog.md`（F-23、F-24）。
 >
-> **联调共通提示**：凡修改 `rust/crates/ip-core` 或 `rust/crates/ip-server/src/protocol.rs` 中的结构体或枚举，请同步重新生成 `apps/flutter/lib/src/protocol/wire.dart`；`apps/flutter/lib/src/protocol/models.dart` 会在编译期自动校验字段对齐。
+> **联调共通提示**：凡修改 `rust/crates/ip-core`、`rust/crates/ip-runtime` 或 `rust/crates/ip-server/src/protocol.rs` 中的结构体或枚举，请同步导出 TS 类型并重新生成 `apps/flutter/lib/src/protocol/wire.dart`；所有新增字段保持 `#[serde(default, skip_serializing_if = "Option::is_none")]` 确保向后兼容（特别注意 `org.rs` / `config.rs` 现有 `#[serde(deny_unknown_fields)]`）。
 
 ---
 
 ## 一、总览速查表
 
-| 编号 | 类别 | 功能 / 问题点 | 当前前端状态 | 建议后端落点 |
-|---|---|---|---|---|
-| **1**（已做，D-40） | 本轮新功能（显式预留） | 三条固定轨道手动拖拽落位 & 满环级联挤出同步 | 内存闭环（跨 980px 不丢），预留批量同步钩子 | `ip-core/src/org.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
-| **2**（已做，D-41） | 本轮新功能（显式预留） | 任务「完成 · 待审批」离轨停泊 & 双向审批回流 | 已兼容真实协议枚举；当前本地演示兜底 | `ip-core/src/task.rs`、`approval.rs`、`ip-runtime`、`ip-server` + 重生成 `wire.dart` |
-| **3**（已做，D-42） | 本轮新功能（显式预留） | 右下角 `+ 新建 Bot` 动态增删岗位/员工 & 星球形态持久化 | 本地 `AppState._localBots` 闭环，已备 Wire 载荷 | `ip-core/src/org.rs`、`ip-runtime/src/lib.rs`、`ip-server/src/config.rs` & `protocol.rs` & `ws.rs` |
-| **4** | 本轮新功能（显式预留） | 星球滚轮/左栏调重要度 → AI 资源分配传导 & 冲突先后反馈 | 仅开放缩放手感 + 顺位计算 + 空端口，后端暂不执行 | `ip-core/src/org.rs`、`ip-runtime/src/agent.rs` & `budget.rs`、`ip-server/src/protocol.rs` |
-| **5**（已做，D-40） | 全库扫出（隐性协议缺口） | 对话归属员工字段缺失（重启后左栏漏历史闲聊） | 仅靠内存 `threadAgent` + 任务/审批表拼凑 | `ip-core` / `ip-server` `ThreadSummary` & `list_threads` |
-| **6** | 全库扫出（隐性协议缺口） | 聊天输入框左下角 `+` 附件按钮禁用占位 | 按钮已摆位并禁用（提示主机暂不支持） | `ip-server` 上传端点 & `Send` / `MessageBody` 多模态协议 |
-| **7**（已做，D-44） | 全库扫出（隐性协议缺口） | 三栏右栏「高级」页与岗位页全只读（需改 `ip.yaml` 重启） | 只读展示，无法在线改模型/预算/职责/工具 | 与第 3 项合并：`update_role` / `update_agent` |
-| **8**（已做，D-45） | 全库扫出（隐性协议缺口） | 定时任务页仅支持查看与「立即运行一次」 | 无法新建/编辑 cron、启停或删除 | `ip-server/src/protocol.rs` & 定时任务持久化 |
-| **9**（已做，D-40） | 全库扫出（隐性协议缺口） | 中心「太阳（幕僚长）」身份靠名称/ID 字符串启发式猜测 | 依赖匹配 `coordinator`/`chief`/“协调”/“幕僚” | `ip-core/src/org.rs` `Role` 或 `Agent` 显式标记 |
-| **10** | 全库扫出（体验优化） | 缺少部分实时推送事件（报告/花费/组织/星图偏好） | 每轮结束防抖重拉全量列表；旧主机降级兼容 | `ip-runtime` `RuntimeEvent` |
+| 编号 | 状态 | 类别 | 功能 / 问题点 | 当前前端 / 主机现状 | 建议后端落点 |
+|---|---|---|---|---|---|
+| **1** | ✅ 已做（D-40） | 第一批适配 | 三条固定轨道手动拖拽落位 & 满环级联挤出同步 | 主机已提供 `list_orbit_pins` / `set_orbit_pins` / `orbit_pins_changed`，App 已接入 | — |
+| **2** | ✅ 已做（D-41） | 第二批适配 | 任务「完成 · 待审批」离轨停泊 & 双向审批回流 | 主机已提供 `pending_approval`、`task_completion`、打回 `note`，App 已接入 | — |
+| **3** | ✅ 已做（D-42） | 第二批适配 | `+ 新建 Bot` 动态增删岗位/员工 & 星球形态持久化 | 主机已提供 `create_role` / `create_agent` / `update_agent` / `delete_agent` / `celestial_style` / `org_changed`，App 已接入 | — |
+| **4** | ⬜ 待做（P2） | 显式预留 | 星球滚轮/左栏调重要度 → AI 优先级并发/预算调度 & 冲突反馈 | 前端已完成缩放手感、顺位计算与 `Noop` 端口；`openai.rs` 仍为 FIFO `Semaphore` | `ip-core/src/org.rs`、`ip-models/src/openai.rs`、`ip-runtime/src/agent.rs` & `budget.rs`、`ip-server/src/protocol.rs` |
+| **5** | ✅ 已做（D-40） | 协议缺口 | 对话归属员工字段（`ThreadSummary.last_agent_id`） | 主机与 App 均已接通（迁移 `0002_thread_agent.sql`） | — |
+| **6** | ⬜ 待做（P2） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 按钮已摆位并置灰提示主机暂不支持 | `ip-core/src/message.rs`、`ip-server` HTTP 上传端点、`ip-models` |
+| **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
+| **8** | ✅ 已做（D-45） | 协议缺口 | 定时任务热加载 & 客户端在线增删改启停 | 主机已提供 `save_schedule` / `set_schedule_enabled` / `delete_schedule`，换表时调度循环马上重算，App 已接入 | — |
+| **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
+| **10** | 🟡 部分完成（P2） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | `org_changed`、`orbit_pins_changed` 已落地；缺报告、费用、日程、取消与小兵事件 | `ip-runtime/src/lib.rs`、`ip-server/src/events.rs` & `reports.rs` |
+| **11** | ⬜ 待做（P1） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 前端本地闭环（4 种石雕形态 + 白石/鎏金 + 常驻/临时 + 三栏原位下钻 + `NoopSubAgentSyncPort`） | `ip-core/src/org.rs`、`ip-runtime/src/work.rs` & `progress.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
+| **12** | ⬜ 待做（P0） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
+| **13** | ⬜ 待做（P1） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | `Worker` 无 `CancellationToken`，轮次/外部引擎开始后无法中止或清空队列 | `ip-runtime/src/agent.rs` & `lib.rs`、`ip-engines`、`ip-server/src/protocol.rs` |
+| **14** | ⬜ 待做（P2） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday` 仅按 `RoleId` 聚合；缺只读 `list_model_slots` 与 `Agent` 能力字段 | `ip-runtime/src/budget.rs` & `lib.rs`、`ip-server/src/protocol.rs` |
+| **15** | ⬜ 待做（P1） | 🆕 源码扫出 | PostgreSQL `0004` 迁移与高频查询索引补全 | `0001–0003` 已到位；`tasks` 查 `thread_id`/`origin_thread_id` 仍扫 JSONB，缺 `schedule_runs` 与小兵/重要度表 | `ip-store/migrations/0004_*.sql`、`ip-store/src/lib.rs` & `writer.rs` |
+| **16** | ⬜ 待做（P0） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ws.rs::daily_allows()` 漏放 `ListSchedules`；新增小兵/中止/日程 RPC 需明确日常/管理边界 | `ip-server/src/ws.rs`、`ip-server/src/org_admin.rs` |
 
 ---
 
-## 二、本轮桌面新功能明确预留的 4 项后端适配
+## 二、待开发核心增进项详解（按优先级与模块）
 
-### 1. 三条通用轨道手动拖拽落位 & 满环级联挤出同步（`TODO(backend-orbit-sync)`）
+### 模块 A：顶部进度条 & 「小组进程」下拉卷帘（对应 `TopTaskProgressHud` + `SquadProgressPanel`）
+
+#### 12. 小组进程卷帘与日程 / 进度引擎补全（`TODO(backend-task-progress)`，**P0**）
 
 - **产品行为**：
-  - 宽屏天穹设有 3 条解耦的通用固定轨道：内环（`0`，上限 3）、中环（`1`，上限 4）、外环（`2`，上限 7；总常规容量 14，超额时外环软兜底）。
-  - 用户可手动拖拽任意非太阳星球吸附到目标环；满环时按确定性 1A 规则将最旧/最不急的星球级联挤向外侧轨道。
-  - 任务「完成 · 待审批」通过时自动解除该员工的手动轨道 pin，回自动排轨。
-- **需后端适配**：
-  1. 在 `Agent`（或星图布局偏好表）持久化两个可选字段：
-     - `orbit_track: Option<u8>`（`0 = 内环`、`1 = 中环`、`2 = 外环`、`null = 恢复自动`）
-     - `orbit_pinned_at: Option<i64>`（Unix ms，用于满环挤出破平）
-  2. 提供批量同步接口（WS RPC 或 `PATCH /star-map/orbit-pins`），接收 `changes: [{ agent_id, orbit_track, orbit_pinned_at }]`（包含用户拖入的员工与被级联挤出的员工），并同步多端。
-- **前端代码与注释位置**：
-  - 规则与协议约定：`apps/flutter/lib/src/ui/shell/orbit.dart`（L3–L36）
-  - 序列化结构 `OrbitPin.toJson()` / `OrbitPinChange`：`apps/flutter/lib/src/ui/shell/orbit.dart`（L45–L98）
-  - 全局状态：`apps/flutter/lib/src/app_state.dart`（L128–L131，`manualOrbitPins`）
-  - 批量同步预留钩子 `_syncOrbitChangesToBackend`：`apps/flutter/lib/src/ui/shell/desktop_shell.dart`（L475–L499）
+  - 顶部常驻 Apple Liquid Glass 连续进度条（紧挨左上角「待办」右侧，真实微缩 `CelestialBody` / `StoneCharm` 沿 `0%..100%` 轨道推进，右端客观英文状态 `6 running` / `5 active · 1 blocked` / `next 23:00` / `all clear`）。
+  - 点击或下拉后，进度条原地替换为**严格等宽**的「小组进程」下拉卷帘（Swiss 四纵轴对齐、方案 A 单层无闪烁悬停），自上而下呈现：活跃小组（组长行星进度弧 + 主任务航迹 + 嵌套伴飞小兵 + 右墙纯剩余时间 / `38m blocked`）→ `接下来 · 今日日程`（左侧时刻 + 裸浮行星 + 右墙历史均耗 `~10 min`）→ 底部 `待命 N` 裸浮行星行。
+  - 前端已对接 `origin/main` 的 `list_progress -> ProgressBoard`（F-24 ①），但在与 Rust 源码逐行对照后，仍有 **4 个真实缺口**需要补齐：
+- **需后端增进**：
+  1. **修复 `daily_allows()` 漏放只读 `ListSchedules`**（`rust/crates/ip-server/src/ws.rs` L88–L127）：
+     - 当前 `origin/main` 上 `ListSchedules` 未列入 `daily_allows()`，日常权限设备展开「小组进程」卷帘时拉不到「接下来 · 今日日程」。建议将只读 `Request::ListSchedules` 放行给 `Scope::Daily`（`RunSchedule` / 写操作仍保留给 `Scope::Admin`）。
+  2. **定时例行（`Schedule`）均耗统计与 `Task` 联动**（`rust/crates/ip-server/src/schedule.rs`）：
+     - `LastRun` 增加 `duration_ms: Option<i64>`（对应轮次 `TurnFinished` 时回填）；
+     - `ScheduleView` 增加 `avg_duration_ms: Option<i64>`（按近期成功运行计算中位数/均值，替换前端硬编码的 `avgMinutes: 6`）与 `today_runs: Vec<LastRun>`（准确区分今日已完成 / 运行中 / 失败 / 待触发）；
+     - 定时触发（`schedule::send`）支持自动创建带 `schedule_id: Option<String>` 的 `Task`（标记为例行类型），让运行中的定时任务天然以金色例行航迹同步进入 `list_progress`、顶部进度条和小组卷帘。
+  3. **`Task` 精确受阻计时 & 在线编辑 & 自报步骤（衔接 `progress-design.md` 第 5 节）**：
+     - `Task` 新增 `blocked_since_ms: Option<i64>`（进入 `Blocked` 时写入、解除阻塞时清空；目前前端只能用 `updated_at_ms` 近似，任务被编辑即重置 `38m blocked`）；
+     - `Request::UpdateTask` 与 `TaskUpdate` 扩展支持在线修改 `title`、`due_ms`；
+     - 后续 F-24 第二步落地时，在 `Task` 与员工工具 `work_tools::update_task` 增加可选自报字段 `step_index: Option<u32>`、`step_total: Option<u32>`、`step_summary: Option<String>`，并在 `ProgressBoard` 优先采用语义步骤短语。
+  4. **小组正式名称与小兵进度聚合**：
+     - `Role` 可选增加 `squad_name: Option<String>`（缺省由前端退回 `role.displayName`）；
+     - `ProgressBoard` 配合第 11 项返回小兵粒度的运行项，供卷帘在组长行下直接渲染真实小兵进度。
+- **前端代码位置**：
+  - `apps/flutter/lib/src/ui/shell/task_progress.dart`（`TaskProgressSnapshot.collect`、`TaskProgressSyncPort`）
+  - `apps/flutter/lib/src/ui/shell/task_progress_hud.dart`（`TopTaskProgressHud`、`SquadProgressPanel`）
+  - `apps/flutter/lib/src/app_state.dart`（`schedules` 拉取、`taskProgressSnapshot`）
 
 ---
 
-### 2. 任务「完成 · 待审批」离轨停泊 & 双向审批回流（`TODO(backend-completion-approval)`）
+#### 8. 定时任务热加载与客户端在线增删改启停（**P1**，与第 12 项协同）
+
+> **已做（PR #81，`docs/ip/m2-spec.md` D-45）**：下面三条都照做了，和建议不同的两处：启停叫 `set_schedule_enabled`（不叫 `ToggleSchedule`）；不推 `ScheduleChanged` 事件，三个请求都回复改完后的整张 `ScheduleView[]`。和第 12 项相关的日程均耗、`daily_allows` 放行 `ListSchedules` 不在这一项里，没做。
+
+- **Rust 源码核实缺口**：
+  - `rust/crates/ip-server/src/schedule.rs` 中 `Schedules.items: Vec<(ScheduleSpec, Cron, i64)>` 无锁且不可变；
+  - `schedule::spawn`（L258–L261）在启动时若 `app.schedules.is_empty()` 直接 `return`，导致运行期动态新增的第一条定时任务根本没有后台调度协程去触发；
+  - `protocol.rs` 仅开放 `ListSchedules` 和 `RunSchedule`，客户端无法新建、编辑 cron、启停或删除。
+- **需后端增进**：
+  1. 将 `Schedules.items` 升级为 `RwLock` 托管，持久化到 PostgreSQL（沿用 `rules::load_saved` / `org_admin` 的「数据库保存优先覆盖 `ip.yaml`」模式）；
+  2. `schedule::spawn` 改为常驻后台协程 + `tokio::sync::Notify`，列表更新时立即唤醒重算最近触发时刻；
+  3. 开放管理权限 RPC：`SaveSchedule`、`ToggleSchedule { schedule_id, enabled }`、`DeleteSchedule { schedule_id }`，并广播 `RuntimeEvent::ScheduleChanged`。
+- **前端代码位置**：`apps/flutter/lib/src/ui/admin/schedules_page.dart`、`apps/flutter/lib/src/ui/shell/agent_panel.dart`、`apps/flutter/lib/src/ui/shell/task_progress.dart`（`TaskProgressSyncPort.syncRoutineSaved`）。
+
+---
+
+### 模块 B：宇宙三层架构 — 执行小兵体系 & 轮次中止控制
+
+#### 11. 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离执行流与人工插话纠偏（`TODO(backend-subagents)`，**P1**）
 
 - **产品行为**：
-  - 当员工完成任务进入「已完成 · 待审批」时，其星球缩小脱离三条轨道并停泊到左中下底栏（释放 3/4/7 槽位，锁定不可拖拽），与左上角红绿灯待办、三栏工作大窗三处数据同源。
-  - **严格语义隔离**：现有的 `agent_question` 表示员工干活中途提问（未完成），继续留在内环，**不可**与「任务完成待审批」混用。
-  - 审批通过后结项、清除手动轨道 pin 并放大飞回自动排轨；审批打回后退回进行中并飞回活跃轨道。
-- **需后端适配（以下两路至少补齐其一，两路皆补时前端自动按 `agentId` 去重）**：
-  1. **任务状态枚举**：`TaskStatus` 增加 `pending_approval`（或 `awaiting_approval`），交付时将验收摘要写入 `Task.result`；审批通过改 `done`，打回改 `in_progress`。
-  2. **审批主体类型**：`ApprovalSubject` 增加 `task_completion`（或 `task_approval`），携带 `agent_id`、`task_id`、`thread_id?`、`deliverable?`；固定选项顺序 `choice 0 = 审批通过`、`choice 1 = 打回修改`。
-  3. 重新生成 `apps/flutter/lib/src/protocol/wire.dart`（当前未知 `TaskStatus` 落为空串，未知 `ApprovalSubject` 不解析 `agent_id`）。
-- **前端代码与注释位置**：
-  - 完整空缺文档与聚合提取 `CompletionApproval.extractFrom`：`apps/flutter/lib/src/ui/shell/completion_approval.dart`（L7–L176）
-  - 协议模型兼容 getter `Approval.isTaskCompletion` / `Task.isPendingApproval`：`apps/flutter/lib/src/protocol/models.dart`（L427–L444、L502–L532）
-  - 状态聚合、演示触发与审批动作 `decideCompletionApproval`：`apps/flutter/lib/src/app_state.dart`（L110–L127、L371–L430）
+  - 宇宙层级扩展为三层：**太阳（幕僚长） → 行星（组长级 Bot） → 石雕小卫星（执行小兵 Bot）**。
+  - 支持常驻编制（`persistent`）与任务临时分身（`ephemeral`）混合态；4 种石雕形态（`crescent` / `starlet` / `comet` / `cloud`）× 2 套材质配色（`stone` 白石 / `gold` 鎏金）。
+  - 天穹上平时在组长行星外侧极细倾斜副轨道静默绕行，悬停组长或小兵时平滑舒展显名；点击石雕卫星或组长左栏「麾下小兵」任意行，在同一个三栏 Liquid Glass 大窗内**原位下钻**到 `SubAgentPanel`（隔离步骤摘要 + 独立人工插话纠偏框 + 右栏三页 Inspector）。
+- **需后端增进（可复用 `rust/crates/ip-runtime/src/work.rs` 现有 `max_delegation_depth = 3`、`Task.depth` 与同源批量回醒机制）**：
+  1. **扩展 `Agent` / `AgentConfig` 从属与形态字段**（`rust/crates/ip-core/src/org.rs` & `ip-server/src/config.rs` & `org_admin.rs`）：
+     - `parent_agent_id: Option<AgentId>`（空 = 顶层太阳或组长；非空 = 某组长麾下执行小兵）
+     - `agent_tier: Option<"lead" | "worker">`（默认 `lead`）
+     - `lifecycle: Option<"persistent" | "ephemeral">`
+     - `specialty: Option<String>`（小兵专项职责与隔离系统提示词）
+     - `charm_style: Option<"crescent" | "starlet" | "comet" | "cloud">`
+     - `charm_tone: Option<"stone" | "gold">`
+     - `model_override: Option<String>`（可选覆盖组长默认轻量模型）
+     - `inherit_parent_budget: bool`（默认 `true`，计费与限额归属所属组长岗位）
+  2. **路由与对话隔离**：
+     - `Router` 与 `Shared::roster()` 默认不对用户顶层闲聊路由到 `worker` 小兵；小兵优先供所属组长通过新增工具 `spawn_sub_agent` 派生或指派；
+     - `ThreadSummary`（`ip-store`）增加 `kind: "direct" | "task" | "schedule" | "sub_agent"`，且 `ListThreads` 增加可选过滤 `include_sub_agents?: bool`（默认 `false`），防止小兵内部会话污染顶层历史列表。
+  3. **小兵管理与隔离插话 WS RPC**（接入前端 `SubAgentSyncPort`）：
+     - `SpawnSubAgent`：`{ parent_agent_id, id?, name, specialty, lifecycle, charm_style, charm_tone, model_override?, tools?, inherit_parent_budget? } -> SubAgent`
+     - `UpdateSubAgent`：`{ sub_agent_id, name?, specialty?, charm_style?, charm_tone?, lifecycle?, model_override?, tools? } -> SubAgent`
+     - `SteerSubAgent`：`{ sub_agent_id, text } -> Message`（写入小兵隔离会话并立即唤醒，**绝不写入组长主对话**）
+     - `DeleteSubAgent`：`{ sub_agent_id } -> null`
+  4. **实时广播事件与进度接入**：
+     - `RuntimeEvent` 新增 `SubAgentSpawned`、`SubAgentUpdated`、`SubAgentStatusChanged`、`SubAgentStepRecorded`、`SubAgentRetired`；
+     - `list_progress`（`ip-runtime/src/progress.rs`）同步纳入活跃小兵项，供顶部进度条和小组卷帘直接渲染。
+- **前端代码位置**：
+  - `apps/flutter/lib/src/ui/shell/sub_agent.dart`（模型、`toPlannedWireJson()`、`SubAgentSyncPort`）
+  - `apps/flutter/lib/src/ui/shell/stone_charm.dart`（4 种 3D 浮雕石雕绘制器）
+  - `apps/flutter/lib/src/ui/shell/sub_agent_panel.dart`（组长左栏「麾下小兵」与原位下钻三栏窗）
+  - `apps/flutter/lib/src/ui/shell/desktop_shell.dart`（副轨道绕行与悬停舒展）
+  - `apps/flutter/lib/src/app_state.dart`（本地闭环与 `subAgentSyncPort`）
 
 ---
 
-### 3. 右下角 `+ 新建 Bot` 动态增删岗位/员工 & 星球形态持久化（`TODO(backend-create-bot)`）
+#### 13. 运行中轮次主动中止 / 暂停与组长级联全停（**P1**，🆕 源码扫出）
 
-- **产品行为**：
-  - 用户从 9 种非太阳天体（水星、金星、地球、火星、木星、土星、天王星、海王星、恒星；严格排除太阳，允许重复选用）中挑选形态、输入名称，并可折叠配置绑定已有岗位或新建岗位（`model.default`、`model.escalate`、`budget_per_day_usd`、`tools`、`workspace`）。
-  - 当前在前端 `AppState._localBots` 闭环演示（可落轨、换轨、缩放重要度、查看配置与移除，但不向主机发送 `send`，避免触发 `UnknownAgent`）。
-- **需后端适配**：
-  1. **暴露管理权限 WS RPC**（注：`rust/crates/ip-runtime/src/lib.rs` 底层已有 `Runtime::add_role` 与 `Runtime::spawn_agent`，但 `ip-server` 目前仅开放只读 `list_roles` / `list_agents`）：
-     - `create_role`：`{ id, name?, description, model: { default, escalate? }, budget_per_day_usd? } -> Role`
-     - `create_agent`：`{ id, role, name, tools?, workspace?, celestial_style? } -> Agent`
-     - `update_agent`：`{ agent_id, name?, role?, tools?, workspace?, celestial_style? } -> Agent`
-     - `delete_agent`：`{ agent_id } -> null`
-  2. **持久化策略**：写回 `ip.yaml` 或迁入 PostgreSQL `ip` schema 并在重启 `ip serve` 时优先合并（类似 `rules::load_saved`）。
-  3. **星球形态字段**：在 `Agent` / `AgentConfig` 增加可选字段 `celestial_style: Option<String>`，合法值为 `mercury | venus | earth | mars | jupiter | saturn | uranus | neptune | star`（严禁 `sun`）。
-  4. **实时广播事件**：`RuntimeEvent` 新增 `RoleAdded` / `AgentSpawned` / `AgentRemoved`。
-- **前端代码与注释位置**：
-  - 完整 5 点空缺文档与预留 Wire 载荷 `CreateBotDraft.toPlannedWireJson`：`apps/flutter/lib/src/ui/shell/local_bot.dart`（L3–L43、L132–L154）
-  - 本地闭环与待替换 RPC 入口 `createLocalBot` / `removeLocalBot` / `celestialOverrides`：`apps/flutter/lib/src/app_state.dart`（L189–L303）
-  - 星图覆盖注入口 `buildStarMap(celestialOverrides: ...)`：`apps/flutter/lib/src/star_map.dart`（L210–L236）
-  - 前端说明与占位区：`apps/flutter/lib/src/ui/shell/create_bot_dialog.dart`（L1155–L1165）、`apps/flutter/lib/src/ui/shell/agent_panel.dart`（L495–L560）
+- **Rust 源码核实缺口**：
+  - `rust/crates/ip-runtime/src/agent.rs` 中 `Worker::run` / `Worker::turn` 目前没有任何 `CancellationToken`；
+  - 虽然 `ip-models/src/openai.rs`（L96–L99）在 receiver drop 时能取消 HTTP 流，但 `Runtime` 无法主动中断正在执行的工具调用、外部引擎子进程（Codex / Claude Code）或清空 `inbox` 中排队待处理的 `Work`；
+  - 前端小兵面板的「单兵暂停 / 恢复」与组长「全停麾下小兵」目前只能改本地状态。
+- **需后端增进**：
+  1. 在 `AgentEntry` 增加 per-turn `CancellationToken` 与 `paused: AtomicBool`；
+  2. 新增 RPC：`StopAgent { agent_id, cascade_sub_agents?: bool }`、`StopSubAgent { sub_agent_id }`、`PauseSubAgent { sub_agent_id }`、`ResumeSubAgent { sub_agent_id }`；
+  3. 触发中止时立即 drop 模型流 / 终止外部引擎子进程、排空未开始队列，并广播 `RuntimeEvent::TurnCancelled { agent_id, thread_id }`；
+  4. 保障容错隔离：单兵中止/暂停/失败不拖垮同组其他小兵；组长 `cascade_sub_agents: true` 时服务端级联中止其麾下全部活跃小兵。
 
 ---
 
-### 4. 星球滚轮/左栏调重要度 → AI 资源分配传导 & 冲突先后顺序反馈（预留接口，后端暂未执行）
+### 模块 C：高阶调度、可观测性、多模态与实时事件
 
-- **产品行为**：
-  - 与「轨道 = 紧急度」正交，引入「星球大小 = 重要度（`0.0..1.0`，对应球径 `18px..48px`）」：
-    - 天穹上悬停任意在轨非太阳星球滚轮即可平滑放大/缩小，滚动当下短暂浮现 `重要度 XX% · 顺位 #N`（停滚 1.1s 淡出，太阳不参与）；
-    - 三栏大窗左侧底部支持滑块 / `-` / `+` 调节与一键 `复位`。
-  - 当前前端已实时算出全队确定性顺位 `#1..#N` 与归一化资源配额占比 `resourceShare`，所有后端传导与冲突反馈端口目前为 `Noop` 空实现（不发请求、不弹模拟告警）。
-- **需后端适配**：
-  1. **重要度持久化与 WS RPC**：
-     - `Agent` 新增 `importance: Option<f64>`（`0.0..1.0`，`null` 回自动）与 `importance_updated_at: Option<i64>`；
-     - 开放 `set_agent_importance { agent_id, importance, updated_at_ms }` 与 `clear_agent_importance { agent_id }`，由前端注入真实 `ImportanceSyncPort` 实现（滚轮已自带 300ms 防抖）。
-  2. **AI 分配与调度传导**（`rust/crates/ip-runtime/src/agent.rs` & `budget.rs`）：
-     - 并发槽上限、模型 API 限流（429/RPM/TPM）、共享工具（浏览器/MCP）争用时按「有效重要度 → 轨道 → 调权时间」排队放行；
-     - 团队预算紧张时按 `resourceShare` 加权倾斜，高顺位优先保留 `model.escalate` 资格，低顺位收紧至轻量默认模型；
-     - 将全队重要度顺位注入中心太阳（幕僚长）提示词上下文，影响拆活派单优先级。
-  3. **资源冲突反馈事件**（`RuntimeEvent::ResourceContention`）：
-     - 发生资源争用时推送冲突快照（`kind`、`occurred_at_ms`、`summary`、`queue[{ agent_id, rank, effective_importance, disposition, waiting_behind_agent_id?, reason }]`），接入 `ContentionFeedbackPort` 即可实时显形。
-- **前端代码与注释位置**：
-  - 完整契约、载荷 `toPlannedWireJson`、顺位计算器 `PriorityAllocator` 及两大预留端口 `ImportanceSyncPort` / `ContentionFeedbackPort`：`apps/flutter/lib/src/ui/shell/planet_importance.dart`（L3–L32、L80–L85、L194–L375）
-  - 全局状态与端口挂载：`apps/flutter/lib/src/app_state.dart`（L133–L188）
-  - 滚轮防抖钩子：`apps/flutter/lib/src/ui/shell/desktop_shell.dart`（L104–L106、L238–L267）
-  - 星图重要度覆盖注入口：`apps/flutter/lib/src/star_map.dart`（L212–L214、L285–L295）
+#### 4. 星球重要度持久化 → AI 并发/预算调度传导 & 资源冲突反馈（**P2**）
+
+- **Rust 源码核实缺口**：
+  - `rust/crates/ip-models/src/openai.rs`（L62）当前使用普通 FIFO `tokio::sync::Semaphore` 控制 `max_concurrency`，高重要度星球无法在并发打满或 429 限流时插队放行；
+  - `rust/crates/ip-runtime/src/budget.rs` 仅有单岗位硬上限截断（超限即报错），尚无团队预算紧张时按权重倾斜/降级策略；
+  - `rust/crates/ip-runtime/src/prompt.rs` 未向中心太阳（幕僚长）注入全队重要度顺位。
+- **需后端增进**：
+  1. **持久化与 RPC**：`Agent` 新增 `importance: Option<f64>`（`0.0..1.0`，`null` 回自动）与 `importance_updated_at: Option<i64>`；开放 `SetAgentImportance { agent_id, importance, updated_at_ms }` 与 `ClearAgentImportance { agent_id }`（接入前端 `ImportanceSyncPort`，滚轮已自带 300ms 防抖）。
+  2. **优先级并发与预算传导**：将端点并发闸门升级为**优先级信号量/优先级等待队列**（按「有效重要度 → 轨道 → 调权时间」排队放行）；预算紧张时高顺位保留 `model.escalate`，低顺位回退 `model.default`；将全队顺位注入幕僚长系统提示词影响派单先后。
+  3. **冲突事件**：争用发生时推送 `RuntimeEvent::ResourceContention { kind, occurred_at_ms, summary, queue[...] }`（接入前端 `ContentionFeedbackPort`）。
+- **前端代码位置**：`apps/flutter/lib/src/ui/shell/planet_importance.dart`、`apps/flutter/lib/src/app_state.dart`、`apps/flutter/lib/src/ui/shell/desktop_shell.dart`。
 
 ---
 
-## 三、全库扫描发现的 6 项桌面端隐性协议缺口
+#### 14. 按员工 / 小兵粒度记账 & 只读模型槽/能力查询（**P2**，🆕 源码扫出）
 
-### 5. 对话归属员工字段缺失（重启后左栏「XX 的对话」漏历史闲聊）
-- **问题**：`list_threads` 返回的 `ThreadSummary` 不含归属员工字段，前端目前仅靠当次运行内存缓存 `threadAgent` + 任务表 + 审批表拼凑；App 重启后，未绑定任务/审批的普通历史对话不会出现在对应员工左栏列表里，必须点开过一次历史才恢复识别。
-- **建议适配**：`ThreadSummary` 增加 `last_agent_id: Option<AgentId>`（或 `agent_ids: Vec<AgentId>`），可选支持 `list_threads { agent_id?: ... }`。
-- **代码位置**：`apps/flutter/lib/src/ui/shell/agent_panel.dart`（L32–L73）、`apps/flutter/lib/src/app_state.dart`（L97–L98、L752–L766）。
-
-### 6. 聊天输入框 `+` 附件按钮占位但后端暂不支持
-- **问题**：聊天输入框左下角已摆好 `+` 附件按钮，当前 `onPressed: null` 置灰禁用，提示 `附件（主机还不支持）`。
-- **建议适配**：补充文件/图片上传端点，并在 `Send` 请求及 `MessageBody` 中支持附件字段与多模态透传。
-- **代码位置**：`apps/flutter/lib/src/ui/chat_page.dart`（L559–L566）。
-
-### 7. 三栏大窗右栏「高级」页 & 岗位页全只读
-- **问题**：目前只能查看岗位模型、预算与说明，修改仍需手改主机 `ip.yaml` 并重启。
-- **建议适配**：与第 3 项合并补齐 `update_role` / `update_agent`。
-- **代码位置**：`apps/flutter/lib/src/ui/shell/agent_panel.dart`（L1607–L1663）、`apps/flutter/lib/src/ui/roles_page.dart`（L32）。
-
-### 8. 定时任务仅支持查看与「立即运行一次」
-- **问题**：设置 → 定时任务页与三栏大窗「概况」里的定时任务卡片仅支持 `list_schedules` 和 `run_schedule`，无法在客户端增删改或启停。
-- **建议适配**：如需客户端闭环管理，新增 `save_schedule` / `toggle_schedule` / `delete_schedule` 并支持持久化覆盖 `ip.yaml`。
-- **代码位置**：`apps/flutter/lib/src/ui/admin/schedules_page.dart`（L2、L70–L82）、`apps/flutter/lib/src/ui/shell/agent_panel.dart`（L1245–L1363）。
-
-### 9. 中心「太阳（幕僚长）」身份靠名称/ID 字符串启发式猜测
-- **问题**：协议层无显式总协调员标记，前端靠匹配岗位 `id` 含 `coordinator` / `chief` 或中文含“协调”/“幕僚”判断太阳归属；一旦修改岗位名或 ID，中心太阳会变为空位。
-- **建议适配**：在 `Role` 或 `Agent` 上提供显式字段 `is_coordinator: bool`（或 `kind: coordinator | worker`）。
-- **代码位置**：`apps/flutter/lib/src/star_map.dart`（L1–L3、L166–L172）、`apps/flutter/lib/src/ui/shell/agent_panel.dart`（L616–L618）、`apps/flutter/lib/src/ui/shell/agent_sheet.dart`（L1147）。
-
-### 10. 部分状态缺少实时推送事件（前端靠防抖重拉全量列表兜底）
-- **问题**：`RuntimeEvent` 尚无报告新增、费用变动、定时任务变更、组织/星图布局变更事件，前端在每轮结束用 300ms/500ms/800ms 定时器重拉列表；旧版主机上 `list_memory_off_threads` 与 `get_notify_settings` 需 `try/catch` 降级。
-- **建议适配（优化项）**：按多端强一致需求逐步补齐 `ReportChanged` / `SpendChanged` / `OrgChanged` / `StarMapPrefsChanged`。
-- **代码位置**：`apps/flutter/lib/src/app_state.dart`（L683–L694、L843–L888）、`apps/flutter/lib/src/protocol/models.dart`（L82–L104）。
+- **Rust 源码核实缺口**：
+  - `rust/crates/ip-runtime/src/budget.rs` 与 `SpendToday`（`ip-runtime/src/lib.rs` L245–L257）目前只按 `RoleId` 聚合费用与 token；同岗位多位员工或组长麾下多名小兵无法区分各自消耗（小兵右栏 Inspector 的 `tokenEstimate` 无法接真值）。
+  - `ip-server` 没有只读接口列出主机在 `ip.yaml` 中已配置的端点与模型槽（新建 Bot 与在线改岗位表单目前只能手填 `<端点>/<模型>` 字符串，容易拼错被校验拒掉）。
+  - `Agent` 下发给前端时不包含 `tools_enabled` / `engine_kind` / `mcp_servers` 只读能力摘要。
+- **需后端增进**：
+  1. `SpendToday` 新增可选 `by_agent: BTreeMap<AgentId, AgentSpend>`（含当日 `usd` 与 `Usage`）；
+  2. 新增只读 RPC `ListModelSlots`（返回已配置端点名、可用模型与是否已配价格，**严禁泄露任何 API key 或环境变量值**）；
+  3. `Agent` 补充非敏感只读字段 `tools_enabled: bool`、`engine_kind: Option<String>`、`mcp_servers: Vec<String>`。
 
 ---
 
-## 四、非后端本地/平台备忘（无需后端改动）
+#### 6. 聊天多模态附件上传与透传（**P2**）
 
-- **外观深浅色仅存内存**：`apps/flutter/lib/src/ui/shell/settings.dart`（L18–L19，`themeChoice`），重启 App 会复位，后续只需前端落本机存储。
-- **桌面端离线推送**：`apps/flutter/lib/src/push/lock_push.dart`（L1–L20）与 `apps/flutter/lib/src/ui/me_page.dart`（L180–L202）目前仅移动端接入 `ip-relay` 锁屏推送，桌面端走前台常驻连接 + 系统通知。
-- **纯前端视觉/交互层**：文艺复兴字符画天穹与天体着色器（`apps/flutter/shaders/*`，含旧版恒星平滑圆切与新建弹窗暗金液态流光）、窗顶切换栏等大等距对齐、跨 `980px` 缩放状态保留、本地演示环境变量（`IP_DEMO_PLANETS` / `IP_DEMO_APPROVALS`）均无需后端适配。
+- **现状缺口**：`apps/flutter/lib/src/ui/chat_page.dart`（L559–L566）左下角 `+` 按钮置灰占位；`rust/crates/ip-core/src/message.rs` 的 `Body` 仅含 `Text / ToolCall / ToolResult / Summary`。
+- **需后端增进**：新增受鉴权 HTTP 上传/下载端点（`POST /attachments`、`GET /attachments/:id`，校验 MIME 与体积并存 `<data_dir>/attachments/`）；`Request::Send`（及 `SteerSubAgent`）与 `Body` 增加附件引用并在 `ip-models` 转为多模态内容透传。
 
 ---
 
-## 五、推荐后端排期顺序
+#### 10. 补齐剩余实时推送事件（**P2**）
 
-1. **第一批（协议小改动、收益立竿见影）**：第 **5 项**（`ThreadSummary.last_agent_id`）、第 **9 项**（`is_coordinator`）、第 **1 项**（`orbit_track` / `orbit_pinned_at`）。
-2. **第二批（核心桌面工作流闭环）**：第 **2 项**（`pending_approval` / `task_completion` + 重生成 `wire.dart`）、第 **3 + 7 项**（组织/岗位动态增删改 + `celestial_style` + 广播事件）。
-3. **第三批（调度传导与功能增强）**：第 **4 项**（重要度持久化 → `ip-runtime` 优先级并发/预算调度 & `ResourceContention` 事件）、第 **6 项**（聊天附件）、第 **8 项**（定时任务在线编辑）。
+- **现状**：`OrgChanged`（D-42）与 `OrbitPinsChanged`（D-40）已补齐；但报告新增、费用变动、定时任务变更、轮次取消仍缺少事件，前端靠防抖定时器重拉。
+- **需后端增进**：`RuntimeEvent` 按需补齐 `ReportChanged`、`SpendChanged`、`ScheduleChanged`、`TurnCancelled` 及第 11 项小兵事件，并纳入 `EventLog` 序号体系以支持断线 `since` 补发。
+
+---
+
+### 模块 D：存储迁移与权限安全基础设施
+
+#### 15. PostgreSQL `0004` 迁移与索引补全（**P1**，🆕 源码扫出）
+
+- **Rust 源码核实缺口**：当前已有 `0001_init.sql`、`0002_thread_agent.sql`、`0003_turns.sql`；但 `ip-store/src/lib.rs`（L371–L387）中 `task_by_thread` / `tasks_from_thread` 仍全表扫描 `tasks.json`，且尚未建 `schedule_runs`、小兵/重要度扩展表。
+- **需后端增进（`rust/crates/ip-store/migrations/0004_*.sql`）**：
+  1. `threads` 表增加 `kind TEXT NOT NULL DEFAULT 'direct'`、`title TEXT` 及复合索引 `(last_agent_id, kind, last_at_ms DESC)`；
+  2. `tasks` 表增加表达式索引：`(json->>'thread_id')`、`(json->>'origin_thread_id')`、`(json->>'assignee')`、`(json->>'schedule_id')`；
+  3. 新增 `schedule_runs` 表（记录每次触发时间、状态、`duration_ms`、`thread_id`，供计算真实 `avg_duration_ms` 与当日记录）；
+  4. 扩展组织持久化存储以承载小兵字段与 `Agent.importance` / `importance_updated_at`。
+
+---
+
+#### 16. 权限矩阵收口（`daily_allows`）与安全边界（**P0**，🆕 源码扫出）
+
+- **权限划分建议（`rust/crates/ip-server/src/ws.rs`）**：
+  - **放行 `Scope::Daily`（日常设备）**：`ListSchedules`（**当前漏放，需立即补上**）、`ListModelSlots`（只读，不含密钥）、`SteerSubAgent`、`StopAgent` / `StopSubAgent` / `PauseSubAgent` / `ResumeSubAgent`（若希望日常设备可随时喊停/纠偏；否则按安全策略归入 Admin）。
+  - **严限 `Scope::Admin`（管理设备）**：`SaveSchedule` / `ToggleSchedule` / `DeleteSchedule`、`SpawnSubAgent` / `UpdateSubAgent` / `DeleteSubAgent`、`SetAgentImportance` / `ClearAgentImportance`（若涉及预算倾斜）。
+- **路径与配置安全**：动态新建小兵延续 D-42 原则，默认不开放客户端随意传入任意宿主机 `workspace` 路径（或在确需自定义时严格校验白名单根目录、防路径穿越）。
+
+---
+
+## 三、已落地项历史记录（PR #75–#80 归档参考）
+
+| 原编号 | 规格编号 | 已落地能力摘要 |
+|---|---|---|
+| **1** | D-40（PR #75） | `list_orbit_pins` / `set_orbit_pins` + `orbit_pins_changed`，三轨手动固定多端同步 |
+| **2** | D-41（PR #76） | `TaskStatus::PendingApproval` + `ApprovalSubject::TaskCompletion` + `resolve_approval.note` 打回说明 |
+| **3** | D-42（PR #77） | `create_role` / `create_agent` / `update_agent` / `delete_agent` + `celestial_style` + `org_changed` |
+| **5** | D-40（PR #75） | `ThreadSummary.last_agent_id`（迁移 `0002_thread_agent.sql`），重启不丢普通历史对话归属 |
+| **7** | D-44（PR #79） | `update_role` / `delete_role`，App 三栏右栏「高级」页与岗位页支持在线编辑 |
+| **9** | D-40（PR #75） | `Role.coordinator` 显式标记中心太阳（幕僚长） |
+| **F-24 ①②** | D-43（PR #78 & #80） | `0003_turns.sql` + `ip-runtime/src/progress.rs` + `list_progress -> ProgressBoard` + App 进度接入 |
+
+---
+
+## 四、非后端本地 / 平台备忘（无需后端改动）
+
+- **外观深浅色持久化**：`apps/flutter/lib/src/ui/shell/settings.dart`（`themeChoice`），后续仅需前端落本机存储。
+- **桌面端离线推送**：`apps/flutter/lib/src/push/lock_push.dart` 目前仅移动端接入 `ip-relay`，桌面端走前台常驻连接 + 系统通知。
+- **纯前端视觉与交互层**：文艺复兴天穹与天体着色器、顶部连续玻璃进度条与等宽「小组进程」下拉卷帘（Swiss 四纵轴排版 + 方案 A 零闪烁悬停）、本地演示环境变量（`IP_DEMO_PLANETS` / `IP_DEMO_APPROVALS`）均无需后端适配。
+
+---
+
+## 五、推荐后续后端排期顺序
+
+1. **Batch A（P0 · 立竿见影修复与卷帘闭环）**：第 **16 + 12 项**（`daily_allows` 放行 `ListSchedules`、`LastRun.duration_ms` & `ScheduleView.avg_duration_ms`、日程触发关联 `Task(schedule_id)`、`Task.blocked_since_ms`、`UpdateTask` 支持改标题/截止时间）。
+2. **Batch B（P1 · 执行小兵与实时指挥闭环）**：第 **11 项**（组长-小兵从属关系、`spawn/update/steer/delete_sub_agent`、`ThreadSummary.kind`、`list_progress` 小兵维度）、第 **13 项**（`CancellationToken` 轮次中止/暂停与组长级联全停）、第 **8 项**（定时任务热加载与在线增删改启停）、第 **15 项**（PG `0004` 迁移与索引）。
+3. **Batch C（P2 · 资源调度、细粒度监控与多模态）**：第 **4 项**（重要度持久化 → 优先级并发闸门、预算软降级与 `ResourceContention`）、第 **14 项**（员工/小兵粒度记账 + 只读 `list_model_slots`）、第 **10 项**（补全剩余实时推送事件）、第 **6 项**（聊天多模态附件）。

@@ -31,8 +31,8 @@ enum PanelSection {
   final String label;
   final IconData icon;
 
-  /// 右栏（员工详情）默认开不开：对话开着，别的页收起，给中间多留地方。
-  bool get detailByDefault => this == PanelSection.chat;
+  /// 右栏（员工详情）默认统一先收起，把宽敞主空间留给中间对话与工作区；需要时再手动展开。
+  bool get detailByDefault => false;
 }
 
 /// 打开一位员工最相关的对话（和原来星图一样）：在问你的、受阻或在做的任务的执行对话、这次打开过的；

@@ -142,6 +142,12 @@ class TopLeftInboxWidget extends StatefulWidget {
     this.onOpenAgent,
   });
 
+  /// 有待办时紧凑卡片固定宽度（供右侧并发进度条精确贴齐与平滑右让）。
+  static const double compactWidth = 276.0;
+
+  /// 展开态完整待办浮层固定宽度（供右侧并发进度条平滑右让）。
+  static const double expandedWidth = 356.0;
+
   final bool expanded;
   final double maxHeight;
   final ValueChanged<bool> onExpandedChanged;
@@ -487,7 +493,7 @@ class _CompactInboxWidget extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onExpand,
         child: _LiquidGlass(
-          width: 276,
+          width: TopLeftInboxWidget.compactWidth,
           radius: 20,
           padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
           child: Column(
@@ -691,7 +697,7 @@ class _ExpandedInboxCard extends StatelessWidget {
 
     return _LiquidGlass(
       key: const ValueKey('inbox-widget-expanded'),
-      width: 356,
+      width: TopLeftInboxWidget.expandedWidth,
       maxHeight: maxHeight,
       radius: 20,
       expanded: true,

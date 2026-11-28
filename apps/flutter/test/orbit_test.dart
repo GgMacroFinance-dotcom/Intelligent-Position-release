@@ -1,7 +1,12 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/protocol/models.dart';
 import 'package:ip_app/src/star_map.dart';
 import 'package:ip_app/src/ui/shell/orbit.dart';
+
+import 'harness.dart';
 
 BotBody _body(String id, {double urgency = 0.0, double importance = 0.5, bool working = false}) => BotBody(
   agent: Agent(id: id, role: 'worker', name: id),
@@ -145,5 +150,68 @@ void main() {
     expect(json, {'orbit_track': 1, 'orbit_pinned_at': 1764200000000});
     expect(OrbitPin.fromJson(json), pin);
     expect(OrbitPin.fromJson({'orbit_track': 9}), isNull);
+  });
+
+  testWidgets('带石雕小兵的星球拖拽换轨不中断，拖至目标环附近正确吸附并写入 manualOrbitPins', (tester) async {
+    final h = Harness();
+    h.host.handlers['list_roles'] = (_) => [
+      {
+        'id': 'coordinator',
+        'name': '协调员',
+        'description': '统筹',
+        'model': {'default': 'openai/gpt-6-astra', 'escalate': null},
+        'budget_per_day_usd': 10.0,
+      },
+      {
+        'id': 'research',
+        'name': '研究',
+        'description': '研报',
+        'model': {'default': 'openai/gpt-6-luna', 'escalate': null},
+        'budget_per_day_usd': 4.0,
+      },
+    ];
+    h.host.handlers['list_agents'] = (_) => [
+      {'id': 'chief', 'role': 'coordinator', 'name': '小协'},
+      {'id': 'alpha', 'role': 'research', 'name': '小研'},
+    ];
+    h.host.handlers['list_approvals'] = (_) => const <Object>[];
+
+    // 为 alpha 配上 3 名环绕的石雕小兵（回归验证：开始拖动隐藏小兵副轨道时不能触发组长手势 onPanCancel）
+    h.state.seedDemoSubAgents(const [(agentId: 'alpha', agentName: '小研')], nowMs: 1700000000000);
+    await h.savePaired();
+    await h.start(tester, size: const Size(1280, 800));
+
+    // 计算与 DesktopShell 相同的三条环几何，算出内环(0)右侧一处落点
+    const size = Size(1280, 800);
+    final center = Offset(size.width / 2, size.height * 0.48);
+    final maxRx = OrbitPose.fitOuterRx(
+      width: size.width,
+      topRoom: center.dy - 96,
+      bottomRoom: size.height - center.dy - 118,
+    );
+    final minRx = math.min(math.max(80.0 + 130.0, maxRx * OrbitTrack.all.first.frac), maxRx * 0.72);
+    final orbit = OrbitGeometry(center: center, minRx: minRx, maxRx: maxRx);
+    final innerTarget = OrbitPose.projectTrack(orbit, OrbitTrack.all[0], -math.pi / 2).position;
+
+    // alpha 默认空闲在外环(2)，按住拖动到内环(0)目标点
+    final startPos = tester.getCenter(find.byKey(const ValueKey('planet-alpha')));
+    final gesture = await tester.startGesture(startPos);
+    await tester.pump();
+    // 分多步移动到内环，确保越过 6px 拖拽阈值且整个过程手势不被中断
+    for (var step = 1; step <= 8; step++) {
+      await gesture.moveTo(Offset.lerp(startPos, innerTarget, step / 8)!);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    // 拖拽吸附态：内环徽章显示「吸附」
+    expect(find.descendant(of: find.byKey(const ValueKey('orbit-badge-0')), matching: find.text('吸附')), findsOneWidget);
+
+    // 松手落位：写入 manualOrbitPins 到内环(0)，且小兵副轨道恢复显示
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(h.state.manualOrbitPins['alpha']?.trackId, 0);
+    expect(find.byKey(ValueKey('subagent-orb-${h.state.subAgentsForParent('alpha').first.id}')), findsOneWidget);
+
+    await h.stop(tester);
   });
 }

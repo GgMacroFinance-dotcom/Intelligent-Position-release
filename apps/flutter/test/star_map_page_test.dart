@@ -383,8 +383,12 @@ void main() {
     expect(find.byType(AgentPanel), findsOneWidget);
     expect(find.text('小协的对话'), findsOneWidget);
     expect(find.byType(ThreadView), findsOneWidget);
-    // 单员工面板里的输入框不显示多余的“发给谁”下拉框。
+    // 单员工面板里的输入框不显示多余的“发给谁”下拉框，且右栏默认收起。
     expect(find.descendant(of: find.byType(Composer), matching: find.byType(DropdownButton<String?>)), findsNothing);
+    expect(find.byType(AgentSheetContent), findsNothing);
+    // 手动展开右栏后查看概况，且后续切换员工会记住本次会话的展开状态。
+    await tester.tap(find.byTooltip('展开员工详情'));
+    await tester.pumpAndSettle();
     expect(find.byType(AgentSheetContent), findsOneWidget);
     expect(find.text('幕僚长在中心，统筹派活。'), findsOneWidget);
     expect(find.text('为什么这么大'), findsOneWidget);

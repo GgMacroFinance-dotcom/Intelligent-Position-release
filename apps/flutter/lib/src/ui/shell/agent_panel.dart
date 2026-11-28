@@ -27,6 +27,7 @@ import 'local_bot.dart';
 import 'orbit.dart';
 import 'planet_importance.dart';
 import 'settings.dart';
+import 'sub_agent_panel.dart';
 import 'tokens.dart';
 import '../rework_note.dart';
 import '../org_editor.dart';
@@ -90,6 +91,9 @@ class AgentPanel extends StatelessWidget {
     required this.onSelectAgent,
     required this.onToggleDetail,
     required this.onClose,
+    this.activeSubAgentId,
+    this.onSelectSubAgent,
+    this.onBackToLead,
     this.expanded = false,
     this.onToggleExpand,
   });
@@ -104,6 +108,12 @@ class AgentPanel extends StatelessWidget {
 
   /// 右栏点 [[关联]]：换成那位员工。
   final void Function(String agentId) onSelectAgent;
+
+  /// 方案 1：原位下钻到该组长行星麾下的某名执行小兵（石雕卫星）。
+  final String? activeSubAgentId;
+  final ValueChanged<String>? onSelectSubAgent;
+  final VoidCallback? onBackToLead;
+
   final VoidCallback onToggleDetail;
   final VoidCallback onClose;
   final bool expanded;
@@ -114,6 +124,21 @@ class AgentPanel extends StatelessWidget {
     final state = AppScope.of(context);
     final s = Shell.of(context);
     final b = agentId == null ? map.chief : map.byId(agentId!);
+    final activeSub = (b != null && activeSubAgentId != null) ? state.subAgentById(activeSubAgentId!) : null;
+    if (b != null && activeSub != null && activeSub.parentAgentId == b.agent.id) {
+      return SubAgentPanel(
+        map: map,
+        parentBody: b,
+        subAgent: activeSub,
+        detailOpen: detailOpen,
+        expanded: expanded,
+        onBackToLead: onBackToLead ?? () {},
+        onSelectSubAgent: onSelectSubAgent ?? (_) {},
+        onToggleDetail: onToggleDetail,
+        onClose: onClose,
+        onToggleExpand: onToggleExpand,
+      );
+    }
     final pendingCompletion = b == null ? null : state.completionApprovalForAgent(b.agent.id);
 
     // 不管有没有连上主机、有没有配幕僚长，始终保留左/中/右三栏原生窗口骨架。
@@ -130,6 +155,7 @@ class AgentPanel extends StatelessWidget {
             onToggleExpand: onToggleExpand,
             onOpenThread: onOpenThread,
             onNewChat: onNewChat,
+            onSelectSubAgent: onSelectSubAgent,
           ),
         ),
         Expanded(
@@ -270,9 +296,8 @@ class _CenterHeader extends StatelessWidget {
           children: [
             _bodyDot(state, map, b, 15),
             const SizedBox(width: 9),
-            Flexible(
+            Expanded(
               child: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
                   Flexible(
                     child: Text(
@@ -721,7 +746,7 @@ class _EmptyChatArea extends StatelessWidget {
   }
 }
 
-/// 左栏：顶上原生红绿灯 + 圆形玻璃“+ 新对话”，下面对话列表，底部安静的连接状态与设置入口。
+/// 左栏：顶上原生红绿灯 + 圆形玻璃“+ 新对话”，下面麾下小兵（非太阳组长）与对话列表，底部重要度与连接状态。
 class _AgentThreads extends StatelessWidget {
   const _AgentThreads({
     required this.map,
@@ -731,6 +756,7 @@ class _AgentThreads extends StatelessWidget {
     required this.onToggleExpand,
     required this.onOpenThread,
     required this.onNewChat,
+    required this.onSelectSubAgent,
   });
 
   final StarMap map;
@@ -740,6 +766,7 @@ class _AgentThreads extends StatelessWidget {
   final VoidCallback? onToggleExpand;
   final void Function(String threadId) onOpenThread;
   final void Function(String agentId) onNewChat;
+  final ValueChanged<String>? onSelectSubAgent;
 
   @override
   Widget build(BuildContext context) {
@@ -838,6 +865,12 @@ class _AgentThreads extends StatelessWidget {
             ),
           ),
         ),
+        if (b != null && b != map.chief && onSelectSubAgent != null)
+          LeadSquadSidebarSection(
+            parentAgentId: b.agent.id,
+            parentName: b.agent.name,
+            onSelectSubAgent: onSelectSubAgent!,
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 6, 12, 6),
           child: Text(
@@ -880,7 +913,7 @@ class _AgentThreads extends StatelessWidget {
                 ),
         ),
         if (b != null && b != map.chief) _SidebarImportanceControl(body: b, map: map),
-        const _SidebarConnectionFoot(),
+        const SidebarConnectionFoot(),
       ],
     );
   }
@@ -1065,9 +1098,9 @@ class _ImportanceStepButton extends StatelessWidget {
   }
 }
 
-/// 左栏最底下的连接状态与设置快捷入口（窗口打开时随时可看、可点）。
-class _SidebarConnectionFoot extends StatelessWidget {
-  const _SidebarConnectionFoot();
+/// 左栏最底下的连接状态与设置快捷入口（窗口打开时随时可看、可点，组长与小兵三栏窗共用）。
+class SidebarConnectionFoot extends StatelessWidget {
+  const SidebarConnectionFoot({super.key});
 
   @override
   Widget build(BuildContext context) {
