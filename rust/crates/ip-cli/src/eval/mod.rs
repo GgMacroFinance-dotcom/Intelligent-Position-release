@@ -24,8 +24,8 @@ use tokio::sync::broadcast::error::RecvError;
 #[derive(Args)]
 pub struct EvalArgs {
     /// 组织配置文件。
-    #[arg(long)]
-    config: PathBuf,
+    #[arg(long, required_unless_present = "rescore")]
+    config: Option<PathBuf>,
     /// 评测集文件。
     #[arg(long, default_value = "evals/macro-smoke.yaml")]
     set: PathBuf,
@@ -41,6 +41,9 @@ pub struct EvalArgs {
     /// 每题最多等多久（秒）。
     #[arg(long, default_value_t = 900)]
     timeout_secs: u64,
+    /// 不跑题：读之前 `--out` 写的结果（可以给好几份），把里面的任务题合起来重新算进度估计准不准。
+    #[arg(long, conflicts_with = "config")]
+    rescore: Vec<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -178,6 +181,9 @@ pub fn run(args: EvalArgs) -> anyhow::Result<()> {
 }
 
 async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
+    let Some(config_path) = &args.config else {
+        return rescore(&args.rescore);
+    };
     let text = std::fs::read_to_string(&args.set).with_context(|| format!("读取评测集 {}", args.set.display()))?;
     let set: EvalSet = serde_saphyr::from_str(&text).map_err(|e| anyhow::anyhow!("评测集格式不对：{e}"))?;
     let cases: Vec<&Case> = set
@@ -212,7 +218,7 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
         }
     }
 
-    let mut config = ip_server::Config::load(&args.config)?;
+    let mut config = ip_server::Config::load(config_path)?;
     let dir = std::env::temp_dir().join(format!("ip-eval-{}", ThreadId::new()));
     config.data_dir = dir.clone();
     config.channels.clear();
@@ -306,6 +312,30 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
     if passed < results.len() {
         std::process::exit(1);
     }
+    Ok(())
+}
+
+/// `--rescore`：从之前的结果里取出任务题的过程，合起来重新对答案。
+fn rescore(paths: &[PathBuf]) -> anyhow::Result<()> {
+    #[derive(Deserialize)]
+    struct Saved {
+        cases: Vec<SavedCase>,
+    }
+    #[derive(Deserialize)]
+    struct SavedCase {
+        progress: Option<progress::Trace>,
+    }
+    let mut traces = Vec::new();
+    for path in paths {
+        let text = std::fs::read_to_string(path).with_context(|| format!("读取 {}", path.display()))?;
+        let saved: Saved =
+            serde_json::from_str(&text).with_context(|| format!("{} 不是 ip eval 的结果", path.display()))?;
+        traces.extend(saved.cases.into_iter().filter_map(|c| c.progress));
+    }
+    if traces.is_empty() {
+        bail!("这些结果里没有任务题");
+    }
+    progress::print_accuracy(&progress::accuracy(&traces));
     Ok(())
 }
 
