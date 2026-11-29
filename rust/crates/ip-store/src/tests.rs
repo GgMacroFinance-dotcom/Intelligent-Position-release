@@ -155,6 +155,45 @@ fn task(id: &str, status: ip_core::TaskStatus, updated: i64) -> ip_core::Task {
 }
 
 #[tokio::test]
+async fn task_lookups_use_indexes() {
+    let store = crate::testing::store().await;
+    let with = |id: &str, thread: Option<&str>, origin: Option<&str>| ip_core::Task {
+        thread_id: thread.map(ThreadId::from),
+        origin_thread_id: origin.map(ThreadId::from),
+        ..task(id, ip_core::TaskStatus::InProgress, 1)
+    };
+    store.put_task(with("b", Some("t-b"), Some("o1"))).await.unwrap();
+    store.put_task(with("a", Some("t-a"), Some("o1"))).await.unwrap();
+    store.put_task(with("c", Some("t-c"), Some("o2"))).await.unwrap();
+    store.put_task(with("d", None, None)).await.unwrap();
+    let found = store.task_by_thread(&"t-b".into()).await.unwrap().unwrap();
+    assert_eq!(found.id.as_str(), "b");
+    assert!(store.task_by_thread(&"没有".into()).await.unwrap().is_none());
+    let ids = |tasks: Vec<ip_core::Task>| tasks.into_iter().map(|t| t.id.to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(store.tasks_from_thread(&"o1".into()).await.unwrap()), ["a", "b"]);
+    assert_eq!(ids(store.tasks_from_thread(&"o2".into()).await.unwrap()), ["c"]);
+
+    // 表达式索引只在查询的写法和建索引时一字不差才用得上：关掉顺序扫描，看规划器挑没挑这两条索引。
+    let client = store.reader().await.unwrap();
+    client.batch_execute("SET enable_seqscan = off").await.unwrap();
+    for (sql, index) in [
+        (crate::TASK_BY_THREAD_SQL, "tasks_by_thread"),
+        (crate::TASKS_FROM_THREAD_SQL, "tasks_by_origin_thread"),
+    ] {
+        let plan: Vec<String> = client
+            .query(&format!("EXPLAIN {sql}"), &[&"t-a"])
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        let plan = plan.join("\n");
+        assert!(plan.contains(index), "{sql} 没走 {index}：\n{plan}");
+    }
+    client.batch_execute("RESET enable_seqscan").await.unwrap();
+}
+
+#[tokio::test]
 async fn tasks_upsert_and_filter() {
     use ip_core::TaskStatus::*;
     let store = crate::testing::store().await;
