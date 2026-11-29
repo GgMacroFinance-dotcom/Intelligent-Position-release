@@ -33,7 +33,7 @@
 | **10** | 🟡 大部分已做（D-49、D-52） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | 费用、报告、定时任务、叫停都推了，App 不再在一轮结束后重拉；小兵事件随第 11 项 | `ip-runtime`（随 ⑪） |
 | **11** | ⬜ 待做（P1） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 前端本地闭环（4 种石雕形态 + 白石/鎏金 + 常驻/临时 + 三栏原位下钻 + `NoopSubAgentSyncPort`） | `ip-core/src/org.rs`、`ip-runtime/src/work.rs` & `progress.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
 | **12** | 🟡 部分完成（D-48） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
-| **13** | 🟡 部分完成（D-49） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | `Worker` 无 `CancellationToken`，轮次/外部引擎开始后无法中止或清空队列 | `ip-runtime/src/agent.rs` & `lib.rs`、`ip-engines`、`ip-server/src/protocol.rs` |
+| **13** | ✅ 已做（D-49、D-57） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | 叫停（`stop_agent`）、暂停和恢复（`pause_agent`、`resume_agent`）、带 `cascade` 时连带麾下小兵；App 小兵面板的暂停和全停接到主机 | — |
 | **14** | ✅ 已做（D-53） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday.by_agent` 每一轮按员工记一份；`list_model_slots` 列端点和模型，不带地址和密钥；`Agent` 带只读的工具、引擎、MCP 服务器；App 已接入 | — |
 | **15** | ✅ 已做（迁移 0006） | 🆕 源码扫出 | PostgreSQL 迁移与高频查询索引补全 | 任务表按执行对话、派活对话查走表达式索引，`ip bench store` 盯着；定时任务运行记录、重要度、小兵字段已在 D-48、D-47、D-50 里存了；对话的 `kind`、`title` 随第 11 项 | — |
 | **16** | 🟡 部分完成（D-48） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ws.rs::daily_allows()` 漏放 `ListSchedules`；新增小兵/中止/日程 RPC 需明确日常/管理边界 | `ip-server/src/ws.rs`、`ip-server/src/org_admin.rs` |
@@ -132,6 +132,8 @@
 #### 13. 运行中轮次主动中止 / 暂停与组长级联全停（**P1**，🆕 源码扫出）
 
 > **员工级的叫停已做（`docs/ip/m2-spec.md` D-49）**：`stop_agent { agent_id }`（日常权限）回 `StopOutcome`，停下正在做的一轮（模型流断开、外部引擎整组进程终止）、清掉排着的，推 `turn_cancelled { agent_id, thread_id, by, dropped }`。和建议不同：用 `tokio::sync::watch` 传叫停请求，没有引入 `tokio-util` 的 `CancellationToken`。`stop_sub_agent`、`pause_sub_agent`、`resume_sub_agent` 和 `cascade_sub_agents` 随第 11 项做。
+>
+> **暂停和级联也做了（D-57）**：和建议不同，不单开小兵的请求，对所有员工都能用：`pause_agent`、`resume_agent`、`list_paused_agents`（日常权限），`stop_agent`、`pause_agent`、`resume_agent` 带 `cascade: true` 时连带麾下小兵；暂停用 `watch` 通道传，不是 `AtomicBool`，暂停时排着的不清，恢复后被打断的那一轮重做。推 `agent_pause_changed`，`turn_cancelled` 加 `paused`。
 
 - **Rust 源码核实缺口**：
   - `rust/crates/ip-runtime/src/agent.rs` 中 `Worker::run` / `Worker::turn` 目前没有任何 `CancellationToken`；

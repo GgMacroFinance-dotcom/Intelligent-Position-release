@@ -479,8 +479,10 @@ async fn agent_gets_tools_of_a_server_that_reconnects() {
     hub.spawn_reconnect(
         &configs,
         Arc::new(|_: &str| None),
+        // 重连间隔从 20 毫秒起翻倍。5 次一共只等 0.6 秒，CI 上第一轮（连库、建员工）慢一点时，
+        // 还没把服务器设成可用就重连完、不再试了；8 次约 5 秒，在下面 10 秒的期限内。
         ip_mcp::Reconnect {
-            attempts: 5,
+            attempts: 8,
             first_delay: Duration::from_millis(20),
         },
     );

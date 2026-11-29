@@ -464,6 +464,29 @@ async fn pair_device(s: &Server, admin: &mut Ws, name: &str) -> (String, String)
 }
 
 #[tokio::test]
+async fn pause_and_resume_over_ws() {
+    let s = start(Some("s3cret")).await;
+    let mut admin = connect(s.addr, "?token=s3cret").await.unwrap();
+    let (token, _) = pair_device(&s, &mut admin, "李四的手机").await;
+    let mut phone = connect(s.addr, &format!("?token={token}")).await.unwrap();
+
+    let (r, _) = request(&mut phone, 1, json!({"type": "pause_agent", "agent_id": "macro-1"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let paused = &r["data"][0];
+    assert_eq!(paused["agent_id"], "macro-1");
+    // 暂停人记成配对设备的名字，客户端自己写的不算。
+    assert_eq!(paused["paused_by"], "李四的手机", "{r}");
+    let (r, _) = request(&mut phone, 2, json!({"type": "list_paused_agents"})).await;
+    assert_eq!(r["data"].as_array().unwrap().len(), 1, "{r}");
+    let (r, _) = request(&mut phone, 3, json!({"type": "resume_agent", "agent_id": "macro-1"})).await;
+    assert!(r["data"][0].get("paused_by").is_none(), "{r}");
+    let (r, _) = request(&mut phone, 4, json!({"type": "list_paused_agents"})).await;
+    assert_eq!(r["data"], json!([]), "{r}");
+    let (r, _) = request(&mut phone, 5, json!({"type": "pause_agent", "agent_id": "ghost"})).await;
+    assert_eq!(r["ok"], false, "{r}");
+}
+
+#[tokio::test]
 async fn daily_devices_only_get_daily_requests() {
     let s = start(Some("s3cret")).await;
     let mut admin = connect(s.addr, "?token=s3cret").await.unwrap();
@@ -484,6 +507,11 @@ async fn daily_devices_only_get_daily_requests() {
         json!({"type": "list_schedules"}),
         // 叫停员工手上的工作（D-49），手上没活时什么都不做
         json!({"type": "stop_agent", "agent_id": "macro-1"}),
+        // 暂停、恢复、连带叫停（D-57）
+        json!({"type": "stop_agent", "agent_id": "macro-1", "cascade": true}),
+        json!({"type": "pause_agent", "agent_id": "macro-1", "cascade": true}),
+        json!({"type": "list_paused_agents"}),
+        json!({"type": "resume_agent", "agent_id": "macro-1", "cascade": true}),
     ]
     .into_iter()
     .enumerate()

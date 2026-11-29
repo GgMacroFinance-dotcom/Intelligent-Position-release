@@ -1642,6 +1642,21 @@ final class OrgSpec {
   };
 }
 
+/// 一位员工暂停没有（D-57）。
+final class PauseState {
+  const PauseState({required this.agentId, this.pausedBy});
+
+  factory PauseState.fromJson(Map<String, Object?> j) =>
+      PauseState(agentId: j['agent_id'] as String, pausedBy: j['paused_by'] == null ? null : j['paused_by'] as String);
+
+  final AgentId agentId;
+
+  /// 谁暂停的；没暂停时为空。
+  final String? pausedBy;
+
+  Map<String, Object?> toJson() => {'agent_id': agentId, 'paused_by': ?pausedBy};
+}
+
 /// 员工自报的计划里的一步。
 final class PlanStep {
   const PlanStep({required this.step, required this.status, this.needsHuman});
@@ -1868,6 +1883,9 @@ sealed class Request {
       'update_agent' => RequestUpdateAgent.fromJson(j),
       'delete_agent' => RequestDeleteAgent.fromJson(j),
       'stop_agent' => RequestStopAgent.fromJson(j),
+      'pause_agent' => RequestPauseAgent.fromJson(j),
+      'resume_agent' => RequestResumeAgent.fromJson(j),
+      'list_paused_agents' => RequestListPausedAgents.fromJson(j),
       'list_orbit_pins' => RequestListOrbitPins.fromJson(j),
       'set_orbit_pins' => RequestSetOrbitPins.fromJson(j),
       'list_agent_importance' => RequestListAgentImportance.fromJson(j),
@@ -2723,17 +2741,64 @@ final class RequestDeleteAgent extends Request {
 }
 
 final class RequestStopAgent extends Request {
-  const RequestStopAgent({required this.agentId, this.author});
+  const RequestStopAgent({required this.agentId, this.author, this.cascade});
 
-  factory RequestStopAgent.fromJson(Map<String, Object?> j) =>
-      RequestStopAgent(agentId: j['agent_id'] as String, author: j['author'] == null ? null : j['author'] as String);
+  factory RequestStopAgent.fromJson(Map<String, Object?> j) => RequestStopAgent(
+    agentId: j['agent_id'] as String,
+    author: j['author'] == null ? null : j['author'] as String,
+    cascade: j['cascade'] == null ? null : j['cascade'] as bool,
+  );
 
   final AgentId agentId;
 
   final String? author;
 
+  final bool? cascade;
+
   @override
-  Map<String, Object?> toJson() => {'type': 'stop_agent', 'agent_id': agentId, 'author': ?author};
+  Map<String, Object?> toJson() => {'type': 'stop_agent', 'agent_id': agentId, 'author': ?author, 'cascade': ?cascade};
+}
+
+final class RequestPauseAgent extends Request {
+  const RequestPauseAgent({required this.agentId, this.author, this.cascade});
+
+  factory RequestPauseAgent.fromJson(Map<String, Object?> j) => RequestPauseAgent(
+    agentId: j['agent_id'] as String,
+    author: j['author'] == null ? null : j['author'] as String,
+    cascade: j['cascade'] == null ? null : j['cascade'] as bool,
+  );
+
+  final AgentId agentId;
+
+  final String? author;
+
+  final bool? cascade;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'pause_agent', 'agent_id': agentId, 'author': ?author, 'cascade': ?cascade};
+}
+
+final class RequestResumeAgent extends Request {
+  const RequestResumeAgent({required this.agentId, this.cascade});
+
+  factory RequestResumeAgent.fromJson(Map<String, Object?> j) =>
+      RequestResumeAgent(agentId: j['agent_id'] as String, cascade: j['cascade'] == null ? null : j['cascade'] as bool);
+
+  final AgentId agentId;
+
+  final bool? cascade;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'resume_agent', 'agent_id': agentId, 'cascade': ?cascade};
+}
+
+final class RequestListPausedAgents extends Request {
+  const RequestListPausedAgents();
+
+  factory RequestListPausedAgents.fromJson(Map<String, Object?> j) => const RequestListPausedAgents();
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'list_paused_agents'};
 }
 
 final class RequestListOrbitPins extends Request {
@@ -3159,6 +3224,7 @@ sealed class RuntimeEvent {
       'turn_finished' => RuntimeEventTurnFinished.fromJson(j),
       'turn_failed' => RuntimeEventTurnFailed.fromJson(j),
       'turn_cancelled' => RuntimeEventTurnCancelled.fromJson(j),
+      'agent_pause_changed' => RuntimeEventAgentPauseChanged.fromJson(j),
       'task_changed' => RuntimeEventTaskChanged.fromJson(j),
       'approval_changed' => RuntimeEventApprovalChanged.fromJson(j),
       'orbit_pins_changed' => RuntimeEventOrbitPinsChanged.fromJson(j),
@@ -3290,6 +3356,7 @@ final class RuntimeEventTurnCancelled extends RuntimeEvent {
     required this.threadId,
     required this.by,
     required this.dropped,
+    this.paused,
   });
 
   factory RuntimeEventTurnCancelled.fromJson(Map<String, Object?> j) => RuntimeEventTurnCancelled(
@@ -3297,6 +3364,7 @@ final class RuntimeEventTurnCancelled extends RuntimeEvent {
     threadId: j['thread_id'] as String,
     by: j['by'] as String,
     dropped: [for (final x in j['dropped'] as List<Object?>) x as String],
+    paused: j['paused'] == null ? null : j['paused'] as bool,
   );
 
   final AgentId agentId;
@@ -3309,6 +3377,9 @@ final class RuntimeEventTurnCancelled extends RuntimeEvent {
   /// 一起清掉的、还没开始的对话。
   final List<ThreadId> dropped;
 
+  /// 是暂停（D-57）停下的：这一轮留着，恢复后接着做，排着的也没清。叫停时不出现。
+  final bool? paused;
+
   @override
   Map<String, Object?> toJson() => {
     'type': 'turn_cancelled',
@@ -3316,7 +3387,24 @@ final class RuntimeEventTurnCancelled extends RuntimeEvent {
     'thread_id': threadId,
     'by': by,
     'dropped': dropped,
+    'paused': ?paused,
   };
+}
+
+final class RuntimeEventAgentPauseChanged extends RuntimeEvent {
+  const RuntimeEventAgentPauseChanged({required this.agentId, this.pausedBy});
+
+  factory RuntimeEventAgentPauseChanged.fromJson(Map<String, Object?> j) => RuntimeEventAgentPauseChanged(
+    agentId: j['agent_id'] as String,
+    pausedBy: j['paused_by'] == null ? null : j['paused_by'] as String,
+  );
+
+  final AgentId agentId;
+
+  final String? pausedBy;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'agent_pause_changed', 'agent_id': agentId, 'paused_by': ?pausedBy};
 }
 
 final class RuntimeEventTaskChanged extends RuntimeEvent {
@@ -3826,11 +3914,12 @@ final class SpendToday {
 
 /// 叫停时员工手上的工作（D-49）。
 final class StopOutcome {
-  const StopOutcome({this.running, required this.queued});
+  const StopOutcome({this.running, required this.queued, this.subAgents});
 
   factory StopOutcome.fromJson(Map<String, Object?> j) => StopOutcome(
     running: j['running'] == null ? null : j['running'] as String,
     queued: [for (final x in j['queued'] as List<Object?>) x as String],
+    subAgents: j['sub_agents'] == null ? null : [for (final x in j['sub_agents'] as List<Object?>) x as String],
   );
 
   /// 正在做的那一轮的对话；空闲时为空。
@@ -3839,7 +3928,10 @@ final class StopOutcome {
   /// 排着、还没开始的对话。
   final List<ThreadId> queued;
 
-  Map<String, Object?> toJson() => {'running': running, 'queued': queued};
+  /// 级联（D-57）时一起叫停或暂停的麾下小兵。没有时不出现。
+  final List<AgentId>? subAgents;
+
+  Map<String, Object?> toJson() => {'running': running, 'queued': queued, 'sub_agents': ?subAgents};
 }
 
 final class Target {

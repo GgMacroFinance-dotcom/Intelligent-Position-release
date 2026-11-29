@@ -53,7 +53,7 @@ class LeadSquadSidebarSection extends StatelessWidget {
     final state = AppScope.of(context);
     final s = Shell.of(context);
     final subs = state.subAgentsForParent(parentAgentId);
-    final hasActive = subs.any((x) => x.status.isActive);
+    final hasActive = subs.any(state.canPauseSubAgent);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
@@ -1040,9 +1040,12 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                           visualDensity: VisualDensity.compact,
                         ),
-                        icon: Icon(sub.status.isActive ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 14),
+                        icon: Icon(
+                          state.canPauseSubAgent(sub) ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                          size: 14,
+                        ),
                         label: Text(
-                          sub.status.isActive ? tr('暂停') : tr('恢复'),
+                          state.canPauseSubAgent(sub) ? tr('暂停') : tr('恢复'),
                           style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                         ),
                       ),

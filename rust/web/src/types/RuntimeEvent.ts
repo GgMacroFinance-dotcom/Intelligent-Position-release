@@ -32,4 +32,8 @@ by: string,
 /**
  * 一起清掉的、还没开始的对话。
  */
-dropped: Array<ThreadId>, } | { "type": "task_changed", task: Task, } | { "type": "approval_changed", approval: Approval, } | { "type": "orbit_pins_changed", pins: Array<OrbitPin>, } | { "type": "org_changed", roles: Array<Role>, agents: Array<Agent>, } | { "type": "agent_importance_changed", importance: Array<AgentImportance>, } | { "type": "resource_contention", contention: ResourceContention, } | { "type": "spend_changed", spend: SpendToday, } | { "type": "reports_changed", agent_id: AgentId, reports: Array<ReportInfo>, } | { "type": "schedules_changed" };
+dropped: Array<ThreadId>, 
+/**
+ * 是暂停（D-57）停下的：这一轮留着，恢复后接着做，排着的也没清。叫停时不出现。
+ */
+paused?: boolean, } | { "type": "agent_pause_changed", agent_id: AgentId, paused_by?: string, } | { "type": "task_changed", task: Task, } | { "type": "approval_changed", approval: Approval, } | { "type": "orbit_pins_changed", pins: Array<OrbitPin>, } | { "type": "org_changed", roles: Array<Role>, agents: Array<Agent>, } | { "type": "agent_importance_changed", importance: Array<AgentImportance>, } | { "type": "resource_contention", contention: ResourceContention, } | { "type": "spend_changed", spend: SpendToday, } | { "type": "reports_changed", agent_id: AgentId, reports: Array<ReportInfo>, } | { "type": "schedules_changed" };
