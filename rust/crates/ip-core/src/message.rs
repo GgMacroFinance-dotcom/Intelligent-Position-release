@@ -113,6 +113,11 @@ pub enum Body {
     },
 }
 
+/// PDF 的类型。
+pub const MIME_PDF: &str = "application/pdf";
+/// Word（docx）的类型。
+pub const MIME_DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
 /// 人随消息发的一个附件（App 上传，`docs/ip/m2-spec.md` D-51）。消息里只记这些，文件内容在存储的 `attachments` 表里。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
@@ -135,6 +140,11 @@ impl Attachment {
     /// 文字：内容直接写进给模型的消息里。
     pub fn is_text(&self) -> bool {
         self.mime.starts_with("text/") || self.mime == "application/json"
+    }
+
+    /// PDF、Word（docx）：上传时转成文字存下，交给模型的是转出来的文字（D-56）。
+    pub fn is_document(&self) -> bool {
+        self.mime == MIME_PDF || self.mime == MIME_DOCX
     }
 }
 

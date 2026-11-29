@@ -35,6 +35,10 @@ base64 = "0.22"
 qrcode = { version = "0.14", default-features = false }
 regex.workspace = true
 sha2 = "0.11"
+# 人发的 PDF、Word 转成文字（D-56）。只在子进程里用（`attachment_text.rs`），解析坏文件出错也不拖垮主机。
+lopdf = { version = "0.42", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+roxmltree = "0.21"
 
 [dev-dependencies]
 ip-store = { workspace = true, features = ["testing"] }
