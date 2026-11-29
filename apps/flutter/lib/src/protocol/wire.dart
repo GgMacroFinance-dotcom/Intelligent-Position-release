@@ -871,8 +871,24 @@ final class ContentionEntry {
   };
 }
 
-/// 争的是什么。现在只有模型端点的并发上限；限流、预算、共享工具以后再加。
-typedef ContentionKind = String;
+/// 争的是什么。限流、共享预算、共享工具以后再加。
+enum ContentionKind {
+  concurrencyCap('concurrency_cap'),
+  roleBudgetCap('role_budget_cap'),
+
+  /// 这个版本还不认识的值（主机比 App 新）。
+  unknown('');
+
+  const ContentionKind(this.wire);
+
+  /// JSON 里的写法。
+  final String wire;
+
+  static ContentionKind fromJson(Object? v) =>
+      values.firstWhere((e) => e != unknown && e.wire == v, orElse: () => unknown);
+
+  String toJson() => wire;
+}
 
 final class CorrectionView {
   const CorrectionView({
@@ -1735,6 +1751,7 @@ enum ProgressPhase {
 enum QueueDisposition {
   prioritized('prioritized'),
   queued('queued'),
+  paused('paused'),
 
   /// 这个版本还不认识的值（主机比 App 新）。
   unknown('');
@@ -2968,23 +2985,26 @@ final class ResourceContention {
     required this.occurredAtMs,
     required this.summary,
     required this.queue,
+    this.budget,
   });
 
   factory ResourceContention.fromJson(Map<String, Object?> j) => ResourceContention(
-    kind: j['kind'] as String,
+    kind: ContentionKind.fromJson(j['kind']),
     endpoint: j['endpoint'] as String,
     capacity: j['capacity'] as num,
     occurredAtMs: j['occurred_at_ms'] as num,
     summary: j['summary'] as String,
     queue: [for (final x in j['queue'] as List<Object?>) ContentionEntry.fromJson(x as Map<String, Object?>)],
+    budget: j['budget'] == null ? null : RoleBudget.fromJson(j['budget'] as Map<String, Object?>),
   );
 
   final ContentionKind kind;
 
-  /// 哪个模型端点（ip.yaml `endpoints` 里的名字）。
+  /// 争的是哪一份资源，App 按它区分来源：`concurrency_cap` 时是模型端点（ip.yaml `endpoints` 里的名字），
+  /// `role_budget_cap` 时是岗位 id（D-55）。
   final String endpoint;
 
-  /// 端点同时在途的上限。
+  /// 端点同时在途的上限；`role_budget_cap` 时是 0。
   final num capacity;
 
   final num occurredAtMs;
@@ -2993,16 +3013,20 @@ final class ResourceContention {
   final String summary;
 
   /// 先列正在用的（`prioritized`，按拿到位置的先后），再按放行顺序列排队的（`queued`），
-  /// 各最多 [`MAX_LISTED`] 位。空的表示这个端点不挤了。
+  /// 各最多 [`MAX_LISTED`] 位；岗位预算用满时是这个岗位停下的员工（`paused`）。空的表示这份资源不挤了。
   final List<ContentionEntry> queue;
 
+  /// 岗位预算用满时（`role_budget_cap`，D-55）的账：哪个岗位、用了多少、上限多少。别的种类不带。
+  final RoleBudget? budget;
+
   Map<String, Object?> toJson() => {
-    'kind': kind,
+    'kind': kind.toJson(),
     'endpoint': endpoint,
     'capacity': capacity,
     'occurred_at_ms': occurredAtMs,
     'summary': summary,
     'queue': [for (final x in queue) x.toJson()],
+    'budget': ?budget?.toJson(),
   };
 }
 
@@ -3064,6 +3088,22 @@ final class Role {
     'approve_completion': ?approveCompletion,
     'report_plan': ?reportPlan,
   };
+}
+
+/// 岗位预算用满时的账（D-55）。
+final class RoleBudget {
+  const RoleBudget({required this.roleId, required this.spentUsd, required this.limitUsd});
+
+  factory RoleBudget.fromJson(Map<String, Object?> j) =>
+      RoleBudget(roleId: j['role_id'] as String, spentUsd: j['spent_usd'] as num, limitUsd: j['limit_usd'] as num);
+
+  final RoleId roleId;
+
+  final num spentUsd;
+
+  final num limitUsd;
+
+  Map<String, Object?> toJson() => {'role_id': roleId, 'spent_usd': spentUsd, 'limit_usd': limitUsd};
 }
 
 /// 岗位 ID，通常是人写的短名，如 `finance-ap`。

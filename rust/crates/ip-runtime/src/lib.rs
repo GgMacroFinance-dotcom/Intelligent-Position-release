@@ -12,6 +12,9 @@ mod agent_view_tests;
 #[cfg(test)]
 mod attachment_tests;
 mod budget;
+mod budget_cap;
+#[cfg(test)]
+mod budget_cap_tests;
 pub mod engine;
 pub mod gate;
 #[cfg(test)]
@@ -32,7 +35,8 @@ mod tests;
 mod work;
 mod work_tools;
 
-pub use gate::{ContentionEntry, ContentionKind, QueueDisposition, ResourceContention};
+pub use budget::{KEEP_ESCALATE_IMPORTANCE, TIGHT_SHARE};
+pub use gate::{ContentionEntry, ContentionKind, QueueDisposition, ResourceContention, RoleBudget};
 pub use gateway::TURN_TOKEN_GRACE;
 pub use work::{NewTask, TaskUpdate};
 
@@ -296,6 +300,8 @@ pub(crate) struct Shared {
     pub importance: Arc<gate::Importance>,
     /// 各模型端点满了时的队伍（D-47）。
     pub gates: gate::Gates,
+    /// 今天预算用满了的岗位（D-55），`budget_cap.rs`。
+    pub(crate) budget_caps: budget_cap::BudgetCaps,
     agents: Weak<AgentTable>,
 }
 
@@ -474,6 +480,7 @@ impl Runtime {
                 baselines: std::sync::Mutex::default(),
                 importance,
                 gates,
+                budget_caps: budget_cap::BudgetCaps::default(),
                 agents: Arc::downgrade(&agents),
             }),
             agents,
@@ -563,11 +570,14 @@ impl Runtime {
     pub fn set_importance(&self, importance: HashMap<AgentId, f64>) {
         self.shared.importance.replace(importance);
         self.shared.gates.republish();
+        self.shared.republish_budget_caps();
     }
 
-    /// 现在有人在排队的模型端点（D-47）。
+    /// 现在的资源争用：有人在排队的模型端点（D-47），和今天预算用满了的岗位（D-55）。
     pub fn contention(&self) -> Vec<ResourceContention> {
-        self.shared.gates.contended()
+        let mut all = self.shared.gates.contended();
+        all.extend(self.shared.budget_contention());
+        all
     }
 
     /// 启动一个数字员工。
@@ -896,14 +906,27 @@ impl Runtime {
 
     /// 登记一个岗位。没有员工的岗位也可以挂任务。启动员工时会自动登记它的岗位。
     pub fn add_role(&self, role: Role) {
-        let mut dir = self.shared.directory.write().unwrap_or_else(|p| p.into_inner());
-        dir.roles.insert(role.id.clone(), role);
+        let id = role.id.clone();
+        {
+            let mut dir = self.shared.directory.write().unwrap_or_else(|p| p.into_inner());
+            dir.roles.insert(id, role);
+        }
+        // 岗位改了（比如在线调高了预算，D-44）：用满的反馈该清的清掉（D-55）。
+        if !self.shared.budget_contention().is_empty()
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            let shared = Arc::clone(&self.shared);
+            handle.spawn(async move { shared.recheck_budget_caps().await });
+        }
     }
 
     /// 从组织里拿掉一个岗位（在线删岗位，D-44）。调用方保证已经没有员工在这个岗位；之后不能再把任务派给它。
     pub fn remove_role(&self, id: &RoleId) {
-        let mut dir = self.shared.directory.write().unwrap_or_else(|p| p.into_inner());
-        dir.roles.remove(id);
+        {
+            let mut dir = self.shared.directory.write().unwrap_or_else(|p| p.into_inner());
+            dir.roles.remove(id);
+        }
+        self.shared.budget_available(id);
     }
 
     /// 新建任务。指定了负责人时岗位取负责人的岗位；岗位或员工不存在时返回 `Invalid`。

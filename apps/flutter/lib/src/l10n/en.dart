@@ -1137,4 +1137,7 @@ const Map<String, String> en = {
   'MCP：{names}': 'MCP: {names}',
   '今天用的 Token': 'Tokens today',
   '今天花费': 'Spent today',
+  // 岗位预算用满的反馈（m2-spec D-55）
+  '停着：{names}': 'Paused: {names}',
+  '停着：{reason}': 'Paused: {reason}',
 };
