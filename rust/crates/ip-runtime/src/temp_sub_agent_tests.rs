@@ -26,6 +26,7 @@ fn role(spawn: bool, max: Option<u32>) -> Role {
         report_plan: false,
         spawn_sub_agents: spawn,
         max_sub_agents: max,
+        squad_name: None,
     }
 }
 

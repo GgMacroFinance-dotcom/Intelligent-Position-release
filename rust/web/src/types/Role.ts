@@ -11,6 +11,11 @@ export type Role = { id: RoleId,
  */
 name: string | null, 
 /**
+ * 小组的正式名称（`docs/ip/m2-spec.md` D-60），App 顶部的小组卷帘用，如“宏观研究组”。省略时 App 用显示名加“组”。
+ * 只给人看，不进提示词。没写时不出现在协议里。
+ */
+squad_name?: string, 
+/**
  * 职责说明，也是语义路由比对的文本。
  */
 description: string, model: ModelSlot, 

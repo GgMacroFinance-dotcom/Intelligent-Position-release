@@ -3035,6 +3035,7 @@ final class Role {
   const Role({
     required this.id,
     this.name,
+    this.squadName,
     required this.description,
     required this.model,
     this.budgetPerDayUsd,
@@ -3048,6 +3049,7 @@ final class Role {
   factory Role.fromJson(Map<String, Object?> j) => Role(
     id: j['id'] as String,
     name: j['name'] == null ? null : j['name'] as String,
+    squadName: j['squad_name'] == null ? null : j['squad_name'] as String,
     description: j['description'] as String,
     model: ModelSlot.fromJson(j['model'] as Map<String, Object?>),
     budgetPerDayUsd: j['budget_per_day_usd'] == null ? null : j['budget_per_day_usd'] as num,
@@ -3062,6 +3064,10 @@ final class Role {
 
   /// 显示名；省略时用 id。
   final String? name;
+
+  /// 小组的正式名称（`docs/ip/m2-spec.md` D-60），App 顶部的小组卷帘用，如“宏观研究组”。省略时 App 用显示名加“组”。
+  /// 只给人看，不进提示词。没写时不出现在协议里。
+  final String? squadName;
 
   /// 职责说明，也是语义路由比对的文本。
   final String description;
@@ -3092,6 +3098,7 @@ final class Role {
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
+    'squad_name': ?squadName,
     'description': description,
     'model': model.toJson(),
     'budget_per_day_usd': budgetPerDayUsd,

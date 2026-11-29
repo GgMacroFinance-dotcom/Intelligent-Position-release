@@ -24,6 +24,11 @@ pub struct Role {
     /// 显示名；省略时用 id。
     #[serde(default)]
     pub name: Option<String>,
+    /// 小组的正式名称（`docs/ip/m2-spec.md` D-60），App 顶部的小组卷帘用，如“宏观研究组”。省略时 App 用显示名加“组”。
+    /// 只给人看，不进提示词。没写时不出现在协议里。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub squad_name: Option<String>,
     /// 职责说明，也是语义路由比对的文本。
     pub description: String,
     pub model: ModelSlot,
@@ -218,7 +223,12 @@ pub enum OrgError {
     BadBudget(RoleId),
     #[error("岗位 {0} 和 {1} 都标了 coordinator，最多只能有一个协调岗位")]
     TwoCoordinators(RoleId, RoleId),
+    #[error("岗位 {0} 的 squad_name {1}")]
+    BadSquadName(RoleId, &'static str),
 }
+
+/// 小组名最多几个字（D-60）：卷帘里一行放得下。
+pub const MAX_SQUAD_NAME_CHARS: usize = 24;
 
 impl OrgSpec {
     /// 解析并校验 YAML。
@@ -249,6 +259,22 @@ impl OrgSpec {
                 .is_some_and(|budget| budget.is_nan() || budget <= 0.0)
             {
                 return Err(OrgError::BadBudget(role.id.clone()));
+            }
+            if let Some(squad) = &role.squad_name {
+                let why = if squad.trim().is_empty() {
+                    Some("是空的")
+                } else if squad.trim() != squad {
+                    Some("前后不能有空白")
+                } else if squad.chars().count() > MAX_SQUAD_NAME_CHARS {
+                    Some("太长了，最多 24 个字")
+                } else if squad.chars().any(char::is_control) {
+                    Some("不能有换行等控制字符")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    return Err(OrgError::BadSquadName(role.id.clone(), why));
+                }
             }
             if role.coordinator {
                 if let Some(first) = coordinator {
@@ -322,6 +348,30 @@ roles:
         assert!(matches!(OrgSpec::from_yaml(budget), Err(OrgError::BadBudget(_))));
         let two = "roles:\n  - {id: a, description: x, model: {default: m}, coordinator: true}\n  - {id: b, description: y, model: {default: m}, coordinator: true}\n";
         assert!(matches!(OrgSpec::from_yaml(two), Err(OrgError::TwoCoordinators(_, _))));
+    }
+
+    #[test]
+    fn squad_names_are_short_plain_text_and_left_out_when_unset() {
+        let with = |squad: &str| {
+            format!("roles:\n  - {{id: a, description: x, model: {{default: m}}, squad_name: {squad}}}\n")
+        };
+        let ok = OrgSpec::from_yaml(&with("宏观研究组")).unwrap();
+        assert_eq!(ok.roles[0].squad_name.as_deref(), Some("宏观研究组"));
+        for (squad, why) in [
+            ("'   '", "是空的"),
+            ("' 宏观组'", "前后不能有空白"),
+            ("\"宏观\\n组\"", "控制字符"),
+            (&"组".repeat(MAX_SQUAD_NAME_CHARS + 1), "太长"),
+        ] {
+            match OrgSpec::from_yaml(&with(squad)) {
+                Err(e @ OrgError::BadSquadName(_, _)) => assert!(e.to_string().contains(why), "{squad}: {e}"),
+                other => panic!("{squad}: {other:?}"),
+            }
+        }
+        assert!(OrgSpec::from_yaml(&with(&"组".repeat(MAX_SQUAD_NAME_CHARS))).is_ok());
+        // 没写时不出现在 JSON 里，旧客户端看到的和原来一样。
+        let json = serde_json::to_value(&OrgSpec::from_yaml(SAMPLE).unwrap().roles).unwrap();
+        assert!(json[0].get("squad_name").is_none(), "{json}");
     }
 
     #[test]
