@@ -469,7 +469,7 @@ async fn check_case(
     };
     for message in &messages {
         match &message.body {
-            Body::Text { text } if message.author == me => reply = Some(text.clone()),
+            Body::Text { text, .. } if message.author == me => reply = Some(text.clone()),
             Body::ToolCall { call_id, name, input } => {
                 calls.insert(call_id.clone(), name.clone());
                 if name == "write_file"

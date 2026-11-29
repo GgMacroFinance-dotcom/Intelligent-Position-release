@@ -1,6 +1,8 @@
 //! WebSocket 协议的消息格式。类型由 ts-rs 导出到 `web/src/types`，前端直接引用。
 
-use ip_core::{AgentId, ApprovalId, Lifecycle, Message, RoleId, TaskId, TaskStatus, ThreadId};
+use ip_core::{
+    AgentId, ApprovalId, Attachment, AttachmentId, Lifecycle, Message, RoleId, TaskId, TaskStatus, ThreadId,
+};
 use ip_router::{Decision, RouterSpec};
 use ip_runtime::RuntimeEvent;
 use serde::{Deserialize, Serialize};
@@ -367,12 +369,38 @@ pub enum Request {
         #[serde(default)]
         #[ts(optional)]
         thread_id: Option<ThreadId>,
+        /// 带了附件时可以为空。
         text: String,
+        /// 先用 `upload_attachment` 传上去的附件（D-51），最多 8 个；有一个找不到就整条不发。
+        #[serde(default)]
+        #[ts(optional)]
+        attachments: Option<Vec<AttachmentId>>,
         /// 发消息的人；登录体系上线前由客户端给出。
         #[serde(default)]
         #[ts(optional)]
         author: Option<String>,
     },
+    /// 上传一个附件（D-51），回复 `Attachment`；之后在 `send` 的 `attachments` 里带上它的 id。
+    /// 内容用 base64，最大 8 MiB；类型由主机按内容认。
+    UploadAttachment {
+        /// 文件名，路径会去掉。
+        name: String,
+        data_base64: String,
+        /// 上传的人；设备连上时换成设备名。
+        #[serde(default)]
+        #[ts(optional)]
+        author: Option<String>,
+    },
+    /// 回复 `AttachmentData`：附件的说明和内容（D-51）。
+    ReadAttachment { attachment_id: AttachmentId },
+}
+
+/// `read_attachment` 的回复。
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(export)]
+pub struct AttachmentData {
+    pub attachment: Attachment,
+    pub data_base64: String,
 }
 
 /// `set_orbit_pins` 的一项。
@@ -454,18 +482,8 @@ pub struct CorrectionView {
     pub applied_ms: Option<i64>,
 }
 
-/// `list_reports` 的一项。
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-pub struct ReportInfo {
-    pub agent_id: AgentId,
-    /// 相对员工工作目录的路径，形如 `reports/2026-11-16-cpi.md`。
-    pub path: String,
-    #[ts(type = "number")]
-    pub bytes: u64,
-    #[ts(type = "number")]
-    pub modified_ms: i64,
-}
+/// `list_reports` 的一项；定义在运行时里，`reports_changed` 事件也用它（D-52）。
+pub use ip_runtime::ReportInfo;
 
 /// `who_am_i` 的回复。
 #[derive(Clone, Debug, Serialize, TS)]

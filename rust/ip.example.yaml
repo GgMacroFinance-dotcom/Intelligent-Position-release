@@ -45,6 +45,7 @@ endpoints:
     # 其他服务商一般不支持 responses，省略这一行即默认的 chat_completions。
     api: responses
     # reasoning_effort: medium      # 推理强度，省略时用模型默认值；越高越贵
+    # images: true                 # 端点的模型能看图时打开：人在 App 里随消息发的图片交给模型（D-51）；不开时只告诉模型有这张图
     # 价格（美元 / 百万 token），配了才能算费用、执行岗位的 budget_per_day_usd。
     # cached_input 是命中提示前缀缓存的输入，cache_write 是写进缓存的输入（OpenAI 按输入价的 1.25 倍收），省略时都按 input 算。
     # 下面两行是 2026-11-14 从 OpenAI 的模型文档（developers.openai.com/api/docs/models/<模型>）核对的标准价，用之前请再核对；

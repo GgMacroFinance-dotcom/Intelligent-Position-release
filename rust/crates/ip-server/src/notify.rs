@@ -192,7 +192,7 @@ impl Rules {
                 None
             }
             RuntimeEvent::Message { message } => {
-                if let (Author::Agent { .. }, Body::Text { text }, None) =
+                if let (Author::Agent { .. }, Body::Text { text, .. }, None) =
                     (&message.author, &message.body, message.notice)
                     && !text.trim().is_empty()
                 {
@@ -247,7 +247,10 @@ impl Rules {
             RuntimeEvent::OrbitPinsChanged { .. }
             | RuntimeEvent::OrgChanged { .. }
             | RuntimeEvent::AgentImportanceChanged { .. }
-            | RuntimeEvent::ResourceContention { .. } => None,
+            | RuntimeEvent::ResourceContention { .. }
+            | RuntimeEvent::SpendChanged { .. }
+            | RuntimeEvent::ReportsChanged { .. }
+            | RuntimeEvent::SchedulesChanged => None,
         }
     }
 
@@ -589,7 +592,7 @@ mod tests {
                 author: Author::Agent {
                     agent_id: "macro-1".into(),
                 },
-                body: Body::Text { text: text.into() },
+                body: Body::text(text),
                 notice: None,
             },
         }

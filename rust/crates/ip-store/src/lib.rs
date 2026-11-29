@@ -21,7 +21,10 @@ mod writer;
 use std::sync::Arc;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
-use ip_core::{AgentId, Approval, ApprovalId, Message, MessageId, PlanStep, RoleId, Task, TaskId, ThreadId};
+use ip_core::{
+    AgentId, Approval, ApprovalId, Attachment, AttachmentId, Message, MessageId, PlanStep, RoleId, Task, TaskId,
+    ThreadId,
+};
 use tokio::sync::oneshot;
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
@@ -201,6 +204,11 @@ pub enum Settle {
     /// 重试多次仍失败，不再处理；标成 dropped 留着查，过了保留期删掉。
     GaveUp(String),
 }
+
+/// 按执行对话找任务。表达式和迁移 0006 的索引 `tasks_by_thread` 一字不差，改一处要改另一处。
+const TASK_BY_THREAD_SQL: &str = "SELECT json::text FROM tasks WHERE json->>'thread_id' = $1 LIMIT 1";
+/// 按派活对话列任务，走迁移 0006 的 `tasks_by_origin_thread`（连 `id` 的顺序也在索引里）。
+const TASKS_FROM_THREAD_SQL: &str = "SELECT json::text FROM tasks WHERE json->>'origin_thread_id' = $1 ORDER BY id";
 
 /// 事件日志里的一条。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -421,24 +429,14 @@ impl Store {
             .await
     }
 
-    /// 以这个对话为执行对话的任务（没有则为 `None`）。
-    ///
-    /// 直接扫投影表的 JSON：任务数在千级以内足够快，多了再给 `thread_id` 建列和索引。
+    /// 以这个对话为执行对话的任务（没有则为 `None`）。走迁移 0006 的表达式索引 `tasks_by_thread`。
     pub async fn task_by_thread(&self, thread: &ThreadId) -> Result<Option<Task>> {
-        self.json_opt(
-            "SELECT json::text FROM tasks WHERE json->>'thread_id' = $1 LIMIT 1",
-            &[&thread.as_str()],
-        )
-        .await
+        self.json_opt(TASK_BY_THREAD_SQL, &[&thread.as_str()]).await
     }
 
-    /// 从这个对话派出去的任务（`origin_thread_id` 是它），按创建先后。
+    /// 从这个对话派出去的任务（`origin_thread_id` 是它），按创建先后。走迁移 0006 的 `tasks_by_origin_thread`。
     pub async fn tasks_from_thread(&self, origin: &ThreadId) -> Result<Vec<Task>> {
-        self.json_rows(
-            "SELECT json::text FROM tasks WHERE json->>'origin_thread_id' = $1 ORDER BY id",
-            &[&origin.as_str()],
-        )
-        .await
+        self.json_rows(TASKS_FROM_THREAD_SQL, &[&origin.as_str()]).await
     }
 
     /// 最近更新的任务，新的在前。`open_only` 时不含已完成和已取消的。
@@ -768,6 +766,62 @@ impl Store {
             reply,
         })?;
         receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 存一个附件（D-51）。`attachment.id` 要是新的；内容上传以后不改。
+    pub async fn put_attachment(
+        &self,
+        attachment: Attachment,
+        sha256: String,
+        data: Vec<u8>,
+        uploaded_by: impl Into<String>,
+        at_ms: i64,
+    ) -> Result<()> {
+        let (reply, receive) = oneshot::channel();
+        self.inner.writer.send(writer::Op::PutAttachment {
+            attachment,
+            sha256,
+            data,
+            uploaded_by: uploaded_by.into(),
+            at_ms,
+            reply,
+        })?;
+        receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 附件的说明，不带内容；没有这个附件时为 `None`。
+    pub async fn attachment(&self, id: &AttachmentId) -> Result<Option<Attachment>> {
+        let row = self
+            .query_opt(
+                "SELECT id, name, mime, bytes FROM attachments WHERE id = $1",
+                &[&id.as_str()],
+            )
+            .await?;
+        Ok(row.map(|r| attachment_row(&r)))
+    }
+
+    /// 这些附件的说明和内容；找不到的不在结果里。
+    pub async fn attachment_data(
+        &self,
+        ids: &[AttachmentId],
+    ) -> Result<std::collections::HashMap<AttachmentId, (Attachment, Vec<u8>)>> {
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
+        let ids: Vec<&str> = ids.iter().map(AttachmentId::as_str).collect();
+        let rows = self
+            .query(
+                "SELECT id, name, mime, bytes, data FROM attachments WHERE id = ANY($1)",
+                &[&ids],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                let a = attachment_row(r);
+                (a.id.clone(), (a, r.get::<_, Vec<u8>>(4)))
+            })
+            .collect())
     }
 
     /// 这些对话的计划；没有计划的对话不在结果里。
@@ -1279,6 +1333,15 @@ mod tests;
 
 pub(crate) const PLAN_COLUMNS: &str =
     "thread_id, agent_id, steps::text, explanation, created_ms, updated_ms, revisions, first_total";
+
+fn attachment_row(row: &Row) -> Attachment {
+    Attachment {
+        id: AttachmentId::from(row.get::<_, String>(0)),
+        name: row.get(1),
+        mime: row.get(2),
+        bytes: u64::try_from(row.get::<_, i64>(3)).unwrap_or(0),
+    }
+}
 
 pub(crate) fn plan_row(row: &Row) -> Result<PlanRecord> {
     Ok(PlanRecord {

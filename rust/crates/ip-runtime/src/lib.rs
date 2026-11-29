@@ -7,6 +7,8 @@
 //! 空闲的数字员工只占一个挂起的任务和一个通道，几百个员工常驻一台机器没有压力。
 
 mod agent;
+#[cfg(test)]
+mod attachment_tests;
 mod budget;
 pub mod engine;
 pub mod gate;
@@ -158,6 +160,33 @@ pub enum RuntimeEvent {
     ResourceContention {
         contention: ResourceContention,
     },
+    /// 今天的模型费用变了（D-52）：每一轮结束（在 `turn_finished` / `turn_failed` 之前）、每次语义分派之后推，
+    /// 带上和 `spend_today` 一样的整张表。
+    SpendChanged {
+        spend: SpendToday,
+    },
+    /// 一位员工的报告列表变了（D-52）：他的一轮结束后，`reports/` 下有新的或改过、删掉的报告时推。
+    /// `reports` 是这位员工现在的全部报告，新改的在前，和 `list_reports { agent_id }` 一样。
+    ReportsChanged {
+        agent_id: AgentId,
+        reports: Vec<ReportInfo>,
+    },
+    /// 定时任务新建、改了、启停、删了，或者跑了一次（D-52）。不带内容：定时任务表只给“管理”权限看，
+    /// 收到的设备有权限就自己重拉 `list_schedules`。
+    SchedulesChanged,
+}
+
+/// 员工写的一份报告（`list_reports` 的一项，`reports_changed` 事件里也有）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct ReportInfo {
+    pub agent_id: AgentId,
+    /// 相对员工工作目录的路径，形如 `reports/2026-11-16-cpi.md`。
+    pub path: String,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    #[ts(type = "number")]
+    pub modified_ms: i64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -243,6 +272,33 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// 今天（UTC）各岗位和语义分派已花的模型费用。账本在内存里，取一次不查库（换日后第一次除外）。
+    pub async fn spend_today(&self) -> Result<SpendToday, RuntimeError> {
+        let budget::Today {
+            date,
+            mut spent,
+            mut tokens,
+        } = self.ledger.today(&self.store).await?;
+        let routing = RoleId::from(budget::ROUTING);
+        let routing_usd = spent.remove(&routing).unwrap_or(0.0);
+        let routing_tokens = tokens.remove(&routing).unwrap_or_default();
+        Ok(SpendToday {
+            date,
+            roles: spent.into_iter().collect(),
+            routing_usd,
+            tokens: tokens.into_iter().collect(),
+            routing_tokens,
+        })
+    }
+
+    /// 推一次今天的费用（D-52）。取不到时只记日志，客户端照旧可以拉 `spend_today`。
+    pub async fn publish_spend(&self) {
+        match self.spend_today().await {
+            Ok(spend) => self.emit(RuntimeEvent::SpendChanged { spend }),
+            Err(e) => tracing::warn!(error = %e, "今天的费用没取到，这次不推"),
+        }
+    }
+
     pub fn emit(&self, event: RuntimeEvent) {
         // 没有订阅者时 send 返回错误，属于正常情况。
         let _ = self.events.send(event);
@@ -409,21 +465,7 @@ impl Runtime {
 
     /// 今天（UTC）各岗位和语义分派已花的模型费用。
     pub async fn spend_today(&self) -> Result<SpendToday, RuntimeError> {
-        let budget::Today {
-            date,
-            mut spent,
-            mut tokens,
-        } = self.shared.ledger.today(&self.shared.store).await?;
-        let routing = RoleId::from(budget::ROUTING);
-        let routing_usd = spent.remove(&routing).unwrap_or(0.0);
-        let routing_tokens = tokens.remove(&routing).unwrap_or_default();
-        Ok(SpendToday {
-            date,
-            roles: spent.into_iter().collect(),
-            routing_usd,
-            tokens: tokens.into_iter().collect(),
-            routing_tokens,
-        })
+        self.shared.spend_today().await
     }
 
     /// 服务端语义分派调用了一次模型：按价格记到“自动分派”名下，返回这次的美元数。
@@ -434,11 +476,14 @@ impl Runtime {
             .ledger
             .record_tokens(&self.shared.store, &routing, *usage)
             .await?;
-        let Some(price) = self.shared.models.price(model) else {
-            return Ok(0.0);
+        let usd = match self.shared.models.price(model) {
+            Some(price) => price.cost(usage),
+            None => 0.0,
         };
-        let usd = price.cost(usage);
         self.shared.ledger.charge(&self.shared.store, &routing, usd).await?;
+        if *usage != Usage::default() || usd > 0.0 {
+            self.shared.publish_spend().await;
+        }
         Ok(usd)
     }
 
@@ -616,12 +661,39 @@ impl Runtime {
         text: impl Into<String>,
         escalate: bool,
     ) -> Result<Message, RuntimeError> {
+        self.send_attached(to, thread_id, author, text, Vec::new(), escalate)
+            .await
+    }
+
+    /// 同 `send_with`，消息带着人上传的附件（D-51）。
+    pub async fn send_attached(
+        &self,
+        to: &AgentId,
+        thread_id: ThreadId,
+        author: Author,
+        text: impl Into<String>,
+        attachments: Vec<ip_core::Attachment>,
+        escalate: bool,
+    ) -> Result<Message, RuntimeError> {
         if !self.has_agent(to) {
             return Err(RuntimeError::UnknownAgent(to.clone()));
         }
-        let message = self.post(thread_id.clone(), author, text).await?;
+        let message = self.post_attached(thread_id.clone(), author, text, attachments).await?;
         self.dispatch(to, thread_id, escalate).await?;
         Ok(message)
+    }
+
+    /// 同 `post`，消息带着人上传的附件（D-51）。
+    pub async fn post_attached(
+        &self,
+        thread_id: ThreadId,
+        author: Author,
+        text: impl Into<String>,
+        attachments: Vec<ip_core::Attachment>,
+    ) -> Result<Message, RuntimeError> {
+        self.shared
+            .post(Message::with_attachments(thread_id, author, text, attachments))
+            .await
     }
 
     /// 只把消息写进对话，不通知任何员工（例如等人决定交给谁）。

@@ -1,7 +1,10 @@
 //! 把存储里的对话历史转换成模型请求。
 
-use ip_core::{Agent, Author, Body, Message, Role};
-use ip_models::{ChatMessage, ToolCall};
+use std::collections::{HashMap, HashSet};
+
+use base64::Engine as _;
+use ip_core::{Agent, Attachment, AttachmentId, Author, Body, Message, Role};
+use ip_models::{ChatMessage, ImageInput, ToolCall};
 
 use crate::memory::Extras;
 
@@ -97,30 +100,99 @@ const MEMORY_HEADER: &str = "\n\n# 岗位记忆\n\
 ========= 岗位记忆开始 =========\n";
 const MEMORY_FOOTER: &str = "\n========= 岗位记忆结束 =========";
 
+/// 一个文字附件最多给模型多少个字。
+pub const ATTACHMENT_TEXT_CHARS: usize = 20_000;
+/// 一次请求最多带几张图；更早的图只写一句说明。
+pub const MAX_IMAGES: usize = 8;
+/// 一次请求带的图加起来最多多少字节。
+pub const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// 这一轮能交给模型的附件内容（人发的附件，`docs/ip/m2-spec.md` D-51）。
+#[derive(Debug, Default)]
+pub struct Files {
+    /// 附件 id → 内容。没取到的附件只写一句说明。
+    pub data: HashMap<AttachmentId, Vec<u8>>,
+    /// 端点能不能看图。
+    pub images: bool,
+}
+
+/// 要取内容的附件：摘要之后的文字附件，和（端点能看图时）最近的几张图。
+pub fn wanted_attachments(messages: &[Message], images: bool) -> Vec<AttachmentId> {
+    let start = after_summary(messages);
+    let mut out: Vec<AttachmentId> = messages[start..]
+        .iter()
+        .flat_map(attachments_of)
+        .filter(|a| a.is_text())
+        .map(|a| a.id.clone())
+        .collect();
+    if images {
+        out.extend(image_picks(&messages[start..]));
+    }
+    out
+}
+
+/// 能附上的图：从最新的往前挑，最多 [`MAX_IMAGES`] 张、加起来不超过 [`MAX_IMAGE_BYTES`]。
+fn image_picks(messages: &[Message]) -> HashSet<AttachmentId> {
+    let mut picks = HashSet::new();
+    let mut total = 0u64;
+    for a in messages.iter().rev().flat_map(attachments_of).filter(|a| a.is_image()) {
+        if picks.len() >= MAX_IMAGES || total + a.bytes > MAX_IMAGE_BYTES {
+            break;
+        }
+        total += a.bytes;
+        picks.insert(a.id.clone());
+    }
+    picks
+}
+
+fn attachments_of(m: &Message) -> &[Attachment] {
+    match &m.body {
+        Body::Text { attachments, .. } => attachments,
+        _ => &[],
+    }
+}
+
+fn after_summary(messages: &[Message]) -> usize {
+    latest_summary(messages)
+        .and_then(|(_, covers_through)| messages.iter().position(|m| &m.id == covers_through))
+        .map_or(0, |pos| pos + 1)
+}
+
+/// 历史消息 → 模型消息，不带附件内容（附件只写一句说明）。见 [`history_with`]。
+#[cfg(test)]
+pub fn history(me: &Agent, messages: &[Message], utc_offset_minutes: i64) -> Vec<ChatMessage> {
+    history_with(me, messages, utc_offset_minutes, &Files::default())
+}
+
 /// 历史消息 → 模型消息。
 ///
 /// - 本员工的文字和工具调用合并成 assistant 消息（相邻的合并成一条，符合 OpenAI 的格式要求）；
 /// - 本员工的工具结果变成 tool 消息，其他员工的工具调用和结果跳过；
-/// - 人类、其他员工、系统的消息都作为 user 消息，开头标上发送时间（[`sent_at`]），非人类的再加上来源前缀。
-pub fn history(me: &Agent, messages: &[Message], utc_offset_minutes: i64) -> Vec<ChatMessage> {
+/// - 人类、其他员工、系统的消息都作为 user 消息，开头标上发送时间（[`sent_at`]），非人类的再加上来源前缀；
+/// - 人发的附件（D-51）：文字附件的内容接在消息后面；图片在端点能看图时附在这条消息上（最近的几张），
+///   否则和别的文件一样只写一句说明。
+pub fn history_with(me: &Agent, messages: &[Message], utc_offset_minutes: i64, files: &Files) -> Vec<ChatMessage> {
     let mut out: Vec<ChatMessage> = Vec::with_capacity(messages.len() + 1);
     let mut start = 0;
     // 最近一段摘要之前的内容由摘要代替。
     if let Some((text, covers_through)) = latest_summary(messages) {
-        out.push(ChatMessage::User {
-            content: format!("[之前对话的摘要]\n{text}"),
-        });
+        out.push(ChatMessage::user(format!("[之前对话的摘要]\n{text}")));
         if let Some(pos) = messages.iter().position(|m| &m.id == covers_through) {
             start = pos + 1;
         }
     }
+    let picks = if files.images {
+        image_picks(&messages[start..])
+    } else {
+        HashSet::new()
+    };
     for m in &messages[start..] {
         if matches!(m.body, Body::Summary { .. }) {
             continue;
         }
         let mine = matches!(&m.author, Author::Agent { agent_id } if *agent_id == me.id);
         match (&m.body, mine) {
-            (Body::Text { text }, true) => match out.last_mut() {
+            (Body::Text { text, .. }, true) => match out.last_mut() {
                 Some(ChatMessage::Assistant { content, tool_calls }) if tool_calls.is_empty() => {
                     let c = content.get_or_insert_with(String::new);
                     if !c.is_empty() {
@@ -155,14 +227,18 @@ pub fn history(me: &Agent, messages: &[Message], utc_offset_minutes: i64) -> Vec
                     format!("[失败] {output}")
                 },
             }),
-            (Body::Text { text }, false) => {
+            (Body::Text { text, attachments }, false) => {
                 let at = sent_at(m.at_ms, utc_offset_minutes);
-                let content = match &m.author {
+                let mut content = match &m.author {
                     Author::Human { .. } => format!("[{at}] {text}"),
                     Author::Agent { agent_id } => format!("[{at}] [同事 {agent_id}] {text}"),
                     Author::System => format!("[{at}] [系统] {text}"),
                 };
-                out.push(ChatMessage::User { content });
+                let mut images = Vec::new();
+                for a in attachments {
+                    content.push_str(&attachment_note(a, files, &picks, &mut images));
+                }
+                out.push(ChatMessage::User { content, images });
             }
             // 同一对话里其他员工的工具调用和结果是它们自己的工作过程，不给本员工看。
             (Body::ToolCall { .. } | Body::ToolResult { .. }, false) => {}
@@ -171,6 +247,64 @@ pub fn history(me: &Agent, messages: &[Message], utc_offset_minutes: i64) -> Vec
     }
     drop_dangling_tool_calls(&mut out);
     out
+}
+
+/// 一个附件在给模型的消息里写成什么；图片附上时放进 `images`。
+fn attachment_note(
+    a: &Attachment,
+    files: &Files,
+    picks: &HashSet<AttachmentId>,
+    images: &mut Vec<ImageInput>,
+) -> String {
+    let size = human_size(a.bytes);
+    let name = &a.name;
+    if a.is_text() {
+        let Some(data) = files.data.get(&a.id) else {
+            return format!("\n\n[附件「{name}」：文字（{size}），内容读不出来]");
+        };
+        let text = String::from_utf8_lossy(data);
+        let total = text.chars().count();
+        let head: String = text.chars().take(ATTACHMENT_TEXT_CHARS).collect();
+        let more = if total > ATTACHMENT_TEXT_CHARS {
+            format!("\n…（后面还有 {} 个字，没给你）", total - ATTACHMENT_TEXT_CHARS)
+        } else {
+            String::new()
+        };
+        return format!("\n\n----- 附件「{name}」（{size}）开始 -----\n{head}{more}\n----- 附件「{name}」结束 -----");
+    }
+    if a.is_image() {
+        if !files.images {
+            return format!("\n\n[附件「{name}」：图片（{size}）。你用的模型看不了图，需要的话请人说说图里是什么]");
+        }
+        if !picks.contains(&a.id) {
+            return format!("\n\n[附件「{name}」：图片（{size}），较早的图这一轮没再附上]");
+        }
+        let Some(data) = files.data.get(&a.id) else {
+            return format!("\n\n[附件「{name}」：图片（{size}），内容读不出来]");
+        };
+        images.push(ImageInput {
+            mime: a.mime.clone(),
+            data_base64: base64::engine::general_purpose::STANDARD.encode(data),
+        });
+        return format!("\n\n[附件「{name}」：图片（{size}），见这条消息里的图]");
+    }
+    format!(
+        "\n\n[附件「{name}」：{}（{size}）。这种文件现在交不给你看，只知道有这个文件]",
+        a.mime
+    )
+}
+
+/// 给人和模型看的大小：字节、KB、MB。
+pub fn human_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    if bytes < KB {
+        format!("{bytes} 字节")
+    } else if bytes < MB {
+        format!("{} KB", bytes.div_ceil(KB))
+    } else {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    }
 }
 
 /// 存储里的 `input` 是解析后的 JSON；模型给的参数不是合法 JSON 时原样存成字符串。
@@ -226,7 +360,7 @@ pub fn size_chars(messages: &[ChatMessage]) -> usize {
     messages
         .iter()
         .map(|m| match m {
-            ChatMessage::System { content } | ChatMessage::User { content } | ChatMessage::Tool { content, .. } => {
+            ChatMessage::System { content } | ChatMessage::User { content, .. } | ChatMessage::Tool { content, .. } => {
                 content.chars().count()
             }
             ChatMessage::Assistant { content, tool_calls } => {
@@ -289,9 +423,20 @@ pub fn compaction_range(messages: &[Message], keep_chars: usize) -> Option<std::
 
 fn message_chars(m: &Message) -> usize {
     match &m.body {
-        Body::Text { text } | Body::Summary { text, .. } => text.chars().count(),
+        Body::Text { text, .. } | Body::Summary { text, .. } => text.chars().count(),
         Body::ToolCall { name, input, .. } => name.len() + input.to_string().chars().count(),
         Body::ToolResult { output, .. } => output.chars().count(),
+    }
+}
+
+/// 附件是什么：图片、文字，或者文件类型。
+fn kind_of(a: &Attachment) -> &str {
+    if a.is_image() {
+        "图片"
+    } else if a.is_text() {
+        "文字"
+    } else {
+        &a.mime
     }
 }
 
@@ -308,7 +453,21 @@ pub fn transcript(earlier: Option<&str>, messages: &[Message], utc_offset_minute
             Author::System => "系统".into(),
         };
         match &m.body {
-            Body::Text { text } => s.push_str(&format!("{who}（{}）：{text}\n", sent_at(m.at_ms, utc_offset_minutes))),
+            Body::Text { text, attachments } => {
+                let files = if attachments.is_empty() {
+                    String::new()
+                } else {
+                    let names: Vec<String> = attachments
+                        .iter()
+                        .map(|a| format!("{}（{}，{}）", a.name, kind_of(a), human_size(a.bytes)))
+                        .collect();
+                    format!(" [附件：{}]", names.join("、"))
+                };
+                s.push_str(&format!(
+                    "{who}（{}）：{text}{files}\n",
+                    sent_at(m.at_ms, utc_offset_minutes)
+                ));
+            }
             Body::ToolCall { name, input, .. } => s.push_str(&format!("{who} 调用工具 {name}：{input}\n")),
             Body::ToolResult { ok, output, .. } => {
                 let clipped: String = output.chars().take(TRANSCRIPT_TOOL_CHARS).collect();

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, MessageId, ThreadId};
+use crate::{AgentId, AttachmentId, MessageId, ThreadId};
 
 /// 一条消息。写入后不再修改；更正用新消息表达。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
@@ -90,6 +90,10 @@ impl Author {
 pub enum Body {
     Text {
         text: String,
+        /// 人随消息发的附件（D-51），只是引用，内容在存储里。员工写的消息没有。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<Attachment>>", optional)]
+        attachments: Vec<Attachment>,
     },
     ToolCall {
         call_id: String,
@@ -109,15 +113,63 @@ pub enum Body {
     },
 }
 
+/// 人随消息发的一个附件（App 上传，`docs/ip/m2-spec.md` D-51）。消息里只记这些，文件内容在存储的 `attachments` 表里。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct Attachment {
+    pub id: AttachmentId,
+    /// 文件名（去掉了路径）。
+    pub name: String,
+    /// 主机按文件内容认出来的类型，如 `image/png`、`text/plain`；认不出的是 `application/octet-stream`。
+    pub mime: String,
+    #[ts(type = "number")]
+    pub bytes: u64,
+}
+
+impl Attachment {
+    /// 图片：模型端点能看图时把内容交给模型。
+    pub fn is_image(&self) -> bool {
+        self.mime.starts_with("image/")
+    }
+
+    /// 文字：内容直接写进给模型的消息里。
+    pub fn is_text(&self) -> bool {
+        self.mime.starts_with("text/") || self.mime == "application/json"
+    }
+}
+
+impl Body {
+    /// 一段文字，不带附件。
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            attachments: Vec::new(),
+        }
+    }
+}
+
 impl Message {
     /// 新建一条文本消息，ID 和时间自动生成。
     pub fn text(thread_id: ThreadId, author: Author, text: impl Into<String>) -> Self {
+        Self::with_attachments(thread_id, author, text, Vec::new())
+    }
+
+    /// 新建一条带附件的文本消息（D-51）。
+    pub fn with_attachments(
+        thread_id: ThreadId,
+        author: Author,
+        text: impl Into<String>,
+        attachments: Vec<Attachment>,
+    ) -> Self {
         Self {
             id: MessageId::new(),
             thread_id,
             at_ms: crate::now_ms(),
             author,
-            body: Body::Text { text: text.into() },
+            body: Body::Text {
+                text: text.into(),
+                attachments,
+            },
             notice: None,
         }
     }
@@ -133,7 +185,7 @@ impl Message {
     /// 进入全文索引的文字。工具调用和结果不进索引，避免大段输出挤占搜索结果。
     pub fn searchable_text(&self) -> Option<&str> {
         match &self.body {
-            Body::Text { text } => Some(text),
+            Body::Text { text, .. } => Some(text),
             Body::ToolCall { .. } | Body::ToolResult { .. } | Body::Summary { .. } => None,
         }
     }
@@ -150,7 +202,7 @@ mod tests {
             thread_id: "t1".into(),
             at_ms: 1,
             author: Author::human("张三"),
-            body: Body::Text { text: "你好".into() },
+            body: Body::text("你好"),
             notice: None,
         };
         let json = serde_json::to_value(&message).unwrap();

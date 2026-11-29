@@ -454,6 +454,45 @@ final class ApprovalSubjectUnknown extends ApprovalSubject {
   Object? toJson() => json;
 }
 
+/// 人随消息发的一个附件（App 上传，`docs/ip/m2-spec.md` D-51）。消息里只记这些，文件内容在存储的 `attachments` 表里。
+final class Attachment {
+  const Attachment({required this.id, required this.name, required this.mime, required this.bytes});
+
+  factory Attachment.fromJson(Map<String, Object?> j) =>
+      Attachment(id: j['id'] as String, name: j['name'] as String, mime: j['mime'] as String, bytes: j['bytes'] as num);
+
+  final AttachmentId id;
+
+  /// 文件名（去掉了路径）。
+  final String name;
+
+  /// 主机按文件内容认出来的类型，如 `image/png`、`text/plain`；认不出的是 `application/octet-stream`。
+  final String mime;
+
+  final num bytes;
+
+  Map<String, Object?> toJson() => {'id': id, 'name': name, 'mime': mime, 'bytes': bytes};
+}
+
+/// `read_attachment` 的回复。
+final class AttachmentData {
+  const AttachmentData({required this.attachment, required this.dataBase64});
+
+  factory AttachmentData.fromJson(Map<String, Object?> j) => AttachmentData(
+    attachment: Attachment.fromJson(j['attachment'] as Map<String, Object?>),
+    dataBase64: j['data_base64'] as String,
+  );
+
+  final Attachment attachment;
+
+  final String dataBase64;
+
+  Map<String, Object?> toJson() => {'attachment': attachment.toJson(), 'data_base64': dataBase64};
+}
+
+/// 附件 ID（`docs/ip/m2-spec.md` D-51）。
+typedef AttachmentId = String;
+
 enum AttentionKind {
   question('question'),
   review('review'),
@@ -628,14 +667,26 @@ sealed class Body {
 }
 
 final class BodyText extends Body {
-  const BodyText({required this.text});
+  const BodyText({required this.text, this.attachments});
 
-  factory BodyText.fromJson(Map<String, Object?> j) => BodyText(text: j['text'] as String);
+  factory BodyText.fromJson(Map<String, Object?> j) => BodyText(
+    text: j['text'] as String,
+    attachments: j['attachments'] == null
+        ? null
+        : [for (final x in j['attachments'] as List<Object?>) Attachment.fromJson(x as Map<String, Object?>)],
+  );
 
   final String text;
 
+  /// 人随消息发的附件（D-51），只是引用，内容在存储里。员工写的消息没有。
+  final List<Attachment>? attachments;
+
   @override
-  Map<String, Object?> toJson() => {'kind': 'text', 'text': text};
+  Map<String, Object?> toJson() => {
+    'kind': 'text',
+    'text': text,
+    'attachments': ?(attachments == null ? null : [for (final x in attachments!) x.toJson()]),
+  };
 }
 
 final class BodyToolCall extends Body {
@@ -1593,7 +1644,7 @@ enum QueueDisposition {
   String toJson() => wire;
 }
 
-/// `list_reports` 的一项。
+/// 员工写的一份报告（`list_reports` 的一项，`reports_changed` 事件里也有）。
 final class ReportInfo {
   const ReportInfo({required this.agentId, required this.path, required this.bytes, required this.modifiedMs});
 
@@ -1716,6 +1767,8 @@ sealed class Request {
       'clear_agent_importance' => RequestClearAgentImportance.fromJson(j),
       'list_resource_contention' => RequestListResourceContention.fromJson(j),
       'send' => RequestSend.fromJson(j),
+      'upload_attachment' => RequestUploadAttachment.fromJson(j),
+      'read_attachment' => RequestReadAttachment.fromJson(j),
       _ => RequestUnknown(j),
     };
   }
@@ -2644,12 +2697,13 @@ final class RequestListResourceContention extends Request {
 }
 
 final class RequestSend extends Request {
-  const RequestSend({this.agentId, this.threadId, required this.text, this.author});
+  const RequestSend({this.agentId, this.threadId, required this.text, this.attachments, this.author});
 
   factory RequestSend.fromJson(Map<String, Object?> j) => RequestSend(
     agentId: j['agent_id'] == null ? null : j['agent_id'] as String,
     threadId: j['thread_id'] == null ? null : j['thread_id'] as String,
     text: j['text'] as String,
+    attachments: j['attachments'] == null ? null : [for (final x in j['attachments'] as List<Object?>) x as String],
     author: j['author'] == null ? null : j['author'] as String,
   );
 
@@ -2659,7 +2713,11 @@ final class RequestSend extends Request {
   /// 省略时开一个新对话。
   final ThreadId? threadId;
 
+  /// 带了附件时可以为空。
   final String text;
+
+  /// 先用 `upload_attachment` 传上去的附件（D-51），最多 8 个；有一个找不到就整条不发。
+  final List<AttachmentId>? attachments;
 
   /// 发消息的人；登录体系上线前由客户端给出。
   final String? author;
@@ -2670,8 +2728,47 @@ final class RequestSend extends Request {
     'agent_id': ?agentId,
     'thread_id': ?threadId,
     'text': text,
+    'attachments': ?attachments,
     'author': ?author,
   };
+}
+
+final class RequestUploadAttachment extends Request {
+  const RequestUploadAttachment({required this.name, required this.dataBase64, this.author});
+
+  factory RequestUploadAttachment.fromJson(Map<String, Object?> j) => RequestUploadAttachment(
+    name: j['name'] as String,
+    dataBase64: j['data_base64'] as String,
+    author: j['author'] == null ? null : j['author'] as String,
+  );
+
+  /// 文件名，路径会去掉。
+  final String name;
+
+  final String dataBase64;
+
+  /// 上传的人；设备连上时换成设备名。
+  final String? author;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': 'upload_attachment',
+    'name': name,
+    'data_base64': dataBase64,
+    'author': ?author,
+  };
+}
+
+final class RequestReadAttachment extends Request {
+  const RequestReadAttachment({required this.attachmentId});
+
+  factory RequestReadAttachment.fromJson(Map<String, Object?> j) =>
+      RequestReadAttachment(attachmentId: j['attachment_id'] as String);
+
+  final AttachmentId attachmentId;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'read_attachment', 'attachment_id': attachmentId};
 }
 
 /// 这个版本还不认识的Request（主机比 App 新），原样留着。
@@ -2915,6 +3012,9 @@ sealed class RuntimeEvent {
       'org_changed' => RuntimeEventOrgChanged.fromJson(j),
       'agent_importance_changed' => RuntimeEventAgentImportanceChanged.fromJson(j),
       'resource_contention' => RuntimeEventResourceContention.fromJson(j),
+      'spend_changed' => RuntimeEventSpendChanged.fromJson(j),
+      'reports_changed' => RuntimeEventReportsChanged.fromJson(j),
+      'schedules_changed' => RuntimeEventSchedulesChanged.fromJson(j),
       _ => RuntimeEventUnknown(j),
     };
   }
@@ -3152,6 +3252,47 @@ final class RuntimeEventResourceContention extends RuntimeEvent {
 
   @override
   Map<String, Object?> toJson() => {'type': 'resource_contention', 'contention': contention.toJson()};
+}
+
+final class RuntimeEventSpendChanged extends RuntimeEvent {
+  const RuntimeEventSpendChanged({required this.spend});
+
+  factory RuntimeEventSpendChanged.fromJson(Map<String, Object?> j) =>
+      RuntimeEventSpendChanged(spend: SpendToday.fromJson(j['spend'] as Map<String, Object?>));
+
+  final SpendToday spend;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'spend_changed', 'spend': spend.toJson()};
+}
+
+final class RuntimeEventReportsChanged extends RuntimeEvent {
+  const RuntimeEventReportsChanged({required this.agentId, required this.reports});
+
+  factory RuntimeEventReportsChanged.fromJson(Map<String, Object?> j) => RuntimeEventReportsChanged(
+    agentId: j['agent_id'] as String,
+    reports: [for (final x in j['reports'] as List<Object?>) ReportInfo.fromJson(x as Map<String, Object?>)],
+  );
+
+  final AgentId agentId;
+
+  final List<ReportInfo> reports;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': 'reports_changed',
+    'agent_id': agentId,
+    'reports': [for (final x in reports) x.toJson()],
+  };
+}
+
+final class RuntimeEventSchedulesChanged extends RuntimeEvent {
+  const RuntimeEventSchedulesChanged();
+
+  factory RuntimeEventSchedulesChanged.fromJson(Map<String, Object?> j) => const RuntimeEventSchedulesChanged();
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'schedules_changed'};
 }
 
 /// 这个版本还不认识的RuntimeEvent（主机比 App 新），原样留着。

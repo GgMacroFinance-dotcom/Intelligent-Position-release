@@ -155,6 +155,45 @@ fn task(id: &str, status: ip_core::TaskStatus, updated: i64) -> ip_core::Task {
 }
 
 #[tokio::test]
+async fn task_lookups_use_indexes() {
+    let store = crate::testing::store().await;
+    let with = |id: &str, thread: Option<&str>, origin: Option<&str>| ip_core::Task {
+        thread_id: thread.map(ThreadId::from),
+        origin_thread_id: origin.map(ThreadId::from),
+        ..task(id, ip_core::TaskStatus::InProgress, 1)
+    };
+    store.put_task(with("b", Some("t-b"), Some("o1"))).await.unwrap();
+    store.put_task(with("a", Some("t-a"), Some("o1"))).await.unwrap();
+    store.put_task(with("c", Some("t-c"), Some("o2"))).await.unwrap();
+    store.put_task(with("d", None, None)).await.unwrap();
+    let found = store.task_by_thread(&"t-b".into()).await.unwrap().unwrap();
+    assert_eq!(found.id.as_str(), "b");
+    assert!(store.task_by_thread(&"没有".into()).await.unwrap().is_none());
+    let ids = |tasks: Vec<ip_core::Task>| tasks.into_iter().map(|t| t.id.to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(store.tasks_from_thread(&"o1".into()).await.unwrap()), ["a", "b"]);
+    assert_eq!(ids(store.tasks_from_thread(&"o2".into()).await.unwrap()), ["c"]);
+
+    // 表达式索引只在查询的写法和建索引时一字不差才用得上：关掉顺序扫描，看规划器挑没挑这两条索引。
+    let client = store.reader().await.unwrap();
+    client.batch_execute("SET enable_seqscan = off").await.unwrap();
+    for (sql, index) in [
+        (crate::TASK_BY_THREAD_SQL, "tasks_by_thread"),
+        (crate::TASKS_FROM_THREAD_SQL, "tasks_by_origin_thread"),
+    ] {
+        let plan: Vec<String> = client
+            .query(&format!("EXPLAIN {sql}"), &[&"t-a"])
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        let plan = plan.join("\n");
+        assert!(plan.contains(index), "{sql} 没走 {index}：\n{plan}");
+    }
+    client.batch_execute("RESET enable_seqscan").await.unwrap();
+}
+
+#[tokio::test]
 async fn tasks_upsert_and_filter() {
     use ip_core::TaskStatus::*;
     let store = crate::testing::store().await;
@@ -989,4 +1028,48 @@ async fn plans_upsert_keep_first_and_count_revisions() {
     assert_eq!(p.steps[0].status, Completed);
     assert_eq!(p.explanation.as_deref(), Some("口径人已经定了，去掉那一步"));
     assert!(store.plans_for_threads(&[]).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn attachments_keep_their_bytes_and_messages_keep_only_the_reference() {
+    use ip_core::{Attachment, Author, Message};
+    let store = crate::testing::store().await;
+    let png = Attachment {
+        id: "att-1".into(),
+        name: "图.png".into(),
+        mime: "image/png".into(),
+        bytes: 4,
+    };
+    store
+        .put_attachment(
+            png.clone(),
+            "abcd".into(),
+            vec![0x89, b'P', b'N', b'G'],
+            "张三的电脑",
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.attachment(&"att-1".into()).await.unwrap(), Some(png.clone()));
+    assert_eq!(store.attachment(&"nope".into()).await.unwrap(), None);
+    let data = store.attachment_data(&["att-1".into(), "nope".into()]).await.unwrap();
+    assert_eq!(data.len(), 1);
+    assert_eq!(data[&"att-1".into()], (png.clone(), vec![0x89, b'P', b'N', b'G']));
+    // 同一个 id 不能再存一次。
+    assert!(
+        store
+            .put_attachment(png.clone(), "abcd".into(), vec![1], "x", 101)
+            .await
+            .is_err()
+    );
+
+    // 消息里只有引用；读回来一样，旧消息（没有 attachments）照旧能读。
+    let m = Message::with_attachments("t1".into(), Author::human("张三"), "看图", vec![png]);
+    store.append_message(m.clone()).await.unwrap();
+    let back = store.thread_messages(&"t1".into(), None, 10).await.unwrap();
+    assert_eq!(back, vec![m]);
+    let json = serde_json::to_value(&back[0].body).unwrap();
+    assert_eq!(json["attachments"][0]["id"], "att-1");
+    let plain = serde_json::to_value(ip_core::Body::text("你好")).unwrap();
+    assert!(plain.get("attachments").is_none(), "没有附件时不写这一项：{plain}");
 }

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use ip_core::AgentId;
+use ip_runtime::RuntimeEvent;
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::App;
 use crate::protocol::{ReportInfo, ReportText};
@@ -27,6 +29,48 @@ pub async fn list(app: &App, agent: Option<&AgentId>, limit: usize) -> Result<Ve
     tokio::task::spawn_blocking(move || list_in(&workspaces, agent.as_ref(), limit))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// 员工一轮结束后看他的报告列表变没变，变了推 `reports_changed`（D-52），App 不用再在每一轮结束后重拉。
+/// 只启动一次，服务关闭时停。跟不上事件（`Lagged`）时漏掉的那几轮不补，下一轮结束时再比。
+pub fn start_watch(app: &App) {
+    if app.reports_watch.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    let mut events = app.runtime.subscribe();
+    let mut closing = app.closing.subscribe();
+    tokio::spawn(async move {
+        // 每位员工上次看到的报告列表；还没看过的员工，有报告时推一次。
+        let mut last: HashMap<AgentId, Vec<ReportInfo>> = HashMap::new();
+        loop {
+            let event = tokio::select! {
+                e = events.recv() => e,
+                _ = closing.wait_for(|c| *c) => return,
+            };
+            let agent = match event {
+                Ok(
+                    RuntimeEvent::TurnFinished { agent_id, .. }
+                    | RuntimeEvent::TurnFailed { agent_id, .. }
+                    | RuntimeEvent::TurnCancelled { agent_id, .. },
+                ) => agent_id,
+                Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return,
+            };
+            // 没有工作目录的员工没有报告，列不出来就跳过。
+            let Ok(now) = list(&app, Some(&agent), MAX_LIST).await else {
+                continue;
+            };
+            let changed = last.get(&agent).map_or(!now.is_empty(), |before| *before != now);
+            if changed {
+                app.runtime.publish(RuntimeEvent::ReportsChanged {
+                    agent_id: agent.clone(),
+                    reports: now.clone(),
+                });
+            }
+            last.insert(agent, now);
+        }
+    });
 }
 
 pub async fn read(app: &App, agent: &AgentId, path: &str) -> Result<ReportText, String> {
