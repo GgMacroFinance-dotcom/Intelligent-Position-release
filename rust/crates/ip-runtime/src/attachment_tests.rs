@@ -106,26 +106,71 @@ fn other_files_and_missing_content_get_a_note() {
     let history = vec![from_human(
         "",
         vec![
-            att("p", "报告.pdf", "application/pdf", 2048),
+            att("z", "数据.zip", "application/octet-stream", 2048),
             att("t", "丢了.txt", "text/plain", 3),
+            att("p", "扫描件.pdf", ip_core::MIME_PDF, 4096),
         ],
     )];
     let out = prompt::history_with(&me(), &history, 0, &Files::default());
     let (content, _) = user(&out[0]);
     assert!(
-        content.contains("[附件「报告.pdf」：application/pdf（2 KB）。这种文件现在交不给你看，只知道有这个文件]"),
+        content
+            .contains("[附件「数据.zip」：application/octet-stream（2 KB）。这种文件现在交不给你看，只知道有这个文件]"),
         "{content}"
     );
     assert!(
         content.contains("[附件「丢了.txt」：文字（3 字节），内容读不出来]"),
         "{content}"
     );
+    // 没转出字的 PDF（扫描件、加密的、坏了，D-56）。
+    assert!(
+        content.contains(
+            "[附件「扫描件.pdf」：PDF（4 KB）。没能转出文字（可能是扫描件、加密的或者坏了），只知道有这个文件]"
+        ),
+        "{content}"
+    );
     // 压缩和外部引擎用的纯文本记录：写上附件名。
     let text = prompt::transcript(None, &history, 0);
     assert!(
-        text.contains("[附件：报告.pdf（application/pdf，2 KB）、丢了.txt（文字，3 字节）]"),
+        text.contains(
+            "[附件：数据.zip（application/octet-stream，2 KB）、丢了.txt（文字，3 字节）、扫描件.pdf（PDF，4 KB）]"
+        ),
         "{text}"
     );
+}
+
+/// PDF、Word 上传时转出来的文字（D-56）：当文字附件写进消息，太长的截掉；只取要用的。
+#[test]
+fn documents_are_given_as_their_text() {
+    let long = "页".repeat(prompt::ATTACHMENT_TEXT_CHARS + 7);
+    let history = vec![from_human(
+        "看看这两份",
+        vec![
+            att("p", "季报.pdf", ip_core::MIME_PDF, 3 * 1024 * 1024),
+            att("w", "纪要.docx", ip_core::MIME_DOCX, 2048),
+            att("i", "图.png", "image/png", 10),
+        ],
+    )];
+    assert_eq!(
+        prompt::wanted_documents(&history),
+        vec![ip_core::AttachmentId::from("p"), "w".into()],
+        "只有 PDF、Word"
+    );
+    assert!(prompt::wanted_attachments(&history, false).is_empty(), "文档不取原文件");
+    let mut files = Files::default();
+    files.texts.insert("p".into(), "一季度 CPI 同比 2.9%".into());
+    files.texts.insert("w".into(), long);
+    let out = prompt::history_with(&me(), &history, 0, &files);
+    let (content, _) = user(&out[0]);
+    assert!(
+        content.contains("----- 附件「季报.pdf」（PDF，3.0 MB，转成了文字）开始 -----\n一季度 CPI 同比 2.9%\n----- 附件「季报.pdf」结束 -----"),
+        "{content}"
+    );
+    assert!(
+        content.contains("----- 附件「纪要.docx」（Word 文档，2 KB，转成了文字）开始 -----"),
+        "{content}"
+    );
+    assert!(content.contains("…（后面还有 7 个字，没给你）"), "{content}");
 }
 
 async fn runtime(model: Arc<ScriptedModel>) -> (tempfile::TempDir, Runtime) {
@@ -203,6 +248,60 @@ async fn send_with_files(model: Arc<ScriptedModel>) -> ChatMessage {
     }
     let requests = model.requests();
     requests[0].messages.last().unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_turn_hands_document_text_to_the_model() {
+    let model = Arc::new(ScriptedModel::new([ScriptedTurn::Text("好".into())]));
+    let (_dir, rt) = runtime(model.clone()).await;
+    let pdf = att("pdf-1", "季报.pdf", ip_core::MIME_PDF, 2048);
+    let scan = att("pdf-2", "扫描.pdf", ip_core::MIME_PDF, 4096);
+    rt.store()
+        .put_attachment_with_text(
+            pdf.clone(),
+            "h".into(),
+            b"%PDF-".to_vec(),
+            Some("一季度 CPI 同比 2.9%".into()),
+            "张三",
+            1,
+        )
+        .await
+        .unwrap();
+    rt.store()
+        .put_attachment_with_text(scan.clone(), "h".into(), b"%PDF-".to_vec(), None, "张三", 1)
+        .await
+        .unwrap();
+    let mut rx = rt.subscribe();
+    rt.send_attached(
+        &"a1".into(),
+        ThreadId::new(),
+        Author::human("张三"),
+        "看一下",
+        vec![pdf, scan],
+        false,
+    )
+    .await
+    .unwrap();
+    loop {
+        let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("等这一轮结束")
+            .unwrap();
+        if matches!(e, RuntimeEvent::TurnFinished { .. } | RuntimeEvent::TurnFailed { .. }) {
+            break;
+        }
+    }
+    let last = model.requests()[0].messages.last().unwrap().clone();
+    let (content, images) = user(&last);
+    assert_eq!(images, 0);
+    assert!(
+        content.contains("（PDF，2 KB，转成了文字）开始 -----\n一季度 CPI 同比 2.9%"),
+        "{content}"
+    );
+    assert!(
+        content.contains("[附件「扫描.pdf」：PDF（4 KB）。没能转出文字"),
+        "{content}"
+    );
 }
 
 #[tokio::test]

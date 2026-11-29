@@ -1073,3 +1073,50 @@ async fn attachments_keep_their_bytes_and_messages_keep_only_the_reference() {
     let plain = serde_json::to_value(ip_core::Body::text("你好")).unwrap();
     assert!(plain.get("attachments").is_none(), "没有附件时不写这一项：{plain}");
 }
+
+#[tokio::test]
+async fn documents_keep_the_text_they_were_turned_into() {
+    use ip_core::{Attachment, MIME_DOCX, MIME_PDF};
+    let store = crate::testing::store().await;
+    let doc = |id: &str, mime: &str| Attachment {
+        id: id.into(),
+        name: format!("{id}.bin"),
+        mime: mime.into(),
+        bytes: 3,
+    };
+    store
+        .put_attachment_with_text(
+            doc("pdf", MIME_PDF),
+            "h".into(),
+            vec![1, 2, 3],
+            Some("第一页\0内容".into()),
+            "张三",
+            1,
+        )
+        .await
+        .unwrap();
+    store
+        .put_attachment_with_text(doc("scan", MIME_PDF), "h".into(), vec![1, 2, 3], None, "张三", 1)
+        .await
+        .unwrap();
+    store
+        .put_attachment(doc("docx", MIME_DOCX), "h".into(), vec![1, 2, 3], "张三", 1)
+        .await
+        .unwrap();
+    let texts = store
+        .attachment_texts(&["pdf".into(), "scan".into(), "docx".into(), "nope".into()])
+        .await
+        .unwrap();
+    assert_eq!(texts.len(), 1, "没转出字的、没转过的、找不到的都不在里面：{texts:?}");
+    assert_eq!(
+        texts[&"pdf".into()],
+        "第一页\u{FFFD}内容",
+        "NUL 换掉，PostgreSQL 的文本里不能有它"
+    );
+    assert!(store.attachment_texts(&[]).await.unwrap().is_empty());
+    // 内容照旧是原文件。
+    assert_eq!(
+        store.attachment_data(&["pdf".into()]).await.unwrap()[&"pdf".into()].1,
+        vec![1, 2, 3]
+    );
+}

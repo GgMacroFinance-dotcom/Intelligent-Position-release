@@ -424,18 +424,34 @@ impl Worker {
             .await?)
     }
 
-    /// 取这一轮要交给模型的附件内容（D-51）：只取还没取过的。取不到时只记日志，附件那里写一句“读不出来”。
+    /// 取这一轮要交给模型的附件内容（D-51）和 PDF、Word 转出来的文字（D-56）：只取还没取过的。
+    /// 取不到时只记日志，附件那里写一句“读不出来”。
     async fn fetch_files(&self, history: &[Message], files: &mut prompt::Files) {
         let missing: Vec<_> = prompt::wanted_attachments(history, files.images)
             .into_iter()
             .filter(|id| !files.data.contains_key(id))
             .collect();
-        if missing.is_empty() {
-            return;
+        if !missing.is_empty() {
+            match self.shared.store.attachment_data(&missing).await {
+                Ok(found) => files.data.extend(found.into_iter().map(|(id, (_, data))| (id, data))),
+                Err(e) => tracing::warn!(agent = %self.agent.id, error = %e, "读附件失败，这一轮附件只写名字"),
+            }
         }
-        match self.shared.store.attachment_data(&missing).await {
-            Ok(found) => files.data.extend(found.into_iter().map(|(id, (_, data))| (id, data))),
-            Err(e) => tracing::warn!(agent = %self.agent.id, error = %e, "读附件失败，这一轮附件只写名字"),
+        // 没转出字的文档查一次就记下，一轮里不再查。
+        let documents: Vec<_> = prompt::wanted_documents(history)
+            .into_iter()
+            .filter(|id| !files.texts.contains_key(id) && !files.no_text.contains(id))
+            .collect();
+        if !documents.is_empty() {
+            match self.shared.store.attachment_texts(&documents).await {
+                Ok(found) => {
+                    files
+                        .no_text
+                        .extend(documents.into_iter().filter(|id| !found.contains_key(id)));
+                    files.texts.extend(found);
+                }
+                Err(e) => tracing::warn!(agent = %self.agent.id, error = %e, "读附件的文字失败，这一轮只写名字"),
+            }
         }
     }
 

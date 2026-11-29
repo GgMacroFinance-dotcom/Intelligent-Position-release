@@ -806,16 +806,52 @@ impl Store {
         uploaded_by: impl Into<String>,
         at_ms: i64,
     ) -> Result<()> {
+        self.put_attachment_with_text(attachment, sha256, data, None, uploaded_by, at_ms)
+            .await
+    }
+
+    /// 同 [`put_attachment`](Self::put_attachment)，带上 PDF、Word 转出来的文字（D-56）。
+    pub async fn put_attachment_with_text(
+        &self,
+        attachment: Attachment,
+        sha256: String,
+        data: Vec<u8>,
+        text: Option<String>,
+        uploaded_by: impl Into<String>,
+        at_ms: i64,
+    ) -> Result<()> {
         let (reply, receive) = oneshot::channel();
         self.inner.writer.send(writer::Op::PutAttachment {
             attachment,
             sha256,
             data,
+            text,
             uploaded_by: uploaded_by.into(),
             at_ms,
             reply,
         })?;
         receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 这些附件转出来的文字（D-56）；没转过、没转出字、找不到的不在结果里。
+    pub async fn attachment_texts(
+        &self,
+        ids: &[AttachmentId],
+    ) -> Result<std::collections::HashMap<AttachmentId, String>> {
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
+        let ids: Vec<&str> = ids.iter().map(AttachmentId::as_str).collect();
+        let rows = self
+            .query(
+                "SELECT id, text FROM attachments WHERE id = ANY($1) AND text IS NOT NULL",
+                &[&ids],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (AttachmentId::from(r.get::<_, String>(0)), r.get::<_, String>(1)))
+            .collect())
     }
 
     /// 附件的说明，不带内容；没有这个附件时为 `None`。

@@ -52,6 +52,13 @@ enum Command {
     Bench(bench::BenchArgs),
     /// 用真实模型跑评测集，按程序判定的检查项打分，输出通过率和花费。全部通过时退出码为 0。
     Eval(eval::EvalArgs),
+    /// 主机内部用：从 stdin 读一个 PDF 或 Word（docx），把文字写到 stdout（D-56）。`ip serve` 在子进程里调它，
+    /// 解析坏文件出错也不拖垮主机。
+    #[command(hide = true)]
+    AttachmentText {
+        /// 文件类型，`application/pdf` 或 docx 的类型。
+        mime: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -149,6 +156,10 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Serve { addr, config } => {
+            // 人发的 PDF、Word 在子进程里转成文字（D-56）：就是这个程序的 `attachment-text` 子命令。
+            if let Ok(exe) = std::env::current_exe() {
+                ip_server::attachment_text::use_subprocess(exe);
+            }
             tracing_subscriber::fmt()
                 .with_env_filter(
                     tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -205,6 +216,7 @@ fn main() -> anyhow::Result<()> {
                 .init();
             eval::run(args)
         }
+        Command::AttachmentText { mime } => ip_server::attachment_text::run_child(&mime).map_err(anyhow::Error::msg),
     }
 }
 

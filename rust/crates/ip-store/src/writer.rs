@@ -55,6 +55,7 @@ pub enum Op {
         attachment: ip_core::Attachment,
         sha256: String,
         data: Vec<u8>,
+        text: Option<String>,
         uploaded_by: String,
         at_ms: i64,
         reply: oneshot::Sender<Result<()>>,
@@ -316,6 +317,7 @@ async fn run_batch(
                 attachment,
                 sha256,
                 data,
+                text,
                 uploaded_by,
                 at_ms,
                 reply,
@@ -325,8 +327,8 @@ async fn run_batch(
                 event(&c, "attachment.put", &payload).await?;
                 let bytes = i64::try_from(attachment.bytes).unwrap_or(i64::MAX);
                 c.execute(
-                    "INSERT INTO attachments (id, name, mime, bytes, sha256, data, created_ms, uploaded_by)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                    "INSERT INTO attachments (id, name, mime, bytes, sha256, data, created_ms, uploaded_by, text)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
                     &[
                         &clean_text(attachment.id.as_str()),
                         &clean_text(&attachment.name),
@@ -336,6 +338,7 @@ async fn run_batch(
                         &data,
                         &at_ms,
                         &clean_text(&uploaded_by),
+                        &text.as_deref().map(clean_text),
                     ],
                 )
                 .await?;

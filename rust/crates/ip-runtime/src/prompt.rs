@@ -112,8 +112,23 @@ pub const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 pub struct Files {
     /// 附件 id → 内容。没取到的附件只写一句说明。
     pub data: HashMap<AttachmentId, Vec<u8>>,
+    /// PDF、Word 附件 id → 上传时转出来的文字（D-56）。没转出字的不在里面。
+    pub texts: HashMap<AttachmentId, String>,
+    /// 查过、没转出字的 PDF、Word，一轮里不再查。
+    pub no_text: HashSet<AttachmentId>,
     /// 端点能不能看图。
     pub images: bool,
+}
+
+/// 要取转出来的文字的附件：摘要之后的 PDF、Word（D-56）。
+pub fn wanted_documents(messages: &[Message]) -> Vec<AttachmentId> {
+    let start = after_summary(messages);
+    messages[start..]
+        .iter()
+        .flat_map(attachments_of)
+        .filter(|a| a.is_document())
+        .map(|a| a.id.clone())
+        .collect()
 }
 
 /// 要取内容的附件：摘要之后的文字附件，和（端点能看图时）最近的几张图。
@@ -263,14 +278,10 @@ fn attachment_note(
             return format!("\n\n[附件「{name}」：文字（{size}），内容读不出来]");
         };
         let text = String::from_utf8_lossy(data);
-        let total = text.chars().count();
-        let head: String = text.chars().take(ATTACHMENT_TEXT_CHARS).collect();
-        let more = if total > ATTACHMENT_TEXT_CHARS {
-            format!("\n…（后面还有 {} 个字，没给你）", total - ATTACHMENT_TEXT_CHARS)
-        } else {
-            String::new()
-        };
-        return format!("\n\n----- 附件「{name}」（{size}）开始 -----\n{head}{more}\n----- 附件「{name}」结束 -----");
+        return format!(
+            "\n\n----- 附件「{name}」（{size}）开始 -----\n{}\n----- 附件「{name}」结束 -----",
+            cut_text(&text)
+        );
     }
     if a.is_image() {
         if !files.images {
@@ -288,10 +299,35 @@ fn attachment_note(
         });
         return format!("\n\n[附件「{name}」：图片（{size}），见这条消息里的图]");
     }
+    if a.is_document() {
+        let kind = kind_of(a);
+        let Some(text) = files.texts.get(&a.id) else {
+            return format!(
+                "\n\n[附件「{name}」：{kind}（{size}）。没能转出文字（可能是扫描件、加密的或者坏了），只知道有这个文件]"
+            );
+        };
+        return format!(
+            "\n\n----- 附件「{name}」（{kind}，{size}，转成了文字）开始 -----\n{}\n----- 附件「{name}」结束 -----",
+            cut_text(text)
+        );
+    }
     format!(
         "\n\n[附件「{name}」：{}（{size}）。这种文件现在交不给你看，只知道有这个文件]",
         a.mime
     )
+}
+
+/// 文字附件、转出来的文字最多给 [`ATTACHMENT_TEXT_CHARS`] 个字，多的写一句还剩多少。
+fn cut_text(text: &str) -> String {
+    let total = text.chars().count();
+    let mut head: String = text.chars().take(ATTACHMENT_TEXT_CHARS).collect();
+    if total > ATTACHMENT_TEXT_CHARS {
+        head.push_str(&format!(
+            "\n…（后面还有 {} 个字，没给你）",
+            total - ATTACHMENT_TEXT_CHARS
+        ));
+    }
+    head
 }
 
 /// 给人和模型看的大小：字节、KB、MB。
@@ -435,6 +471,10 @@ fn kind_of(a: &Attachment) -> &str {
         "图片"
     } else if a.is_text() {
         "文字"
+    } else if a.mime == ip_core::MIME_PDF {
+        "PDF"
+    } else if a.mime == ip_core::MIME_DOCX {
+        "Word 文档"
     } else {
         &a.mime
     }

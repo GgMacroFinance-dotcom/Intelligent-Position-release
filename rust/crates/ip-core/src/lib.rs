@@ -8,7 +8,7 @@ mod org;
 mod work;
 
 pub use ids::{AgentId, ApprovalId, AttachmentId, MessageId, RoleId, TaskId, ThreadId};
-pub use message::{Attachment, Author, Body, Message, Notice, Via};
+pub use message::{Attachment, Author, Body, MIME_DOCX, MIME_PDF, Message, Notice, Via};
 pub use org::{
     Agent, AgentImportance, CELESTIAL_STYLES, CHARM_STYLES, CHARM_TONES, DEFAULT_IMPORTANCE, Lifecycle, ModelSlot,
     ORBIT_TRACKS, OrbitPin, OrgError, OrgSpec, Role, celestial_style_ok,
