@@ -949,6 +949,8 @@ class _SidebarImportanceControl extends StatelessWidget {
     final isManual = state.hasManualImportance(id);
     final queued = state.contentionFeed.queuedFor(id);
     final paused = queued == null ? state.contentionFeed.pausedFor(id) : null;
+    // 限流在等重试、预算紧张退回默认模型（D-62）。
+    final affected = queued == null && paused == null ? state.contentionFeed.affectedFor(id) : null;
     final value = body.importance.clamp(0.0, 1.0);
     final pct = importancePercent(value);
 
@@ -1088,6 +1090,16 @@ class _SidebarImportanceControl extends StatelessWidget {
                   'reason': queued.entry.reason,
                 }),
                 key: ValueKey('agent-importance-queue-$id'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, color: s.inkSecondary, height: 1.3),
+              ),
+            ],
+            if (affected != null) ...[
+              const SizedBox(height: 3),
+              Text(
+                affected.entry.reason,
+                key: ValueKey('agent-importance-affected-$id'),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 10.5, color: s.inkSecondary, height: 1.3),

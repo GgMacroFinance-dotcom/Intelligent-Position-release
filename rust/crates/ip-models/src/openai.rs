@@ -195,14 +195,14 @@ impl Inner {
                     temperature: request.temperature,
                 };
                 (
-                    self.send_with_retry(&body).await?,
+                    self.send_with_retry(&body, sender).await?,
                     Decoder::Chat(sse::Decoder::default()),
                 )
             }
             WireApi::Responses => {
                 let body = responses::wire_request(request, self.config.reasoning_effort.as_deref());
                 (
-                    self.send_with_retry(&body).await?,
+                    self.send_with_retry(&body, sender).await?,
                     Decoder::Responses(responses::Decoder::default()),
                 )
             }
@@ -233,7 +233,12 @@ impl Inner {
         }
     }
 
-    async fn send_with_retry(&self, body: &impl Serialize) -> Result<reqwest::Response, ModelError> {
+    /// 发请求；连接失败、429、5xx 时退避重试。429 时先往输出里发一条 [`StreamEvent::RateLimited`]（D-62）。
+    async fn send_with_retry(
+        &self,
+        body: &impl Serialize,
+        sender: &mpsc::Sender<Result<StreamEvent, ModelError>>,
+    ) -> Result<reqwest::Response, ModelError> {
         let mut attempt = 0;
         loop {
             let mut builder = self.http.post(&self.url).json(body);
@@ -268,6 +273,15 @@ impl Inner {
             }
             let backoff = retry_backoff(attempt, retry_after);
             tracing::warn!(%error, attempt, ?backoff, "model request failed, retrying");
+            if matches!(error, ModelError::Status { status: 429, .. }) {
+                let notice = StreamEvent::RateLimited {
+                    wait_ms: u64::try_from(backoff.as_millis()).unwrap_or(u64::MAX),
+                    attempt: attempt + 1,
+                };
+                if sender.send(Ok(notice)).await.is_err() {
+                    return Err(ModelError::Cancelled); // 调用方不要了，不再重试。
+                }
+            }
             tokio::time::sleep(backoff).await;
             attempt += 1;
         }

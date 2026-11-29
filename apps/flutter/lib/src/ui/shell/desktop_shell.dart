@@ -3397,10 +3397,32 @@ class _ContentionStrip extends StatelessWidget {
       for (final e in snapshot.queue)
         if (e.disposition == ResourceQueueDisposition.paused) e,
     ];
-    final listed = queued.isNotEmpty ? queued : paused;
+    // 限流在等重试、预算紧张退回默认模型（D-62）：列受影响的。
+    final affected = [
+      for (final e in snapshot.queue)
+        if (e.disposition == ResourceQueueDisposition.retrying || e.disposition == ResourceQueueDisposition.downgraded)
+          e,
+    ];
+    final listed = queued.isNotEmpty
+        ? queued
+        : paused.isNotEmpty
+        ? paused
+        : affected;
     final names = listed.take(4).map((e) => state.agentName(e.agentId)).join(queued.isNotEmpty ? ' › ' : '、');
     final more = listed.length > 4 ? ' …' : '';
-    final budget = snapshot.kind == ResourceContentionKind.roleBudgetCap;
+    final icon = switch (snapshot.kind) {
+      ResourceContentionKind.roleBudgetCap => Icons.pause_circle_outline_rounded,
+      ResourceContentionKind.modelRateLimit => Icons.timer_outlined,
+      ResourceContentionKind.budgetDowngrade => Icons.trending_down_rounded,
+      _ => Icons.hourglass_top_rounded,
+    };
+    final label = queued.isNotEmpty
+        ? '先后：{names}'
+        : paused.isNotEmpty
+        ? '停着：{names}'
+        : snapshot.kind == ResourceContentionKind.budgetDowngrade
+        ? '用默认模型：{names}'
+        : '等着重试：{names}';
     return SizedBox(
       width: 300,
       child: BackdropGroup(
@@ -3414,11 +3436,7 @@ class _ContentionStrip extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 1),
-                  child: Icon(
-                    budget ? Icons.pause_circle_outline_rounded : Icons.hourglass_top_rounded,
-                    size: 15,
-                    color: ink,
-                  ),
+                  child: Icon(icon, size: 15, color: ink),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -3435,9 +3453,7 @@ class _ContentionStrip extends StatelessWidget {
                       if (names.isNotEmpty) ...[
                         const SizedBox(height: 3),
                         Text(
-                          queued.isNotEmpty
-                              ? tr('先后：{names}', {'names': '$names$more'})
-                              : tr('停着：{names}', {'names': '$names$more'}),
+                          tr(label, {'names': '$names$more'}),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(color: Color(0xA614171F), fontSize: 11, height: 1.3),

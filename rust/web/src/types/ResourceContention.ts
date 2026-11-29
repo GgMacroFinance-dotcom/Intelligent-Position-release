@@ -26,6 +26,7 @@ summary: string,
  */
 queue: Array<ContentionEntry>, 
 /**
- * 岗位预算用满时（`role_budget_cap`，D-55）的账：哪个岗位、用了多少、上限多少。别的种类不带。
+ * 岗位预算用满（`role_budget_cap`，D-55）、预算紧张退回默认模型（`budget_downgrade`，D-62）时的账：
+ * 哪个岗位、用了多少、上限多少。别的种类不带。
  */
 budget?: RoleBudget, };

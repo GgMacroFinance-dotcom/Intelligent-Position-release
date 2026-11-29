@@ -23,6 +23,9 @@ mod gate_tests;
 mod gateway;
 pub mod memory;
 mod memory_tools;
+#[cfg(test)]
+mod notice_tests;
+mod notices;
 mod plan_tools;
 pub mod progress;
 mod prompt;
@@ -312,6 +315,8 @@ pub(crate) struct Shared {
     pub gates: gate::Gates,
     /// 今天预算用满了的岗位（D-55），`budget_cap.rs`。
     pub(crate) budget_caps: budget_cap::BudgetCaps,
+    /// 限流、预算紧张退回默认模型的提示（D-62）。
+    pub(crate) notices: notices::Notices,
     /// 建、删临时小兵的一方（D-59）；不是按 ip.yaml 启动的主机没有。
     pub(crate) sub_agent_host: RwLock<Option<Arc<dyn sub_agents::SubAgentHost>>>,
     agents: Weak<AgentTable>,
@@ -495,6 +500,7 @@ impl Runtime {
                 importance,
                 gates,
                 budget_caps: budget_cap::BudgetCaps::default(),
+                notices: notices::Notices::default(),
                 sub_agent_host: RwLock::default(),
                 agents: Arc::downgrade(&agents),
             }),
@@ -588,10 +594,12 @@ impl Runtime {
         self.shared.republish_budget_caps();
     }
 
-    /// 现在的资源争用：有人在排队的模型端点（D-47），和今天预算用满了的岗位（D-55）。
+    /// 现在的资源争用：有人在排队的模型端点（D-47），今天预算用满了的岗位（D-55），
+    /// 限流了的端点和预算紧张退回默认模型的岗位（D-62）。
     pub fn contention(&self) -> Vec<ResourceContention> {
         let mut all = self.shared.gates.contended();
         all.extend(self.shared.budget_contention());
+        all.extend(self.shared.notice_contention());
         all
     }
 

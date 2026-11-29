@@ -270,7 +270,8 @@ pub(super) async fn complete(
     while let Some(event) = rx.recv().await {
         match event.map_err(|e| RuntimeError::Invalid(format!("模型出错：{e}")))? {
             StreamEvent::TextDelta(delta) => text.push_str(&delta),
-            StreamEvent::ToolCall(_) => {}
+            // 记忆提炼是后台的事，限流了等着就是，不推反馈。
+            StreamEvent::ToolCall(_) | StreamEvent::RateLimited { .. } => {}
             StreamEvent::Done { usage: u, .. } => {
                 usage = u.unwrap_or_default();
                 finished = true;

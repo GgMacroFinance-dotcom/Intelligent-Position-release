@@ -320,15 +320,31 @@ impl Worker {
         // 小兵可以换掉岗位的默认模型（D-50）；升级模型照旧用岗位的。
         // 岗位预算紧张时（D-55），只有协调员和重要度高的员工保留升级模型，其余退回默认模型。
         let default = self.agent.model.as_ref().unwrap_or(&self.role.model.default);
+        // 退回默认模型时整轮挂着一条提示（D-62），这一轮结束丢掉。
+        let mut _downgraded = None;
         let slot = match (&self.role.model.escalate, escalate) {
-            (Some(big), true) if self.keeps_escalate().await? => big,
+            (Some(big), true) => match self.escalate_downgrade().await? {
+                None => big,
+                Some(notice) => {
+                    _downgraded = Some(notice);
+                    default
+                }
+            },
             _ => default,
         };
+        let endpoint_name = slot.split_once('/').map_or(slot.as_str(), |(e, _)| e).to_string();
         let (client, model) = self
             .shared
             .models
             .resolve(slot)
             .map_err(|e| TurnError::Model(e.to_string()))?;
+        // 限流提示（D-62）里写端点名和并发上限。
+        let endpoint = Endpoint {
+            name: endpoint_name,
+            capacity: client
+                .max_concurrency()
+                .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
+        };
         // 端点有并发上限时，每次调模型先排队拿位置（D-47）。
         let gate = client.max_concurrency().map(|n| {
             let endpoint = slot.split_once('/').map_or(slot.as_str(), |(e, _)| e);
@@ -374,7 +390,9 @@ impl Worker {
             if budget > 0 && prompt::size_chars(&messages) > budget {
                 let before = *usage;
                 let permit = self.queue_for(gate.as_ref()).await;
-                let compacted = self.compact(&history, client.as_ref(), model, thread, usage).await;
+                let compacted = self
+                    .compact(&history, client.as_ref(), model, thread, usage, &endpoint)
+                    .await;
                 drop(permit);
                 self.charge(slot, before, *usage, cost).await?;
                 match compacted {
@@ -392,7 +410,7 @@ impl Worker {
 
             let before = *usage;
             let permit = self.queue_for(gate.as_ref()).await;
-            let streamed = self.stream(client.stream(request), thread, usage).await;
+            let streamed = self.stream(client.stream(request), thread, usage, &endpoint).await;
             drop(permit);
             self.charge(slot, before, *usage, cost).await?;
             let (text, calls) = streamed?;
@@ -586,6 +604,7 @@ impl Worker {
         model: &str,
         thread: &ThreadId,
         usage: &mut Usage,
+        endpoint: &Endpoint,
     ) -> Result<bool, TurnError> {
         let Some(range) = prompt::compaction_range(history, self.shared.config.context_budget_chars / 2) else {
             return Ok(false);
@@ -605,7 +624,7 @@ impl Worker {
             ],
         );
         request.tools = Vec::new();
-        let (text, _) = self.collect(client.stream(request), usage).await?;
+        let (text, _) = self.collect(client.stream(request), usage, endpoint).await?;
         let text = text.trim();
         if text.is_empty() {
             return Err(TurnError::Model("模型返回了空摘要".into()));
@@ -626,25 +645,42 @@ impl Worker {
     }
 
     /// 这一轮要升级时能不能用升级模型（D-55）：岗位没设预算、或今天还没用到 [`budget::TIGHT_SHARE`] 时都能；
-    /// 紧张了只有协调员和人调的重要度不低于 [`budget::KEEP_ESCALATE_IMPORTANCE`] 的能。
-    async fn keeps_escalate(&self) -> Result<bool, TurnError> {
+    /// 紧张了只有协调员和人调的重要度不低于 [`budget::KEEP_ESCALATE_IMPORTANCE`] 的能。保得住时为 `None`；
+    /// 退回默认模型时回一条提示（D-62），这一轮结束丢掉它就清掉。
+    async fn escalate_downgrade(&self) -> Result<Option<crate::notices::NoticeGuard>, TurnError> {
         let Some(limit) = self.role.budget_per_day_usd.filter(|l| *l > 0.0) else {
-            return Ok(true);
+            return Ok(None);
         };
         let spent = self.shared.ledger.spent(&self.shared.store, &self.role.id).await?;
         if !budget::is_tight(spent, limit) {
-            return Ok(true);
+            return Ok(None);
         }
         let importance = self
             .shared
             .importance
             .manual(&self.agent.id)
             .unwrap_or(ip_core::DEFAULT_IMPORTANCE);
-        let keep = budget::keeps_escalate(self.role.coordinator, importance);
-        if !keep {
-            tracing::info!(agent = %self.agent.id, spent, limit, importance, "岗位预算紧张，这一轮退回默认模型");
+        if budget::keeps_escalate(self.role.coordinator, importance) {
+            return Ok(None);
         }
-        Ok(keep)
+        tracing::info!(agent = %self.agent.id, spent, limit, importance, "岗位预算紧张，这一轮退回默认模型");
+        let spec = crate::notices::NoticeSpec {
+            kind: crate::gate::ContentionKind::BudgetDowngrade,
+            key: self.role.id.to_string(),
+            title: self.role.display_name().to_string(),
+            capacity: 0,
+            budget: Some(crate::gate::RoleBudget {
+                role_id: self.role.id.clone(),
+                spent_usd: spent,
+                limit_usd: limit,
+            }),
+        };
+        let reason = format!(
+            "这一轮要升级，但岗位预算紧张、重要度 {:.0}% 不到 {:.0}%，用默认模型",
+            100.0 * importance,
+            100.0 * budget::KEEP_ESCALATE_IMPORTANCE
+        );
+        Ok(Some(self.shared.notice(spec, &self.agent.id, reason)))
     }
 
     /// 岗位设了每日预算且今天已用满时，不再调用模型；推一次岗位预算用满的反馈（D-55）。
@@ -687,16 +723,48 @@ impl Worker {
         Ok(())
     }
 
+    /// 端点限流了（D-62）：第一次列进这个端点的提示，再来就换一句原因；丢掉守卫时拿掉。
+    fn rate_limited(
+        &self,
+        notice: &mut Option<crate::notices::NoticeGuard>,
+        endpoint: &Endpoint,
+        wait_ms: u64,
+        attempt: u32,
+    ) {
+        let reason = format!(
+            "端点限流了，{:.0} 秒后第 {attempt} 次重试",
+            (wait_ms as f64 / 1000.0).ceil()
+        );
+        match notice {
+            Some(n) => n.update(reason),
+            None => {
+                let spec = crate::notices::NoticeSpec {
+                    kind: crate::gate::ContentionKind::RateLimited,
+                    key: endpoint.name.clone(),
+                    title: endpoint.name.clone(),
+                    capacity: endpoint.capacity,
+                    budget: None,
+                };
+                *notice = Some(self.shared.notice(spec, &self.agent.id, reason));
+            }
+        }
+    }
+
     /// 读完一次模型输出，不广播（压缩用）。
     async fn collect(
         &self,
         mut rx: ip_models::EventStream,
         usage: &mut Usage,
+        endpoint: &Endpoint,
     ) -> Result<(String, Vec<ToolCall>), TurnError> {
         let mut text = String::new();
         let mut calls = Vec::new();
+        let mut limited = None;
         while let Some(event) = rx.recv().await {
             match event.map_err(|e| TurnError::Model(e.to_string()))? {
+                StreamEvent::RateLimited { wait_ms, attempt } => {
+                    self.rate_limited(&mut limited, endpoint, wait_ms, attempt)
+                }
                 StreamEvent::TextDelta(delta) => text.push_str(&delta),
                 StreamEvent::ToolCall(call) => calls.push(call),
                 StreamEvent::Done { usage: u, .. } => {
@@ -714,11 +782,17 @@ impl Worker {
         mut rx: ip_models::EventStream,
         thread: &ThreadId,
         usage: &mut Usage,
+        endpoint: &Endpoint,
     ) -> Result<(String, Vec<ToolCall>), TurnError> {
         let mut text = String::new();
         let mut calls = Vec::new();
+        // 限流的提示挂到这次调用结束（拿到回复、出错、被叫停都算）。
+        let mut limited = None;
         while let Some(event) = rx.recv().await {
             match event.map_err(|e| TurnError::Model(e.to_string()))? {
+                StreamEvent::RateLimited { wait_ms, attempt } => {
+                    self.rate_limited(&mut limited, endpoint, wait_ms, attempt)
+                }
                 StreamEvent::TextDelta(delta) => {
                     text.push_str(&delta);
                     self.shared.emit(RuntimeEvent::Delta {
@@ -963,4 +1037,10 @@ async fn became_paused(paused: &mut watch::Receiver<Option<String>>) -> String {
             std::future::pending::<()>().await;
         }
     }
+}
+
+/// 这一轮用的模型端点：名字和并发上限（限流提示用，D-62）。
+struct Endpoint {
+    name: String,
+    capacity: u32,
 }

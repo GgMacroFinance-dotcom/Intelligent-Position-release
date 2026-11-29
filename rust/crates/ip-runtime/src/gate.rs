@@ -46,7 +46,8 @@ pub struct ResourceContention {
     /// 先列正在用的（`prioritized`，按拿到位置的先后），再按放行顺序列排队的（`queued`），
     /// 各最多 [`MAX_LISTED`] 位；岗位预算用满时是这个岗位停下的员工（`paused`）。空的表示这份资源不挤了。
     pub queue: Vec<ContentionEntry>,
-    /// 岗位预算用满时（`role_budget_cap`，D-55）的账：哪个岗位、用了多少、上限多少。别的种类不带。
+    /// 岗位预算用满（`role_budget_cap`，D-55）、预算紧张退回默认模型（`budget_downgrade`，D-62）时的账：
+    /// 哪个岗位、用了多少、上限多少。别的种类不带。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub budget: Option<RoleBudget>,
@@ -61,7 +62,7 @@ pub struct RoleBudget {
     pub limit_usd: f64,
 }
 
-/// 争的是什么。限流、共享预算、共享工具以后再加。
+/// 争的是什么。共享预算、共享工具以后再加。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -70,6 +71,10 @@ pub enum ContentionKind {
     ConcurrencyCap,
     /// 岗位今天的预算用满了，这个岗位的员工停下（D-55）。
     RoleBudgetCap,
+    /// 模型端点限流了（429），员工等着自动重试（D-62）。`endpoint` 是端点名。
+    RateLimited,
+    /// 岗位预算紧张，要升级的这一轮退回默认模型（D-62）。`endpoint` 是岗位 id。
+    BudgetDowngrade,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -82,6 +87,10 @@ pub enum QueueDisposition {
     Queued,
     /// 停着：岗位预算用满了（D-55）。
     Paused,
+    /// 等着重试：端点限流了（D-62）。
+    Retrying,
+    /// 这一轮退回默认模型：岗位预算紧张（D-62）。
+    Downgraded,
 }
 
 /// 队伍里的一位员工。
