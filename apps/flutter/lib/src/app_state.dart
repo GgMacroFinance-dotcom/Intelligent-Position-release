@@ -89,6 +89,12 @@ class AppState extends ChangeNotifier {
   /// 今天的模型费用；还没拉到时为空。
   SpendToday? spend;
 
+  /// 主机配的模型端点和能填的模型（m2-spec D-53）。只有管理设备拉；日常设备、旧主机为空，表单照旧手填。
+  List<ModelEndpoint> modelSlots = [];
+
+  /// 这位员工（含小兵）今天自己的轮次花的钱和 token；主机没记（今天没干活、旧主机）时为空。
+  AgentSpend? agentSpend(String agentId) => spend?.byAgent[agentId];
+
   /// 每位员工的进度和要人看的时间点（F-24，m2-spec D-43）；还没拉到、或主机太旧没有这个请求时为空。
   ProgressBoard? progress;
 
@@ -1554,6 +1560,7 @@ class AppState extends ChangeNotifier {
     schedules = [];
     reports = [];
     spend = null;
+    modelSlots = [];
     _hostPushesTurnUpdates = false;
     progress = null;
     progressOnHost = false;
@@ -1768,8 +1775,10 @@ class AppState extends ChangeNotifier {
         } on RequestError {
           schedules = [];
         }
+        await _loadModelSlots(c);
       } else {
         schedules = [];
+        modelSlots = [];
       }
       if (_client != c) return;
       if (!_agentForNewChosen) agentForNew = hasRules || agents.isEmpty ? null : agents.first.id;
@@ -2057,6 +2066,16 @@ class AppState extends ChangeNotifier {
     });
   }
 
+  /// 拉模型槽列表（m2-spec D-53）；旧主机没有这个请求时留空，表单照旧手填。
+  Future<void> _loadModelSlots(IpClient c) async {
+    try {
+      final slots = await c.listModelSlots();
+      if (_client == c) modelSlots = slots;
+    } on RequestError {
+      if (_client == c) modelSlots = [];
+    }
+  }
+
   Timer? _schedulesTimer;
 
   /// 主机推了 `schedules_changed`（D-52）：管理设备重拉定时任务表（合并短时间内的多次）。
@@ -2222,6 +2241,9 @@ class AppState extends ChangeNotifier {
         _refreshProgressSoon();
         roles = r;
         _setHostAgents(a);
+        // 谁在用哪个模型跟着变了。
+        final c = _client;
+        if (c != null && isAdmin) unawaited(_loadModelSlots(c).then((_) => notifyListeners()));
       case SpendChanged(spend: final s):
         // 推费用的主机在结束事件之前推（D-52），收到一次就知道这台主机会推，之后不再在一轮结束后重拉。
         _hostPushesTurnUpdates = true;

@@ -621,6 +621,9 @@ class Agent {
     this.charmStyle,
     this.charmTone,
     this.model,
+    this.toolsEnabled = false,
+    this.engineKind,
+    this.mcpServers = const [],
   });
 
   factory Agent.fromJson(Json j) => Agent.fromWire(w.Agent.fromJson(j));
@@ -636,6 +639,9 @@ class Agent {
     charmStyle: a.charmStyle,
     charmTone: a.charmTone,
     model: a.model,
+    toolsEnabled: a.toolsEnabled ?? false,
+    engineKind: a.engineKind,
+    mcpServers: a.mcpServers ?? const [],
   );
 
   final String id;
@@ -660,6 +666,12 @@ class Agent {
 
   /// 小兵换掉岗位默认模型时的模型（`<端点>/<模型>`）。
   final String? model;
+
+  /// 主机按他实际拿到的填的只读能力（m2-spec D-53）：有没有 shell 和文件工具、每一轮交给哪种外部引擎、
+  /// 岗位能用的 MCP 服务器。旧主机不带，这时都是“没有”。
+  final bool toolsEnabled;
+  final String? engineKind;
+  final List<String> mcpServers;
 
   bool get isSubAgent => lead != null;
 }
@@ -1348,6 +1360,7 @@ class SpendToday {
     required this.routingUsd,
     required this.tokens,
     required this.routingTokens,
+    this.byAgent = const {},
   });
 
   factory SpendToday.fromJson(Json j) => SpendToday.fromWire(w.SpendToday.fromJson(j));
@@ -1359,6 +1372,7 @@ class SpendToday {
       routingUsd: s.routingUsd.toDouble(),
       tokens: s.tokens.map((k, v) => MapEntry(k, Usage.fromWire(v))),
       routingTokens: Usage.fromWire(s.routingTokens),
+      byAgent: (s.byAgent ?? const {}).map((k, v) => MapEntry(k, AgentSpend.fromWire(v))),
     );
   }
 
@@ -1375,6 +1389,9 @@ class SpendToday {
   final Map<String, Usage> tokens;
   final Usage routingTokens;
 
+  /// 员工 id（含小兵）→ 今天他自己的轮次花的钱和 token（m2-spec D-53）。今天没干过活的员工、旧主机都没有。
+  final Map<String, AgentSpend> byAgent;
+
   double get totalUsd => roles.values.fold(routingUsd, (a, b) => a + b);
 
   /// 全部岗位加自动分派合计的提示词缓存命中率；还没调过模型时为空。
@@ -1387,4 +1404,58 @@ class SpendToday {
     }
     return input == 0 ? null : cached / input;
   }
+}
+
+/// 一位员工今天的费用和 token（m2-spec D-53）。
+class AgentSpend {
+  const AgentSpend({required this.usd, required this.tokens});
+
+  factory AgentSpend.fromWire(w.AgentSpend a) => AgentSpend(usd: a.usd.toDouble(), tokens: Usage.fromWire(a.tokens));
+
+  /// 美元；没登记价格的模型不计。
+  final double usd;
+  final Usage tokens;
+}
+
+/// 主机配的一个模型端点和能填的模型（`list_model_slots`，m2-spec D-53）。不带地址和密钥。
+class ModelEndpoint {
+  const ModelEndpoint({required this.name, required this.images, this.maxConcurrency, required this.models});
+
+  factory ModelEndpoint.fromJson(Json j) => ModelEndpoint.fromWire(w.ModelEndpoint.fromJson(j));
+
+  factory ModelEndpoint.fromWire(w.ModelEndpoint e) => ModelEndpoint(
+    name: e.name,
+    images: e.images,
+    maxConcurrency: e.maxConcurrency?.toInt(),
+    models: e.models.map(ModelSlotInfo.fromWire).toList(),
+  );
+
+  final String name;
+
+  /// 能看图（ip.yaml 的 `images: true`）。
+  final bool images;
+
+  /// 同时最多几个请求在跑。
+  final int? maxConcurrency;
+  final List<ModelSlotInfo> models;
+}
+
+/// 端点里能填的一个模型：配了价格的，和岗位、小兵现在用着的。
+class ModelSlotInfo {
+  const ModelSlotInfo({required this.model, required this.priced, this.roles = const [], this.agents = const []});
+
+  factory ModelSlotInfo.fromWire(w.ModelSlotInfo m) =>
+      ModelSlotInfo(model: m.model, priced: m.priced, roles: m.roles, agents: m.agents);
+
+  /// `<端点>/<模型>`，照抄进岗位或小兵的模型。
+  final String model;
+
+  /// 配了价格。设了每日预算的岗位只能用配了价格的模型。
+  final bool priced;
+
+  /// 拿它做默认或升级模型的岗位。
+  final List<String> roles;
+
+  /// 换成它的小兵。
+  final List<String> agents;
 }

@@ -326,6 +326,40 @@ async fn shutdown_stops_reconnecting() {
     assert!(hub.unavailable().iter().all(|u| !u.reconnecting));
 }
 
+/// 按岗位列服务器名（D-53）：连上的和没连上的都算，按岗位过滤，按名字排。
+#[tokio::test]
+async fn servers_for_lists_connected_and_unreachable_by_role() {
+    let configs = BTreeMap::from([
+        (
+            "ops-only".to_string(),
+            ServerConfig {
+                command: "/nonexistent/mcp-server".into(),
+                roles: vec!["ops".into()],
+                ..ServerConfig::default()
+            },
+        ),
+        (
+            "shared".to_string(),
+            ServerConfig {
+                command: "/nonexistent/mcp-server".into(),
+                ..ServerConfig::default()
+            },
+        ),
+    ]);
+    let hub = McpHub::connect(&configs).await.unwrap();
+    let (client, server) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let running = Fake.serve(server).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    hub.add("fake", client, vec!["macro".into()], Duration::from_millis(500))
+        .await
+        .unwrap();
+    assert_eq!(hub.servers_for(&"ops".into()), ["ops-only", "shared"]);
+    assert_eq!(hub.servers_for(&"macro".into()), ["fake", "shared"]);
+    assert_eq!(hub.servers_for(&"other".into()), ["shared"]);
+}
+
 /// 没连上的服务器后来接上：从 `unavailable` 里去掉，工具出现在列表里，版本号加一。
 /// 后台重连成功走的就是这条路（`connect_one` → `add`）。
 #[tokio::test]

@@ -20,6 +20,9 @@ final class Agent {
     this.charmStyle,
     this.charmTone,
     this.model,
+    this.toolsEnabled,
+    this.engineKind,
+    this.mcpServers,
   });
 
   factory Agent.fromJson(Map<String, Object?> j) => Agent(
@@ -33,6 +36,9 @@ final class Agent {
     charmStyle: j['charm_style'] == null ? null : j['charm_style'] as String,
     charmTone: j['charm_tone'] == null ? null : j['charm_tone'] as String,
     model: j['model'] == null ? null : j['model'] as String,
+    toolsEnabled: j['tools_enabled'] == null ? null : j['tools_enabled'] as bool,
+    engineKind: j['engine_kind'] == null ? null : j['engine_kind'] as String,
+    mcpServers: j['mcp_servers'] == null ? null : [for (final x in j['mcp_servers'] as List<Object?>) x as String],
   );
 
   final AgentId id;
@@ -63,6 +69,16 @@ final class Agent {
   /// 换掉岗位的默认模型（`<端点>/<模型>`，D-50）；只有小兵能写。升级模型照旧用岗位的，花的钱照旧记在岗位上。
   final String? model;
 
+  /// 只读（`docs/ip/m2-spec.md` D-53）：有没有 shell 和文件工具。这一项和下面两项是主机列员工时
+  /// （`list_agents`、`org_changed`）按他实际拿到的填的，别处带进来的值会被换掉；没有时协议里不带。
+  final bool? toolsEnabled;
+
+  /// 只读（D-53）：这位员工的每一轮交给哪种外部引擎（如 `codex`）；用内置循环时不带。
+  final String? engineKind;
+
+  /// 只读（D-53）：他的岗位能用的外部 MCP 服务器名，按名字排；连没连上都算，一个都没有时不带。
+  final List<String>? mcpServers;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'role': role,
@@ -74,6 +90,9 @@ final class Agent {
     'charm_style': ?charmStyle,
     'charm_tone': ?charmTone,
     'model': ?model,
+    'tools_enabled': ?toolsEnabled,
+    'engine_kind': ?engineKind,
+    'mcp_servers': ?mcpServers,
   };
 }
 
@@ -129,6 +148,21 @@ final class AgentProgress {
     'headline': headline?.toJson(),
     'tasks': [for (final x in tasks) x.toJson()],
   };
+}
+
+/// 一位员工今天的费用和 token（D-53）。
+final class AgentSpend {
+  const AgentSpend({required this.usd, required this.tokens});
+
+  factory AgentSpend.fromJson(Map<String, Object?> j) =>
+      AgentSpend(usd: j['usd'] as num, tokens: Usage.fromJson(j['tokens'] as Map<String, Object?>));
+
+  /// 美元；没登记价格的模型不计。
+  final num usd;
+
+  final Usage tokens;
+
+  Map<String, Object?> toJson() => {'usd': usd, 'tokens': tokens.toJson()};
 }
 
 /// 推给设备的一条通知。
@@ -1363,6 +1397,37 @@ final class Message {
 /// 消息 ID。
 typedef MessageId = String;
 
+/// `list_model_slots` 的一项：一个模型端点（D-53）。
+final class ModelEndpoint {
+  const ModelEndpoint({required this.name, required this.images, this.maxConcurrency, required this.models});
+
+  factory ModelEndpoint.fromJson(Map<String, Object?> j) => ModelEndpoint(
+    name: j['name'] as String,
+    images: j['images'] as bool,
+    maxConcurrency: j['max_concurrency'] == null ? null : j['max_concurrency'] as num,
+    models: [for (final x in j['models'] as List<Object?>) ModelSlotInfo.fromJson(x as Map<String, Object?>)],
+  );
+
+  /// ip.yaml 里 `endpoints` 下的名字，也是模型名斜杠前的部分。
+  final String name;
+
+  /// 能看图（ip.yaml 的 `images: true`，D-51）。
+  final bool images;
+
+  /// 同时最多几个请求在跑（ip.yaml 没写时是端点的默认值）；端点不限时不带。
+  final num? maxConcurrency;
+
+  /// 按名字排。
+  final List<ModelSlotInfo> models;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'images': images,
+    'max_concurrency': ?maxConcurrency,
+    'models': [for (final x in models) x.toJson()],
+  };
+}
+
 /// 岗位使用的模型。名字的格式是 `<端点>/<模型>`，本地岗位模型写成 `local/<基座>+<LoRA>`。
 final class ModelSlot {
   const ModelSlot({required this.defaultValue, this.escalate});
@@ -1376,6 +1441,32 @@ final class ModelSlot {
   final String? escalate;
 
   Map<String, Object?> toJson() => {'default': defaultValue, 'escalate': escalate};
+}
+
+/// 端点里能填的一个模型：配了价格的，和岗位、小兵现在用着的（D-53）。
+final class ModelSlotInfo {
+  const ModelSlotInfo({required this.model, required this.priced, required this.roles, required this.agents});
+
+  factory ModelSlotInfo.fromJson(Map<String, Object?> j) => ModelSlotInfo(
+    model: j['model'] as String,
+    priced: j['priced'] as bool,
+    roles: [for (final x in j['roles'] as List<Object?>) x as String],
+    agents: [for (final x in j['agents'] as List<Object?>) x as String],
+  );
+
+  /// 完整名 `<端点>/<模型>`，岗位的 `model`、小兵的 `model` 照抄这个。
+  final String model;
+
+  /// 配了价格。设了每日预算的岗位只能用配了价格的模型。
+  final bool priced;
+
+  /// 拿它做默认或升级模型的岗位，按 id 排。
+  final List<RoleId> roles;
+
+  /// 换成它的小兵，按 id 排。
+  final List<AgentId> agents;
+
+  Map<String, Object?> toJson() => {'model': model, 'priced': priced, 'roles': roles, 'agents': agents};
 }
 
 /// `create_pairing` 的回复：配对码只在这里出现一次。
@@ -1769,6 +1860,7 @@ sealed class Request {
       'send' => RequestSend.fromJson(j),
       'upload_attachment' => RequestUploadAttachment.fromJson(j),
       'read_attachment' => RequestReadAttachment.fromJson(j),
+      'list_model_slots' => RequestListModelSlots.fromJson(j),
       _ => RequestUnknown(j),
     };
   }
@@ -2771,6 +2863,15 @@ final class RequestReadAttachment extends Request {
   Map<String, Object?> toJson() => {'type': 'read_attachment', 'attachment_id': attachmentId};
 }
 
+final class RequestListModelSlots extends Request {
+  const RequestListModelSlots();
+
+  factory RequestListModelSlots.fromJson(Map<String, Object?> j) => const RequestListModelSlots();
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'list_model_slots'};
+}
+
 /// 这个版本还不认识的Request（主机比 App 新），原样留着。
 final class RequestUnknown extends Request {
   const RequestUnknown(this.json);
@@ -3620,6 +3721,7 @@ final class SpendToday {
     required this.routingUsd,
     required this.tokens,
     required this.routingTokens,
+    this.byAgent,
   });
 
   factory SpendToday.fromJson(Map<String, Object?> j) => SpendToday(
@@ -3631,6 +3733,12 @@ final class SpendToday {
         x.key: Usage.fromJson(x.value as Map<String, Object?>),
     },
     routingTokens: Usage.fromJson(j['routing_tokens'] as Map<String, Object?>),
+    byAgent: j['by_agent'] == null
+        ? null
+        : {
+            for (final x in (j['by_agent'] as Map<String, Object?>).entries)
+              x.key: AgentSpend.fromJson(x.value as Map<String, Object?>),
+          },
   );
 
   /// `YYYY-MM-DD`。
@@ -3649,12 +3757,18 @@ final class SpendToday {
   /// 语义分派的 token 用量。
   final Usage routingTokens;
 
+  /// 员工 id（含小兵）→ 今天的费用和 token（D-53），每一轮做完或失败时累计。岗位记忆的提炼、叫停的一轮
+  /// 停之前花的只记在岗位上，所以一个岗位的员工加起来可能比 `roles` 里的少。今天还没干过活的员工不列出；
+  /// 一个都没有时不带（旧主机也不带）。
+  final Map<String, AgentSpend>? byAgent;
+
   Map<String, Object?> toJson() => {
     'date': date,
     'roles': roles,
     'routing_usd': routingUsd,
     'tokens': {for (final x in tokens.entries) x.key: x.value.toJson()},
     'routing_tokens': routingTokens.toJson(),
+    'by_agent': ?(byAgent == null ? null : {for (final x in byAgent!.entries) x.key: x.value.toJson()}),
   };
 }
 

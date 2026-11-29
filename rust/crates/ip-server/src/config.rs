@@ -394,6 +394,10 @@ impl AgentConfig {
             charm_style: self.charm_style.clone(),
             charm_tone: self.charm_tone.clone(),
             model: self.model.clone(),
+            // 只读的能力（D-53）由运行时启动员工时按实际填。
+            tools_enabled: false,
+            engine_kind: None,
+            mcp_servers: Vec::new(),
         }
     }
 }

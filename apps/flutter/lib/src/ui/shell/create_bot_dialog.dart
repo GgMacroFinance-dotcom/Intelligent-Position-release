@@ -21,6 +21,7 @@ import '../../protocol/client.dart' show RequestError;
 import '../../protocol/models.dart';
 import '../../star_map.dart';
 import '../common.dart';
+import '../model_slot_picker.dart';
 import 'agent_sheet.dart' show liquidSaturateMatrix;
 import 'celestial_body.dart';
 import 'cosmos.dart' show CosmosBackdrop;
@@ -1101,7 +1102,7 @@ class _RoleAndAdvancedSection extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(tr('默认模型'), style: TextStyle(fontSize: 11, color: inkSecondary)),
+                    _ModelLabel(text: tr('默认模型'), controller: modelCtrl, color: inkSecondary),
                     const SizedBox(height: 4),
                     _CompactField(
                       key: const ValueKey('create-bot-model-input'),
@@ -1116,7 +1117,7 @@ class _RoleAndAdvancedSection extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(tr('升级模型'), style: TextStyle(fontSize: 11, color: inkSecondary)),
+                    _ModelLabel(text: tr('升级模型'), controller: escalateCtrl, color: inkSecondary),
                     const SizedBox(height: 4),
                     _CompactField(
                       key: const ValueKey('create-bot-escalate-input'),
@@ -1298,6 +1299,30 @@ class _RoleDropdown extends StatelessWidget {
             if (v != null) onChanged(v);
           },
         ),
+      ),
+    );
+  }
+}
+
+/// 模型输入框上面的标签，右边带“从主机配的模型里挑”（m2-spec D-53；主机没给列表时只有标签）。
+class _ModelLabel extends StatelessWidget {
+  const _ModelLabel({required this.text, required this.controller, required this.color});
+
+  final String text;
+  final TextEditingController controller;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 20,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(text, style: TextStyle(fontSize: 11, color: color)),
+          ),
+          ModelSlotPicker(controller: controller, color: color),
+        ],
       ),
     );
   }

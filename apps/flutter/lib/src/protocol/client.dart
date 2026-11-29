@@ -473,6 +473,9 @@ extension IpRequests on IpClient {
   /// 今天（UTC）各岗位和语义分派的模型费用。
   Future<SpendToday> spendToday() async => SpendToday.fromJson(await _object(const w.RequestSpendToday()));
 
+  /// 主机配的模型端点和能填的模型（m2-spec D-53），新建 Bot、改岗位的表单从这里挑。管理权限；旧主机没有这个请求。
+  Future<List<ModelEndpoint>> listModelSlots() => _list(const w.RequestListModelSlots(), ModelEndpoint.fromJson);
+
   /// 每位员工手上的事做到哪了、要人看的时间点（m2-spec D-43）。旧主机没有这个请求。
   Future<ProgressBoard> listProgress() async => ProgressBoard.fromJson(
     await _object(const w.RequestListProgress()),

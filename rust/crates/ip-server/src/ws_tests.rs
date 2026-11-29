@@ -509,6 +509,8 @@ async fn daily_devices_only_get_daily_requests() {
         json!({"type": "save_schedule", "schedule": {"id": "x", "cron": "0 9 * * *", "text": "x"}}),
         json!({"type": "set_schedule_enabled", "schedule_id": "x", "enabled": false}),
         json!({"type": "delete_schedule", "schedule_id": "x"}),
+        // 只读的模型槽列表（D-53）只给管理设备的表单用
+        json!({"type": "list_model_slots"}),
     ]
     .into_iter()
     .enumerate()
@@ -1102,6 +1104,86 @@ async fn builds_app_from_config_without_secrets_leaking_into_yaml() {
     App::from_config(&c).await.unwrap();
 }
 
+/// 只读的模型槽列表和员工的能力（D-53）：列端点、能填的模型、配没配价格、谁在用，员工带上有没有工具；
+/// 不带端点地址、读 key 的环境变量名和 key 本身。
+#[tokio::test]
+async fn model_slots_and_agent_capabilities_leak_no_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_db, database) = crate::config::test_database();
+    // 用一定设了的 PATH 当 key 的环境变量：它的名字和值都不该出现在回复里。
+    let key = std::env::var("PATH").unwrap();
+    assert!(key.len() > 8);
+    let text = EXAMPLE
+        .replace(
+            "api_key_env: DEEPSEEK_API_KEY, max_concurrency: 8 }",
+            "api_key_env: PATH, max_concurrency: 8, images: true, \
+             prices: { deepseek-reasoner: { input: 0.5, output: 2.0 } } }\n  \
+             local: { base_url: \"http://user:pass@10.0.0.5:8000/v1\" }",
+        )
+        .replace(
+            "model: { default: deepseek/deepseek-chat }",
+            "model: { default: deepseek/deepseek-chat, escalate: deepseek/deepseek-reasoner }",
+        )
+        .replace(
+            "  - { id: macro-2, role: macro, name: 小观, tools: false }",
+            "  - { id: macro-2, role: macro, name: 小观, tools: false }\n  \
+             - { id: macro-3, role: macro, name: 小兵, tools: false, lead: macro-1, model: local/qwen }",
+        );
+    std::fs::write(dir.path().join("ip.yaml"), &text).unwrap();
+    let mut c = Config::load(&dir.path().join("ip.yaml")).unwrap();
+    c.database = database.clone();
+    let app = App::from_config(&c).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let r = router(Some(app.clone()));
+    tokio::spawn(async move { axum::serve(listener, r).await.unwrap() });
+    let mut ws = connect(addr, "").await.unwrap();
+
+    let (r, _) = request(&mut ws, 1, json!({"type": "list_model_slots"})).await;
+    assert_eq!(
+        r["data"],
+        json!([
+            {
+                "name": "deepseek",
+                "images": true,
+                "max_concurrency": 8,
+                "models": [
+                    {"model": "deepseek/deepseek-chat", "priced": false, "roles": ["macro"], "agents": []},
+                    {"model": "deepseek/deepseek-reasoner", "priced": true, "roles": ["macro"], "agents": []},
+                ],
+            },
+            {
+                "name": "local",
+                "images": false,
+                "max_concurrency": 16,
+                "models": [{"model": "local/qwen", "priced": false, "roles": [], "agents": ["macro-3"]}],
+            },
+        ]),
+        "{r}"
+    );
+    let (agents, _) = request(&mut ws, 2, json!({"type": "list_agents"})).await;
+    let (spend, _) = request(&mut ws, 3, json!({"type": "spend_today"})).await;
+    for text in [r.to_string(), agents.to_string(), spend.to_string()] {
+        for secret in [key.as_str(), "PATH", "10.0.0.5", "user:pass", "base_url", "api_key"] {
+            assert!(!text.contains(secret), "回复里不该有 {secret}：{text}");
+        }
+    }
+    // ip.yaml 没写 max_concurrency 的端点按默认的 16 个限流，回报的就是 16。
+    // 小宏有工具，小观、小兵没有；都没有外部引擎和 MCP 服务器，这几项不带。
+    assert_eq!(agents["data"][0]["id"], "macro-1");
+    assert_eq!(agents["data"][0]["tools_enabled"], true, "{agents}");
+    for a in agents["data"].as_array().unwrap() {
+        assert!(a.get("engine_kind").is_none() && a.get("mcp_servers").is_none(), "{a}");
+    }
+    assert!(agents["data"][1].get("tools_enabled").is_none(), "{agents}");
+    assert!(
+        spend["data"].get("by_agent").is_none(),
+        "今天还没人干过活，不带：{spend}"
+    );
+    drop(ws);
+    app.shutdown().await;
+}
+
 /// backlog E-4：一个 MCP 服务器连不上时，服务照常启动，员工都在，只是用不了它的工具。
 #[tokio::test]
 async fn app_starts_when_an_mcp_server_is_unreachable() {
@@ -1646,6 +1728,13 @@ async fn turn_ends_push_spend_reports_and_schedules() {
     assert!(spend < finished, "费用先于结束事件：{kinds:?}");
     assert_eq!(
         events[spend]["spend"]["tokens"]["macro"]["prompt_tokens"], 1000,
+        "{}",
+        events[spend]
+    );
+    // 按员工的账（D-53）也在里面：模型没标价，只有 token。
+    assert_eq!(
+        events[spend]["spend"]["by_agent"]["macro-1"],
+        json!({"usd": 0.0, "tokens": {"prompt_tokens": 1000, "completion_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0}}),
         "{}",
         events[spend]
     );

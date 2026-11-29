@@ -614,6 +614,28 @@ impl McpHub {
         self.read().servers.is_empty()
     }
 
+    /// 这个岗位能用的服务器名，连上的和还没连上的都算，按名字排、不重复（D-53，App 上列员工的能力）。
+    pub fn servers_for(&self, role: &RoleId) -> Vec<String> {
+        let state = self.read();
+        let allowed = |roles: &[RoleId]| roles.is_empty() || roles.contains(role);
+        let mut names: Vec<String> = state
+            .servers
+            .iter()
+            .filter(|s| s.allowed(role))
+            .map(|s| s.name.clone())
+            .chain(
+                state
+                    .unavailable
+                    .iter()
+                    .filter(|u| allowed(&u.roles))
+                    .map(|u| u.name.clone()),
+            )
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     /// 现在没连上的服务器，按名字排序。
     pub fn unavailable(&self) -> Vec<Unavailable> {
         self.read().unavailable.clone()

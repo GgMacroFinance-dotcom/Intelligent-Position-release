@@ -1241,7 +1241,7 @@ class _AgentDetailState extends State<_AgentDetail> {
                 children: [
                   if (state.isAdmin && state.connected)
                     _AgentSchedulesBox(agentId: b.agent.id, roleId: b.agent.role, onOpenThread: widget.onOpenThread),
-                  _ModelBox(roleId: b.agent.role),
+                  _ModelBox(roleId: b.agent.role, agentId: b.agent.id),
                 ],
               )
             : _card(s, [_kv(s, tr('模型'), '—'), _kv(s, tr('今天岗位花费'), '—'), _kv(s, tr('今日缓存命中'), '—')]),
@@ -1476,9 +1476,12 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
 
 /// 概况最底下：岗位的模型、今天的花费和缓存命中（带简洁的算力进度条）。
 class _ModelBox extends StatelessWidget {
-  const _ModelBox({required this.roleId});
+  const _ModelBox({required this.roleId, this.agentId});
 
   final String roleId;
+
+  /// 主机上的员工 id：带上他今天自己的花费和 token、他拿到的能力（m2-spec D-53）。
+  final String? agentId;
 
   @override
   Widget build(BuildContext context) {
@@ -1490,6 +1493,8 @@ class _ModelBox extends StatelessWidget {
     final budget = r.budgetPerDayUsd;
     final over = spent != null && budget != null && budget > 0 && spent >= budget;
     final tokens = state.spend?.tokens[roleId];
+    final mine = agentId == null ? null : state.agentSpend(agentId!);
+    final abilities = agentId == null ? null : _abilities(state, agentId!);
     return _card(s, [
       Text(
         tr('模型与算力'),
@@ -1521,7 +1526,32 @@ class _ModelBox extends StatelessWidget {
           ),
         ),
       _kv(s, tr('今日缓存命中'), _cacheHitText(tokens)),
+      // 他自己的轮次（主机按员工记的账，D-53）；旧主机、今天还没干活时不显示。
+      if (mine != null) ...[
+        _kv(s, tr('本人今天花费'), usd(mine.usd)),
+        _kv(
+          s,
+          tr('本人今天 token'),
+          tr('输入 {prompt} · 输出 {completion}', {
+            'prompt': mine.tokens.promptTokens,
+            'completion': mine.tokens.completionTokens,
+          }),
+        ),
+      ],
+      if (abilities != null) _kv(s, tr('能力'), abilities),
     ]);
+  }
+
+  /// 主机说他实际拿到的能力（D-53）：工具、外部引擎、MCP 服务器。一样都没有（或旧主机）时为空。
+  static String? _abilities(AppState state, String agentId) {
+    final a = state.agents.where((a) => a.id == agentId).firstOrNull;
+    if (a == null) return null;
+    final parts = [
+      if (a.toolsEnabled) tr('shell 和文件工具'),
+      if (a.engineKind != null) tr('外部引擎 {kind}', {'kind': a.engineKind}),
+      if (a.mcpServers.isNotEmpty) tr('MCP：{names}', {'names': a.mcpServers.join('、')}),
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
   }
 }
 
