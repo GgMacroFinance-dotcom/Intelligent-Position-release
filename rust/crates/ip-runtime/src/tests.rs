@@ -2464,6 +2464,11 @@ async fn distilling_is_charged_to_the_role_and_yields_when_budget_is_low() {
     let report = runtime.memory_pass(ip_core::now_ms() + 7 * HOUR_MS).await.unwrap();
     assert_eq!((report.extracted, report.skipped_budget), (2, 0));
     assert!((spent(&runtime).await - 0.000_4).abs() < 1e-9, "提炼的费用记在岗位账上");
+    let a1 = runtime.spend_today().await.unwrap().by_agent[&"a1".into()].usd;
+    assert!(
+        (a1 - 0.000_2).abs() < 1e-9,
+        "提炼不归哪位员工（D-53），员工名下只有他自己的两轮"
+    );
 
     let mut rx = runtime.subscribe();
     runtime

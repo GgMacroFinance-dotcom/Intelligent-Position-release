@@ -14,6 +14,7 @@ pub mod devices;
 pub mod events;
 mod mcp;
 mod memory_admin;
+mod model_slots;
 pub mod notify;
 mod org_admin;
 mod origin;

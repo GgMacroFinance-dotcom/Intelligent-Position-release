@@ -448,6 +448,7 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
         Request::ReadAttachment { attachment_id } => to_json(serde_json::to_value(
             crate::attachments::read(app, &attachment_id).await?,
         )),
+        Request::ListModelSlots => to_json(serde_json::to_value(crate::model_slots::list(app))),
         Request::ListTasks { open_only, limit: l } => {
             let tasks = rt
                 .store()

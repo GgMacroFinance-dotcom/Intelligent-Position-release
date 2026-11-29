@@ -34,8 +34,8 @@
 | **11** | ⬜ 待做（P1） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 前端本地闭环（4 种石雕形态 + 白石/鎏金 + 常驻/临时 + 三栏原位下钻 + `NoopSubAgentSyncPort`） | `ip-core/src/org.rs`、`ip-runtime/src/work.rs` & `progress.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
 | **12** | 🟡 部分完成（D-48） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
 | **13** | 🟡 部分完成（D-49） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | `Worker` 无 `CancellationToken`，轮次/外部引擎开始后无法中止或清空队列 | `ip-runtime/src/agent.rs` & `lib.rs`、`ip-engines`、`ip-server/src/protocol.rs` |
-| **14** | ⬜ 待做（P2） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday` 仅按 `RoleId` 聚合；缺只读 `list_model_slots` 与 `Agent` 能力字段 | `ip-runtime/src/budget.rs` & `lib.rs`、`ip-server/src/protocol.rs` |
-| **15** | ⬜ 待做（P1） | 🆕 源码扫出 | PostgreSQL `0004` 迁移与高频查询索引补全 | `0001–0003` 已到位；`tasks` 查 `thread_id`/`origin_thread_id` 仍扫 JSONB，缺 `schedule_runs` 与小兵/重要度表 | `ip-store/migrations/0004_*.sql`、`ip-store/src/lib.rs` & `writer.rs` |
+| **14** | ✅ 已做（D-53） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday.by_agent` 每一轮按员工记一份；`list_model_slots` 列端点和模型，不带地址和密钥；`Agent` 带只读的工具、引擎、MCP 服务器；App 已接入 | — |
+| **15** | ✅ 已做（迁移 0006） | 🆕 源码扫出 | PostgreSQL 迁移与高频查询索引补全 | 任务表按执行对话、派活对话查走表达式索引，`ip bench store` 盯着；定时任务运行记录、重要度、小兵字段已在 D-48、D-47、D-50 里存了；对话的 `kind`、`title` 随第 11 项 | — |
 | **16** | 🟡 部分完成（D-48） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ws.rs::daily_allows()` 漏放 `ListSchedules`；新增小兵/中止/日程 RPC 需明确日常/管理边界 | `ip-server/src/ws.rs`、`ip-server/src/org_admin.rs` |
 
 ---
@@ -93,7 +93,7 @@
 
 #### 11. 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离执行流与人工插话纠偏（`TODO(backend-subagents)`，**P1**）
 
-> **主机方案见 [sub-agents-design.md](sub-agents-design.md)**（2026-11-28）：小兵就是同岗位的普通员工，多一个 `lead`；插话走现有的 `send`，状态走 `list_progress`，生成、收起走 `org_changed`，不另加五种小兵事件。维护者 2026-11-28 定了方案第 7 节的问题（小兵能换模型、保持两层），按第 5 节分四步做。第一步（组织字段和隔离）见 m2-spec D-50，第二步（对话列表、插话）见 D-53。
+> **主机方案见 [sub-agents-design.md](sub-agents-design.md)**（2026-11-28）：小兵就是同岗位的普通员工，多一个 `lead`；插话走现有的 `send`，状态走 `list_progress`，生成、收起走 `org_changed`，不另加五种小兵事件。维护者 2026-11-28 定了方案第 7 节的问题（小兵能换模型、保持两层），按第 5 节分四步做。第一步（组织字段和隔离）见 m2-spec D-50，第二步（对话列表、插话）见 D-54。
 
 - **产品行为**：
   - 宇宙层级扩展为三层：**太阳（幕僚长） → 行星（组长级 Bot） → 石雕小卫星（执行小兵 Bot）**。
@@ -169,6 +169,11 @@
 
 #### 14. 按员工 / 小兵粒度记账 & 只读模型槽/能力查询（**P2**，🆕 源码扫出）
 
+> **已做（`docs/ip/m2-spec.md` D-53）**：和建议不同的几处：
+> - `by_agent` 只算员工自己的轮次：岗位记忆的提炼、叫停的一轮停之前花的只记在岗位上，一个岗位的员工加起来可能比岗位的少。
+> - `list_model_slots` 只给管理设备（表单只有管理设备用得上），回复按端点归好：端点名、能不能看图、同时几个请求，和每个模型配没配价格、哪些岗位和小兵在用。模型取配了价格的和现在用着的。
+> - `Agent` 的三个字段由主机按员工实际拿到的填，配置和请求里写了也会被换掉；没有的不带。`mcp_servers` 连没连上的服务器都算。
+
 - **Rust 源码核实缺口**：
   - `rust/crates/ip-runtime/src/budget.rs` 与 `SpendToday`（`ip-runtime/src/lib.rs` L245–L257）目前只按 `RoleId` 聚合费用与 token；同岗位多位员工或组长麾下多名小兵无法区分各自消耗（小兵右栏 Inspector 的 `tokenEstimate` 无法接真值）。
   - `ip-server` 没有只读接口列出主机在 `ip.yaml` 中已配置的端点与模型槽（新建 Bot 与在线改岗位表单目前只能手填 `<端点>/<模型>` 字符串，容易拼错被校验拒掉）。
@@ -205,6 +210,13 @@
 ### 模块 D：存储迁移与权限安全基础设施
 
 #### 15. PostgreSQL `0004` 迁移与索引补全（**P1**，🆕 源码扫出）
+
+> **已做（迁移 0006）**：和建议不同的几处：
+> - 迁移编号是 0006，0004、0005 已经给了员工自报的计划和附件。
+> - `tasks` 只建两条索引：`(json->>'thread_id')` 和 `(json->>'origin_thread_id', id)`，正好是 `task_by_thread`、`tasks_from_thread` 的查法。主机没有按 `assignee` 查任务的地方，`Task` 也没有 `schedule_id`（定时任务开的对话由 D-48 按运行记录标出），所以这两条不建。开发机上 2 万个任务时，一次查找 p50 从约 2.6 毫秒降到 0.16 毫秒；`ip bench store` 加了这一项，p95 目标 3 毫秒。
+> - `schedule_runs` 没另建表：D-48 已经把每条定时任务最近 20 次运行存在设置表里，用时按 `turns` 表现算，用时中位数 `avg_duration_ms` 和今天的运行都有了。
+> - 小兵字段和重要度已经存了：小兵字段随在线改组织存在设置表的 `org.console` 里（D-50），重要度存在 `star_map.importance` 里（D-47），不用另建表。
+> - `threads` 的 `kind`、`title` 没加：主机现在没有对话种类和标题，加了列也没人写，随第 11 项小兵的对话列表一起做。
 
 - **Rust 源码核实缺口**：当前已有 `0001_init.sql`、`0002_thread_agent.sql`、`0003_turns.sql`；但 `ip-store/src/lib.rs`（L371–L387）中 `task_by_thread` / `tasks_from_thread` 仍全表扫描 `tasks.json`，且尚未建 `schedule_runs`、小兵/重要度扩展表。
 - **需后端增进（`rust/crates/ip-store/migrations/0004_*.sql`）**：

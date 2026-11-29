@@ -1,4 +1,5 @@
-//! 存储基准：写入 5 万条中英文消息，然后反复跑一组搜索；再量每轮对话都要做的“读岗位上下文”。
+//! 存储基准：写入 5 万条中英文消息，然后反复跑一组搜索；再量每轮对话都要做的“读岗位上下文”，
+//! 和 2 万个任务时按对话找任务。
 
 use std::time::Instant;
 
@@ -18,6 +19,13 @@ const CONTEXT_READS: usize = 2_000;
 /// 每轮对话开头读一次决策者笔记和岗位记忆摘要（各放满上限），p95 的目标上限。
 /// 一轮对话至少有一次模型调用（秒级），5 毫秒以内可以忽略。开发机上实测 p50 约 0.3 毫秒，p95 约 1 毫秒。
 const TARGET_CONTEXT_READ_P95_MS: f64 = 5.0;
+/// 按对话找任务的基准里放多少个任务、每个派活对话派出几个。
+const TASKS: usize = 20_000;
+const TASKS_PER_ORIGIN: usize = 10;
+const TASK_LOOKUPS: usize = 2_000;
+/// 按执行对话找任务、按派活对话列任务（桌面外壳后端适配清单第 15 项），p95 的目标上限。
+/// 员工的一轮失败、派活、任务回报、Slack 找绑定时都要查，走索引时与任务数无关。
+const TARGET_TASK_LOOKUP_P95_MS: f64 = 3.0;
 
 const SENTENCES: &[&str] = &[
     "请帮我整理一下本周的销售报表，周五前发给财务",
@@ -66,6 +74,11 @@ struct Report {
     context_read_p50_ms: f64,
     context_read_p95_ms: f64,
     target_context_read_p95_ms: f64,
+    tasks: usize,
+    task_lookups: usize,
+    task_lookup_p50_ms: f64,
+    task_lookup_p95_ms: f64,
+    target_task_lookup_p95_ms: f64,
     pass: bool,
 }
 
@@ -129,6 +142,8 @@ async fn measure() -> anyhow::Result<Report> {
     let memory_search_samples = memory_searches(&store).await?;
     let context_samples = context_reads(&store).await?;
     let context_p95 = p95_of(&context_samples);
+    let task_samples = task_lookups(&store).await?;
+    let task_p95 = p95_of(&task_samples);
     let db_bytes = u64::try_from(store.size_bytes().await?).unwrap_or(0);
     let rss_mb = rss_mb_of(std::process::id());
     drop(store);
@@ -152,7 +167,14 @@ async fn measure() -> anyhow::Result<Report> {
         context_read_p50_ms: round3(median(&context_samples)),
         context_read_p95_ms: round3(context_p95),
         target_context_read_p95_ms: TARGET_CONTEXT_READ_P95_MS,
-        pass: p95 <= TARGET_SEARCH_P95_MS && context_p95 <= TARGET_CONTEXT_READ_P95_MS,
+        tasks: TASKS,
+        task_lookups: task_samples.len(),
+        task_lookup_p50_ms: round3(median(&task_samples)),
+        task_lookup_p95_ms: round3(task_p95),
+        target_task_lookup_p95_ms: TARGET_TASK_LOOKUP_P95_MS,
+        pass: p95 <= TARGET_SEARCH_P95_MS
+            && context_p95 <= TARGET_CONTEXT_READ_P95_MS
+            && task_p95 <= TARGET_TASK_LOOKUP_P95_MS,
     })
 }
 
@@ -220,6 +242,77 @@ async fn context_reads(store: &Store) -> anyhow::Result<Vec<f64>> {
         anyhow::ensure!(extras.notes.is_some() && extras.summary.is_some(), "没读到岗位上下文");
     }
     Ok(samples)
+}
+
+/// 写 2 万个任务，每个有自己的执行对话，每 10 个出自同一个派活对话；然后轮流按执行对话找任务、
+/// 按派活对话列任务（`task_by_thread`、`tasks_from_thread`），各一半。
+async fn task_lookups(store: &Store) -> anyhow::Result<Vec<f64>> {
+    let producers: Vec<_> = (0..PRODUCERS)
+        .map(|producer| {
+            let store = store.clone();
+            tokio::spawn(async move {
+                let mut i = producer;
+                while i < TASKS {
+                    store.put_task(synthetic_task(i)).await?;
+                    i += PRODUCERS;
+                }
+                anyhow::Ok(())
+            })
+        })
+        .collect();
+    for producer in producers {
+        producer.await??;
+    }
+    store.analyze().await?;
+    let mut samples = Vec::with_capacity(TASK_LOOKUPS);
+    for n in 0..TASK_LOOKUPS {
+        // 隔着跳着取，不总是同一个。
+        let i = n * 7_919 % TASKS;
+        let started = Instant::now();
+        if n % 2 == 0 {
+            let found = store.task_by_thread(&task_thread(i)).await?;
+            anyhow::ensure!(found.is_some(), "没按对话找到任务 {i}");
+        } else {
+            let found = store.tasks_from_thread(&origin_thread(i)).await?;
+            anyhow::ensure!(found.len() == TASKS_PER_ORIGIN, "派活对话列出的任务数不对");
+        }
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    Ok(samples)
+}
+
+fn task_thread(i: usize) -> ThreadId {
+    format!("bench-task-thread-{i}").into()
+}
+
+fn origin_thread(i: usize) -> ThreadId {
+    format!("bench-origin-{}", i / TASKS_PER_ORIGIN).into()
+}
+
+fn synthetic_task(i: usize) -> ip_core::Task {
+    let at = i64::try_from(i).unwrap_or(i64::MAX);
+    ip_core::Task {
+        id: format!("bench-task-{i:05}").into(),
+        title: format!("{}（编号 {i}）", SENTENCES[i % SENTENCES.len()]),
+        description: SENTENCES[(i * 7 + 3) % SENTENCES.len()].to_string(),
+        status: if i % 3 == 0 {
+            ip_core::TaskStatus::Done
+        } else {
+            ip_core::TaskStatus::InProgress
+        },
+        role: Some("macro-researcher".into()),
+        assignee: Some(format!("macro-{}", i % 8).into()),
+        thread_id: Some(task_thread(i)),
+        origin_thread_id: Some(origin_thread(i)),
+        result: None,
+        depth: 1,
+        created_by: Author::human("bench"),
+        created_at_ms: at,
+        updated_at_ms: at,
+        due_ms: None,
+        blocked_since_ms: None,
+        needs_approval: false,
+    }
 }
 
 fn synthetic(i: usize) -> Message {

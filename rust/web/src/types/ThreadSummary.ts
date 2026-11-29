@@ -16,7 +16,7 @@ preview: string | null,
  */
 last_agent_id: AgentId | null, 
 /**
- * 这个对话是怎么来的（`docs/ip/m2-spec.md` D-53）。存储只分得出 `direct` 和 `task`，
+ * 这个对话是怎么来的（`docs/ip/m2-spec.md` D-54）。存储只分得出 `direct` 和 `task`，
  * `schedule`、`sub_agent` 由主机按定时任务表和员工表补上。旧主机没有这一项。
  */
 kind?: ThreadKind, };

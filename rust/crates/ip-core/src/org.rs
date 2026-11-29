@@ -100,6 +100,19 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
+    /// 只读（`docs/ip/m2-spec.md` D-53）：有没有 shell 和文件工具。这一项和下面两项是主机列员工时
+    /// （`list_agents`、`org_changed`）按他实际拿到的填的，别处带进来的值会被换掉；没有时协议里不带。
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub tools_enabled: bool,
+    /// 只读（D-53）：这位员工的每一轮交给哪种外部引擎（如 `codex`）；用内置循环时不带。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub engine_kind: Option<String>,
+    /// 只读（D-53）：他的岗位能用的外部 MCP 服务器名，按名字排；连没连上都算，一个都没有时不带。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub mcp_servers: Vec<String>,
 }
 
 impl Agent {

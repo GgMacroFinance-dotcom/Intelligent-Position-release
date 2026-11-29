@@ -316,6 +316,51 @@ void main() {
     await h.stop(tester);
   });
 
+  testWidgets('员工面板写上主机按员工记的账和他拿到的能力（m2-spec D-53）', (tester) async {
+    Sizes.shellMin = 980;
+    final h = staffed();
+    Map<String, Object?> usage(int prompt, int completion) => {
+      'prompt_tokens': prompt,
+      'completion_tokens': completion,
+      'cached_tokens': 0,
+      'cache_write_tokens': 0,
+    };
+    h.host.handlers.addAll({
+      'list_agents': (_) => [
+        {
+          'id': 'coord-1',
+          'role': 'coordinator',
+          'name': '小协',
+          'tools_enabled': true,
+          'engine_kind': 'codex',
+          'mcp_servers': ['macro-data', 'tcms'],
+        },
+        {'id': 'macro-1', 'role': 'macro', 'name': '小宏'},
+        {'id': 'ops-1', 'role': 'ops', 'name': '小维'},
+      ],
+      'spend_today': (_) => {
+        'date': '2026-11-29',
+        'roles': {'coordinator': 0.05},
+        'routing_usd': 0.0,
+        'tokens': {'coordinator': usage(3000, 200)},
+        'routing_tokens': usage(0, 0),
+        'by_agent': {
+          'coord-1': {'usd': 0.042, 'tokens': usage(2500, 150)},
+        },
+      },
+    });
+    await h.savePaired();
+    await h.start(tester, size: const Size(1280, 860));
+    await tester.tap(find.byKey(const ValueKey('sun')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('展开员工详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('本人今天花费'), findsOneWidget);
+    expect(find.text('输入 2500 · 输出 150'), findsOneWidget);
+    expect(find.text('shell 和文件工具 · 外部引擎 codex · MCP：macro-data、tcms'), findsOneWidget);
+    await h.stop(tester);
+  });
+
   testWidgets('宽窗口新外壳：点太阳滑上来幕僚长的面板，内容和原来星图的气泡一样，[[关联]] 能换人', (tester) async {
     Sizes.shellMin = 980;
     final h = staffed();

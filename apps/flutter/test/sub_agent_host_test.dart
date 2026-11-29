@@ -144,7 +144,7 @@ void main() {
     expect(h.host.requests, isEmpty);
   });
 
-  testWidgets('插话发到小兵最近的对话，面板的步骤从主机拉（D-53）', (tester) async {
+  testWidgets('插话发到小兵最近的对话，面板的步骤从主机拉（D-54）', (tester) async {
     final h = _admin();
     h.host.handlers['list_threads'] = (req) => req['agent_id'] == 's-1'
         ? [

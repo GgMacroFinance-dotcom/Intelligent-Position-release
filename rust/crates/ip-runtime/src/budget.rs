@@ -6,14 +6,18 @@
 //!
 //! 同一个账本还按岗位累计当天的 token 用量（输入、其中命中前缀缓存的、输出），存在 `tokens.<日期>` 里，
 //! 用来算提示词缓存命中率。它每轮结束时记一次，不参与预算判断；没登记价格的模型也照记。
+//!
+//! 每一轮做完或失败时还按员工（含小兵）记一份这一轮的费用和 token（`docs/ip/m2-spec.md` D-53），存在
+//! `agents.<日期>` 里，只用来显示，不参与预算判断。岗位记忆的提炼、叫停的一轮停之前花的只记在岗位上，
+//! 所以一个岗位的员工加起来可能比岗位的少。
 
 use std::collections::HashMap;
 
-use ip_core::{RoleId, now_ms};
+use ip_core::{AgentId, RoleId, now_ms};
 use ip_models::Usage;
 use tokio::sync::Mutex;
 
-use crate::RuntimeError;
+use crate::{AgentSpend, RuntimeError};
 
 /// 账本里记语义分派费用的条目名。岗位 id 不会以 `@` 开头。
 pub(crate) const ROUTING: &str = "@routing";
@@ -24,6 +28,7 @@ struct Day {
     day: Option<i64>,
     spent: HashMap<RoleId, f64>,
     tokens: HashMap<RoleId, Usage>,
+    agents: HashMap<AgentId, AgentSpend>,
 }
 
 /// [`Ledger::today`] 的结果。
@@ -32,6 +37,7 @@ pub(crate) struct Today {
     pub date: String,
     pub spent: HashMap<RoleId, f64>,
     pub tokens: HashMap<RoleId, Usage>,
+    pub agents: HashMap<AgentId, AgentSpend>,
 }
 
 #[derive(Default)]
@@ -55,7 +61,37 @@ impl Ledger {
             date: date(day.day.unwrap_or_default()),
             spent: day.spent.clone(),
             tokens: day.tokens.clone(),
+            agents: day.agents.clone(),
         })
+    }
+
+    /// 把一位员工这一轮的费用和 token 累计到他名下，写回存储（D-53）。一分钱没花、一个 token 没用时不写。
+    pub async fn record_agent(
+        &self,
+        store: &ip_store::Store,
+        agent: &AgentId,
+        usd: f64,
+        usage: Usage,
+    ) -> Result<(), RuntimeError> {
+        if usd <= 0.0 && usage == Usage::default() {
+            return Ok(());
+        }
+        let mut day = self.inner.lock().await;
+        load_today(&mut day, store).await?;
+        let total = day.agents.entry(agent.clone()).or_default();
+        total.usd += usd.max(0.0);
+        add(&mut total.tokens, usage);
+        let value = serde_json::to_value(
+            day.agents
+                .iter()
+                .map(|(a, s)| (a.to_string(), s))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+        )
+        .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+        store
+            .put_setting(agents_key(day.day.unwrap_or_default()), value)
+            .await?;
+        Ok(())
     }
 
     /// 把一轮（或一次语义分派）的 token 用量累计到这个条目名下，写回存储。全是 0 时不写。
@@ -70,11 +106,7 @@ impl Ledger {
         }
         let mut day = self.inner.lock().await;
         load_today(&mut day, store).await?;
-        let total = day.tokens.entry(role.clone()).or_default();
-        total.prompt_tokens = total.prompt_tokens.saturating_add(usage.prompt_tokens);
-        total.completion_tokens = total.completion_tokens.saturating_add(usage.completion_tokens);
-        total.cached_tokens = total.cached_tokens.saturating_add(usage.cached_tokens);
-        total.cache_write_tokens = total.cache_write_tokens.saturating_add(usage.cache_write_tokens);
+        add(day.tokens.entry(role.clone()).or_default(), usage);
         let value = serde_json::to_value(
             day.tokens
                 .iter()
@@ -121,10 +153,25 @@ async fn load_today(day: &mut Day, store: &ip_store::Store) -> Result<(), Runtim
         Some(v) => serde_json::from_value(v).unwrap_or_default(),
         None => HashMap::new(),
     };
+    let agents: HashMap<String, AgentSpend> = match store.setting(&agents_key(today)).await? {
+        Some(v) => serde_json::from_value(v).unwrap_or_default(),
+        None => HashMap::new(),
+    };
     day.day = Some(today);
     day.spent = saved.into_iter().map(|(r, v)| (RoleId::from(r.as_str()), v)).collect();
     day.tokens = tokens.into_iter().map(|(r, u)| (RoleId::from(r.as_str()), u)).collect();
+    day.agents = agents
+        .into_iter()
+        .map(|(a, s)| (AgentId::from(a.as_str()), s))
+        .collect();
     Ok(())
+}
+
+fn add(total: &mut Usage, usage: Usage) {
+    total.prompt_tokens = total.prompt_tokens.saturating_add(usage.prompt_tokens);
+    total.completion_tokens = total.completion_tokens.saturating_add(usage.completion_tokens);
+    total.cached_tokens = total.cached_tokens.saturating_add(usage.cached_tokens);
+    total.cache_write_tokens = total.cache_write_tokens.saturating_add(usage.cache_write_tokens);
 }
 
 fn key(day: i64) -> String {
@@ -133,6 +180,10 @@ fn key(day: i64) -> String {
 
 fn tokens_key(day: i64) -> String {
     format!("tokens.{}", date(day))
+}
+
+fn agents_key(day: i64) -> String {
+    format!("agents.{}", date(day))
 }
 
 /// 天数 → `YYYY-MM-DD`（公历，UTC）。

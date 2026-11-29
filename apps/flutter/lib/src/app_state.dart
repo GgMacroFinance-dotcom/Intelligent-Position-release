@@ -89,6 +89,12 @@ class AppState extends ChangeNotifier {
   /// 今天的模型费用；还没拉到时为空。
   SpendToday? spend;
 
+  /// 主机配的模型端点和能填的模型（m2-spec D-53）。只有管理设备拉；日常设备、旧主机为空，表单照旧手填。
+  List<ModelEndpoint> modelSlots = [];
+
+  /// 这位员工（含小兵）今天自己的轮次花的钱和 token；主机没记（今天没干活、旧主机）时为空。
+  AgentSpend? agentSpend(String agentId) => spend?.byAgent[agentId];
+
   /// 每位员工的进度和要人看的时间点（F-24，m2-spec D-43）；还没拉到、或主机太旧没有这个请求时为空。
   ProgressBoard? progress;
 
@@ -517,7 +523,7 @@ class AppState extends ChangeNotifier {
   // 主机上的小兵（m2-spec D-50）就是带 `lead` 的员工：主机的员工表（`list_agents`、`org_changed`）里带 `lead` 的
   // 不放进 [agents]（不画成行星），合进 [_subAgents]。连着主机、有“管理”权限、组长在主机上时，
   // 建、改、删经 [subAgentSyncPort] 走 `create_agent`、`update_agent`、`delete_agent`；否则只在本机。
-  // 插话发到小兵最近的对话（`send`，D-53），面板的步骤从主机拉。暂停和级联全停是第 3 步，现在还只在本机。
+  // 插话发到小兵最近的对话（`send`，D-54），面板的步骤从主机拉。暂停和级联全停是第 3 步，现在还只在本机。
   final _subAgents = <SubAgentRecord>[];
 
   /// 主机员工表里的小兵，按 id。用来认出哪些 [_subAgents] 在主机上，和改的时候比对有没有主机认的变化。
@@ -724,7 +730,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// 人类在小兵面板直接发出隔离插话/纠偏指令（不污染组长主对话）。
-  /// 主机上的小兵：经 [subAgentSyncPort] 发到他当前的对话（m2-spec D-53，就是普通的 `send`），回复后 [refreshSubAgentFromHost] 拉回来。
+  /// 主机上的小兵：经 [subAgentSyncPort] 发到他当前的对话（m2-spec D-54，就是普通的 `send`），回复后 [refreshSubAgentFromHost] 拉回来。
   void steerSubAgent(String id, String instruction, {int? nowMs}) {
     final text = instruction.trim();
     if (text.isEmpty) return;
@@ -784,7 +790,7 @@ class AppState extends ChangeNotifier {
     unawaited(subAgentSyncPort.syncSteered(id, text));
   }
 
-  /// 从主机拉这个小兵最近的对话，换成小兵面板的步骤（m2-spec D-53）。不是主机上的小兵、没连着时什么都不做。
+  /// 从主机拉这个小兵最近的对话，换成小兵面板的步骤（m2-spec D-54）。不是主机上的小兵、没连着时什么都不做。
   Future<void> refreshSubAgentFromHost(String id) async {
     final c = _client;
     if (c == null || !isHostSubAgent(id)) return;
@@ -1622,6 +1628,7 @@ class AppState extends ChangeNotifier {
     schedules = [];
     reports = [];
     spend = null;
+    modelSlots = [];
     _hostPushesTurnUpdates = false;
     progress = null;
     progressOnHost = false;
@@ -1836,8 +1843,10 @@ class AppState extends ChangeNotifier {
         } on RequestError {
           schedules = [];
         }
+        await _loadModelSlots(c);
       } else {
         schedules = [];
+        modelSlots = [];
       }
       if (_client != c) return;
       if (!_agentForNewChosen) agentForNew = hasRules || agents.isEmpty ? null : agents.first.id;
@@ -2125,6 +2134,16 @@ class AppState extends ChangeNotifier {
     });
   }
 
+  /// 拉模型槽列表（m2-spec D-53）；旧主机没有这个请求时留空，表单照旧手填。
+  Future<void> _loadModelSlots(IpClient c) async {
+    try {
+      final slots = await c.listModelSlots();
+      if (_client == c) modelSlots = slots;
+    } on RequestError {
+      if (_client == c) modelSlots = [];
+    }
+  }
+
   Timer? _schedulesTimer;
 
   /// 主机推了 `schedules_changed`（D-52）：管理设备重拉定时任务表（合并短时间内的多次）。
@@ -2291,6 +2310,9 @@ class AppState extends ChangeNotifier {
         _refreshProgressSoon();
         roles = r;
         _setHostAgents(a);
+        // 谁在用哪个模型跟着变了。
+        final c = _client;
+        if (c != null && isAdmin) unawaited(_loadModelSlots(c).then((_) => notifyListeners()));
       case SpendChanged(spend: final s):
         // 推费用的主机在结束事件之前推（D-52），收到一次就知道这台主机会推，之后不再在一轮结束后重拉。
         _hostPushesTurnUpdates = true;
@@ -2337,7 +2359,7 @@ class _HostImportanceSync implements ImportanceSyncPort {
 
 /// 把小兵的建、改、删发给主机（m2-spec D-50）：小兵是带 `lead` 的员工，走 `create_agent`、`update_agent`、`delete_agent`。
 /// 不能建在主机上（没连着、没有“管理”权限、组长只建在本机）时什么都不做，小兵只在本机。
-/// 插话纠偏发到小兵最近的对话（`send`，m2-spec D-53）。主机的员工表里没有 `tools`，改工具开关不同步。
+/// 插话纠偏发到小兵最近的对话（`send`，m2-spec D-54）。主机的员工表里没有 `tools`，改工具开关不同步。
 class HostSubAgentSyncPort implements SubAgentSyncPort {
   HostSubAgentSyncPort(this._state);
 
@@ -2392,7 +2414,7 @@ class HostSubAgentSyncPort implements SubAgentSyncPort {
 
   @override
   Future<void> syncSteered(String subAgentId, String instruction) async {
-    // 插话是日常操作（`send`），不要“管理”权限；发到小兵最近的对话，没有就开一个新的（m2-spec D-53）。
+    // 插话是日常操作（`send`），不要“管理”权限；发到小兵最近的对话，没有就开一个新的（m2-spec D-54）。
     final c = _state._client;
     if (c == null || !_state.isHostSubAgent(subAgentId)) return;
     final threads = await c.listThreads(limit: 1, agentId: subAgentId);

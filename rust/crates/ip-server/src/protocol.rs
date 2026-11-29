@@ -33,7 +33,7 @@ pub enum Request {
     SpendToday,
     /// 回复 `ProgressBoard`：每位员工手上的事做到哪了、要人看的时间点（`docs/ip/m2-spec.md` D-43）。
     ListProgress,
-    /// 回复 `ThreadSummary[]`，新的在前，每个带 `kind`（D-53）。默认不带组长麾下小兵的对话：
+    /// 回复 `ThreadSummary[]`，新的在前，每个带 `kind`（D-54）。默认不带组长麾下小兵的对话：
     /// `include_sub_agents: true` 时带上；给了 `agent_id` 时只要最后回复的是这位员工的（小兵面板拉自己的对话用）。
     ListThreads {
         #[serde(default)]
@@ -400,6 +400,39 @@ pub enum Request {
     },
     /// 回复 `AttachmentData`：附件的说明和内容（D-51）。
     ReadAttachment { attachment_id: AttachmentId },
+    /// 回复 `ModelEndpoint[]`（D-53）：ip.yaml 里配的模型端点和能填的模型，新建 Bot、改岗位的表单从这里挑。
+    /// 只读；不带端点地址、读 API key 的环境变量名和 key 本身。管理权限。
+    ListModelSlots,
+}
+
+/// `list_model_slots` 的一项：一个模型端点（D-53）。
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct ModelEndpoint {
+    /// ip.yaml 里 `endpoints` 下的名字，也是模型名斜杠前的部分。
+    pub name: String,
+    /// 能看图（ip.yaml 的 `images: true`，D-51）。
+    pub images: bool,
+    /// 同时最多几个请求在跑（ip.yaml 没写时是端点的默认值）；端点不限时不带。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_concurrency: Option<u32>,
+    /// 按名字排。
+    pub models: Vec<ModelSlotInfo>,
+}
+
+/// 端点里能填的一个模型：配了价格的，和岗位、小兵现在用着的（D-53）。
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct ModelSlotInfo {
+    /// 完整名 `<端点>/<模型>`，岗位的 `model`、小兵的 `model` 照抄这个。
+    pub model: String,
+    /// 配了价格。设了每日预算的岗位只能用配了价格的模型。
+    pub priced: bool,
+    /// 拿它做默认或升级模型的岗位，按 id 排。
+    pub roles: Vec<RoleId>,
+    /// 换成它的小兵，按 id 排。
+    pub agents: Vec<AgentId>,
 }
 
 /// `read_attachment` 的回复。

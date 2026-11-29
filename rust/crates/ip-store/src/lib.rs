@@ -92,13 +92,13 @@ pub struct ThreadSummary {
     pub preview: Option<String>,
     /// 最后回复的员工；还没有员工说过话（比如刚发出、员工还没回）时为空。
     pub last_agent_id: Option<AgentId>,
-    /// 这个对话是怎么来的（`docs/ip/m2-spec.md` D-53）。存储只分得出 `direct` 和 `task`，
+    /// 这个对话是怎么来的（`docs/ip/m2-spec.md` D-54）。存储只分得出 `direct` 和 `task`，
     /// `schedule`、`sub_agent` 由主机按定时任务表和员工表补上。旧主机没有这一项。
     #[ts(as = "Option<ThreadKind>", optional)]
     pub kind: ThreadKind,
 }
 
-/// 对话从哪来（D-53）。
+/// 对话从哪来（D-54）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -114,7 +114,7 @@ pub enum ThreadKind {
     SubAgent,
 }
 
-/// `list_threads` 怎么筛（D-53）。
+/// `list_threads` 怎么筛（D-54）。
 #[derive(Clone, Debug, Default)]
 pub struct ThreadFilter {
     /// 只要最后回复的是这位员工的。
@@ -233,6 +233,11 @@ pub enum Settle {
     /// 重试多次仍失败，不再处理；标成 dropped 留着查，过了保留期删掉。
     GaveUp(String),
 }
+
+/// 按执行对话找任务。表达式和迁移 0006 的索引 `tasks_by_thread` 一字不差，改一处要改另一处。
+const TASK_BY_THREAD_SQL: &str = "SELECT json::text FROM tasks WHERE json->>'thread_id' = $1 LIMIT 1";
+/// 按派活对话列任务，走迁移 0006 的 `tasks_by_origin_thread`（连 `id` 的顺序也在索引里）。
+const TASKS_FROM_THREAD_SQL: &str = "SELECT json::text FROM tasks WHERE json->>'origin_thread_id' = $1 ORDER BY id";
 
 /// 事件日志里的一条。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -453,24 +458,14 @@ impl Store {
             .await
     }
 
-    /// 以这个对话为执行对话的任务（没有则为 `None`）。
-    ///
-    /// 直接扫投影表的 JSON：任务数在千级以内足够快，多了再给 `thread_id` 建列和索引。
+    /// 以这个对话为执行对话的任务（没有则为 `None`）。走迁移 0006 的表达式索引 `tasks_by_thread`。
     pub async fn task_by_thread(&self, thread: &ThreadId) -> Result<Option<Task>> {
-        self.json_opt(
-            "SELECT json::text FROM tasks WHERE json->>'thread_id' = $1 LIMIT 1",
-            &[&thread.as_str()],
-        )
-        .await
+        self.json_opt(TASK_BY_THREAD_SQL, &[&thread.as_str()]).await
     }
 
-    /// 从这个对话派出去的任务（`origin_thread_id` 是它），按创建先后。
+    /// 从这个对话派出去的任务（`origin_thread_id` 是它），按创建先后。走迁移 0006 的 `tasks_by_origin_thread`。
     pub async fn tasks_from_thread(&self, origin: &ThreadId) -> Result<Vec<Task>> {
-        self.json_rows(
-            "SELECT json::text FROM tasks WHERE json->>'origin_thread_id' = $1 ORDER BY id",
-            &[&origin.as_str()],
-        )
-        .await
+        self.json_rows(TASKS_FROM_THREAD_SQL, &[&origin.as_str()]).await
     }
 
     /// 最近更新的任务，新的在前。`open_only` 时不含已完成和已取消的。
@@ -1276,7 +1271,7 @@ impl Store {
         self.threads_where(limit, &ThreadFilter::default()).await
     }
 
-    /// 按 [`ThreadFilter`] 筛过的最近 `limit` 个对话，新的在前；带上是不是任务的执行对话（D-53）。
+    /// 按 [`ThreadFilter`] 筛过的最近 `limit` 个对话，新的在前；带上是不是任务的执行对话（D-54）。
     /// 是不是任务对话按任务 JSON 的 `thread_id` 查（`tasks_by_thread` 索引）。
     pub async fn threads_where(&self, limit: usize, filter: &ThreadFilter) -> Result<Vec<ThreadSummary>> {
         let agent = filter.agent.as_ref().map(AgentId::as_str);
