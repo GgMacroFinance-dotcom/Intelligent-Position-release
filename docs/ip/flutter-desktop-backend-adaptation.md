@@ -35,7 +35,7 @@
 | **12** | 🟡 部分完成（D-48） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
 | **13** | 🟡 部分完成（D-49） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | `Worker` 无 `CancellationToken`，轮次/外部引擎开始后无法中止或清空队列 | `ip-runtime/src/agent.rs` & `lib.rs`、`ip-engines`、`ip-server/src/protocol.rs` |
 | **14** | ⬜ 待做（P2） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday` 仅按 `RoleId` 聚合；缺只读 `list_model_slots` 与 `Agent` 能力字段 | `ip-runtime/src/budget.rs` & `lib.rs`、`ip-server/src/protocol.rs` |
-| **15** | ⬜ 待做（P1） | 🆕 源码扫出 | PostgreSQL `0004` 迁移与高频查询索引补全 | `0001–0003` 已到位；`tasks` 查 `thread_id`/`origin_thread_id` 仍扫 JSONB，缺 `schedule_runs` 与小兵/重要度表 | `ip-store/migrations/0004_*.sql`、`ip-store/src/lib.rs` & `writer.rs` |
+| **15** | ✅ 已做（迁移 0006） | 🆕 源码扫出 | PostgreSQL 迁移与高频查询索引补全 | 任务表按执行对话、派活对话查走表达式索引，`ip bench store` 盯着；定时任务运行记录、重要度、小兵字段已在 D-48、D-47、D-50 里存了；对话的 `kind`、`title` 随第 11 项 | — |
 | **16** | 🟡 部分完成（D-48） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ws.rs::daily_allows()` 漏放 `ListSchedules`；新增小兵/中止/日程 RPC 需明确日常/管理边界 | `ip-server/src/ws.rs`、`ip-server/src/org_admin.rs` |
 
 ---
@@ -205,6 +205,13 @@
 ### 模块 D：存储迁移与权限安全基础设施
 
 #### 15. PostgreSQL `0004` 迁移与索引补全（**P1**，🆕 源码扫出）
+
+> **已做（迁移 0006）**：和建议不同的几处：
+> - 迁移编号是 0006，0004、0005 已经给了员工自报的计划和附件。
+> - `tasks` 只建两条索引：`(json->>'thread_id')` 和 `(json->>'origin_thread_id', id)`，正好是 `task_by_thread`、`tasks_from_thread` 的查法。主机没有按 `assignee` 查任务的地方，`Task` 也没有 `schedule_id`（定时任务开的对话由 D-48 按运行记录标出），所以这两条不建。开发机上 2 万个任务时，一次查找 p50 从约 2.6 毫秒降到 0.16 毫秒；`ip bench store` 加了这一项，p95 目标 3 毫秒。
+> - `schedule_runs` 没另建表：D-48 已经把每条定时任务最近 20 次运行存在设置表里，用时按 `turns` 表现算，用时中位数 `avg_duration_ms` 和今天的运行都有了。
+> - 小兵字段和重要度已经存了：小兵字段随在线改组织存在设置表的 `org.console` 里（D-50），重要度存在 `star_map.importance` 里（D-47），不用另建表。
+> - `threads` 的 `kind`、`title` 没加：主机现在没有对话种类和标题，加了列也没人写，随第 11 项小兵的对话列表一起做。
 
 - **Rust 源码核实缺口**：当前已有 `0001_init.sql`、`0002_thread_agent.sql`、`0003_turns.sql`；但 `ip-store/src/lib.rs`（L371–L387）中 `task_by_thread` / `tasks_from_thread` 仍全表扫描 `tasks.json`，且尚未建 `schedule_runs`、小兵/重要度扩展表。
 - **需后端增进（`rust/crates/ip-store/migrations/0004_*.sql`）**：

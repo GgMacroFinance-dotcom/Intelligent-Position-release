@@ -205,6 +205,11 @@ pub enum Settle {
     GaveUp(String),
 }
 
+/// 按执行对话找任务。表达式和迁移 0006 的索引 `tasks_by_thread` 一字不差，改一处要改另一处。
+const TASK_BY_THREAD_SQL: &str = "SELECT json::text FROM tasks WHERE json->>'thread_id' = $1 LIMIT 1";
+/// 按派活对话列任务，走迁移 0006 的 `tasks_by_origin_thread`（连 `id` 的顺序也在索引里）。
+const TASKS_FROM_THREAD_SQL: &str = "SELECT json::text FROM tasks WHERE json->>'origin_thread_id' = $1 ORDER BY id";
+
 /// 事件日志里的一条。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredEvent {
@@ -424,24 +429,14 @@ impl Store {
             .await
     }
 
-    /// 以这个对话为执行对话的任务（没有则为 `None`）。
-    ///
-    /// 直接扫投影表的 JSON：任务数在千级以内足够快，多了再给 `thread_id` 建列和索引。
+    /// 以这个对话为执行对话的任务（没有则为 `None`）。走迁移 0006 的表达式索引 `tasks_by_thread`。
     pub async fn task_by_thread(&self, thread: &ThreadId) -> Result<Option<Task>> {
-        self.json_opt(
-            "SELECT json::text FROM tasks WHERE json->>'thread_id' = $1 LIMIT 1",
-            &[&thread.as_str()],
-        )
-        .await
+        self.json_opt(TASK_BY_THREAD_SQL, &[&thread.as_str()]).await
     }
 
-    /// 从这个对话派出去的任务（`origin_thread_id` 是它），按创建先后。
+    /// 从这个对话派出去的任务（`origin_thread_id` 是它），按创建先后。走迁移 0006 的 `tasks_by_origin_thread`。
     pub async fn tasks_from_thread(&self, origin: &ThreadId) -> Result<Vec<Task>> {
-        self.json_rows(
-            "SELECT json::text FROM tasks WHERE json->>'origin_thread_id' = $1 ORDER BY id",
-            &[&origin.as_str()],
-        )
-        .await
+        self.json_rows(TASKS_FROM_THREAD_SQL, &[&origin.as_str()]).await
     }
 
     /// 最近更新的任务，新的在前。`open_only` 时不含已完成和已取消的。
