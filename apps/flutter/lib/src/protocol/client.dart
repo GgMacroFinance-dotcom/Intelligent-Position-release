@@ -336,14 +336,25 @@ extension IpRequests on IpClient {
   Future<Approval> resolveApproval(String approvalId, int choice, {String? note}) async =>
       Approval.fromJson(await _object(w.RequestResolveApproval(approvalId: approvalId, choice: choice, note: note)));
 
-  /// 改任务的状态（`open`、`in_progress`、`blocked`、`done`、`cancelled`），回复改完的任务。
+  /// 改任务的状态（`open`、`in_progress`、`blocked`、`done`、`cancelled`）、标题、截止时间，回复改完的任务。
+  /// [title]、[dueMs]、[clearDue] 是人在任务页改的（m2-spec D-48）：[dueMs] 和 [clearDue] 不能一起给。
   /// 用设备令牌连上时主机按设备名署名。
-  Future<Task> updateTask(String taskId, {String? status, String? result}) async => Task.fromJson(
+  Future<Task> updateTask(
+    String taskId, {
+    String? status,
+    String? result,
+    String? title,
+    int? dueMs,
+    bool clearDue = false,
+  }) async => Task.fromJson(
     await _object(
       w.RequestUpdateTask(
         taskId: taskId,
         status: status == null ? null : w.TaskStatus.fromJson(status),
         result: result,
+        title: title,
+        dueMs: dueMs,
+        clearDue: clearDue ? true : null,
       ),
     ),
   );

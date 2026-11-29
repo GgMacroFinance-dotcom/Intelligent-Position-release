@@ -31,6 +31,7 @@ class ProgressEstimate {
     required this.samples,
     required this.basis,
     this.plan,
+    this.scheduleId,
   });
 
   factory ProgressEstimate.fromWire(w.Estimate e) => ProgressEstimate(
@@ -48,6 +49,7 @@ class ProgressEstimate {
     samples: e.samples.toInt(),
     basis: e.basis,
     plan: e.plan,
+    scheduleId: e.scheduleId,
   );
 
   final bool isTask;
@@ -78,6 +80,9 @@ class ProgressEstimate {
 
   /// 员工自报的计划（m2-spec D-45）；岗位没开、员工还没列、或主机太旧时为空。
   final List<w.PlanStep>? plan;
+
+  /// 这段对话是哪条定时任务开的（m2-spec D-48）；不是定时任务开的或旧主机时为空。
+  final String? scheduleId;
 
   /// 计划做完了几步。
   int get planDone => plan?.where((s) => s.status == w.PlanStepStatus.completed).length ?? 0;

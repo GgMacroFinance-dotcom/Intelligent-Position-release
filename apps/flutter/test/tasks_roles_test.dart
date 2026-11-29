@@ -141,6 +141,47 @@ void main() {
     await h.stop(tester);
   });
 
+  testWidgets('任务卡片能改标题、去掉截止时间（m2-spec D-48），没改的不发', (tester) async {
+    final h = withTasks();
+    h.host.handlers['update_task'] = (req) =>
+        task('k1', (req['title'] as String?) ?? '9 月经营日报', due: req['clear_due'] == true ? null : now - 3600 * 1000);
+    await h.savePaired();
+    await h.start(tester);
+    await tester.tap(find.text('任务'));
+    await tester.pumpAndSettle();
+    // 第一张卡片是过期的“9 月经营日报”；等验收、已结束的任务没有编辑按钮。
+    await tester.tap(find.widgetWithText(TextButton, '编辑').first);
+    await tester.pumpAndSettle();
+    expect(find.text('编辑任务'), findsOneWidget);
+    // 什么都没改就保存：不发请求。
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(h.host.requests.where((r) => r['type'] == 'update_task'), isEmpty);
+    // 改标题、去掉截止时间。
+    await tester.tap(find.widgetWithText(TextButton, '编辑').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, '标题'), '  9 月经营日报（修订）  ');
+    await tester.tap(find.byTooltip('不设截止日期'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    final req = h.host.requests.lastWhere((r) => r['type'] == 'update_task');
+    expect(req, containsPair('task_id', 'k1'));
+    expect(req, containsPair('title', '9 月经营日报（修订）'));
+    expect(req, containsPair('clear_due', true));
+    expect(req.containsKey('due_ms'), isFalse);
+    expect(req.containsKey('status'), isFalse);
+    expect(find.text('9 月经营日报（修订）'), findsOneWidget);
+    // 空标题不让保存。
+    await tester.tap(find.widgetWithText(TextButton, '编辑').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, '标题'), '   ');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('请写任务标题'), findsOneWidget);
+    await h.stop(tester);
+  });
+
   testWidgets('岗位页：今天的花费、缓存命中、模型、和员工对话', (tester) async {
     final h = withTasks();
     await h.savePaired();

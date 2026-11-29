@@ -1,4 +1,5 @@
-// 一个任务的卡片：标题、说明、谁负责、受阻原因或结果，状态能直接改。待办（F-14）和任务页（F-15）共用。
+// 一个任务的卡片：标题、说明、谁负责、受阻原因或结果，状态能直接改，标题和截止时间能改（m2-spec D-48）。
+// 待办（F-14）和任务页（F-15）共用。
 
 import 'package:flutter/material.dart';
 
@@ -74,6 +75,24 @@ class _TaskCardState extends State<TaskCard> {
     }
   }
 
+  Future<void> _edit() async {
+    final t = widget.task;
+    final edited = await showDialog<_TaskEdit>(
+      context: context,
+      builder: (_) => _EditTaskDialog(task: t),
+    );
+    if (edited == null || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await AppScope.read(context)
+          .editTask(t, title: edited.title, dueMs: edited.due?.millisecondsSinceEpoch, clearDue: edited.due == null);
+    } on RequestError catch (e) {
+      if (mounted) showError(context, tr('改任务失败：{e}', {'e': e}));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = widget.task;
@@ -114,12 +133,122 @@ class _TaskCardState extends State<TaskCard> {
                   ],
                 ),
                 if (_saving) const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                // 等验收的任务主机不让改（m2-spec D-41），结束了的也不用改。
+                if (t.isOpen && !t.isPendingApproval)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: _saving || !state.connected ? null : _edit,
+                    child: Text(tr('编辑')),
+                  ),
                 ...threadLinks(t, widget.onOpenThread),
               ],
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 改完的标题和截止时间；[due] 为空是不设截止时间。
+typedef _TaskEdit = ({String title, DateTime? due});
+
+/// 改任务的标题和截止时间。截止时间和新建任务一样，到那天的 23:59:59（本机时区）。
+class _EditTaskDialog extends StatefulWidget {
+  const _EditTaskDialog({required this.task});
+
+  final Task task;
+
+  @override
+  State<_EditTaskDialog> createState() => _EditTaskDialogState();
+}
+
+class _EditTaskDialogState extends State<_EditTaskDialog> {
+  late final _title = TextEditingController(text: widget.task.title);
+  late DateTime? _due = widget.task.dueMs == null ? null : DateTime.fromMillisecondsSinceEpoch(widget.task.dueMs!);
+  String? _error;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDue() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final current = _due;
+    final day = await showDatePicker(
+      context: context,
+      // 已经过期的截止时间也要能留着看，所以最早从它那天开始。
+      firstDate: current != null && current.isBefore(today)
+          ? DateTime(current.year, current.month, current.day)
+          : today,
+      lastDate: now.add(const Duration(days: 365 * 2)),
+      initialDate: current ?? now,
+      helpText: tr('截止日期'),
+    );
+    if (day != null) setState(() => _due = DateTime(day.year, day.month, day.day, 23, 59, 59));
+  }
+
+  void _save() {
+    final title = _title.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = tr('请写任务标题'));
+      return;
+    }
+    Navigator.of(context).pop<_TaskEdit>((title: title, due: _due));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final due = _due;
+    return AlertDialog(
+      title: Text(tr('编辑任务')),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _title,
+              autofocus: true,
+              decoration: InputDecoration(labelText: tr('标题'), errorText: _error),
+              onSubmitted: (_) => _save(),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _pickDue,
+                    icon: const Icon(Icons.event),
+                    label: Text(
+                      due == null
+                          ? tr('截止日期：不设')
+                          : tr('截止 {year}-{month}-{day}', {'year': due.year, 'month': due.month, 'day': due.day}),
+                    ),
+                  ),
+                ),
+                if (due != null)
+                  IconButton(
+                    tooltip: tr('不设截止日期'),
+                    onPressed: () => setState(() => _due = null),
+                    icon: const Icon(Icons.close),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(tr('取消'))),
+        FilledButton(onPressed: _save, child: Text(tr('保存'))),
+      ],
     );
   }
 }

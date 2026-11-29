@@ -1072,11 +1072,18 @@ class PlanetHoverEtaCard extends StatelessWidget {
                         style: const TextStyle(fontSize: 10, color: _ink2),
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      tr('均耗 ~{minutes}m', {'minutes': nextRoutine!.avgMinutes}),
-                      style: const TextStyle(fontSize: 9.5, color: _ink3, fontFeatures: [FontFeature.tabularFigures()]),
-                    ),
+                    // 还没有做完过的运行时主机给不出用时，不写。
+                    if (nextRoutine!.avgMinutes case final avg?) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        tr('均耗 ~{minutes}m', {'minutes': avg}),
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          color: _ink3,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -2612,7 +2619,7 @@ class _UpcomingCalendarRowState extends State<_UpcomingCalendarRow> {
                   color: activeHover ? const Color(0xFFA8710A) : _ink3,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
-                child: Text(formatEtaRemaining(r.avgMinutes), textAlign: TextAlign.right),
+                child: Text(r.avgMinutes == null ? '' : formatEtaRemaining(r.avgMinutes!), textAlign: TextAlign.right),
               ),
             ],
           ),
