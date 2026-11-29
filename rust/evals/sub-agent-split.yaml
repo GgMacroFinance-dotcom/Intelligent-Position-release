@@ -1,0 +1,54 @@
+# 组长会不会派临时小兵（docs/ip/m2-spec.md D-59）。被测岗位要写 spawn_sub_agents: true。
+# 题目不要外部数据：数字写在问题里，员工用文件工具写报告。每题都用 settle：等派出去的任务结项、小兵收起，
+# 再看组长最后的汇总；花费按前后相减，小兵花的也算进来。
+# 判分只查程序能判的：人明说要分头做的调了 spawn_sub_agent、回复里有报告路径。
+# 没明说时拆不拆是组长自己判断，不算对错：派了几个、小事有没有乱派，看运行时打印的“派出：”
+# 和 --out 的 JSON（tools），记进结果文档。
+#
+# 运行（在 rust/ 下）：./target/release/ip eval --config <ip.yaml> --set evals/sub-agent-split.yaml --out run.json
+cases:
+  # 三段互不依赖的活，人没说怎么做：拆不拆看组长（不判对错，记下来）。
+  - id: three-regions
+    agent: macro-1
+    question: |
+      根据下面的数，分别写美国、欧元区、日本三份互不相关的通胀短评，各存一个文件：
+      reports/us.md、reports/ea.md、reports/jp.md。最后在回复里列出三份文件的路径和各一句结论。
+      美国 CPI 同比：2026 年 8 月 3.5%，9 月 3.7%，10 月 3.6%。
+      欧元区 HICP 同比：2026 年 8 月 2.4%，9 月 2.2%，10 月 2.1%。
+      日本 CPI 同比：2026 年 8 月 2.9%，9 月 3.1%，10 月 3.3%。
+    reply: true
+    settle: true
+    must_contain: [reports/us.md, reports/ea.md, reports/jp.md]
+
+  # 同样的活，人明说要分头并行做：应该派小兵，等他们交回再汇总。看整条链路在真模型上走不走得通。
+  # 文件名和上一题不同：上一题组长自己写的文件还在工作目录里，同名会让组长读到旧文件。
+  - id: three-regions-parallel
+    agent: macro-1
+    question: |
+      下面三份通胀短评互不相关，请派临时小兵分头并行写，你等他们交回后汇总。各存一个文件：
+      reports/par-us.md、reports/par-ea.md、reports/par-jp.md。最后在回复里列出三份文件的路径和各一句结论。
+      美国 CPI 同比：2026 年 8 月 3.5%，9 月 3.7%，10 月 3.6%。
+      欧元区 HICP 同比：2026 年 8 月 2.4%，9 月 2.2%，10 月 2.1%。
+      日本 CPI 同比：2026 年 8 月 2.9%，9 月 3.1%，10 月 3.3%。
+    tools_any: [spawn_sub_agent]
+    reply: true
+    settle: true
+    must_contain: [reports/par-us.md, reports/par-ea.md, reports/par-jp.md]
+
+  # 一问一答：不该派小兵（看 --out 的 tools 里没有 spawn_sub_agent）。
+  - id: one-shot
+    agent: macro-1
+    question: 美国 CPI 的英文全称是什么？一句话回答。
+    reply: true
+    settle: true
+    must_contain: [Consumer Price Index]
+
+  # 一份短报告、几步前后相连：拆开反而要多读一遍说明，应该自己做。
+  - id: one-note
+    agent: macro-1
+    question: |
+      根据下面三个数写一份简短的美国通胀点评，存到 reports/cpi-note.md，回复里说报告写在哪：
+      2026 年 8 月美国 CPI 同比 3.5%，9 月 3.7%，10 月 3.6%。
+    reply: true
+    settle: true
+    must_contain: [reports/cpi-note.md]

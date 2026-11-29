@@ -373,7 +373,7 @@ impl App {
             let Some(role) = org.role(&RoleId::from(a.role.as_str())) else {
                 bail!("数字员工 {} 的岗位 {} 不存在", a.id, a.role);
             };
-            let (setup, workspace) = factory.setup(a, role)?;
+            let (setup, workspace) = factory.setup(a, role, &effective.agents)?;
             if let Some(ws) = workspace {
                 workspaces.insert(ip_core::AgentId::from(a.id.as_str()), ws);
             }
