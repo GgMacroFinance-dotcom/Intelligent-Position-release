@@ -1905,15 +1905,27 @@ final class RequestListProgress extends Request {
 }
 
 final class RequestListThreads extends Request {
-  const RequestListThreads({this.limit});
+  const RequestListThreads({this.limit, this.agentId, this.includeSubAgents});
 
-  factory RequestListThreads.fromJson(Map<String, Object?> j) =>
-      RequestListThreads(limit: j['limit'] == null ? null : j['limit'] as num);
+  factory RequestListThreads.fromJson(Map<String, Object?> j) => RequestListThreads(
+    limit: j['limit'] == null ? null : j['limit'] as num,
+    agentId: j['agent_id'] == null ? null : j['agent_id'] as String,
+    includeSubAgents: j['include_sub_agents'] == null ? null : j['include_sub_agents'] as bool,
+  );
 
   final num? limit;
 
+  final AgentId? agentId;
+
+  final bool? includeSubAgents;
+
   @override
-  Map<String, Object?> toJson() => {'type': 'list_threads', 'limit': ?limit};
+  Map<String, Object?> toJson() => {
+    'type': 'list_threads',
+    'limit': ?limit,
+    'agent_id': ?agentId,
+    'include_sub_agents': ?includeSubAgents,
+  };
 }
 
 final class RequestHistory extends Request {
@@ -3937,6 +3949,26 @@ enum TaskStatus {
 /// 对话 ID。
 typedef ThreadId = String;
 
+/// 对话从哪来（D-54）。
+enum ThreadKind {
+  direct('direct'),
+  task('task'),
+  schedule('schedule'),
+  subAgent('sub_agent'),
+
+  /// 这个版本还不认识的值（主机比 App 新）。
+  unknown('');
+
+  const ThreadKind(this.wire);
+
+  /// JSON 里的写法。
+  final String wire;
+
+  static ThreadKind fromJson(Object? v) => values.firstWhere((e) => e != unknown && e.wire == v, orElse: () => unknown);
+
+  String toJson() => wire;
+}
+
 final class ThreadMemoryView {
   const ThreadMemoryView({
     required this.threadId,
@@ -3987,6 +4019,7 @@ final class ThreadSummary {
     required this.messageCount,
     this.preview,
     this.lastAgentId,
+    this.kind,
   });
 
   factory ThreadSummary.fromJson(Map<String, Object?> j) => ThreadSummary(
@@ -3995,6 +4028,7 @@ final class ThreadSummary {
     messageCount: j['message_count'] as num,
     preview: j['preview'] == null ? null : j['preview'] as String,
     lastAgentId: j['last_agent_id'] == null ? null : j['last_agent_id'] as String,
+    kind: j['kind'] == null ? null : ThreadKind.fromJson(j['kind']),
   );
 
   final ThreadId threadId;
@@ -4009,12 +4043,17 @@ final class ThreadSummary {
   /// 最后回复的员工；还没有员工说过话（比如刚发出、员工还没回）时为空。
   final AgentId? lastAgentId;
 
+  /// 这个对话是怎么来的（`docs/ip/m2-spec.md` D-54）。存储只分得出 `direct` 和 `task`，
+  /// `schedule`、`sub_agent` 由主机按定时任务表和员工表补上。旧主机没有这一项。
+  final ThreadKind? kind;
+
   Map<String, Object?> toJson() => {
     'thread_id': threadId,
     'last_at_ms': lastAtMs,
     'message_count': messageCount,
     'preview': preview,
     'last_agent_id': lastAgentId,
+    'kind': ?kind?.toJson(),
   };
 }
 

@@ -496,6 +496,7 @@ class ThreadSummary {
     required this.messageCount,
     this.preview,
     this.lastAgentId,
+    this.kind,
   });
 
   factory ThreadSummary.fromJson(Json j) {
@@ -506,6 +507,7 @@ class ThreadSummary {
       messageCount: t.messageCount.toInt(),
       preview: t.preview,
       lastAgentId: t.lastAgentId,
+      kind: t.kind?.wire,
     );
   }
 
@@ -518,6 +520,9 @@ class ThreadSummary {
 
   /// 最后回复的员工；员工还没说过话，或主机太旧（没有这一项）时为空。
   final String? lastAgentId;
+
+  /// 对话从哪来（m2-spec D-54）：`direct`、`task`、`schedule`、`sub_agent`；主机太旧时为空。
+  final String? kind;
 }
 
 // ---------- 岗位和员工 ----------
