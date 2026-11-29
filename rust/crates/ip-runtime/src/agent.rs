@@ -204,6 +204,15 @@ impl Worker {
         {
             tracing::warn!(agent = %agent_id, %error, "token 用量没记上");
         }
+        // 按员工再记一份（D-53），只用来显示。
+        if let Err(error) = self
+            .shared
+            .ledger
+            .record_agent(&self.shared.store, &agent_id, cost_usd, usage)
+            .await
+        {
+            tracing::warn!(agent = %agent_id, %error, "员工的费用没记上");
+        }
         // 记一轮（估进度用），在发结束事件之前：客户端收到事件去拉进度时，这一轮已经在里面。
         let last = self.shared.live.finish(&agent_id);
         let record = ip_store::TurnRecord {

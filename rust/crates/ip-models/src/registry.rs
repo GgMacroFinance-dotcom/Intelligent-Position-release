@@ -39,6 +39,20 @@ impl ModelRegistry {
         self.prices.get(model)
     }
 
+    /// 登记过的端点，按名字排（只读的模型槽列表用，D-53）。
+    pub fn endpoints(&self) -> Vec<(&str, &Arc<dyn ModelClient>)> {
+        let mut list: Vec<_> = self.endpoints.iter().map(|(n, c)| (n.as_str(), c)).collect();
+        list.sort_by_key(|(n, _)| *n);
+        list
+    }
+
+    /// 配了价格的模型完整名（`<端点>/<模型>`），按名字排。
+    pub fn priced_models(&self) -> Vec<&str> {
+        let mut list: Vec<&str> = self.prices.keys().map(String::as_str).collect();
+        list.sort_unstable();
+        list
+    }
+
     /// 返回端点和端点内的模型名。
     pub fn resolve<'a>(&self, model: &'a str) -> Result<(Arc<dyn ModelClient>, &'a str), ResolveError> {
         let (endpoint, name) = model

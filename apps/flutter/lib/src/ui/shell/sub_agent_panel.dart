@@ -16,6 +16,8 @@ import '../../app_state.dart';
 import '../../l10n/l10n.dart';
 import '../../star_map.dart';
 import '../common.dart';
+import '../model_slot_picker.dart';
+import '../roles_page.dart' show usd;
 import 'agent_panel.dart' show SidebarConnectionFoot;
 import 'agent_sheet.dart';
 import 'stone_charm.dart';
@@ -521,7 +523,10 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                       child: TextField(
                         key: const ValueKey('subagent-model-input'),
                         controller: _modelCtrl,
-                        decoration: InputDecoration(hintText: tr('覆盖模型（留空继承组长模型）')),
+                        decoration: InputDecoration(
+                          hintText: tr('覆盖模型（留空继承组长模型）'),
+                          suffixIcon: ModelSlotPicker(controller: _modelCtrl),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -1746,7 +1751,12 @@ class _SubOverviewTab extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _subKv(s, tr('运行状态'), sub.status.label),
-              _subKv(s, tr('本轮估算 Token'), sub.tokenEstimate > 0 ? '${sub.tokenEstimate}' : '0'),
+              // 主机按员工记了账（D-53）就用真值，否则照旧显示本地估算。
+              if (AppScope.of(context).agentSpend(sub.id) case final spent?) ...[
+                _subKv(s, tr('今天用的 Token'), '${spent.tokens.promptTokens + spent.tokens.completionTokens}'),
+                _subKv(s, tr('今天花费'), usd(spent.usd)),
+              ] else
+                _subKv(s, tr('本轮估算 Token'), sub.tokenEstimate > 0 ? '${sub.tokenEstimate}' : '0'),
               _subKv(s, tr('预算归属'), sub.inheritParentBudget ? tr('共享组长日预算') : tr('独立预算')),
               _subKv(s, tr('容错隔离'), tr('单兵独立（不拖垮同组）')),
             ],

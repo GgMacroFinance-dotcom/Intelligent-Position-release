@@ -9,6 +9,7 @@ import '../l10n/l10n.dart';
 import '../protocol/client.dart' show RequestError;
 import '../protocol/models.dart';
 import 'common.dart';
+import 'model_slot_picker.dart';
 import 'shell/local_bot.dart' show celestialStyleOf, selectableBotCelestials;
 
 /// 编辑一个岗位。保存成功返回 true；取消或失败（失败时框里显示原因）不关框，关了返回 null。
@@ -145,13 +146,19 @@ class _RoleEditorState extends State<_RoleEditor> {
               TextField(
                 key: const ValueKey('role-model'),
                 controller: _model,
-                decoration: field(tr('默认模型'), hint: tr('<端点>/<模型>')),
+                decoration: field(
+                  tr('默认模型'),
+                  hint: tr('<端点>/<模型>'),
+                ).copyWith(suffixIcon: ModelSlotPicker(controller: _model)),
               ),
               const SizedBox(height: 10),
               TextField(
                 key: const ValueKey('role-escalate'),
                 controller: _escalate,
-                decoration: field(tr('难题升级到（可选）'), hint: tr('<端点>/<模型>')),
+                decoration: field(
+                  tr('难题升级到（可选）'),
+                  hint: tr('<端点>/<模型>'),
+                ).copyWith(suffixIcon: ModelSlotPicker(controller: _escalate)),
               ),
               const SizedBox(height: 10),
               TextField(

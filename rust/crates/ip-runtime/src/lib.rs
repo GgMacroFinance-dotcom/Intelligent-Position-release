@@ -8,6 +8,8 @@
 
 mod agent;
 #[cfg(test)]
+mod agent_view_tests;
+#[cfg(test)]
 mod attachment_tests;
 mod budget;
 pub mod engine;
@@ -44,7 +46,7 @@ use ip_core::{
 use ip_models::{ModelRegistry, Usage};
 use ip_store::Store;
 use ip_tools::Toolbox;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
@@ -278,6 +280,7 @@ impl Shared {
             date,
             mut spent,
             mut tokens,
+            agents,
         } = self.ledger.today(&self.store).await?;
         let routing = RoleId::from(budget::ROUTING);
         let routing_usd = spent.remove(&routing).unwrap_or(0.0);
@@ -288,6 +291,7 @@ impl Shared {
             routing_usd,
             tokens: tokens.into_iter().collect(),
             routing_tokens,
+            by_agent: agents.into_iter().collect(),
         })
     }
 
@@ -353,7 +357,10 @@ pub(crate) struct Work {
 }
 
 struct AgentEntry {
+    /// 带着只读的 `tools_enabled`、`engine_kind`（D-53）；`mcp_servers` 列的时候现填，见 [`AgentEntry::listed`]。
     agent: Agent,
+    /// 组织配置的 MCP 服务器，列员工时用来填他的岗位能用哪些。
+    mcp: Option<Arc<ip_mcp::McpHub>>,
     inbox: mpsc::Sender<Work>,
     /// 叫停（D-49）：发一个新的叫停请求，员工马上停掉手上这一轮、清掉排着的。
     stop: tokio::sync::watch::Sender<Option<StopRequest>>,
@@ -362,6 +369,19 @@ struct AgentEntry {
     /// 经 MCP 服务端开放给外部引擎的工具。
     tools: gateway::OrgTools,
     task: JoinHandle<()>,
+}
+
+impl AgentEntry {
+    /// 列给客户端的样子：MCP 服务器名现填（后台重连可能刚接上一个）。
+    fn listed(&self) -> Agent {
+        let mut agent = self.agent.clone();
+        agent.mcp_servers = self
+            .mcp
+            .as_ref()
+            .map(|hub| hub.servers_for(&agent.role))
+            .unwrap_or_default();
+        agent
+    }
 }
 
 /// 今天（UTC 自然日）的模型费用。
@@ -379,6 +399,21 @@ pub struct SpendToday {
     pub tokens: std::collections::BTreeMap<RoleId, Usage>,
     /// 语义分派的 token 用量。
     pub routing_tokens: Usage,
+    /// 员工 id（含小兵）→ 今天的费用和 token（D-53），每一轮做完或失败时累计。岗位记忆的提炼、叫停的一轮
+    /// 停之前花的只记在岗位上，所以一个岗位的员工加起来可能比 `roles` 里的少。今天还没干过活的员工不列出；
+    /// 一个都没有时不带（旧主机也不带）。
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(as = "Option<std::collections::BTreeMap<AgentId, AgentSpend>>", optional)]
+    pub by_agent: std::collections::BTreeMap<AgentId, AgentSpend>,
+}
+
+/// 一位员工今天的费用和 token（D-53）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct AgentSpend {
+    /// 美元；没登记价格的模型不计。
+    pub usd: f64,
+    pub tokens: Usage,
 }
 
 /// 运行时句柄，克隆开销很小。
@@ -523,6 +558,11 @@ impl Runtime {
         let (inbox, rx) = mpsc::channel(self.shared.config.inbox_capacity.max(1));
         let (stop, stop_rx) = tokio::sync::watch::channel(None);
         let agent = setup.agent.clone();
+        // 列员工时带上的只读能力（D-53）：按他实际拿到的填，不信配置里写的。
+        let mut listed = agent.clone();
+        listed.tools_enabled = setup.toolbox.is_some();
+        listed.engine_kind = setup.engine.as_ref().map(|e| e.kind().to_string());
+        let mcp = setup.mcp.clone();
         {
             let mut dir = self.shared.directory.write().unwrap_or_else(|p| p.into_inner());
             dir.roles
@@ -537,7 +577,8 @@ impl Runtime {
         agents.insert(
             agent.id.clone(),
             AgentEntry {
-                agent,
+                agent: listed,
+                mcp,
                 inbox,
                 stop,
                 pending,
@@ -609,7 +650,7 @@ impl Runtime {
                 .get_mut(&looks.id)
                 .ok_or_else(|| RuntimeError::UnknownAgent(looks.id.clone()))?;
             copy(&mut entry.agent);
-            entry.agent.clone()
+            entry.listed()
         };
         let mut dir = self.shared.directory.write().unwrap_or_else(|p| p.into_inner());
         if let Some(a) = dir.agents.get_mut(&looks.id) {
@@ -621,7 +662,7 @@ impl Runtime {
     /// 当前所有数字员工。
     pub fn agents(&self) -> Vec<Agent> {
         let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());
-        let mut list: Vec<Agent> = agents.values().map(|e| e.agent.clone()).collect();
+        let mut list: Vec<Agent> = agents.values().map(AgentEntry::listed).collect();
         list.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         list
     }
