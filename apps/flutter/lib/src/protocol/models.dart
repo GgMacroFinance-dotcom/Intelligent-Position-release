@@ -547,6 +547,7 @@ class Role {
   const Role({
     required this.id,
     this.name,
+    this.squadName,
     required this.description,
     this.budgetPerDayUsd,
     this.model = '',
@@ -564,6 +565,7 @@ class Role {
     return Role(
       id: r.id,
       name: r.name,
+      squadName: r.squadName,
       description: r.description,
       budgetPerDayUsd: r.budgetPerDayUsd?.toDouble(),
       model: r.model.defaultValue,
@@ -580,6 +582,7 @@ class Role {
   w.Role toWire() => w.Role(
     id: id,
     name: name,
+    squadName: squadName,
     description: description,
     model: w.ModelSlot(defaultValue: model, escalate: escalateModel),
     budgetPerDayUsd: budgetPerDayUsd,
@@ -592,6 +595,7 @@ class Role {
 
   Role copyWith({
     String? name,
+    String? Function()? squadName,
     String? description,
     String? model,
     String? Function()? escalateModel,
@@ -603,6 +607,7 @@ class Role {
   }) => Role(
     id: id,
     name: name ?? this.name,
+    squadName: squadName == null ? this.squadName : squadName(),
     description: description ?? this.description,
     model: model ?? this.model,
     escalateModel: escalateModel == null ? this.escalateModel : escalateModel(),
@@ -637,6 +642,9 @@ class Role {
 
   final String id;
   final String? name;
+
+  /// 小组的正式名称（`squad_name`，m2-spec D-60），顶部小组卷帘用；没写或旧主机时为空，卷帘用显示名加“组”。
+  final String? squadName;
   final String description;
 
   /// 每日模型费用上限（美元）；没设时为空。

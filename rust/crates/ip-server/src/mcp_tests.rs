@@ -510,6 +510,7 @@ async fn agent_gets_tools_of_a_server_that_reconnects() {
         report_plan: false,
         spawn_sub_agents: false,
         max_sub_agents: None,
+        squad_name: None,
     };
     rt.spawn_agent(ip_runtime::AgentSetup {
         agent: ip_core::Agent {

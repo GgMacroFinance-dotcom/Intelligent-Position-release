@@ -17,6 +17,7 @@ fn org() -> (OrgSpec, Vec<Agent>) {
         report_plan: false,
         spawn_sub_agents: false,
         max_sub_agents: None,
+        squad_name: None,
     };
     let agent = |id: &str, role: &str| Agent {
         id: id.into(),

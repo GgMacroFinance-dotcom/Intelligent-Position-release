@@ -128,6 +128,7 @@ fn role() -> Role {
         report_plan: false,
         spawn_sub_agents: false,
         max_sub_agents: None,
+        squad_name: None,
     }
 }
 

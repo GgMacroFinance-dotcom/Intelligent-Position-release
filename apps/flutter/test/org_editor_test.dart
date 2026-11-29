@@ -70,9 +70,38 @@ void main() {
     expect(sent['budget_per_day_usd'], 2.5);
     expect(sent['approve_completion'], true);
     expect(sent.containsKey('coordinator'), isFalse, reason: '没勾协调岗位不带这一项');
+    expect(sent.containsKey('squad_name'), isFalse, reason: '没写小组名不带这一项');
     expect(find.text('编辑岗位 macro'), findsNothing, reason: '保存成功关框');
     final macro = h.state.roles.firstWhere((r) => r.id == 'macro');
     expect((macro.model, macro.budgetPerDayUsd, macro.approveCompletion), ('fake/big', 2.5, true));
+    await h.stop(tester);
+  });
+
+  testWidgets('小组名（m2-spec D-60）：写了去掉首尾空白发给主机，清空就不带，太长的不发', (tester) async {
+    final h = _admin();
+    await _openRoles(h, tester);
+    await tester.tap(find.byKey(const ValueKey('edit-role-macro')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('role-squad-name')), '组' * 25);
+    await tester.tap(find.byKey(const ValueKey('role-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('小组名最多 24 个字'), findsOneWidget);
+    expect(h.host.requests.where((r) => r['type'] == 'update_role'), isEmpty);
+    await tester.enterText(find.byKey(const ValueKey('role-squad-name')), '  宏观一组 ');
+    await tester.tap(find.byKey(const ValueKey('role-save')));
+    await tester.pumpAndSettle();
+    var sent = h.host.requests.lastWhere((r) => r['type'] == 'update_role')['role'] as Map;
+    expect(sent['squad_name'], '宏观一组');
+    expect(h.state.roles.firstWhere((r) => r.id == 'macro').squadName, '宏观一组');
+    // 再打开：显示存着的小组名；清空后不带这一项。
+    await tester.tap(find.byKey(const ValueKey('edit-role-macro')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, '宏观一组'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('role-squad-name')), '');
+    await tester.tap(find.byKey(const ValueKey('role-save')));
+    await tester.pumpAndSettle();
+    sent = h.host.requests.lastWhere((r) => r['type'] == 'update_role')['role'] as Map;
+    expect(sent.containsKey('squad_name'), isFalse);
     await h.stop(tester);
   });
 

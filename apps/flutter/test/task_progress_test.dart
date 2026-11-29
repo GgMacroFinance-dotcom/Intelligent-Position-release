@@ -346,6 +346,119 @@ void main() {
     });
   });
 
+  group('小组名和小兵进度（m2-spec D-60）', () {
+    const now = 1_764_300_000_000;
+    const lead = Agent(id: 'lead-1', role: 'macro', name: '小宏');
+    const other = Agent(id: 'ops-1', role: 'ops', name: '小维');
+    const roles = [
+      Role(id: 'macro', name: '宏观研究', squadName: '宏观一组', description: ''),
+      Role(id: 'ops', name: '运维测试', description: ''),
+    ];
+    SubAgentRecord sub(String id, {SubAgentStatus status = SubAgentStatus.idle}) => SubAgentRecord(
+      id: id,
+      parentAgentId: 'lead-1',
+      name: '检索兵$id',
+      specialty: '拉取原始公告',
+      charm: StoneCharmStyle.crescent,
+      tone: StoneCharmTone.gold,
+      lifecycle: SubAgentLifecycle.ephemeral,
+      status: status,
+      currentAction: '',
+      createdAtMs: now - 50_000,
+    );
+    ProgressEstimate est({required bool isTask, String? taskId, double fraction = 0.5}) => ProgressEstimate(
+      isTask: isTask,
+      threadId: 'th-$taskId',
+      taskId: taskId,
+      title: isTask ? '拉公告' : '这一轮',
+      phase: ProgressPhase.working,
+      startedMs: now - 60_000,
+      stepsDone: 2,
+      stepsExpected: 4,
+      fraction: fraction,
+      etaMs: now + 4 * 60_000,
+      etaLateMs: null,
+      samples: 3,
+      basis: '按检索兵最近 3 个任务估算',
+    );
+
+    test('小兵的任务和正在做的一轮挂在组长名下，进度用主机的；主机说没在做的不编', () {
+      final board = ProgressBoard(
+        hostNowMs: now,
+        receivedAtMs: now,
+        agents: {
+          'sub-a': AgentProgress(
+            agentId: 'sub-a',
+            phase: ProgressPhase.working,
+            headline: est(isTask: true, taskId: 't-sub'),
+            tasks: [est(isTask: true, taskId: 't-sub')],
+          ),
+          'sub-b': AgentProgress(
+            agentId: 'sub-b',
+            phase: ProgressPhase.working,
+            headline: est(isTask: false, fraction: 0.3),
+            tasks: const [],
+          ),
+          // 本机还以为 sub-c 在跑，主机说他闲着。
+          'sub-c': const AgentProgress(agentId: 'sub-c', phase: ProgressPhase.idle, headline: null, tasks: []),
+        },
+        attention: const [],
+      );
+      final snap = TaskProgressSnapshot.collect(
+        bodies: [_body(lead, planets[2]), _body(other, planets[5], working: false)],
+        roles: roles,
+        tasks: const [
+          Task(
+            id: 't-sub',
+            title: '拉三份公告',
+            description: '',
+            status: 'in_progress',
+            assignee: 'sub-a',
+            createdAtMs: now - 60_000,
+            updatedAtMs: now - 30_000,
+          ),
+        ],
+        agentsWorking: const {'sub-b'},
+        schedules: const [],
+        subAgents: [
+          sub('sub-a'),
+          sub('sub-b'),
+          sub('sub-c', status: SubAgentStatus.running),
+        ],
+        hostProgress: board,
+        nowMs: now,
+      );
+      final taskRun = snap.activeRuns.firstWhere((r) => r.id == 'task:t-sub');
+      expect(taskRun.agentId, 'lead-1');
+      expect(taskRun.subAgentId, 'sub-a');
+      expect(taskRun.isSubAgent, isTrue);
+      expect(taskRun.agentName, '检索兵sub-a');
+      expect(taskRun.roleLabel, '小宏 麾下小兵');
+      expect(taskRun.progress, closeTo(0.5, 0.01));
+      expect(taskRun.etaMinutes, 4);
+      expect(taskRun.subAgentEphemeral, isTrue);
+      final turnRun = snap.activeRuns.firstWhere((r) => r.id == 'turn:sub-b');
+      expect(turnRun.agentId, 'lead-1');
+      expect(turnRun.subAgentId, 'sub-b');
+      expect(turnRun.progress, closeTo(0.3, 0.01));
+      expect(snap.activeRuns.where((r) => r.subAgentId == 'sub-c'), isEmpty);
+
+      final squads = snap.squadGroups(
+        leadBodies: [_body(lead, planets[2]), _body(other, planets[5], working: false)],
+        roles: roles,
+        subAgents: [sub('sub-a'), sub('sub-b'), sub('sub-c')],
+      );
+      final group = squads.active.single;
+      expect(group.leadAgentId, 'lead-1');
+      expect(group.leadRuns, isEmpty);
+      expect(group.subAgentRuns.map((r) => r.subAgentId).toSet(), {'sub-a', 'sub-b'});
+      expect(group.idleSubAgents, 1);
+      // 岗位写了小组名就用它；没写时用岗位名加“组”。
+      expect(group.squadDisplayName, '宏观一组');
+      expect(squads.standby.single.squadDisplayName, '运维测试组');
+    });
+  });
+
   group('AppState 本地进度与例行闭环', () {
     test('派发任务压入最左、触发例行、解除阻塞与标记完成全链路同步', () async {
       final h = Harness();

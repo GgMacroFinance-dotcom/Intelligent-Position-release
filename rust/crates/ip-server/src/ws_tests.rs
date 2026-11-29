@@ -71,6 +71,7 @@ async fn start_with_schedules(
         report_plan: false,
         spawn_sub_agents: false,
         max_sub_agents: None,
+        squad_name: None,
     };
     let runtime = Runtime::new(store, models, RuntimeConfig::default());
     let agent = Agent {
@@ -1931,6 +1932,7 @@ async fn memory_background_task_distills_cooled_threads() {
         report_plan: false,
         spawn_sub_agents: false,
         max_sub_agents: None,
+        squad_name: None,
     };
     // 闲置时间设成 0，对话一结束就算凉下来，测试不用等。
     let config = RuntimeConfig {
@@ -2866,13 +2868,15 @@ async fn roles_can_be_updated_and_deleted_online() {
 
     // 改 ip.yaml 里的岗位：整个替换，员工都还在（重启过）。
     let macro_role = json!({
-        "id": "macro", "name": "宏观研究", "description": "撰写宏观研报和数据点评。",
+        "id": "macro", "name": "宏观研究", "squad_name": "宏观研究组", "description": "撰写宏观研报和数据点评。",
         "model": {"default": "deepseek/deepseek-reasoner", "escalate": "deepseek/deepseek-chat"},
         "approve_completion": true,
     });
     let (r, seen) = call(&mut ws, json!({"type": "update_role", "role": macro_role})).await;
     assert_eq!(r["data"]["model"]["default"], "deepseek/deepseek-reasoner", "{r}");
     assert_eq!(r["data"]["approve_completion"], true);
+    // 小组名（D-60）跟着岗位存、跟着岗位下发。
+    assert_eq!(r["data"]["squad_name"], "宏观研究组");
     wait_for(&mut ws, &seen, |e| {
         e["type"] == "org_changed" && e["roles"].as_array().unwrap().iter().any(|x| x["name"] == "宏观研究")
     })
@@ -2892,6 +2896,10 @@ async fn roles_can_be_updated_and_deleted_online() {
         (
             json!({"id": "macro", "description": " ", "model": {"default": "deepseek/m"}}),
             "description",
+        ),
+        (
+            json!({"id": "macro", "squad_name": " ", "description": "x", "model": {"default": "deepseek/m"}}),
+            "squad_name",
         ),
     ] {
         let (r, _) = call(&mut ws, json!({"type": "update_role", "role": role})).await;

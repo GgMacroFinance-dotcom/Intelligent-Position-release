@@ -8,7 +8,8 @@
 // - 定时任务开的对话：`list_progress` 的估算带 `schedule_id`，这一轮画成金色的例行航迹，对应的例行标成执行中。
 // - [TaskProgressSnapshot.collect] 把这些和演示模式的本地数据（`_localProgressRuns` / `_localRoutines`）合成一份快照，
 //   顶部进度条、小组卷帘、天穹星球悬停的卡片共用。排序：活跃的按 `createdAtMs` 降序，最新的在最左。
-// - 还没有的：小组正式名称 `squad_name` 和小兵粒度的进度（适配清单第 12 项第 4 条）。
+// - 小组：岗位写了 `squad_name`（m2-spec D-60）就用它当小组名。小兵（带 `lead` 的员工）的任务和正在做的一轮，
+//   主机进度表里本来就有一行，这里挂到组长名下（`agentId` 是组长、`subAgentId` 是小兵），进度用主机的估算。
 
 import 'package:flutter/foundation.dart';
 
@@ -385,6 +386,7 @@ class TaskSquadGroup {
     required this.leadRuns,
     required this.subAgentRuns,
     required this.idleSubAgents,
+    this.squadName,
   });
 
   final String leadAgentId;
@@ -447,8 +449,13 @@ class TaskSquadGroup {
     return 0.0;
   }
 
-  /// 小组展示名（如 `宏观研究组`、`运维测试组`；无明确岗位名时退回组长名）。
+  /// 岗位写了的小组正式名称（`squad_name`，m2-spec D-60）；没写时为空。
+  final String? squadName;
+
+  /// 小组展示名：岗位写了 `squad_name` 就用它；否则用岗位名加“组”（如 `宏观研究组`），没有明确岗位名时退回组长名。
   String get squadDisplayName {
+    final official = squadName?.trim();
+    if (official != null && official.isNotEmpty) return official;
     final raw = roleLabel.trim();
     if (raw.isEmpty || raw == tr('演示小组') || raw == tr('演示星球')) return leadName;
     return raw.endsWith(tr('组')) ? raw : tr('{raw}组', {'raw': raw});
@@ -557,6 +564,7 @@ class TaskProgressSnapshot {
     String? chiefAgentId,
   }) {
     final roleNames = {for (final r in roles) r.id: r.name};
+    final squadNames = {for (final r in roles) r.id: r.squadName};
     String roleLabelOf(BotBody b, List<TaskProgressItem> runs) {
       if (b.agent.role != 'demo') return roleNames[b.agent.role] ?? b.agent.role;
       for (final r in runs) {
@@ -605,6 +613,7 @@ class TaskProgressSnapshot {
             leadAgentId: id,
             leadName: body.agent.name,
             roleLabel: roleLabelOf(body, const []),
+            squadName: squadNames[body.agent.role],
             celestial: CelestialStyle.fromCelestial(body.celestial),
             actorSeed: seedFor(id),
             leadRuns: const [],
@@ -618,6 +627,7 @@ class TaskProgressSnapshot {
             leadAgentId: id,
             leadName: body.agent.name,
             roleLabel: roleLabelOf(body, leadRuns),
+            squadName: squadNames[body.agent.role],
             celestial: CelestialStyle.fromCelestial(body.celestial),
             actorSeed: seedFor(id),
             leadRuns: leadRuns,
@@ -640,6 +650,7 @@ class TaskProgressSnapshot {
           leadAgentId: id,
           leadName: body?.agent.name ?? (sample.isSubAgent ? id : sample.agentName),
           roleLabel: body != null ? roleLabelOf(body, leadRuns) : sample.roleLabel,
+          squadName: body != null ? squadNames[body.agent.role] : null,
           celestial: sample.celestial,
           actorSeed: seedFor(id),
           leadRuns: leadRuns,
@@ -675,6 +686,7 @@ class TaskProgressSnapshot {
     final bodyById = {for (final b in bodies) b.agent.id: b};
     final roleById = {for (final r in roles) r.id: r};
     final scheduleById = {for (final s in schedules) s.id: s};
+    final subById = {for (final s in subAgents) s.id: s};
 
     // 主机进度表按 taskId 建立索引，供真实任务直接消费服务端历史推算出的进度、步数与 ETA。
     final hostTaskEstimates = <String, ProgressEstimate>{};
@@ -699,6 +711,42 @@ class TaskProgressSnapshot {
     double seedFor(String? id) {
       if (id == null || id.isEmpty) return 0.0;
       return ((id.hashCode & 0x7fffffff) % 997) / 997.0;
+    }
+
+    // 小兵的进度项挂到组长名下（D-60）：agentId 换成组长，带上小兵的形态。
+    TaskProgressItem asSubAgentRun(TaskProgressItem r, SubAgentRecord s) {
+      final leadName = bodyById[s.parentAgentId]?.agent.name;
+      return TaskProgressItem(
+        id: r.id,
+        title: r.title,
+        agentId: s.parentAgentId,
+        agentName: s.name,
+        celestial: styleFor(s.parentAgentId),
+        roleLabel: leadName != null ? tr('{leadName} 麾下小兵', {'leadName': leadName}) : tr('执行小兵'),
+        kind: r.kind,
+        stage: r.stage,
+        progress: r.progress,
+        stepIndex: r.stepIndex,
+        stepTotal: r.stepTotal,
+        stepSummary: r.stepSummary,
+        etaMinutes: r.etaMinutes,
+        blockedMinutes: r.blockedMinutes,
+        dueMs: r.dueMs,
+        createdAtMs: r.createdAtMs,
+        startedAtMs: r.startedAtMs,
+        completedAtMs: r.completedAtMs,
+        durationMinutes: r.durationMinutes,
+        threadId: r.threadId,
+        scheduleId: r.scheduleId,
+        task: r.task,
+        subAgentId: s.id,
+        subAgentCharm: s.charm,
+        subAgentTone: s.tone,
+        subAgentStatus: s.status,
+        subAgentEphemeral: s.lifecycle == SubAgentLifecycle.ephemeral,
+        actorSeed: seedFor(s.id),
+        source: r.source,
+      );
     }
 
     String nameFor(String? agentId, String? roleId) {
@@ -734,30 +782,30 @@ class TaskProgressSnapshot {
       if (t.status == 'done') {
         if (t.updatedAtMs >= dayStart) {
           final dur = ((t.updatedAtMs - t.createdAtMs) / 60000).round().clamp(1, 999);
-          completed.add(
-            TaskProgressItem(
-              id: 'task:${t.id}',
-              title: t.title,
-              agentId: aid,
-              agentName: nameFor(t.assignee, t.role),
-              celestial: styleFor(t.assignee),
-              roleLabel: roleLabelFor(t.assignee, t.role),
-              kind: TaskTrackKind.adhoc,
-              stage: TaskRunStage.done,
-              progress: 1.0,
-              stepIndex: 4,
-              stepTotal: 4,
-              stepSummary: (t.result ?? '').trim().isNotEmpty ? t.result!.trim() : tr('已完成交付'),
-              createdAtMs: t.createdAtMs,
-              startedAtMs: t.createdAtMs,
-              completedAtMs: t.updatedAtMs,
-              durationMinutes: dur,
-              dueMs: t.dueMs,
-              threadId: t.threadId ?? t.originThreadId,
-              task: t,
-              source: TaskProgressSource.backendTask,
-            ),
-          );
+          final doneSub = subById[aid];
+          final doneItem = (TaskProgressItem(
+            id: 'task:${t.id}',
+            title: t.title,
+            agentId: aid,
+            agentName: nameFor(t.assignee, t.role),
+            celestial: styleFor(t.assignee),
+            roleLabel: roleLabelFor(t.assignee, t.role),
+            kind: TaskTrackKind.adhoc,
+            stage: TaskRunStage.done,
+            progress: 1.0,
+            stepIndex: 4,
+            stepTotal: 4,
+            stepSummary: (t.result ?? '').trim().isNotEmpty ? t.result!.trim() : tr('已完成交付'),
+            createdAtMs: t.createdAtMs,
+            startedAtMs: t.createdAtMs,
+            completedAtMs: t.updatedAtMs,
+            durationMinutes: dur,
+            dueMs: t.dueMs,
+            threadId: t.threadId ?? t.originThreadId,
+            task: t,
+            source: TaskProgressSource.backendTask,
+          ));
+          completed.add(doneSub != null ? asSubAgentRun(doneItem, doneSub) : doneItem);
         }
         continue;
       }
@@ -863,34 +911,34 @@ class TaskProgressSnapshot {
           ? hostProgress.toDevice(hostEst.startedMs)
           : t.createdAtMs;
 
-      active.add(
-        TaskProgressItem(
-          id: 'task:${t.id}',
-          title: t.title,
-          agentId: aid,
-          agentName: nameFor(t.assignee, t.role),
-          celestial: styleFor(t.assignee),
-          roleLabel: roleLabelFor(t.assignee, t.role),
-          kind: TaskTrackKind.adhoc,
-          stage: stage,
-          progress: progress,
-          stepIndex: stepIndex,
-          stepTotal: stepTotal,
-          stepSummary: stepSummary,
-          etaMinutes: etaMin,
-          blockedMinutes: blockedMin,
-          dueMs: t.dueMs,
-          createdAtMs: t.createdAtMs,
-          startedAtMs: startedAt,
-          threadId: t.threadId ?? t.originThreadId,
-          task: t,
-          subAgentNotes: [
-            for (final s in subs.take(3)) '${s.name} ${s.status == SubAgentStatus.done ? "✓" : s.status.label}',
-          ],
-          actorSeed: seedFor(t.assignee),
-          source: TaskProgressSource.backendTask,
-        ),
-      );
+      final taskSub = subById[aid];
+      final taskItem = (TaskProgressItem(
+        id: 'task:${t.id}',
+        title: t.title,
+        agentId: aid,
+        agentName: nameFor(t.assignee, t.role),
+        celestial: styleFor(t.assignee),
+        roleLabel: roleLabelFor(t.assignee, t.role),
+        kind: TaskTrackKind.adhoc,
+        stage: stage,
+        progress: progress,
+        stepIndex: stepIndex,
+        stepTotal: stepTotal,
+        stepSummary: stepSummary,
+        etaMinutes: etaMin,
+        blockedMinutes: blockedMin,
+        dueMs: t.dueMs,
+        createdAtMs: t.createdAtMs,
+        startedAtMs: startedAt,
+        threadId: t.threadId ?? t.originThreadId,
+        task: t,
+        subAgentNotes: [
+          for (final s in subs.take(3)) '${s.name} ${s.status == SubAgentStatus.done ? "✓" : s.status.label}',
+        ],
+        actorSeed: seedFor(t.assignee),
+        source: TaskProgressSource.backendTask,
+      ));
+      active.add(taskSub != null ? asSubAgentRun(taskItem, taskSub) : taskItem);
     }
 
     // 2. 正在运行一轮但尚未建 Task 的员工（结合主机 `list_progress` 在途轮次 + `agentsWorking`，断线重连也不丢）。
@@ -905,7 +953,9 @@ class TaskProgressSnapshot {
     }
     for (final aid in liveTurnAgentIds) {
       if (coveredAgents.contains(aid)) continue;
-      final b = bodyById[aid];
+      // 小兵正在做的一轮：画在组长名下（D-60）。
+      final turnSub = subById[aid];
+      final b = bodyById[turnSub?.parentAgentId ?? aid];
       if (b == null) continue;
       final id = 'turn:$aid';
       if (!seenRunIds.add(id)) continue;
@@ -940,30 +990,29 @@ class TaskProgressSnapshot {
           : (turnEst != null && turnEst.title.trim().isNotEmpty && turnEst.title != tr('这一轮'))
           ? turnEst.title.trim()
           : tr('正在处理对话请求');
-      active.add(
-        TaskProgressItem(
-          id: id,
-          title: turnTitle,
-          agentId: aid,
-          agentName: b.agent.name,
-          celestial: CelestialStyle.fromCelestial(b.celestial),
-          roleLabel: scheduleId != null ? tr('每日固定例行') : roleLabelFor(aid, b.agent.role),
-          kind: scheduleId != null ? TaskTrackKind.routine : TaskTrackKind.adhoc,
-          stage: turnStage,
-          progress: turnProgress,
-          stepIndex: turnStepIndex,
-          stepTotal: turnStepTotal,
-          stepSummary: (turnEst != null && turnEst.basis.trim().isNotEmpty) ? turnEst.basis.trim() : tr('实时流式生成与工具调用中'),
-          etaMinutes: turnEta,
-          blockedMinutes: turnBlocked ? ((now - turnStarted) / 60000).round().clamp(1, 9999) : null,
-          createdAtMs: turnStarted,
-          startedAtMs: turnStarted,
-          threadId: turnEst?.threadId ?? b.focusThreadId,
-          scheduleId: scheduleId,
-          actorSeed: seedFor(aid),
-          source: TaskProgressSource.backendTurn,
-        ),
-      );
+      final turnItem = (TaskProgressItem(
+        id: id,
+        title: turnTitle,
+        agentId: aid,
+        agentName: b.agent.name,
+        celestial: CelestialStyle.fromCelestial(b.celestial),
+        roleLabel: scheduleId != null ? tr('每日固定例行') : roleLabelFor(aid, b.agent.role),
+        kind: scheduleId != null ? TaskTrackKind.routine : TaskTrackKind.adhoc,
+        stage: turnStage,
+        progress: turnProgress,
+        stepIndex: turnStepIndex,
+        stepTotal: turnStepTotal,
+        stepSummary: (turnEst != null && turnEst.basis.trim().isNotEmpty) ? turnEst.basis.trim() : tr('实时流式生成与工具调用中'),
+        etaMinutes: turnEta,
+        blockedMinutes: turnBlocked ? ((now - turnStarted) / 60000).round().clamp(1, 9999) : null,
+        createdAtMs: turnStarted,
+        startedAtMs: turnStarted,
+        threadId: turnEst?.threadId ?? b.focusThreadId,
+        scheduleId: scheduleId,
+        actorSeed: seedFor(aid),
+        source: TaskProgressSource.backendTurn,
+      ));
+      active.add(turnSub != null ? asSubAgentRun(turnItem, turnSub) : turnItem);
     }
 
     // 3. 合并前端本地闭环/演示任务（实时对齐当前星球形态、相位种子与名称）。
@@ -989,6 +1038,8 @@ class TaskProgressSnapshot {
     for (final s in subAgents) {
       if (s.status != SubAgentStatus.running && s.status != SubAgentStatus.failed) continue;
       if (coveredSubIds.contains(s.id)) continue;
+      // 主机进度表里有这位小兵：以主机为准，他手上的活上面已经挂过了，没挂就是没在做。
+      if (hostProgress?.of(s.id) != null) continue;
       final runId = 'sub:${s.id}';
       if (!seenRunIds.add(runId)) continue;
       final isErr = s.status == SubAgentStatus.failed;

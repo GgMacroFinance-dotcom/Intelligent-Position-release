@@ -32,7 +32,7 @@
 | **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
 | **10** | 🟡 大部分已做（D-49、D-52） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | 费用、报告、定时任务、叫停都推了，App 不再在一轮结束后重拉；小兵事件随第 11 项 | `ip-runtime`（随 ⑪） |
 | **11** | ✅ 已做（D-50、D-54、D-57、D-59） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 组织字段和隔离、对话列表分来源和插话、暂停和级联全停、组长自己派临时小兵（做完收起）都做了，App 已接入；真模型评测还没跑 | — |
-| **12** | 🟡 第 1–3 条已做（D-48） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 主机给了日程的用时中位数和今天的运行、任务受阻时刻、改标题和截止时间，进度表标出定时任务开的对话，App 都接上了；`squad_name` 和小兵粒度的进度（第 4 条）还没做 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
+| **12** | ✅ 已做（D-48、D-60） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 主机给了日程的用时中位数和今天的运行、任务受阻时刻、改标题和截止时间，进度表标出定时任务开的对话，App 都接上了；岗位能写 `squad_name`，小兵的进度用进度表里小兵那一行、挂在组长名下 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
 | **13** | ✅ 已做（D-49、D-57） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | 叫停（`stop_agent`）、暂停和恢复（`pause_agent`、`resume_agent`）、带 `cascade` 时连带麾下小兵；App 小兵面板的暂停和全停接到主机 | — |
 | **14** | ✅ 已做（D-53） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday.by_agent` 每一轮按员工记一份；`list_model_slots` 列端点和模型，不带地址和密钥；`Agent` 带只读的工具、引擎、MCP 服务器；App 已接入 | — |
 | **15** | ✅ 已做（迁移 0006） | 🆕 源码扫出 | PostgreSQL 迁移与高频查询索引补全 | 任务表按执行对话、派活对话查走表达式索引，`ip bench store` 盯着；定时任务运行记录、重要度、小兵字段已在 D-48、D-47、D-50 里存了；对话的 `kind`、`title` 随第 11 项 | — |
@@ -46,7 +46,7 @@
 
 #### 12. 小组进程卷帘与日程 / 进度引擎补全（`TODO(backend-task-progress)`，**P0**）
 
-> **第 1–3 条已做（`docs/ip/m2-spec.md` D-48）**：`daily_allows()` 放行 `ListSchedules`；`LastRun.duration_ms`、`running`，`ScheduleView.avg_duration_ms`（实际是中位数）、`today_runs`；`Task.blocked_since_ms`；`UpdateTask` 加 `title`、`due_ms`、`clear_due`。和建议不同：定时触发不自动建 `Task(schedule_id)`，而是在 `list_progress` 的 `Estimate` 上标 `schedule_id`（理由见 D-48）。自报步骤已由 D-45 的 `update_plan` 做了。第 4 条（`squad_name`、小兵进度）随第 11 项做。App 接上了（2026-11-29）：卷帘的“均耗”用 `avg_duration_ms`（没有时不写，不再写死 6 分钟），今天的状态和用时看 `today_runs`，“卡住 Nm”按 `blocked_since_ms` 换成本机时钟算，带 `schedule_id` 的对话画成例行；任务卡片的“编辑”能改标题和截止时间。
+> **第 1–3 条已做（`docs/ip/m2-spec.md` D-48）**：`daily_allows()` 放行 `ListSchedules`；`LastRun.duration_ms`、`running`，`ScheduleView.avg_duration_ms`（实际是中位数）、`today_runs`；`Task.blocked_since_ms`；`UpdateTask` 加 `title`、`due_ms`、`clear_due`。和建议不同：定时触发不自动建 `Task(schedule_id)`，而是在 `list_progress` 的 `Estimate` 上标 `schedule_id`（理由见 D-48）。自报步骤已由 D-45 的 `update_plan` 做了。第 4 条见 D-60：岗位加可选的 `squad_name` 当小组名；小兵的进度不加新接口，用 `list_progress` 里小兵那一行，App 挂到组长名下。App 接上了（2026-11-29）：卷帘的“均耗”用 `avg_duration_ms`（没有时不写，不再写死 6 分钟），今天的状态和用时看 `today_runs`，“卡住 Nm”按 `blocked_since_ms` 换成本机时钟算，带 `schedule_id` 的对话画成例行；任务卡片的“编辑”能改标题和截止时间。
 
 - **产品行为**：
   - 顶部常驻 Apple Liquid Glass 连续进度条（紧挨左上角「待办」右侧，真实微缩 `CelestialBody` / `StoneCharm` 沿 `0%..100%` 轨道推进，右端客观英文状态 `6 running` / `5 active · 1 blocked` / `next 23:00` / `all clear`）。
