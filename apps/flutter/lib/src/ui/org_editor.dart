@@ -62,6 +62,7 @@ class _RoleEditor extends StatefulWidget {
 
 class _RoleEditorState extends State<_RoleEditor> {
   late final _name = TextEditingController(text: widget.role.name ?? '');
+  late final _squad = TextEditingController(text: widget.role.squadName ?? '');
   late final _description = TextEditingController(text: widget.role.description);
   late final _model = TextEditingController(text: widget.role.model);
   late final _escalate = TextEditingController(text: widget.role.escalateModel ?? '');
@@ -77,7 +78,7 @@ class _RoleEditorState extends State<_RoleEditor> {
 
   @override
   void dispose() {
-    for (final c in [_name, _description, _model, _escalate, _budget]) {
+    for (final c in [_name, _squad, _description, _model, _escalate, _budget]) {
       c.dispose();
     }
     super.dispose();
@@ -95,9 +96,15 @@ class _RoleEditorState extends State<_RoleEditor> {
       return;
     }
     final name = _name.text.trim();
+    final squad = _squad.text.trim();
+    if (squad.characters.length > 24) {
+      setState(() => _error = tr('小组名最多 24 个字'));
+      return;
+    }
     final escalate = _escalate.text.trim();
     final next = widget.role.copyWith(
       name: name.isEmpty ? widget.role.id : name,
+      squadName: () => squad.isEmpty ? null : squad,
       description: _description.text.trim(),
       model: _model.text.trim(),
       escalateModel: () => escalate.isEmpty ? null : escalate,
@@ -136,6 +143,12 @@ class _RoleEditorState extends State<_RoleEditor> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TextField(key: const ValueKey('role-name'), controller: _name, decoration: field(tr('显示名'))),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('role-squad-name'),
+                controller: _squad,
+                decoration: field(tr('小组名（可选）'), hint: tr('顶部小组卷帘里显示，如“宏观研究组”；不写就用显示名加“组”')),
+              ),
               const SizedBox(height: 10),
               TextField(
                 key: const ValueKey('role-description'),
