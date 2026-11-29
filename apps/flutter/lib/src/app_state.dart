@@ -125,7 +125,7 @@ class AppState extends ChangeNotifier {
   /// 正在处理一轮的员工。
   final agentsWorking = <String>{};
 
-  /// 主机上暂停着的员工 → 谁暂停的（m2-spec D-56）。连上时拉、`agent_pause_changed` 时改；旧主机上一直是空的。
+  /// 主机上暂停着的员工 → 谁暂停的（m2-spec D-57）。连上时拉、`agent_pause_changed` 时改；旧主机上一直是空的。
   final pausedAgents = <String, String>{};
 
   /// 上一轮失败的员工 → 错误的第一行；之后成功跑完一轮就清掉。
@@ -531,7 +531,7 @@ class AppState extends ChangeNotifier {
   // 主机上的小兵（m2-spec D-50）就是带 `lead` 的员工：主机的员工表（`list_agents`、`org_changed`）里带 `lead` 的
   // 不放进 [agents]（不画成行星），合进 [_subAgents]。连着主机、有“管理”权限、组长在主机上时，
   // 建、改、删经 [subAgentSyncPort] 走 `create_agent`、`update_agent`、`delete_agent`；否则只在本机。
-  // 插话发到小兵最近的对话（`send`，D-54），面板的步骤从主机拉。暂停、恢复走 `pause_agent`、`resume_agent`（D-56）。
+  // 插话发到小兵最近的对话（`send`，D-54），面板的步骤从主机拉。暂停、恢复走 `pause_agent`、`resume_agent`（D-57）。
   final _subAgents = <SubAgentRecord>[];
 
   /// 主机员工表里的小兵，按 id。用来认出哪些 [_subAgents] 在主机上，和改的时候比对有没有主机认的变化。
@@ -694,7 +694,7 @@ class AppState extends ChangeNotifier {
       isHostSubAgent(sub.id) ? sub.status != SubAgentStatus.paused : sub.status.isActive;
 
   /// 切换小兵运行/暂停状态（单兵容错隔离：不影响同组其他小兵）。
-  /// 主机上的小兵发 `pause_agent`、`resume_agent`（m2-spec D-56），主机拒绝时退回。
+  /// 主机上的小兵发 `pause_agent`、`resume_agent`（m2-spec D-57），主机拒绝时退回。
   void toggleSubAgentPause(String id) {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (isHostSubAgent(id)) {
@@ -750,7 +750,7 @@ class AppState extends ChangeNotifier {
     ],
   );
 
-  /// 主机说某位员工暂停或恢复了（m2-spec D-56）：记下来，是小兵时改他的状态。
+  /// 主机说某位员工暂停或恢复了（m2-spec D-57）：记下来，是小兵时改他的状态。
   void _applyHostPause(String agentId, String? pausedBy) {
     if (pausedBy == null) {
       pausedAgents.remove(agentId);
@@ -778,7 +778,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// 级联暂停某位组长麾下全部活跃小兵（供组长中止控制调用）。
-  /// 主机上的小兵各发一个 `pause_agent`（m2-spec D-56），组长自己不停；主机拒绝时退回。
+  /// 主机上的小兵各发一个 `pause_agent`（m2-spec D-57），组长自己不停；主机拒绝时退回。
   void stopSubAgentsForLead(String parentAgentId) {
     final now = DateTime.now().millisecondsSinceEpoch;
     var changed = false;
@@ -2550,7 +2550,7 @@ class HostSubAgentSyncPort implements SubAgentSyncPort {
 
   @override
   Future<void> syncPaused(String subAgentId, {required bool paused}) async {
-    // 暂停、恢复是日常操作（m2-spec D-56），不要“管理”权限。
+    // 暂停、恢复是日常操作（m2-spec D-57），不要“管理”权限。
     final c = _state._client;
     if (c == null || !_state.isHostSubAgent(subAgentId)) return;
     final states = paused ? await c.pauseAgent(subAgentId) : await c.resumeAgent(subAgentId);

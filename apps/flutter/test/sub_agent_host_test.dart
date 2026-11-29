@@ -189,7 +189,7 @@ void main() {
     await h.stop(tester);
   });
 
-  testWidgets('暂停、恢复、全停发给主机，状态跟着主机的推送走（D-56）', (tester) async {
+  testWidgets('暂停、恢复、全停发给主机，状态跟着主机的推送走（D-57）', (tester) async {
     final h = _admin();
     // 连上时 s-1 已经被别人暂停了。
     h.host.handlers['list_paused_agents'] = (_) => [

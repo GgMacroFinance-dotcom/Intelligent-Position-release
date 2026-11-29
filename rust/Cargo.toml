@@ -52,7 +52,7 @@ http = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "ws", "query"] }
 clap = { version = "4", features = ["derive"] }
 mimalloc = { version = "0.1", default-features = false }
-nix = { version = "0.30", default-features = false, features = ["signal", "process", "fs", "dir"] }
+nix = { version = "0.30", default-features = false, features = ["signal", "process", "fs", "dir", "resource"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio-util = { version = "0.7", default-features = false }

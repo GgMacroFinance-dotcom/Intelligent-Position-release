@@ -1642,7 +1642,7 @@ final class OrgSpec {
   };
 }
 
-/// 一位员工暂停没有（D-56）。
+/// 一位员工暂停没有（D-57）。
 final class PauseState {
   const PauseState({required this.agentId, this.pausedBy});
 
@@ -3377,7 +3377,7 @@ final class RuntimeEventTurnCancelled extends RuntimeEvent {
   /// 一起清掉的、还没开始的对话。
   final List<ThreadId> dropped;
 
-  /// 是暂停（D-56）停下的：这一轮留着，恢复后接着做，排着的也没清。叫停时不出现。
+  /// 是暂停（D-57）停下的：这一轮留着，恢复后接着做，排着的也没清。叫停时不出现。
   final bool? paused;
 
   @override
@@ -3928,7 +3928,7 @@ final class StopOutcome {
   /// 排着、还没开始的对话。
   final List<ThreadId> queued;
 
-  /// 级联（D-56）时一起叫停或暂停的麾下小兵。没有时不出现。
+  /// 级联（D-57）时一起叫停或暂停的麾下小兵。没有时不出现。
   final List<AgentId>? subAgents;
 
   Map<String, Object?> toJson() => {'running': running, 'queued': queued, 'sub_agents': ?subAgents};

@@ -2,7 +2,7 @@
 import type { AgentId } from "./AgentId";
 
 /**
- * 一位员工暂停没有（D-56）。
+ * 一位员工暂停没有（D-57）。
  */
 export type PauseState = { agent_id: AgentId, 
 /**

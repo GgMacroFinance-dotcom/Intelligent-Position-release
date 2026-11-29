@@ -26,14 +26,14 @@
 | **3** | ✅ 已做（D-42） | 第二批适配 | `+ 新建 Bot` 动态增删岗位/员工 & 星球形态持久化 | 主机已提供 `create_role` / `create_agent` / `update_agent` / `delete_agent` / `celestial_style` / `org_changed`，App 已接入 | — |
 | **4** | 🟡 第二步已做（D-47、D-55） | 显式预留 | 星球滚轮/左栏调重要度 → AI 优先级并发/预算调度 & 冲突反馈 | 重要度存在主机上、各端同步；模型端点满了按重要度排队；岗位预算紧张时按重要度保留升级模型；岗位预算用满推 `role_budget_cap`；限流（429）等反馈没做 | — |
 | **5** | ✅ 已做（D-40） | 协议缺口 | 对话归属员工字段（`ThreadSummary.last_agent_id`） | 主机与 App 均已接通（迁移 `0002_thread_agent.sql`） | — |
-| **6** | 🟡 第一步已做（D-51） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 能选文件、经 `/ws` 上传、随消息发；文字附件和（能看图的端点）图片交给模型；PDF 转文字、工作目录、引擎和 Slack 还没做 | `ip-runtime`（第二步） |
+| **6** | 🟡 第一步和第二步的转文字已做（D-51、D-56） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 能选文件、经 `/ws` 上传、随消息发；文字附件、PDF 和 Word 转出来的文字、（能看图的端点）图片交给模型；工作目录、引擎和 Slack 还没做 | `ip-runtime`（工作目录） |
 | **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
 | **8** | ✅ 已做（D-46） | 协议缺口 | 定时任务热加载 & 客户端在线增删改启停 | 主机已提供 `save_schedule` / `set_schedule_enabled` / `delete_schedule`，换表时调度循环马上重算，App 已接入 | — |
 | **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
 | **10** | 🟡 大部分已做（D-49、D-52） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | 费用、报告、定时任务、叫停都推了，App 不再在一轮结束后重拉；小兵事件随第 11 项 | `ip-runtime`（随 ⑪） |
 | **11** | ⬜ 待做（P1） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 前端本地闭环（4 种石雕形态 + 白石/鎏金 + 常驻/临时 + 三栏原位下钻 + `NoopSubAgentSyncPort`） | `ip-core/src/org.rs`、`ip-runtime/src/work.rs` & `progress.rs`、`ip-server/src/protocol.rs` & `ws.rs` |
 | **12** | 🟡 部分完成（D-48） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 已接入 `list_progress` 主机进度；但 `daily_allows()` 漏放 `ListSchedules`、日程无均耗/`Task` 关联、`Task` 缺 `blocked_since_ms` 与自报步骤 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
-| **13** | ✅ 已做（D-49、D-56） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | 叫停（`stop_agent`）、暂停和恢复（`pause_agent`、`resume_agent`）、带 `cascade` 时连带麾下小兵；App 小兵面板的暂停和全停接到主机 | — |
+| **13** | ✅ 已做（D-49、D-57） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | 叫停（`stop_agent`）、暂停和恢复（`pause_agent`、`resume_agent`）、带 `cascade` 时连带麾下小兵；App 小兵面板的暂停和全停接到主机 | — |
 | **14** | ✅ 已做（D-53） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday.by_agent` 每一轮按员工记一份；`list_model_slots` 列端点和模型，不带地址和密钥；`Agent` 带只读的工具、引擎、MCP 服务器；App 已接入 | — |
 | **15** | ✅ 已做（迁移 0006） | 🆕 源码扫出 | PostgreSQL 迁移与高频查询索引补全 | 任务表按执行对话、派活对话查走表达式索引，`ip bench store` 盯着；定时任务运行记录、重要度、小兵字段已在 D-48、D-47、D-50 里存了；对话的 `kind`、`title` 随第 11 项 | — |
 | **16** | 🟡 部分完成（D-48） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ws.rs::daily_allows()` 漏放 `ListSchedules`；新增小兵/中止/日程 RPC 需明确日常/管理边界 | `ip-server/src/ws.rs`、`ip-server/src/org_admin.rs` |
@@ -133,7 +133,7 @@
 
 > **员工级的叫停已做（`docs/ip/m2-spec.md` D-49）**：`stop_agent { agent_id }`（日常权限）回 `StopOutcome`，停下正在做的一轮（模型流断开、外部引擎整组进程终止）、清掉排着的，推 `turn_cancelled { agent_id, thread_id, by, dropped }`。和建议不同：用 `tokio::sync::watch` 传叫停请求，没有引入 `tokio-util` 的 `CancellationToken`。`stop_sub_agent`、`pause_sub_agent`、`resume_sub_agent` 和 `cascade_sub_agents` 随第 11 项做。
 >
-> **暂停和级联也做了（D-56）**：和建议不同，不单开小兵的请求，对所有员工都能用：`pause_agent`、`resume_agent`、`list_paused_agents`（日常权限），`stop_agent`、`pause_agent`、`resume_agent` 带 `cascade: true` 时连带麾下小兵；暂停用 `watch` 通道传，不是 `AtomicBool`，暂停时排着的不清，恢复后被打断的那一轮重做。推 `agent_pause_changed`，`turn_cancelled` 加 `paused`。
+> **暂停和级联也做了（D-57）**：和建议不同，不单开小兵的请求，对所有员工都能用：`pause_agent`、`resume_agent`、`list_paused_agents`（日常权限），`stop_agent`、`pause_agent`、`resume_agent` 带 `cascade: true` 时连带麾下小兵；暂停用 `watch` 通道传，不是 `AtomicBool`，暂停时排着的不清，恢复后被打断的那一轮重做。推 `agent_pause_changed`，`turn_cancelled` 加 `paused`。
 
 - **Rust 源码核实缺口**：
   - `rust/crates/ip-runtime/src/agent.rs` 中 `Worker::run` / `Worker::turn` 目前没有任何 `CancellationToken`；
@@ -199,6 +199,8 @@
 > - 内容存在数据库的 `attachments` 表里（迁移 0005），不存 `<data_dir>/attachments/`；
 > - 附件引用加在 `Body::Text.attachments` 上，`send` 加 `attachments`；`SteerSubAgent` 还没有，等第 11 项；
 > - 交给模型：文字附件写进消息，图片只交给 ip.yaml 写了 `images: true` 的端点，别的文件只写一句说明。
+>
+> **第二步的转文字已做（`docs/ip/m2-spec.md` D-56）**：PDF 和 Word（docx）上传时转成文字，存进附件表（迁移 0007），员工的每一轮当文字附件交给模型。在子进程（`ip attachment-text`）里转，限时间、限内存，解析坏文件崩了也不拖垮主机。扫描版 PDF、旧的 .doc 转不出字。附件放进员工的工作目录是下一个 PR。
 
 - **现状缺口**：`apps/flutter/lib/src/ui/chat_page.dart`（L559–L566）左下角 `+` 按钮置灰占位；`rust/crates/ip-core/src/message.rs` 的 `Body` 仅含 `Text / ToolCall / ToolResult / Summary`。
 - **需后端增进**：新增受鉴权 HTTP 上传/下载端点（`POST /attachments`、`GET /attachments/:id`，校验 MIME 与体积并存 `<data_dir>/attachments/`）；`Request::Send`（及 `SteerSubAgent`）与 `Body` 增加附件引用并在 `ip-models` 转为多模态内容透传。

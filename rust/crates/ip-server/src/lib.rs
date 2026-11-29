@@ -5,6 +5,7 @@
 //! 登录与多租户在 M1。
 
 mod app;
+pub mod attachment_text;
 mod attachments;
 pub mod channels;
 pub mod check;

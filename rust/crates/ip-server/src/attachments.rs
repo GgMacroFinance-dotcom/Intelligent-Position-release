@@ -3,6 +3,7 @@
 //! App 经 `/ws` 上传（`upload_attachment`，内容用 base64），和别的请求一样带着设备令牌、按设备权限检查，
 //! 不另开 HTTP 端点。主机按内容认类型，不信文件名，也不收客户端说的类型。内容存在数据库的
 //! `attachments` 表里；发消息时在 `send` 的 `attachments` 里带上 id，消息里只记引用。
+//! PDF 和 Word（docx）上传时转成文字一起存下（D-56，`attachment_text.rs`），转不出字也照样存。
 
 use base64::Engine as _;
 use ip_core::{Attachment, AttachmentId, now_ms};
@@ -41,9 +42,10 @@ pub async fn upload(app: &App, name: &str, data_base64: &str, by: &str) -> Resul
         bytes: data.len() as u64,
     };
     let sha256 = hex(&Sha256::digest(&data));
+    let text = crate::attachment_text::to_text(&attachment.mime, &data).await;
     app.runtime
         .store()
-        .put_attachment(attachment.clone(), sha256, data, by, now_ms())
+        .put_attachment_with_text(attachment.clone(), sha256, data, text, by, now_ms())
         .await
         .map_err(|e| e.to_string())?;
     Ok(attachment)
@@ -120,7 +122,11 @@ pub fn sniff(name: &str, data: &[u8]) -> &'static str {
         return "image/webp";
     }
     if data.starts_with(b"%PDF-") {
-        return "application/pdf";
+        return ip_core::MIME_PDF;
+    }
+    // Word（docx）是 zip 包，里面有 word/document.xml（D-56）。
+    if crate::attachment_text::looks_like_docx(data) {
+        return ip_core::MIME_DOCX;
     }
     if !data.contains(&0) && std::str::from_utf8(data).is_ok() {
         let ext = name
@@ -168,5 +174,13 @@ mod tests {
         assert_eq!(sniff("fake.png", b"just text"), "text/plain");
         assert_eq!(sniff("a.txt", b"a\0b"), "application/octet-stream");
         assert_eq!(sniff("a.txt", &[0xC3, 0x28]), "application/octet-stream");
+        assert_eq!(
+            sniff("x.zip", b"PK\x03\x04....word/document.xml...."),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        );
+        assert_eq!(
+            sniff("x.docx", b"PK\x03\x04\x14\x00 just a zip"),
+            "application/octet-stream"
+        );
     }
 }

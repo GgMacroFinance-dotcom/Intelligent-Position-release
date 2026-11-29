@@ -507,7 +507,7 @@ async fn daily_devices_only_get_daily_requests() {
         json!({"type": "list_schedules"}),
         // 叫停员工手上的工作（D-49），手上没活时什么都不做
         json!({"type": "stop_agent", "agent_id": "macro-1"}),
-        // 暂停、恢复、连带叫停（D-56）
+        // 暂停、恢复、连带叫停（D-57）
         json!({"type": "stop_agent", "agent_id": "macro-1", "cascade": true}),
         json!({"type": "pause_agent", "agent_id": "macro-1", "cascade": true}),
         json!({"type": "list_paused_agents"}),
@@ -2450,6 +2450,64 @@ async fn attachments_upload_read_and_ride_along_with_messages() {
         assert_eq!(r["ok"], false, "{why}: {r}");
         assert!(r["error"].as_str().unwrap().contains(why), "{why}: {r}");
     }
+}
+
+/// PDF、Word 上传时转成文字存下（D-56）：日常设备从 App 上传，主机认出类型、转文字；转不出字的照样存。
+#[tokio::test]
+async fn uploaded_pdf_and_docx_are_stored_with_their_text() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let fixture = |name: &str| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name),
+        )
+        .unwrap()
+    };
+    let s = start(Some("s3cret")).await;
+    let mut admin = connect(s.addr, "?token=s3cret").await.unwrap();
+    let (token, _) = pair_device(&s, &mut admin, "李四的电脑").await;
+    let mut phone = connect(s.addr, &format!("?token={token}")).await.unwrap();
+    let mut ids = Vec::new();
+    for (n, (name, data, mime)) in [
+        ("季报.pdf", fixture("zh-embedded-font.pdf"), ip_core::MIME_PDF),
+        // 扩展名不对也按内容认。
+        ("纪要.bin", fixture("zh.docx"), ip_core::MIME_DOCX),
+        ("坏的.pdf", b"%PDF-1.7 broken".to_vec(), ip_core::MIME_PDF),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (r, _) = request(
+            &mut phone,
+            n as u64 + 1,
+            json!({"type": "upload_attachment", "name": name, "data_base64": b64.encode(&data)}),
+        )
+        .await;
+        assert_eq!(r["ok"], true, "{name}: {r}");
+        assert_eq!(r["data"]["mime"], mime, "{name}: {r}");
+        assert!(r["data"].get("text").is_none(), "回复里不带文字：{r}");
+        ids.push(ip_core::AttachmentId::from(r["data"]["id"].as_str().unwrap()));
+    }
+    let texts = s.app.runtime().store().attachment_texts(&ids).await.unwrap();
+    assert_eq!(
+        texts[&ids[0]],
+        "本月居民消费价格同比上涨百分之零点三。\nCore inflation 核心通胀 2.9%"
+    );
+    assert!(texts[&ids[1]].starts_with("季度报告\n"), "{texts:?}");
+    assert!(!texts.contains_key(&ids[2]), "转不出字的照样存，只是没有文字");
+    // 原文件照旧读得回来。
+    let (r, _) = request(
+        &mut phone,
+        10,
+        json!({"type": "read_attachment", "attachment_id": ids[2]}),
+    )
+    .await;
+    assert_eq!(
+        b64.decode(r["data"]["data_base64"].as_str().unwrap()).unwrap(),
+        b"%PDF-1.7 broken"
+    );
 }
 
 /// 进度表（D-43）：员工跑完一轮后记在主机上，`list_progress` 回每位员工的状态和要人看的时间点。

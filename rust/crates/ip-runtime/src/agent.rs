@@ -104,7 +104,7 @@ impl Worker {
                 let request = match pending_stop.take() {
                     Some(r) => Some((r, None)),
                     None => loop {
-                        // 暂停着（D-56）：这一轮先不开始，等恢复；等的时候来了叫停，这一轮算没开始，一起清掉。
+                        // 暂停着（D-57）：这一轮先不开始，等恢复；等的时候来了叫停，这一轮算没开始，一起清掉。
                         if let Some(r) = wait_while_paused(&mut paused, &mut stop, handled).await {
                             break Some((r, None));
                         }
@@ -147,7 +147,7 @@ impl Worker {
         }
     }
 
-    /// 人叫停了（D-49），或暂停了（`paused`，D-56）：`thread` 是做到一半被停的那一轮（排着的被清掉时为空），
+    /// 人叫停了（D-49），或暂停了（`paused`，D-57）：`thread` 是做到一半被停的那一轮（排着的被清掉时为空），
     /// `dropped` 是清掉的（暂停时没有）。停下的这一轮照样记一行轮次（不算成功），在对话里留一句，
     /// 发 `TurnCancelled`。任务的状态不动，交给人决定。
     async fn halted(&self, thread: Option<ThreadId>, dropped: Vec<ThreadId>, by: String, paused: bool) {
@@ -448,18 +448,34 @@ impl Worker {
             .await?)
     }
 
-    /// 取这一轮要交给模型的附件内容（D-51）：只取还没取过的。取不到时只记日志，附件那里写一句“读不出来”。
+    /// 取这一轮要交给模型的附件内容（D-51）和 PDF、Word 转出来的文字（D-56）：只取还没取过的。
+    /// 取不到时只记日志，附件那里写一句“读不出来”。
     async fn fetch_files(&self, history: &[Message], files: &mut prompt::Files) {
         let missing: Vec<_> = prompt::wanted_attachments(history, files.images)
             .into_iter()
             .filter(|id| !files.data.contains_key(id))
             .collect();
-        if missing.is_empty() {
-            return;
+        if !missing.is_empty() {
+            match self.shared.store.attachment_data(&missing).await {
+                Ok(found) => files.data.extend(found.into_iter().map(|(id, (_, data))| (id, data))),
+                Err(e) => tracing::warn!(agent = %self.agent.id, error = %e, "读附件失败，这一轮附件只写名字"),
+            }
         }
-        match self.shared.store.attachment_data(&missing).await {
-            Ok(found) => files.data.extend(found.into_iter().map(|(id, (_, data))| (id, data))),
-            Err(e) => tracing::warn!(agent = %self.agent.id, error = %e, "读附件失败，这一轮附件只写名字"),
+        // 没转出字的文档查一次就记下，一轮里不再查。
+        let documents: Vec<_> = prompt::wanted_documents(history)
+            .into_iter()
+            .filter(|id| !files.texts.contains_key(id) && !files.no_text.contains(id))
+            .collect();
+        if !documents.is_empty() {
+            match self.shared.store.attachment_texts(&documents).await {
+                Ok(found) => {
+                    files
+                        .no_text
+                        .extend(documents.into_iter().filter(|id| !found.contains_key(id)));
+                    files.texts.extend(found);
+                }
+                Err(e) => tracing::warn!(agent = %self.agent.id, error = %e, "读附件的文字失败，这一轮只写名字"),
+            }
         }
     }
 
@@ -857,7 +873,7 @@ fn mcp_version(org: &OrgTools) -> u64 {
     org.mcp.as_ref().map_or(0, |hub| hub.version())
 }
 
-/// 暂停着时等到恢复（D-56）。等的时候来了新的叫停请求就返回它（这一轮算没开始）；没暂停时马上返回 `None`。
+/// 暂停着时等到恢复（D-57）。等的时候来了新的叫停请求就返回它（这一轮算没开始）；没暂停时马上返回 `None`。
 async fn wait_while_paused(
     paused: &mut watch::Receiver<Option<String>>,
     stop: &mut watch::Receiver<Option<StopRequest>>,
@@ -884,7 +900,7 @@ async fn wait_while_paused(
     }
 }
 
-/// 等到被暂停（D-56），返回谁暂停的。员工被拿掉、发送端没了时一直等下去（这一轮照常做完）。
+/// 等到被暂停（D-57），返回谁暂停的。员工被拿掉、发送端没了时一直等下去（这一轮照常做完）。
 async fn became_paused(paused: &mut watch::Receiver<Option<String>>) -> String {
     loop {
         if let Some(by) = paused.borrow_and_update().clone() {

@@ -322,11 +322,11 @@ class TurnCancelled extends RuntimeEvent {
   /// 谁叫停的。
   final String by;
 
-  /// 是暂停停下的（m2-spec D-56）：这一轮恢复后接着做。
+  /// 是暂停停下的（m2-spec D-57）：这一轮恢复后接着做。
   final bool paused;
 }
 
-/// 员工被暂停或恢复了（m2-spec D-56）。`pausedBy` 是谁暂停的，恢复时为空。
+/// 员工被暂停或恢复了（m2-spec D-57）。`pausedBy` 是谁暂停的，恢复时为空。
 class AgentPauseChanged extends RuntimeEvent {
   const AgentPauseChanged(this.agentId, this.pausedBy);
   final String agentId;

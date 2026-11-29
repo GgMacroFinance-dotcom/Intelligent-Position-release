@@ -311,7 +311,7 @@ abstract interface class SubAgentSyncPort {
   Future<void> syncSteered(String subAgentId, String instruction);
   Future<void> syncRemoved(String subAgentId);
 
-  /// 暂停或恢复（m2-spec D-56）。
+  /// 暂停或恢复（m2-spec D-57）。
   Future<void> syncPaused(String subAgentId, {required bool paused});
 }
 

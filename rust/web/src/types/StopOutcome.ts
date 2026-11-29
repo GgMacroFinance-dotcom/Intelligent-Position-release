@@ -15,6 +15,6 @@ running: ThreadId | null,
  */
 queued: Array<ThreadId>, 
 /**
- * 级联（D-56）时一起叫停或暂停的麾下小兵。没有时不出现。
+ * 级联（D-57）时一起叫停或暂停的麾下小兵。没有时不出现。
  */
 sub_agents?: Array<AgentId>, };

@@ -140,12 +140,12 @@ pub enum RuntimeEvent {
         by: String,
         /// 一起清掉的、还没开始的对话。
         dropped: Vec<ThreadId>,
-        /// 是暂停（D-56）停下的：这一轮留着，恢复后接着做，排着的也没清。叫停时不出现。
+        /// 是暂停（D-57）停下的：这一轮留着，恢复后接着做，排着的也没清。叫停时不出现。
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(optional, as = "Option<bool>")]
         paused: bool,
     },
-    /// 员工被暂停或恢复了（D-56）：`paused_by` 是谁暂停的，恢复时为空。暂停只在内存里，重启后都恢复正常。
+    /// 员工被暂停或恢复了（D-57）：`paused_by` 是谁暂停的，恢复时为空。暂停只在内存里，重启后都恢复正常。
     AgentPauseChanged {
         agent_id: AgentId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -239,13 +239,13 @@ pub struct StopOutcome {
     pub running: Option<ThreadId>,
     /// 排着、还没开始的对话。
     pub queued: Vec<ThreadId>,
-    /// 级联（D-56）时一起叫停或暂停的麾下小兵。没有时不出现。
+    /// 级联（D-57）时一起叫停或暂停的麾下小兵。没有时不出现。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<AgentId>>")]
     pub sub_agents: Vec<AgentId>,
 }
 
-/// 一位员工暂停没有（D-56）。
+/// 一位员工暂停没有（D-57）。
 #[derive(Clone, Debug, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export)]
 pub struct PauseState {
@@ -396,7 +396,7 @@ struct AgentEntry {
     inbox: mpsc::Sender<Work>,
     /// 叫停（D-49）：发一个新的叫停请求，员工马上停掉手上这一轮、清掉排着的。
     stop: tokio::sync::watch::Sender<Option<StopRequest>>,
-    /// 暂停（D-56）：有值时员工停下手上这一轮、不开始新的，来的工作排着；值是谁暂停的。只在内存里。
+    /// 暂停（D-57）：有值时员工停下手上这一轮、不开始新的，来的工作排着；值是谁暂停的。只在内存里。
     paused: tokio::sync::watch::Sender<Option<String>>,
     /// 已送达但还没处理完的工作数，用来挑最空闲的员工。
     pending: Arc<AtomicUsize>,
@@ -636,7 +636,7 @@ impl Runtime {
         self.stop_agent_with(id, by, false)
     }
 
-    /// [`Runtime::stop_agent`]，`cascade` 时麾下小兵一起叫停（D-56），叫停了哪些写在 `sub_agents` 里（手上没活的也算）。
+    /// [`Runtime::stop_agent`]，`cascade` 时麾下小兵一起叫停（D-57），叫停了哪些写在 `sub_agents` 里（手上没活的也算）。
     pub fn stop_agent_with(
         &self,
         id: &AgentId,
@@ -675,7 +675,7 @@ impl Runtime {
         Ok(outcome)
     }
 
-    /// 暂停一位员工（D-56）：手上这一轮马上停下（和叫停一样，记一行不成功的轮次），但不清掉排着的；
+    /// 暂停一位员工（D-57）：手上这一轮马上停下（和叫停一样，记一行不成功的轮次），但不清掉排着的；
     /// 暂停期间来的消息留在收件箱里，恢复后接着做，停下的那一轮也重新做。`cascade` 时麾下小兵一起暂停。
     /// 已经暂停的再暂停不变。只在内存里：重启后都恢复正常。返回改过以后的状态（级联的小兵在后面）。
     pub fn pause_agent(
@@ -687,7 +687,7 @@ impl Runtime {
         self.set_paused(id, Some(by.into()), cascade)
     }
 
-    /// 恢复暂停的员工（D-56），排着的接着做。`cascade` 时麾下小兵一起恢复。没暂停的不变。
+    /// 恢复暂停的员工（D-57），排着的接着做。`cascade` 时麾下小兵一起恢复。没暂停的不变。
     pub fn resume_agent(&self, id: &AgentId, cascade: bool) -> Result<Vec<PauseState>, RuntimeError> {
         self.set_paused(id, None, cascade)
     }
@@ -729,7 +729,7 @@ impl Runtime {
         Ok(states)
     }
 
-    /// 暂停着的员工（D-56），按 id 排。
+    /// 暂停着的员工（D-57），按 id 排。
     pub fn paused_agents(&self) -> Vec<PauseState> {
         let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());
         let mut list: Vec<PauseState> = agents

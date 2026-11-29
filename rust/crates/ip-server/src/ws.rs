@@ -134,7 +134,7 @@ fn daily_allows(request: &Request) -> bool {
             | Request::ListResourceContention
             // 喊停员工手上的工作（D-49）：只停、不多花钱，日常设备随时能叫停
             | Request::StopAgent { .. }
-            // 暂停、恢复（D-56）：和叫停一样只停、不多花钱
+            // 暂停、恢复（D-57）：和叫停一样只停、不多花钱
             | Request::PauseAgent { .. }
             | Request::ResumeAgent { .. }
             | Request::ListPausedAgents
