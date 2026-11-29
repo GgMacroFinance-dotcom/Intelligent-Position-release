@@ -4,10 +4,13 @@
 import { Client } from './client.js';
 import { h, formatTime } from './dom.js';
 import { renderMarkdown } from './markdown.js';
+import { decodeBase64, describe, imageDataUrl, isPreviewImage } from './attachments.js';
 
 /** @typedef {import('./types/Role').Role} Role */
 /** @typedef {import('./types/Agent').Agent} Agent */
 /** @typedef {import('./types/Message').Message} Message */
+/** @typedef {import('./types/Attachment').Attachment} Attachment */
+/** @typedef {import('./types/AttachmentData').AttachmentData} AttachmentData */
 /** @typedef {import('./types/ThreadSummary').ThreadSummary} ThreadSummary */
 /** @typedef {import('./types/SearchHit').SearchHit} SearchHit */
 /** @typedef {import('./types/RuntimeEvent').RuntimeEvent} RuntimeEvent */
@@ -1448,8 +1451,16 @@ function buildMessage(m, who) {
   switch (m.body.kind) {
     case 'text':
       // 人写的消息照原样显示；员工和系统的消息按 Markdown 渲染（backlog F-3），里面提到的报告可以点开（F-4）。
-      if (m.author.kind === 'human') return h('div.msg' + cls, null, head, h('div.text', null, m.body.text));
-      return h('div.msg' + cls, null, head, h('div.text.md-text', null, renderMarkdown(m.body.text, { onReport: (p) => openReport(p, hint) })));
+      // 人随消息发的附件（D-51）列在下面。
+      if (m.author.kind === 'human')
+        return h('div.msg' + cls, null, head, h('div.text', null, m.body.text), renderAttachments(m.body.attachments));
+      return h(
+        'div.msg' + cls,
+        null,
+        head,
+        h('div.text.md-text', null, renderMarkdown(m.body.text, { onReport: (p) => openReport(p, hint) })),
+        renderAttachments(m.body.attachments),
+      );
     case 'tool_call':
       return h(
         'details.tool',
@@ -1472,6 +1483,69 @@ function buildMessage(m, who) {
         h('div.text', null, m.body.text),
       );
   }
+}
+
+/**
+ * 消息下面的附件（D-51）：文件名、类型、大小。内容不随历史下发，点了才经 `read_attachment` 取：
+ * 图片能预览，所有附件都能下载。
+ * @param {Attachment[] | undefined} list
+ */
+function renderAttachments(list) {
+  if (!list || list.length === 0) return null;
+  return h('div.attachments', null, ...list.map(attachmentChip));
+}
+
+/** @param {Attachment} a */
+function attachmentChip(a) {
+  const status = h('span.muted.small', null);
+  const preview = h('div.attachment-preview', null);
+  /** @param {string} label @param {(r: AttachmentData) => void} use */
+  const action = (label, use) => {
+    const btn = /** @type {HTMLButtonElement} */ (h('button.ghost.small', { type: 'button' }, label));
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      status.textContent = '正在读取…';
+      try {
+        /** @type {AttachmentData} */
+        const r = await client.request({ type: 'read_attachment', attachment_id: a.id });
+        use(r);
+        status.textContent = '';
+      } catch (err) {
+        status.textContent = err instanceof Error ? err.message : String(err);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    return btn;
+  };
+  const buttons = [];
+  if (isPreviewImage(a.mime)) {
+    const show = action('预览', (r) => {
+      const url = imageDataUrl(r.attachment.mime, r.data_base64);
+      if (url) preview.replaceChildren(h('img', { src: url, alt: a.name }));
+      show.remove();
+    });
+    buttons.push(show);
+  }
+  buttons.push(action('下载', (r) => downloadAttachment(r.attachment.name, r.data_base64)));
+  return h('div.attachment', null, h('span.attachment-name', null, '📎 ', describe(a)), ...buttons, status, preview);
+}
+
+/**
+ * 存成文件。一律当二进制交给浏览器（不按原类型），免得 HTML 之类的被当页面打开。
+ * @param {string} name @param {string} b64
+ */
+function downloadAttachment(name, b64) {
+  const url = URL.createObjectURL(new Blob([decodeBase64(b64)], { type: 'application/octet-stream' }));
+  const link = /** @type {HTMLAnchorElement} */ (h('a', { href: url }));
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  // 等浏览器开始下载以后再收回临时地址。
+  setTimeout(() => {
+    link.remove();
+    URL.revokeObjectURL(url);
+  }, 10_000);
 }
 
 function scrollMessages() {
