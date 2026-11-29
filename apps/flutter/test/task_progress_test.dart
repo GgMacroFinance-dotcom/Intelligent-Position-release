@@ -153,6 +153,199 @@ void main() {
     });
   });
 
+  group('主机的进度字段（m2-spec D-48）', () {
+    const now = 1_764_300_000_000;
+    const ops = Agent(id: 'ops-1', role: 'ops', name: '小维');
+
+    ProgressEstimate est({required String title, String? scheduleId, int startedMs = now - 120_000}) =>
+        ProgressEstimate(
+          isTask: false,
+          threadId: 'th-1',
+          taskId: null,
+          title: title,
+          phase: ProgressPhase.working,
+          startedMs: startedMs,
+          stepsDone: 1,
+          stepsExpected: 3,
+          fraction: 0.3,
+          etaMs: null,
+          etaLateMs: null,
+          samples: 4,
+          basis: '',
+          scheduleId: scheduleId,
+        );
+
+    test('例行的均耗、今天的运行用主机给的；旧主机退回上一次运行，不编用时', () {
+      final snap = TaskProgressSnapshot.collect(
+        bodies: const [],
+        roles: const [],
+        tasks: const [],
+        agentsWorking: const {},
+        schedules: const [
+          Schedule(
+            id: 'morning',
+            description: '早巡检',
+            cron: '0 8 * * *',
+            utcOffset: '+08:00',
+            text: '巡检',
+            enabled: true,
+            avgDurationMs: 10 * 60_000,
+            todayRuns: [LastRun(atMs: now - 60_000, ok: true, detail: 'th-9', durationMs: 7 * 60_000)],
+          ),
+          Schedule(
+            id: 'noon',
+            description: '午间检查',
+            cron: '0 12 * * *',
+            utcOffset: '+08:00',
+            text: '检查',
+            enabled: true,
+            todayRuns: [LastRun(atMs: now - 30_000, ok: true, detail: 'th-8', running: true)],
+          ),
+          // 主机按定时任务的时区说今天还没跑：本机看着是今天的上一次运行也不算。
+          Schedule(
+            id: 'nightly',
+            description: '晚报',
+            cron: '0 23 * * *',
+            utcOffset: '+08:00',
+            text: '晚报',
+            enabled: true,
+            lastRun: LastRun(atMs: now - 60_000, ok: true, detail: 'th-7'),
+            todayRuns: [],
+          ),
+          // 旧主机：没有 today_runs、没有用时。
+          Schedule(
+            id: 'legacy',
+            description: '旧主机的例行',
+            cron: '30 9 * * *',
+            utcOffset: '+08:00',
+            text: '旧',
+            enabled: true,
+            lastRun: LastRun(atMs: now - 60_000, ok: true, detail: 'th-6'),
+          ),
+        ],
+        subAgents: const [],
+        nowMs: now,
+      );
+      DailyRoutineItem r(String id) => snap.routines.firstWhere((x) => x.id == id);
+      expect(r('morning').status, RoutineStatus.done);
+      expect(r('morning').avgMinutes, 10);
+      expect(r('morning').lastDurationMinutes, 7);
+      expect(r('morning').detail, '今日已完成（用时 7m）');
+      expect(r('noon').status, RoutineStatus.running);
+      expect(r('noon').avgMinutes, isNull);
+      expect(r('nightly').status, RoutineStatus.upcoming);
+      expect(r('legacy').status, RoutineStatus.done);
+      expect(r('legacy').avgMinutes, isNull);
+      expect(r('legacy').lastDurationMinutes, isNull);
+      expect(r('legacy').detail, '今日已完成');
+    });
+
+    test('受阻了多久按主机记的受阻时刻算（换成本机时钟），旧主机退回最后更新时间', () {
+      // 主机的时钟比这台设备快 49 秒。
+      final board = ProgressBoard(hostNowMs: now + 49_000, receivedAtMs: now, agents: const {}, attention: const []);
+      final snap = TaskProgressSnapshot.collect(
+        bodies: [_body(ops, planets[5])],
+        roles: const [],
+        tasks: const [
+          Task(
+            id: 'b-new',
+            title: '主机记了受阻时刻',
+            description: '',
+            status: 'blocked',
+            assignee: 'ops-1',
+            blockedSinceMs: now + 49_000 - 30 * 60_000,
+            createdAtMs: now - 3_600_000,
+            updatedAtMs: now - 60_000,
+          ),
+          Task(
+            id: 'b-old',
+            title: '旧主机',
+            description: '',
+            status: 'blocked',
+            assignee: 'ops-1',
+            createdAtMs: now - 3_600_000,
+            updatedAtMs: now - 5 * 60_000,
+          ),
+        ],
+        agentsWorking: const {},
+        schedules: const [],
+        subAgents: const [],
+        hostProgress: board,
+        nowMs: now,
+      );
+      TaskProgressItem t(String id) => snap.activeRuns.firstWhere((x) => x.id == 'task:$id');
+      expect(t('b-new').blockedMinutes, 30);
+      expect(t('b-old').blockedMinutes, 5);
+    });
+
+    test('定时任务开的对话画成例行，标题用定时任务的说明，对应的例行标成执行中', () {
+      final board = ProgressBoard(
+        hostNowMs: now,
+        receivedAtMs: now,
+        agents: {
+          'ops-1': AgentProgress(
+            agentId: 'ops-1',
+            phase: ProgressPhase.working,
+            headline: est(title: '每天早上 8 点巡检一次', scheduleId: 'morning'),
+            tasks: const [],
+          ),
+        },
+        attention: const [],
+      );
+      final snap = TaskProgressSnapshot.collect(
+        bodies: [_body(ops, planets[5])],
+        roles: const [],
+        tasks: const [],
+        agentsWorking: const {},
+        schedules: const [
+          Schedule(
+            id: 'morning',
+            description: '早巡检',
+            cron: '0 8 * * *',
+            utcOffset: '+08:00',
+            text: '巡检',
+            enabled: true,
+            todayRuns: [],
+          ),
+        ],
+        subAgents: const [],
+        hostProgress: board,
+        nowMs: now,
+      );
+      final run = snap.activeRuns.single;
+      expect(run.kind, TaskTrackKind.routine);
+      expect(run.scheduleId, 'morning');
+      expect(run.title, '早巡检');
+      expect(snap.routines.single.status, RoutineStatus.running);
+
+      // 不是定时任务开的：照旧是临时派发，标题用这一轮的。
+      final plain = TaskProgressSnapshot.collect(
+        bodies: [_body(ops, planets[5])],
+        roles: const [],
+        tasks: const [],
+        agentsWorking: const {},
+        schedules: const [],
+        subAgents: const [],
+        hostProgress: ProgressBoard(
+          hostNowMs: now,
+          receivedAtMs: now,
+          agents: {
+            'ops-1': AgentProgress(
+              agentId: 'ops-1',
+              phase: ProgressPhase.working,
+              headline: est(title: '看一下日志'),
+              tasks: const [],
+            ),
+          },
+          attention: const [],
+        ),
+        nowMs: now,
+      );
+      expect(plain.activeRuns.single.kind, TaskTrackKind.adhoc);
+      expect(plain.activeRuns.single.title, '看一下日志');
+    });
+  });
+
   group('AppState 本地进度与例行闭环', () {
     test('派发任务压入最左、触发例行、解除阻塞与标记完成全链路同步', () async {
       final h = Harness();

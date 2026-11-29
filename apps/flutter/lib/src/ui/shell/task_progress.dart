@@ -1,33 +1,14 @@
 // 并发任务进度与每日固定例行数据模型、ETA 估算与聚合器（2026-11-28 设计定稿：裸悬魂游细条 A + 下缘护盾例行轨）。
 //
-// =============================================================================
-// 【当前后端与协议空缺说明（TODO(backend-task-progress) — 暂不动 Rust 后端，补齐后可零改 UI 接管）】
-// =============================================================================
-// 1. Task 进度与时间预期字段空缺（见 rust/crates/ip-core/src/work.rs & wire.dart）：
-//    - 当前 `Task` 仅有 5 态 (`open` | `in_progress` | `blocked` | `done` | `cancelled`) 与单一截止时间 `due_ms`；
-//    - 尚缺失：
-//        * `progress`: Option<f64>           // 0.0..1.0 结构化推进比
-//        * `step_index` / `step_total`: Option<u32>
-//        * `step_summary`: Option<String>    // 当前正在做的阶段短语
-//        * `estimated_remaining_ms`: Option<i64> // 预计剩余耗时（ETA）
-//        * `started_at_ms`: Option<i64>
-//        * `schedule_id`: Option<String>     // 若由固定例行触发，回链对应 Schedule.id
-//    - 且 `UpdateTask` 目前仅支持改 `status` / `assignee` / `result`，不支持修改标题、截止时间或进度。
-//
-// 2. 固定例行（Schedule）与 Task 系统割裂（见 rust/crates/ip-server/src/schedule.rs）：
-//    - 定时任务目前静态写在 `ip.yaml` 中，仅开放只读 `list_schedules` 和 `run_schedule`（限 admin 权限），
-//      触发后直接 `send()` 开新对话而不生成 `Task`，也无历史平均耗时 `avg_duration_ms` 与客户端增删改 RPC。
-//    - 建议后续补齐：
-//        * `save_schedule` / `toggle_schedule` / `delete_schedule`
-//        * `ScheduleView` 增加 `avg_duration_ms: Option<i64>` 与今日最近执行记录列表
-//        * 定时触发可选自动建 `Task(schedule_id: Some(id))` 并在 `RuntimeEvent` 推送 `TaskProgressUpdated`
-//
-// 3. 当前前端闭环策略（单一真相源）：
-//    - [TaskProgressSnapshot.collect] 同时聚合真实主机下发的 `tasks` / `agentsWorking` / `schedules` / `subAgents`
-//      与前端本地闭环演示池（`_localProgressRuns` / `_localRoutines`）；
-//    - 顶部裸悬细长圆角进度条、下拉双栏「任务进度中心」、以及天穹星球悬停多任务 ETA 卡三处完全共用同一份快照；
-//    - 排序规则：活跃并发任务按 `createdAtMs` 降序排列，保证最新进入的任务永远稳稳落在最左侧头位。
-// =============================================================================
+// 数据从哪来（m2-spec D-48）：
+// - 任务：主机的 `Task`。进度、步数、预计剩余时间优先用主机 `list_progress` 的估算；受阻了多久按 `blocked_since_ms` 算
+//   （旧主机没有时退回 `updated_at_ms`）。
+// - 例行：主机的 `ScheduleView`。“均耗”是 `avg_duration_ms`（最近 20 次里成功、做完的那几次用时的中位数），还没有
+//   这样的运行时不写；今天跑没跑、跑完用了多久看 `today_runs`（旧主机退回 `last_run`）。
+// - 定时任务开的对话：`list_progress` 的估算带 `schedule_id`，这一轮画成金色的例行航迹，对应的例行标成执行中。
+// - [TaskProgressSnapshot.collect] 把这些和演示模式的本地数据（`_localProgressRuns` / `_localRoutines`）合成一份快照，
+//   顶部进度条、小组卷帘、天穹星球悬停的卡片共用。排序：活跃的按 `createdAtMs` 降序，最新的在最左。
+// - 还没有的：小组正式名称 `squad_name` 和小兵粒度的进度（适配清单第 12 项第 4 条）。
 
 import 'package:flutter/foundation.dart';
 
@@ -256,7 +237,7 @@ class DailyRoutineItem {
     required this.agentName,
     required this.celestial,
     required this.status,
-    required this.avgMinutes,
+    this.avgMinutes,
     required this.detail,
     required this.enabled,
     required this.source,
@@ -284,7 +265,9 @@ class DailyRoutineItem {
   final CelestialStyle celestial;
   final double actorSeed;
   final RoutineStatus status;
-  final int avgMinutes;
+
+  /// 平时一次用多少分钟（主机的用时中位数）；还没有做完过的运行时为空，界面上不写。
+  final int? avgMinutes;
   final int? lastDurationMinutes;
   final int? nextRunMs;
   final String? lastThreadId;
@@ -337,7 +320,7 @@ class DailyRoutineItem {
     'cron': cron,
     if (agentId != null) 'agent_id': agentId,
     if (roleId != null) 'role_id': roleId,
-    'avg_duration_ms': avgMinutes * 60 * 1000,
+    if (avgMinutes != null) 'avg_duration_ms': avgMinutes! * 60 * 1000,
     'enabled': enabled,
   };
 }
@@ -366,7 +349,7 @@ class CreateTaskProgressDraft {
   final int? dueMs;
 }
 
-/// TODO(backend-task-progress)：预留的后端同步端口；默认空实现不向主机发额外请求。
+/// 本地演示池的同步端口；默认空实现，不向主机发请求。主机上的任务和例行由任务页、定时任务页直接改。
 abstract interface class TaskProgressSyncPort {
   Future<void> syncDispatched(TaskProgressItem item);
   Future<void> syncUpdated(TaskProgressItem item);
@@ -691,6 +674,7 @@ class TaskProgressSnapshot {
     final dayStart = _startOfLocalDayMs(now);
     final bodyById = {for (final b in bodies) b.agent.id: b};
     final roleById = {for (final r in roles) r.id: r};
+    final scheduleById = {for (final s in schedules) s.id: s};
 
     // 主机进度表按 taskId 建立索引，供真实任务直接消费服务端历史推算出的进度、步数与 ETA。
     final hostTaskEstimates = <String, ProgressEstimate>{};
@@ -855,7 +839,12 @@ class TaskProgressSnapshot {
       int? blockedMin;
       if (isBlocked) {
         etaMin = null;
-        blockedMin = ((now - t.updatedAtMs) / 60000).round().clamp(1, 9999);
+        // 主机记的受阻起始时刻按主机的时钟，换成本机的再算；旧主机没有时只能用最后更新时间近似。
+        final since = t.blockedSinceMs;
+        final sinceDevice = since == null
+            ? t.updatedAtMs
+            : (hostProgress != null ? hostProgress.toDevice(since) : since);
+        blockedMin = ((now - sinceDevice) / 60000).round().clamp(1, 9999);
       } else if (hostEst != null && hostProgress != null && hostEst.etaMs != null) {
         final leftMs = hostEst.etaMs! - hostProgress.hostTimeAt(now);
         etaMin = (leftMs / 60000).ceil().clamp(1, 9999);
@@ -943,17 +932,23 @@ class TaskProgressSnapshot {
       final turnStarted = (turnEst != null && hostProgress != null)
           ? hostProgress.toDevice(turnEst.startedMs)
           : now - 90000;
+      // 定时任务开的对话（m2-spec D-48）：画成例行，标题用定时任务的说明。
+      final scheduleId = turnEst?.scheduleId;
+      final schedule = scheduleId == null ? null : scheduleById[scheduleId];
+      final turnTitle = (schedule != null && schedule.description.trim().isNotEmpty)
+          ? schedule.description.trim()
+          : (turnEst != null && turnEst.title.trim().isNotEmpty && turnEst.title != tr('这一轮'))
+          ? turnEst.title.trim()
+          : tr('正在处理对话请求');
       active.add(
         TaskProgressItem(
           id: id,
-          title: (turnEst != null && turnEst.title.trim().isNotEmpty && turnEst.title != tr('这一轮'))
-              ? turnEst.title.trim()
-              : tr('正在处理对话请求'),
+          title: turnTitle,
           agentId: aid,
           agentName: b.agent.name,
           celestial: CelestialStyle.fromCelestial(b.celestial),
-          roleLabel: roleLabelFor(aid, b.agent.role),
-          kind: TaskTrackKind.adhoc,
+          roleLabel: scheduleId != null ? tr('每日固定例行') : roleLabelFor(aid, b.agent.role),
+          kind: scheduleId != null ? TaskTrackKind.routine : TaskTrackKind.adhoc,
           stage: turnStage,
           progress: turnProgress,
           stepIndex: turnStepIndex,
@@ -964,6 +959,7 @@ class TaskProgressSnapshot {
           createdAtMs: turnStarted,
           startedAtMs: turnStarted,
           threadId: turnEst?.threadId ?? b.focusThreadId,
+          scheduleId: scheduleId,
           actorSeed: seedFor(aid),
           source: TaskProgressSource.backendTurn,
         ),
@@ -1048,23 +1044,31 @@ class TaskProgressSnapshot {
       if (!seenRoutineIds.add(sc.id)) continue;
       final targetAgentId = sc.to?.agent ?? _firstAgentForRole(bodies, sc.to?.role);
       final parsed = parseCronDailyTime(sc.cron, fallbackMs: sc.nextRunMs);
-      final last = sc.lastRun;
-      final ranToday = last != null && last.atMs >= dayStart;
+      // 今天最近的一次运行：新主机给 `today_runs`（按这条定时任务的时区算“今天”，m2-spec D-48），
+      // 旧主机只有上一次，按本机的今天判断。
+      final todayRuns = sc.todayRuns;
+      final LastRun? last = todayRuns != null
+          ? (todayRuns.isEmpty ? null : todayRuns.first)
+          : (sc.lastRun != null && sc.lastRun!.atMs >= dayStart ? sc.lastRun : null);
+      final ranToday = last != null;
+      final hostRunning = last?.running ?? false;
       final RoutineStatus status;
       if (!sc.enabled) {
         status = RoutineStatus.disabled;
       } else if (activeScheduleIds.contains(sc.id) ||
-          (targetAgentId != null && agentsWorking.contains(targetAgentId) && ranToday)) {
+          hostRunning ||
+          (todayRuns == null && targetAgentId != null && agentsWorking.contains(targetAgentId) && ranToday)) {
         status = RoutineStatus.running;
       } else if (ranToday) {
         status = last.ok ? RoutineStatus.done : RoutineStatus.failed;
       } else {
         status = RoutineStatus.upcoming;
       }
+      final lastMinutes = _minutesOrNull(last?.durationMs);
       final detail = switch (status) {
         RoutineStatus.disabled => tr('已停用 · {cron}', {'cron': sc.cron}),
         RoutineStatus.running => tr('正在执行中 · {cron}', {'cron': sc.cron}),
-        RoutineStatus.done => tr('今日已完成 · {detail}', {'detail': last?.detail ?? tr('正常')}),
+        RoutineStatus.done => lastMinutes != null ? tr('今日已完成（用时 {dur}m）', {'dur': lastMinutes}) : tr('今日已完成'),
         RoutineStatus.failed => tr('今日执行失败：{detail}', {'detail': last?.detail ?? tr('未知原因')}),
         RoutineStatus.upcoming =>
           sc.nextRunMs != null ? tr('下次触发 {time}', {'time': formatClockHm(sc.nextRunMs!)}) : sc.cron,
@@ -1081,8 +1085,8 @@ class TaskProgressSnapshot {
           agentName: nameFor(targetAgentId, sc.to?.role),
           celestial: styleFor(targetAgentId),
           status: status,
-          avgMinutes: 6,
-          lastDurationMinutes: status == RoutineStatus.done ? 5 : null,
+          avgMinutes: _minutesOrNull(sc.avgDurationMs),
+          lastDurationMinutes: status == RoutineStatus.done ? lastMinutes : null,
           nextRunMs: sc.nextRunMs,
           lastThreadId: last?.threadId,
           detail: detail,
@@ -1132,6 +1136,9 @@ String? _firstAgentForRole(List<BotBody> bodies, String? roleId) {
 }
 
 double mathMax(double a, double b) => a > b ? a : b;
+
+/// 毫秒换成分钟（四舍五入，至少 1 分钟）；没有时为空。
+int? _minutesOrNull(int? ms) => ms == null ? null : (ms / 60000).round().clamp(1, 9999);
 
 int _startOfLocalDayMs(int nowMs) {
   final dt = DateTime.fromMillisecondsSinceEpoch(nowMs);

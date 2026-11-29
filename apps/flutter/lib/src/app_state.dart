@@ -1133,16 +1133,15 @@ class AppState extends ChangeNotifier {
 
   // ---------- 并发任务进度与每日固定例行（方案 A 裸悬细条 + 下缘护盾轨，详见 ui/shell/task_progress.dart） ----------
   //
-  // TODO(backend-task-progress) — 后端协议空缺说明：
-  // 当前 `Task` 尚无 `progress` / `step_index` / `step_summary` / `estimated_remaining_ms` / `schedule_id`，
-  // `Schedule` 也暂无在线增删改 RPC 与历史平均耗时。此处先在全局 [AppState] 维护本地闭环并与真实后端数据统一聚合。
+  // 连上主机时进度和例行都用主机的数据（任务、`list_progress`、定时任务表，m2-spec D-48）；下面两个本地池只给演示模式
+  // 和测试用，和主机的数据在 [TaskProgressSnapshot.collect] 里合成一份。
   final _localProgressRuns = <TaskProgressItem>[];
   final _localRoutines = <DailyRoutineItem>[];
 
   /// 演示模式是否已完成首轮并发进度与每日例行注入（挂在全局，避免跨 980px 缩放重复注入）。
   bool demoTaskProgressSeeded = false;
 
-  /// 预留：并发任务进度与例行排期的后端同步端口（当前默认空实现，不向主机发额外请求）。
+  /// 本地池的同步端口（演示模式用，默认空实现，不向主机发请求）。真实主机的任务、例行走任务页和定时任务页。
   TaskProgressSyncPort taskProgressSyncPort = const NoopTaskProgressSyncPort();
 
   List<TaskProgressItem> get localProgressRuns => List.unmodifiable(_localProgressRuns);
@@ -1253,7 +1252,9 @@ class AppState extends ChangeNotifier {
     if (rIdx >= 0) {
       _localRoutines[rIdx] = _localRoutines[rIdx].copyWith(
         status: RoutineStatus.running,
-        detail: tr('已手动触发 · 正在执行中（预计 ~{avgMinutes}m）', {'avgMinutes': item.avgMinutes}),
+        detail: item.avgMinutes != null
+            ? tr('已手动触发 · 正在执行中（预计 ~{avgMinutes}m）', {'avgMinutes': item.avgMinutes})
+            : tr('已手动触发 · 正在执行中'),
       );
     }
     _localProgressRuns.removeWhere((x) => x.scheduleId == item.id && x.stage != TaskRunStage.done);
@@ -1270,7 +1271,7 @@ class AppState extends ChangeNotifier {
       stepIndex: 1,
       stepTotal: 4,
       stepSummary: tr('第 1/4 步 · 例行任务已启动'),
-      etaMinutes: item.avgMinutes.clamp(1, 120),
+      etaMinutes: item.avgMinutes?.clamp(1, 120),
       createdAtMs: ts,
       startedAtMs: ts,
       scheduleId: item.id,
@@ -2170,6 +2171,20 @@ class AppState extends ChangeNotifier {
     final c = _client;
     if (c == null) throw RequestError(tr('尚未连接'));
     final next = await c.updateTask(t.id, status: status);
+    tasks = [next, ...tasks.where((x) => x.id != next.id)]..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
+    notifyListeners();
+  }
+
+  /// 改任务的标题、截止时间（m2-spec D-48）。只发变了的；[clearDue] 是去掉截止时间。都没变时不发请求。
+  Future<void> editTask(Task t, {String? title, int? dueMs, bool clearDue = false}) async {
+    final c = _client;
+    if (c == null) throw RequestError(tr('尚未连接'));
+    final newTitle = title?.trim();
+    final sendTitle = newTitle != null && newTitle != t.title ? newTitle : null;
+    final sendDue = dueMs != null && dueMs != t.dueMs ? dueMs : null;
+    final sendClear = clearDue && t.dueMs != null;
+    if (sendTitle == null && sendDue == null && !sendClear) return;
+    final next = await c.updateTask(t.id, title: sendTitle, dueMs: sendDue, clearDue: sendClear);
     tasks = [next, ...tasks.where((x) => x.id != next.id)]..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
     notifyListeners();
   }

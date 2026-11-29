@@ -823,6 +823,7 @@ class Task {
     this.createdByName,
     this.originThreadId,
     this.dueMs,
+    this.blockedSinceMs,
     required this.createdAtMs,
     required this.updatedAtMs,
   });
@@ -848,6 +849,7 @@ class Task {
     },
     originThreadId: t.originThreadId,
     dueMs: _intOrNull(t.dueMs),
+    blockedSinceMs: _intOrNull(t.blockedSinceMs),
     createdAtMs: t.createdAtMs.toInt(),
     updatedAtMs: t.updatedAtMs.toInt(),
   );
@@ -877,6 +879,9 @@ class Task {
 
   /// 截止时间；没设时为空。
   final int? dueMs;
+
+  /// 从什么时候开始受阻（主机的时钟，m2-spec D-48）；没受阻或旧主机时为空。
+  final int? blockedSinceMs;
   final int createdAtMs;
   final int updatedAtMs;
 
@@ -1113,6 +1118,8 @@ class Schedule {
     required this.enabled,
     this.nextRunMs,
     this.lastRun,
+    this.avgDurationMs,
+    this.todayRuns,
   });
 
   factory Schedule.fromJson(Json j) {
@@ -1128,6 +1135,8 @@ class Schedule {
       enabled: spec.enabled,
       nextRunMs: _intOrNull(v.nextRunMs),
       lastRun: v.lastRun == null ? null : LastRun.fromWire(v.lastRun!),
+      avgDurationMs: _intOrNull(v.avgDurationMs),
+      todayRuns: v.todayRuns == null ? null : [for (final r in v.todayRuns!) LastRun.fromWire(r)],
     );
   }
 
@@ -1151,6 +1160,12 @@ class Schedule {
   final int? nextRunMs;
   final LastRun? lastRun;
 
+  /// 最近 20 次里成功、做完的那几次用时的中位数（m2-spec D-48，主机叫 avg）；还没有这样的运行或旧主机时为空。
+  final int? avgDurationMs;
+
+  /// 今天的运行，新的在前；“今天”按这条定时任务自己的时区算。旧主机为空（不是空列表），这时只能看 [lastRun]。
+  final List<LastRun>? todayRuns;
+
   /// 发给主机的配置（`save_schedule`，m2-spec D-46）。
   w.ScheduleSpec toWire() => w.ScheduleSpec(
     id: id,
@@ -1163,12 +1178,25 @@ class Schedule {
   );
 }
 
-/// 定时任务上次运行的情况。
+/// 定时任务的一次运行。
 class LastRun {
-  const LastRun({required this.atMs, required this.ok, required this.detail, this.threadId});
+  const LastRun({
+    required this.atMs,
+    required this.ok,
+    required this.detail,
+    this.threadId,
+    this.durationMs,
+    this.running = false,
+  });
 
-  factory LastRun.fromWire(w.LastRun l) =>
-      LastRun(atMs: l.atMs.toInt(), ok: l.ok, detail: l.detail, threadId: l.threadId);
+  factory LastRun.fromWire(w.LastRun l) => LastRun(
+    atMs: l.atMs.toInt(),
+    ok: l.ok,
+    detail: l.detail,
+    threadId: l.threadId,
+    durationMs: _intOrNull(l.durationMs),
+    running: l.running ?? false,
+  );
 
   final int atMs;
   final bool ok;
@@ -1176,6 +1204,12 @@ class LastRun {
   /// 成功时是新对话的 id，失败时是原因。
   final String detail;
   final String? threadId;
+
+  /// 从触发到这段对话里最后一轮做完用了多久（m2-spec D-48）；失败的、还在跑的、旧主机时为空。
+  final int? durationMs;
+
+  /// 这段对话还有轮次在跑或排队（m2-spec D-48）。
+  final bool running;
 }
 
 /// `create_pairing` 的回复：配对码只在这里出现一次。
