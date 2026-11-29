@@ -250,7 +250,8 @@ impl Rules {
             | RuntimeEvent::ResourceContention { .. }
             | RuntimeEvent::SpendChanged { .. }
             | RuntimeEvent::ReportsChanged { .. }
-            | RuntimeEvent::SchedulesChanged => None,
+            | RuntimeEvent::SchedulesChanged
+            | RuntimeEvent::AgentPauseChanged { .. } => None,
         }
     }
 

@@ -338,12 +338,37 @@ pub enum Request {
     /// 叫停一位员工手上的工作（`docs/ip/m2-spec.md` D-49）：正在做的这一轮马上停，外部引擎整组进程终止，
     /// 排着还没开始的清掉。员工不停止，之后来的消息照常处理；任务状态不动。手上没活时什么都不做。
     /// 回复 `StopOutcome`（叫停时在做和排着的对话），停下时推 `turn_cancelled`。
+    /// `cascade: true` 时麾下小兵一起叫停（D-57），`StopOutcome.sub_agents` 列出他们。
     StopAgent {
         agent_id: AgentId,
         #[serde(default)]
         #[ts(optional)]
         author: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        cascade: Option<bool>,
     },
+    /// 暂停一位员工（D-57，日常权限）：手上这一轮马上停下，排着的不清，暂停期间来的消息排着，恢复后接着做，
+    /// 停下的那一轮也重新做。`cascade: true` 时麾下小兵一起暂停。只在内存里，重启后都恢复正常。
+    /// 回复 `PauseState[]`（他和级联的小兵），状态变了推 `agent_pause_changed`。
+    PauseAgent {
+        agent_id: AgentId,
+        #[serde(default)]
+        #[ts(optional)]
+        author: Option<String>,
+        #[serde(default)]
+        #[ts(optional)]
+        cascade: Option<bool>,
+    },
+    /// 恢复暂停的员工（D-57，日常权限），排着的接着做。`cascade: true` 时麾下小兵一起恢复。回复 `PauseState[]`。
+    ResumeAgent {
+        agent_id: AgentId,
+        #[serde(default)]
+        #[ts(optional)]
+        cascade: Option<bool>,
+    },
+    /// 回复 `PauseState[]`：暂停着的员工（D-57），按 id 排。连上时拉一次，之后看 `agent_pause_changed`。
+    ListPausedAgents,
     /// 回复 `OrbitPin[]`：星图上人固定了轨道的员工，按员工 id 排（`docs/ip/m2-spec.md` D-40）。
     ListOrbitPins,
     /// 一次拖放改动的几位员工（拖进去的和被挤出去的）一起改，回复改完后的 `OrbitPin[]`，

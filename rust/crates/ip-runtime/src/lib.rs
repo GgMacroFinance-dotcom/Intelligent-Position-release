@@ -140,6 +140,17 @@ pub enum RuntimeEvent {
         by: String,
         /// 一起清掉的、还没开始的对话。
         dropped: Vec<ThreadId>,
+        /// 是暂停（D-57）停下的：这一轮留着，恢复后接着做，排着的也没清。叫停时不出现。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        paused: bool,
+    },
+    /// 员工被暂停或恢复了（D-57）：`paused_by` 是谁暂停的，恢复时为空。暂停只在内存里，重启后都恢复正常。
+    AgentPauseChanged {
+        agent_id: AgentId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        paused_by: Option<String>,
     },
     /// 任务新建或变更。
     TaskChanged {
@@ -228,6 +239,21 @@ pub struct StopOutcome {
     pub running: Option<ThreadId>,
     /// 排着、还没开始的对话。
     pub queued: Vec<ThreadId>,
+    /// 级联（D-57）时一起叫停或暂停的麾下小兵。没有时不出现。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<AgentId>>")]
+    pub sub_agents: Vec<AgentId>,
+}
+
+/// 一位员工暂停没有（D-57）。
+#[derive(Clone, Debug, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct PauseState {
+    pub agent_id: AgentId,
+    /// 谁暂停的；没暂停时为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paused_by: Option<String>,
 }
 
 /// 创建一个数字员工所需的全部信息。
@@ -370,6 +396,8 @@ struct AgentEntry {
     inbox: mpsc::Sender<Work>,
     /// 叫停（D-49）：发一个新的叫停请求，员工马上停掉手上这一轮、清掉排着的。
     stop: tokio::sync::watch::Sender<Option<StopRequest>>,
+    /// 暂停（D-57）：有值时员工停下手上这一轮、不开始新的，来的工作排着；值是谁暂停的。只在内存里。
+    paused: tokio::sync::watch::Sender<Option<String>>,
     /// 已送达但还没处理完的工作数，用来挑最空闲的员工。
     pending: Arc<AtomicUsize>,
     /// 经 MCP 服务端开放给外部引擎的工具。
@@ -567,6 +595,7 @@ impl Runtime {
         }
         let (inbox, rx) = mpsc::channel(self.shared.config.inbox_capacity.max(1));
         let (stop, stop_rx) = tokio::sync::watch::channel(None);
+        let (paused, paused_rx) = tokio::sync::watch::channel(None);
         let agent = setup.agent.clone();
         // 列员工时带上的只读能力（D-53）：按他实际拿到的填，不信配置里写的。
         let mut listed = agent.clone();
@@ -583,7 +612,7 @@ impl Runtime {
         let pending = Arc::new(AtomicUsize::new(0));
         let tools = gateway::OrgTools::new(&self.shared.config, &setup);
         let worker = agent::Worker::new(self.shared.clone(), setup, pending.clone());
-        let task = tokio::spawn(worker.run(rx, stop_rx));
+        let task = tokio::spawn(worker.run(rx, stop_rx, paused_rx));
         agents.insert(
             agent.id.clone(),
             AgentEntry {
@@ -591,6 +620,7 @@ impl Runtime {
                 mcp,
                 inbox,
                 stop,
+                paused,
                 pending,
                 tools,
                 task,
@@ -603,23 +633,116 @@ impl Runtime {
     /// 进行中的工具调用丢弃），收件箱里还没开始的也清掉。员工不停止，之后来的消息照常处理。
     /// 手上没有工作时什么都不做。返回叫停时在做和排着的对话。
     pub fn stop_agent(&self, id: &AgentId, by: impl Into<String>) -> Result<StopOutcome, RuntimeError> {
+        self.stop_agent_with(id, by, false)
+    }
+
+    /// [`Runtime::stop_agent`]，`cascade` 时麾下小兵一起叫停（D-57），叫停了哪些写在 `sub_agents` 里（手上没活的也算）。
+    pub fn stop_agent_with(
+        &self,
+        id: &AgentId,
+        by: impl Into<String>,
+        cascade: bool,
+    ) -> Result<StopOutcome, RuntimeError> {
+        let by = by.into();
         let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());
         let entry = agents.get(id).ok_or_else(|| RuntimeError::UnknownAgent(id.clone()))?;
         let live = self.shared.live.snapshot();
-        let outcome = StopOutcome {
-            running: live.running.get(id).map(|r| r.thread_id.clone()),
-            queued: live.queued.get(id).cloned().unwrap_or_default(),
-        };
-        if entry.pending.load(Ordering::Relaxed) > 0 || outcome.running.is_some() || !outcome.queued.is_empty() {
-            entry.stop.send_modify(|s| {
-                let generation = s.as_ref().map_or(1, |r| r.generation + 1);
-                *s = Some(StopRequest {
-                    generation,
-                    by: by.into(),
+        let stop_one = |id: &AgentId, entry: &AgentEntry| {
+            let outcome = StopOutcome {
+                running: live.running.get(id).map(|r| r.thread_id.clone()),
+                queued: live.queued.get(id).cloned().unwrap_or_default(),
+                sub_agents: Vec::new(),
+            };
+            if entry.pending.load(Ordering::Relaxed) > 0 || outcome.running.is_some() || !outcome.queued.is_empty() {
+                entry.stop.send_modify(|s| {
+                    let generation = s.as_ref().map_or(1, |r| r.generation + 1);
+                    *s = Some(StopRequest {
+                        generation,
+                        by: by.clone(),
+                    });
                 });
-            });
+            }
+            outcome
+        };
+        let mut outcome = stop_one(id, entry);
+        if cascade {
+            for (sub_id, sub) in agents.iter().filter(|(_, e)| e.agent.lead.as_ref() == Some(id)) {
+                stop_one(sub_id, sub);
+                outcome.sub_agents.push(sub_id.clone());
+            }
+            outcome.sub_agents.sort();
         }
         Ok(outcome)
+    }
+
+    /// 暂停一位员工（D-57）：手上这一轮马上停下（和叫停一样，记一行不成功的轮次），但不清掉排着的；
+    /// 暂停期间来的消息留在收件箱里，恢复后接着做，停下的那一轮也重新做。`cascade` 时麾下小兵一起暂停。
+    /// 已经暂停的再暂停不变。只在内存里：重启后都恢复正常。返回改过以后的状态（级联的小兵在后面）。
+    pub fn pause_agent(
+        &self,
+        id: &AgentId,
+        by: impl Into<String>,
+        cascade: bool,
+    ) -> Result<Vec<PauseState>, RuntimeError> {
+        self.set_paused(id, Some(by.into()), cascade)
+    }
+
+    /// 恢复暂停的员工（D-57），排着的接着做。`cascade` 时麾下小兵一起恢复。没暂停的不变。
+    pub fn resume_agent(&self, id: &AgentId, cascade: bool) -> Result<Vec<PauseState>, RuntimeError> {
+        self.set_paused(id, None, cascade)
+    }
+
+    fn set_paused(&self, id: &AgentId, by: Option<String>, cascade: bool) -> Result<Vec<PauseState>, RuntimeError> {
+        let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());
+        let entry = agents.get(id).ok_or_else(|| RuntimeError::UnknownAgent(id.clone()))?;
+        let mut targets = vec![(id, entry)];
+        if cascade {
+            let mut subs: Vec<_> = agents
+                .iter()
+                .filter(|(_, e)| e.agent.lead.as_ref() == Some(id))
+                .collect();
+            subs.sort_by(|a, b| a.0.cmp(b.0));
+            targets.extend(subs);
+        }
+        let mut states = Vec::new();
+        for (agent_id, entry) in targets {
+            // 已经暂停的再暂停：不换暂停人，也不推事件。
+            let changed = entry.paused.send_if_modified(|p| {
+                if p.is_some() == by.is_some() {
+                    return false;
+                }
+                p.clone_from(&by);
+                true
+            });
+            let paused_by = entry.paused.borrow().clone();
+            if changed {
+                self.shared.emit(RuntimeEvent::AgentPauseChanged {
+                    agent_id: agent_id.clone(),
+                    paused_by: paused_by.clone(),
+                });
+            }
+            states.push(PauseState {
+                agent_id: agent_id.clone(),
+                paused_by,
+            });
+        }
+        Ok(states)
+    }
+
+    /// 暂停着的员工（D-57），按 id 排。
+    pub fn paused_agents(&self) -> Vec<PauseState> {
+        let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());
+        let mut list: Vec<PauseState> = agents
+            .iter()
+            .filter_map(|(id, e)| {
+                e.paused.borrow().clone().map(|by| PauseState {
+                    agent_id: id.clone(),
+                    paused_by: Some(by),
+                })
+            })
+            .collect();
+        list.sort_by(|a, b| a.agent_id.as_str().cmp(b.agent_id.as_str()));
+        list
     }
 
     /// 停掉一个数字员工并从组织里拿掉（在线改组织，`docs/ip/m2-spec.md` D-42）。

@@ -1,7 +1,7 @@
 # M2 规格：Slack 渠道、MCP 服务端、Codex 引擎
 
 > **这是活文档。** 接口、表结构、行为有变化时，先改这里，再改代码，两者放在同一个 PR 里。
-> 当前版本：v0.43（2026-11-29）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-51（聊天附件，backlog F-23 ⑥ 第一步，v0.38）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-52（补齐推送事件：费用、报告、定时任务，backlog F-23 ⑩，v0.39）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-53（按员工记账、只读的模型槽列表、员工的能力，backlog F-23 ⑭，v0.40）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-54（对话列表分来源、不被小兵淹没，小兵插话，backlog F-23 ⑪ 第二步，v0.41）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-55（按重要度倾斜预算、岗位预算用满的反馈，backlog F-23 ④ 第二步，v0.42）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-56（PDF、Word 附件转成文字，backlog F-23 ⑥ 第二步，v0.43）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
+> 当前版本：v0.44（2026-11-29）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-51（聊天附件，backlog F-23 ⑥ 第一步，v0.38）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-52（补齐推送事件：费用、报告、定时任务，backlog F-23 ⑩，v0.39）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-53（按员工记账、只读的模型槽列表、员工的能力，backlog F-23 ⑭，v0.40）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-54（对话列表分来源、不被小兵淹没，小兵插话，backlog F-23 ⑪ 第二步，v0.41）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-55（按重要度倾斜预算、岗位预算用满的反馈，backlog F-23 ④ 第二步，v0.42）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-56（PDF、Word 附件转成文字，backlog F-23 ⑥ 第二步，v0.43）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-57（暂停、恢复员工，叫停组长时连带小兵，backlog F-23 ⑪ 第三步，v0.44）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
 
 ## 0. 怎么改这份文档
 
@@ -939,7 +939,7 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 
 - 每台设备一档权限：`daily`（日常）或 `admin`（管理）。新配对的设备是 `daily`；D-30 之前存下、没有这一项的设备也按 `daily` 算。共用令牌（以及本机不设令牌时）等同 `admin`。
 - `/ws` 每个请求先看权限：`admin` 什么都能做；`daily` 只能用 `ws.rs` 里 `daily_allows` 列出的请求类型，其余回错误“这台设备是‘日常’权限…”。没列出的都算 `admin`，以后新加的请求类型也一样，要给日常设备用得明确加进去（默认拒绝）。
-- `daily` 能用的：`list_roles`、`list_agents`、`spend_today`、`list_threads`、`history`、`search`、`route`、`send`（D-51 起可以带附件）、`upload_attachment`、`read_attachment`、`list_tasks`、`create_task`、`update_task`、`list_approvals`、`resolve_approval`、`list_reports`、`read_report`、`who_am_i`，外加两个只读的：`list_rules`（新对话默认要不要自动分派，看有没有路由规则）、`list_memory_off_threads`（对话页顶上显示这个对话进不进岗位记忆），以及星图上拖员工换轨道的 `list_orbit_pins`、`set_orbit_pins`（D-40）和只读的进度表 `list_progress`（D-43），星图上调星球大小的 `list_agent_importance`、`set_agent_importance`、`clear_agent_importance` 和只读的 `list_resource_contention`（D-47），以及只读的定时任务表 `list_schedules`（D-48）和叫停员工手上工作的 `stop_agent`（D-49）。改路由规则、规则草案、定时任务（立即运行、在线改，D-46）、记忆（看、改、抹掉、清空、开关对话记忆）、设备管理，以及只读的模型槽列表 `list_model_slots`（D-53，只有管理设备的表单用）都只给 `admin`。
+- `daily` 能用的：`list_roles`、`list_agents`、`spend_today`、`list_threads`、`history`、`search`、`route`、`send`（D-51 起可以带附件）、`upload_attachment`、`read_attachment`、`list_tasks`、`create_task`、`update_task`、`list_approvals`、`resolve_approval`、`list_reports`、`read_report`、`who_am_i`，外加两个只读的：`list_rules`（新对话默认要不要自动分派，看有没有路由规则）、`list_memory_off_threads`（对话页顶上显示这个对话进不进岗位记忆），以及星图上拖员工换轨道的 `list_orbit_pins`、`set_orbit_pins`（D-40）和只读的进度表 `list_progress`（D-43），星图上调星球大小的 `list_agent_importance`、`set_agent_importance`、`clear_agent_importance` 和只读的 `list_resource_contention`（D-47），以及只读的定时任务表 `list_schedules`（D-48）和叫停员工手上工作的 `stop_agent`、`pause_agent`、`resume_agent`、`list_paused_agents`（D-57）（D-49）。改路由规则、规则草案、定时任务（立即运行、在线改，D-46）、记忆（看、改、抹掉、清空、开关对话记忆）、设备管理，以及只读的模型槽列表 `list_model_slots`（D-53，只有管理设备的表单用）都只给 `admin`。
 - 新请求 `set_device_scope {device_id, scope}`，要 `admin`，回改完后的 `DeviceInfo[]`。`DeviceInfo` 和 `who_am_i` 的回复多了 `scope`；`who_am_i` 原来的 `can_manage_devices` 去掉。
 - 每个请求按设备现在的名字和权限算：改名、改权限后，连着的连接下一个请求就生效，不用重连；吊销到断开之间的请求一律拒绝。
 - 管理设备可以改所有设备的权限，包括自己；共用令牌一直是 `admin`，不会把自己锁在外面。
@@ -1220,7 +1220,7 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
   - 任务的状态不动：人叫停是人的决定，要改成受阻还是取消，人在任务页改。
 - **竞态**：一批工作做完的那一刻来的叫停不会留到下一批，免得把新来的活误停。
 - **App**：收到 `turn_cancelled` 时去掉“正在处理”和打到一半的回复，对话页提示“<谁> 叫停了 <员工> 的这轮工作”。叫停按钮、小兵面板的暂停和全停还没接，留给前端。
-- **没做的**：清单里的 `pause_sub_agent`、`resume_sub_agent`、`stop_sub_agent`、`cascade_sub_agents` 跟第 11 项（执行小兵）一起做；单兵失败不拖垮同组，现在每位员工本来就是各自的任务。
+- **没做的**：清单里的 `pause_sub_agent`、`resume_sub_agent`、`stop_sub_agent`、`cascade_sub_agents` 跟第 11 项（执行小兵）一起做，见 D-57（对所有员工都能用的 `pause_agent`、`resume_agent`，`stop_agent` 加 `cascade`）；单兵失败不拖垮同组，现在每位员工本来就是各自的任务。
 - 不加 `ip bench`：每一轮多等一个 `watch` 通道的变更，没有新的热路径。`ip bench agents` 照旧要过。
 - 测试：运行时（假模型每片等 300 毫秒：空闲时叫停什么都不做、叫停不存在的员工报错；在做的那一轮停下、排着的清掉、`turn_cancelled` 带上清掉的对话、对话里留一句、记一行不成功的轮次、实时状态清空，之后来的消息照常做完）；外部引擎（假 Codex 起一个 `sleep 30` 子进程，叫停后子进程也被终止；去掉整组终止时这个测试失败）；`/ws`（日常设备能 `stop_agent`）。都在假模型、假引擎上。
 
@@ -1400,6 +1400,27 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 - 不加 `ip bench`：转文字只在上传时做一次；员工的一轮只在对话里有 PDF、Word 时多查一次库。
 - 测试：转文字（英文 PDF、嵌入中文字体的 PDF、预置中文字体的 PDF、docx 的段落和表格，坏文件只报错不崩，空行和长度）；子进程（编好的 `ip` 跑隐藏子命令，坏文件退出码非 0、不出现在帮助里；主机起子进程拿到文字，失败只算没转出字）；存储（带文字存、按 id 取，NUL 换掉）；`/ws`（日常设备上传 PDF、docx，按内容认类型，存下文字，坏的照样存）；交给模型（转出来的文字写进消息、太长截掉、没转出字写说明、只取要用的；真的一轮里模型收到文字）。都在假模型、假主机上。
 
+### D-57 暂停、恢复员工，叫停组长时连带小兵 · 提议（backlog F-23 ⑪ 第三步）
+
+背景：方案 `docs/ip/sub-agents-design.md` 3.4 节和第 5 节第 3 步，在 D-49 上加。小兵面板要能暂停、恢复某个小兵；组长喊停时麾下小兵一起停。暂停对所有员工都能用，不只是小兵。
+
+- **新请求**（都是日常权限：只停、不多花钱，和 `stop_agent` 一样日常设备随时能用）：
+  - `pause_agent { agent_id, author?, cascade? }`：把员工标成暂停。手上这一轮马上停下，停法和 D-49 的叫停一样（模型流断开、外部引擎整组终止、进行中的工具调用丢弃），但排着的不清。暂停期间来的消息留在收件箱里，不开始。`author` 和 `stop_agent` 一样，配对设备发来的换成设备名。
+  - `resume_agent { agent_id, cascade? }`：去掉暂停。被暂停打断的那一轮从对话里重新做一遍（人说的话还在对话里），排着的接着做，次序不变。
+  - `list_paused_agents`：暂停着的员工，按 id 排。
+  - 前两个回复 `PauseState[]`（新类型 `PauseState { agent_id, paused_by? }`，`paused_by` 是谁暂停的，没暂停时不出现）：先是这位员工，`cascade` 时后面跟着麾下小兵（按 id 排）。已经暂停的再暂停不变（不换暂停人、不推事件），没暂停的恢复也不变，都不报错。员工不存在时报错。
+- **`stop_agent` 加 `cascade?`**：`true` 时麾下小兵一起叫停，各自按 D-49 停下、清掉排着的。回复的 `StopOutcome` 多一项 `sub_agents?`：连带叫停了哪些小兵（手上没活的也列上，没有时不出现）；`running`、`queued` 还是组长自己的。
+- **暂停停下的这一轮**：
+  - 照样在 `turns` 表记一行，`ok = false`、`error = "被 <谁> 暂停"`。
+  - 对话里留一句系统消息（`Notice::TurnCancelled`）：“<谁> 暂停了 <员工>，这轮先停下，恢复后接着做。”
+  - 推 `turn_cancelled`，多一项 `paused: true`（叫停时不出现），`dropped` 为空。
+  - 这一轮回到排队里（实时状态的 `queued`），恢复后最先做。
+- **新事件 `agent_pause_changed { agent_id, paused_by? }`**：员工被暂停（`paused_by` 是谁）或恢复（不带 `paused_by`）时推，连带的小兵各推一条。只在状态真的变了时推。
+- **暂停时叫停**：排着的照 D-49 清掉（包括被暂停打断的那一轮），员工还是暂停着，要人恢复。叫停和恢复几乎同时到时算叫停。
+- **暂停只在内存里**（维护者定）：重启后都恢复正常，不存库，也不进 `org.console`。员工被拿掉（D-42）时暂停跟着没了。
+- 不加 `ip bench`：每一轮开始前和进行中各多看一个 `watch` 通道，没有新的热路径。`ip bench agents` 照旧要过。
+- 测试：运行时（假模型每片等 300 毫秒：做到一半暂停，`turn_cancelled` 带 `paused`、记一行“被 张三 暂停”、再暂停不换暂停人；暂停期间来的消息不开始、实时状态里两条都排着；恢复后两条按次序做完。暂停时叫停：排着的清掉、还暂停着，恢复后新来的照常做。连带：不带 `cascade` 只停组长；带上时组长和小兵一起暂停、恢复，叫停组长时小兵在做的那一轮停下、`sub_agents` 列出两个小兵）；`/ws`（日常设备能 `pause_agent`、`resume_agent`、`list_paused_agents`、带 `cascade` 的 `stop_agent`；暂停人记成设备名；暂停不存在的员工报错）。都在假模型、假主机上。
+
 ---
 
 ## 10. 浏览器
@@ -1462,3 +1483,4 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 | 2026-11-29 | v0.41 | 新增 D-54（提议，backlog F-23 ⑪ 第二步）：`ThreadSummary.kind`（新类型 `ThreadKind`）；`list_threads` 默认不带小兵的对话，加 `include_sub_agents`、`agent_id`；是不是任务对话走迁移 0006 的索引 `tasks_by_thread`；小兵插话走现有的 `send`。只在假模型、假主机上测过 |
 | 2026-11-29 | v0.42 | 新增 D-55（提议，backlog F-23 ④ 第二步）：岗位今天用到每日预算的 80% 时，要升级的那一轮只有协调员和重要度 ≥ 70% 的员工保留升级模型；岗位预算用满时推 `resource_contention`（新的 `kind: role_budget_cap`、`disposition: paused`、可选字段 `budget: RoleBudget`），预算又够用时推空队伍。D-47 的“还没做”跟着改。只在假模型、假主机上测过 |
 | 2026-11-29 | v0.43 | 新增 D-56（提议，backlog F-23 ⑥ 第二步）：PDF、docx 上传时在子进程（`ip attachment-text`）里转成文字，存进 `attachments.text`（迁移 0007），员工的每一轮当文字附件交给模型；新的附件类型 docx；依赖 `lopdf`、`zip`、`roxmltree`。D-51 的“还没做”跟着改。只在假模型、假主机上测过 |
+| 2026-11-29 | v0.44 | 新增 D-57（提议，backlog F-23 ⑪ 第三步）：`pause_agent`、`resume_agent`、`list_paused_agents`（日常权限）和新类型 `PauseState`；`stop_agent` 加 `cascade`，`StopOutcome` 加 `sub_agents`；`turn_cancelled` 加 `paused`；新事件 `agent_pause_changed`。暂停只在内存里。D-49 的“没做的”跟着改。v0.42 留给开着的 #99（D-55）。只在假模型、假主机上测过 |
