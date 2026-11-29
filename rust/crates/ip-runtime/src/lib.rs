@@ -27,9 +27,12 @@ pub mod progress;
 mod prompt;
 #[cfg(test)]
 mod sub_agent_tests;
+pub mod sub_agents;
 pub mod team;
 #[cfg(test)]
 mod team_tests;
+#[cfg(test)]
+mod temp_sub_agent_tests;
 #[cfg(test)]
 mod tests;
 mod work;
@@ -302,6 +305,8 @@ pub(crate) struct Shared {
     pub gates: gate::Gates,
     /// 今天预算用满了的岗位（D-55），`budget_cap.rs`。
     pub(crate) budget_caps: budget_cap::BudgetCaps,
+    /// 建、删临时小兵的一方（D-59）；不是按 ip.yaml 启动的主机没有。
+    pub(crate) sub_agent_host: RwLock<Option<Arc<dyn sub_agents::SubAgentHost>>>,
     agents: Weak<AgentTable>,
 }
 
@@ -481,6 +486,7 @@ impl Runtime {
                 importance,
                 gates,
                 budget_caps: budget_cap::BudgetCaps::default(),
+                sub_agent_host: RwLock::default(),
                 agents: Arc::downgrade(&agents),
             }),
             agents,
@@ -956,7 +962,14 @@ impl Runtime {
     }
 
     /// 停止所有员工：关闭收件箱，等正在进行的一轮做完。
+    /// 装上建、删临时小兵的一方（D-59）。组长的 `spawn_sub_agent` 经它建小兵，小兵的任务结项后经它收起。
+    pub fn set_sub_agent_host(&self, host: Option<Arc<dyn sub_agents::SubAgentHost>>) {
+        *self.shared.sub_agent_host.write().unwrap_or_else(|p| p.into_inner()) = host;
+    }
+
     pub async fn shutdown(&self) {
+        // 建小兵的一方一般拿着整个服务（也就拿着运行时）：先放掉，免得互相拿着谁都释放不了。
+        self.set_sub_agent_host(None);
         let tasks: Vec<JoinHandle<()>> = {
             let mut agents = self.agents.write().unwrap_or_else(|p| p.into_inner());
             agents.drain().map(|(_, e)| e.task).collect()

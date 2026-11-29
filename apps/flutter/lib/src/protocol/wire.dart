@@ -3041,6 +3041,8 @@ final class Role {
     this.coordinator,
     this.approveCompletion,
     this.reportPlan,
+    this.spawnSubAgents,
+    this.maxSubAgents,
   });
 
   factory Role.fromJson(Map<String, Object?> j) => Role(
@@ -3052,6 +3054,8 @@ final class Role {
     coordinator: j['coordinator'] == null ? null : j['coordinator'] as bool,
     approveCompletion: j['approve_completion'] == null ? null : j['approve_completion'] as bool,
     reportPlan: j['report_plan'] == null ? null : j['report_plan'] as bool,
+    spawnSubAgents: j['spawn_sub_agents'] == null ? null : j['spawn_sub_agents'] as bool,
+    maxSubAgents: j['max_sub_agents'] == null ? null : j['max_sub_agents'] as num,
   );
 
   final RoleId id;
@@ -3078,6 +3082,13 @@ final class Role {
   /// 每个任务多几次工具调用，所以按岗位开。是 false 时不出现在协议里。
   final bool? reportPlan;
 
+  /// 这个岗位的组长有 `spawn_sub_agent` 工具，能自己派临时小兵做一段子任务（`docs/ip/m2-spec.md` D-59）。
+  /// 每个小兵是一位新员工、从零读任务说明，会多花钱，所以按岗位开，默认关。是 false 时不出现在协议里。
+  final bool? spawnSubAgents;
+
+  /// 每位组长同时最多几个临时小兵；省略时 [`DEFAULT_MAX_SUB_AGENTS`]。
+  final num? maxSubAgents;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
@@ -3087,6 +3098,8 @@ final class Role {
     'coordinator': ?coordinator,
     'approve_completion': ?approveCompletion,
     'report_plan': ?reportPlan,
+    'spawn_sub_agents': ?spawnSubAgents,
+    'max_sub_agents': ?maxSubAgents,
   };
 }
 

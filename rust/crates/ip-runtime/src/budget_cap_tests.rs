@@ -27,6 +27,8 @@ fn role(budget: Option<f64>) -> Role {
         coordinator: false,
         approve_completion: false,
         report_plan: false,
+        spawn_sub_agents: false,
+        max_sub_agents: None,
     }
 }
 

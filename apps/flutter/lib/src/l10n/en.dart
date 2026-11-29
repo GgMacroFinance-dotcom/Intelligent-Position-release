@@ -589,6 +589,8 @@ const Map<String, String> en = {
   '每日预算，美元（可选）': 'Daily budget, USD (optional)',
   '要在主机的端点 prices 里登记了价格': "The model needs prices registered in the host's endpoint",
   '派给这个岗位的任务做完要我验收': 'Tasks for this role need my approval when done',
+  '组长能自己派临时小兵': 'Leads can spawn temporary sub-agents',
+  '子任务能独立做时拆给临时小兵，做完自动收起；每位组长同时最多 {n} 个，每个小兵另花钱': 'Independent subtasks go to temporary sub-agents that are removed when done; up to {n} per lead at a time, each one costs extra',
   '员工自报计划：开工先列步骤、做一步报一步': 'Agents report a plan: list the steps first, then report each one',
   '进度条按计划走，哪一步要你拍板会提前列出来；每个任务多几次工具调用': 'Progress follows the plan and steps that need your decision are shown ahead of time; costs a few extra tool calls per task',
   '协调岗位（星图中心的太阳，最多一个）': 'Coordinator role (the Sun at the center of the star map, at most one)',

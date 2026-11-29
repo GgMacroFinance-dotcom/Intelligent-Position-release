@@ -499,6 +499,12 @@ impl Shared {
         }
         self.store.put_task(task.clone()).await?;
         self.emit(RuntimeEvent::TaskChanged { task: task.clone() });
+        // 临时小兵的任务结项了：等他这一轮做完收起（D-59）。
+        if task.status.is_closed()
+            && let Some(assignee) = &task.assignee
+        {
+            self.retire_when_idle(assignee);
+        }
         Ok(task)
     }
 }

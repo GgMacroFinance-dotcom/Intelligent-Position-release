@@ -402,6 +402,9 @@ impl AgentConfig {
     }
 }
 
+/// 岗位的 `max_sub_agents` 最多能写多少（D-59）：再多一轮里就能拆出一堆小兵花钱。
+pub const MAX_SUB_AGENTS_LIMIT: u32 = 10;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("读取配置文件 {0} 失败：{1}")]
@@ -432,6 +435,8 @@ pub enum ConfigError {
     UnknownRole(String, String),
     #[error("小兵 `{0}`：{1}")]
     SubAgent(String, String),
+    #[error("岗位 `{0}`：{1}")]
+    RoleSubAgents(String, String),
     #[error("路由规则错误：{0}")]
     Router(#[from] ip_router::RouterError),
     #[error("MCP 服务器 `{0}` 限定的岗位 `{1}` 不存在")]
@@ -682,6 +687,20 @@ impl Config {
     /// 组长麾下的小兵（D-50）：只有两层，和组长同一个岗位，协调员不带小兵；小兵的几项只有小兵能写。
     fn validate_sub_agents(&self, org: &OrgSpec, known_model: &dyn Fn(&str) -> bool) -> Result<(), ConfigError> {
         let bad = |id: &str, why: String| Err(ConfigError::SubAgent(id.to_string(), why));
+        // 临时小兵（D-59）：协调员不带小兵；上限 1 到 [`MAX_SUB_AGENTS_LIMIT`]。
+        for r in &org.roles {
+            let role_bad = |why: &str| Err(ConfigError::RoleSubAgents(r.id.to_string(), why.into()));
+            if r.spawn_sub_agents && r.coordinator {
+                return role_bad("协调员不带小兵，不能写 spawn_sub_agents");
+            }
+            if let Some(n) = r.max_sub_agents
+                && !(1..=MAX_SUB_AGENTS_LIMIT).contains(&n)
+            {
+                return role_bad(&format!(
+                    "max_sub_agents 要在 1 到 {MAX_SUB_AGENTS_LIMIT} 之间，现在是 {n}"
+                ));
+            }
+        }
         for a in &self.agents {
             let Some(lead_id) = &a.lead else {
                 let only = [
