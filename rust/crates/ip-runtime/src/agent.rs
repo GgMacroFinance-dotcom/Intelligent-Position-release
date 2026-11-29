@@ -294,7 +294,7 @@ impl Worker {
         cost: &mut f64,
     ) -> Result<u32, TurnError> {
         // 小兵可以换掉岗位的默认模型（D-50）；升级模型照旧用岗位的。
-        // 岗位预算紧张时（D-54），只有协调员和重要度高的员工保留升级模型，其余退回默认模型。
+        // 岗位预算紧张时（D-55），只有协调员和重要度高的员工保留升级模型，其余退回默认模型。
         let default = self.agent.model.as_ref().unwrap_or(&self.role.model.default);
         let slot = match (&self.role.model.escalate, escalate) {
             (Some(big), true) if self.keeps_escalate().await? => big,
@@ -536,7 +536,7 @@ impl Worker {
         Ok(true)
     }
 
-    /// 这一轮要升级时能不能用升级模型（D-54）：岗位没设预算、或今天还没用到 [`budget::TIGHT_SHARE`] 时都能；
+    /// 这一轮要升级时能不能用升级模型（D-55）：岗位没设预算、或今天还没用到 [`budget::TIGHT_SHARE`] 时都能；
     /// 紧张了只有协调员和人调的重要度不低于 [`budget::KEEP_ESCALATE_IMPORTANCE`] 的能。
     async fn keeps_escalate(&self) -> Result<bool, TurnError> {
         let Some(limit) = self.role.budget_per_day_usd.filter(|l| *l > 0.0) else {
@@ -558,7 +558,7 @@ impl Worker {
         Ok(keep)
     }
 
-    /// 岗位设了每日预算且今天已用满时，不再调用模型；推一次岗位预算用满的反馈（D-54）。
+    /// 岗位设了每日预算且今天已用满时，不再调用模型；推一次岗位预算用满的反馈（D-55）。
     /// 又能调了（换日、调高了预算），清掉这个岗位用满的反馈。
     async fn check_budget(&self) -> Result<(), TurnError> {
         let Some(limit) = self.role.budget_per_day_usd else {

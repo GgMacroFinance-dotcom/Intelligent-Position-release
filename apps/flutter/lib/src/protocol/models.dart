@@ -216,7 +216,7 @@ class Contention {
     ],
   );
 
-  /// 争的是什么：`concurrency_cap`（模型端点的并发上限，D-47）或 `role_budget_cap`（岗位今天的预算用满了，D-54）。
+  /// 争的是什么：`concurrency_cap`（模型端点的并发上限，D-47）或 `role_budget_cap`（岗位今天的预算用满了，D-55）。
   final String kind;
 
   /// 争的是哪一份资源：`concurrency_cap` 时是模型端点名，`role_budget_cap` 时是岗位 id。
@@ -250,7 +250,7 @@ class ContentionSlot {
   /// true 是正在用，false 是在排队。
   final bool running;
 
-  /// 停着：岗位预算用满了（D-54）。
+  /// 停着：岗位预算用满了（D-55）。
   final bool paused;
   final String? waitingBehindAgentId;
   final String reason;

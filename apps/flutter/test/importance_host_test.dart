@@ -1,4 +1,4 @@
-// 星球大小存在主机上、模型端点满了时的排队（m2-spec D-47，backlog F-23 ④）、岗位预算用满的反馈（D-54）。跑在假主机上。
+// 星球大小存在主机上、模型端点满了时的排队（m2-spec D-47，backlog F-23 ④）、岗位预算用满的反馈（D-55）。跑在假主机上。
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -200,7 +200,7 @@ void main() {
     await h.stop(tester);
   });
 
-  testWidgets('岗位预算用满（D-54）：天穹右上角写停着的员工，点开看到原因；和同名的端点各算各的；预算够了就收起', (tester) async {
+  testWidgets('岗位预算用满（D-55）：天穹右上角写停着的员工，点开看到原因；和同名的端点各算各的；预算够了就收起', (tester) async {
     Map<String, Object?> capped({bool cleared = false}) => {
       'kind': 'role_budget_cap',
       'endpoint': 'research',

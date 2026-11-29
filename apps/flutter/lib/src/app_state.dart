@@ -281,7 +281,7 @@ class AppState extends ChangeNotifier {
     if (kind == null) return null;
     return ResourceContentionSnapshot(
       kind: kind,
-      // 端点名和岗位 id 可能重名：模型端点照旧用端点名，别的种类前面加上种类（D-54）。
+      // 端点名和岗位 id 可能重名：模型端点照旧用端点名，别的种类前面加上种类（D-55）。
       source: kind == ResourceContentionKind.concurrencyCap ? c.endpoint : '${c.kind}:${c.endpoint}',
       occurredAtMs: c.occurredAtMs,
       summary: c.summary,

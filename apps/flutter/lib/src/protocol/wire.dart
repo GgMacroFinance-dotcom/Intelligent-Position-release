@@ -2924,7 +2924,7 @@ final class ResourceContention {
   final ContentionKind kind;
 
   /// 争的是哪一份资源，App 按它区分来源：`concurrency_cap` 时是模型端点（ip.yaml `endpoints` 里的名字），
-  /// `role_budget_cap` 时是岗位 id（D-54）。
+  /// `role_budget_cap` 时是岗位 id（D-55）。
   final String endpoint;
 
   /// 端点同时在途的上限；`role_budget_cap` 时是 0。
@@ -2939,7 +2939,7 @@ final class ResourceContention {
   /// 各最多 [`MAX_LISTED`] 位；岗位预算用满时是这个岗位停下的员工（`paused`）。空的表示这份资源不挤了。
   final List<ContentionEntry> queue;
 
-  /// 岗位预算用满时（`role_budget_cap`，D-54）的账：哪个岗位、用了多少、上限多少。别的种类不带。
+  /// 岗位预算用满时（`role_budget_cap`，D-55）的账：哪个岗位、用了多少、上限多少。别的种类不带。
   final RoleBudget? budget;
 
   Map<String, Object?> toJson() => {
@@ -3013,7 +3013,7 @@ final class Role {
   };
 }
 
-/// 岗位预算用满时的账（D-54）。
+/// 岗位预算用满时的账（D-55）。
 final class RoleBudget {
   const RoleBudget({required this.roleId, required this.spentUsd, required this.limitUsd});
 

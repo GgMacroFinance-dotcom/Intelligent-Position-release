@@ -3392,7 +3392,7 @@ class _ContentionStrip extends StatelessWidget {
       for (final e in snapshot.queue)
         if (e.disposition == ResourceQueueDisposition.queued) e,
     ];
-    // 岗位预算用满（D-54）：没有排队的，列停着的。
+    // 岗位预算用满（D-55）：没有排队的，列停着的。
     final paused = [
       for (final e in snapshot.queue)
         if (e.disposition == ResourceQueueDisposition.paused) e,

@@ -274,7 +274,7 @@ pub(crate) struct Shared {
     pub importance: Arc<gate::Importance>,
     /// 各模型端点满了时的队伍（D-47）。
     pub gates: gate::Gates,
-    /// 今天预算用满了的岗位（D-54），`budget_cap.rs`。
+    /// 今天预算用满了的岗位（D-55），`budget_cap.rs`。
     pub(crate) budget_caps: budget_cap::BudgetCaps,
     agents: Weak<AgentTable>,
 }
@@ -545,7 +545,7 @@ impl Runtime {
         self.shared.republish_budget_caps();
     }
 
-    /// 现在的资源争用：有人在排队的模型端点（D-47），和今天预算用满了的岗位（D-54）。
+    /// 现在的资源争用：有人在排队的模型端点（D-47），和今天预算用满了的岗位（D-55）。
     pub fn contention(&self) -> Vec<ResourceContention> {
         let mut all = self.shared.gates.contended();
         all.extend(self.shared.budget_contention());
@@ -788,7 +788,7 @@ impl Runtime {
             let mut dir = self.shared.directory.write().unwrap_or_else(|p| p.into_inner());
             dir.roles.insert(id, role);
         }
-        // 岗位改了（比如在线调高了预算，D-44）：用满的反馈该清的清掉（D-54）。
+        // 岗位改了（比如在线调高了预算，D-44）：用满的反馈该清的清掉（D-55）。
         if !self.shared.budget_contention().is_empty()
             && let Ok(handle) = tokio::runtime::Handle::try_current()
         {

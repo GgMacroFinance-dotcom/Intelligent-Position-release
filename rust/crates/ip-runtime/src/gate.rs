@@ -35,7 +35,7 @@ pub const MAX_LISTED: usize = 32;
 pub struct ResourceContention {
     pub kind: ContentionKind,
     /// 争的是哪一份资源，App 按它区分来源：`concurrency_cap` 时是模型端点（ip.yaml `endpoints` 里的名字），
-    /// `role_budget_cap` 时是岗位 id（D-54）。
+    /// `role_budget_cap` 时是岗位 id（D-55）。
     pub endpoint: String,
     /// 端点同时在途的上限；`role_budget_cap` 时是 0。
     pub capacity: u32,
@@ -46,13 +46,13 @@ pub struct ResourceContention {
     /// 先列正在用的（`prioritized`，按拿到位置的先后），再按放行顺序列排队的（`queued`），
     /// 各最多 [`MAX_LISTED`] 位；岗位预算用满时是这个岗位停下的员工（`paused`）。空的表示这份资源不挤了。
     pub queue: Vec<ContentionEntry>,
-    /// 岗位预算用满时（`role_budget_cap`，D-54）的账：哪个岗位、用了多少、上限多少。别的种类不带。
+    /// 岗位预算用满时（`role_budget_cap`，D-55）的账：哪个岗位、用了多少、上限多少。别的种类不带。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub budget: Option<RoleBudget>,
 }
 
-/// 岗位预算用满时的账（D-54）。
+/// 岗位预算用满时的账（D-55）。
 #[derive(Clone, Debug, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export)]
 pub struct RoleBudget {
@@ -68,7 +68,7 @@ pub struct RoleBudget {
 pub enum ContentionKind {
     /// 模型端点的并发上限（D-47）。
     ConcurrencyCap,
-    /// 岗位今天的预算用满了，这个岗位的员工停下（D-54）。
+    /// 岗位今天的预算用满了，这个岗位的员工停下（D-55）。
     RoleBudgetCap,
 }
 
@@ -80,7 +80,7 @@ pub enum QueueDisposition {
     Prioritized,
     /// 在排队。
     Queued,
-    /// 停着：岗位预算用满了（D-54）。
+    /// 停着：岗位预算用满了（D-55）。
     Paused,
 }
 

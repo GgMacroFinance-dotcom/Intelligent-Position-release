@@ -9,7 +9,7 @@ import type { RoleBudget } from "./RoleBudget";
 export type ResourceContention = { kind: ContentionKind, 
 /**
  * 争的是哪一份资源，App 按它区分来源：`concurrency_cap` 时是模型端点（ip.yaml `endpoints` 里的名字），
- * `role_budget_cap` 时是岗位 id（D-54）。
+ * `role_budget_cap` 时是岗位 id（D-55）。
  */
 endpoint: string, 
 /**
@@ -26,6 +26,6 @@ summary: string,
  */
 queue: Array<ContentionEntry>, 
 /**
- * 岗位预算用满时（`role_budget_cap`，D-54）的账：哪个岗位、用了多少、上限多少。别的种类不带。
+ * 岗位预算用满时（`role_budget_cap`，D-55）的账：哪个岗位、用了多少、上限多少。别的种类不带。
  */
 budget?: RoleBudget, };

@@ -1,4 +1,4 @@
-//! 岗位预算用满的反馈（`docs/ip/m2-spec.md` D-54，桌面外壳后端适配清单第 4 项第二步）。
+//! 岗位预算用满的反馈（`docs/ip/m2-spec.md` D-55，桌面外壳后端适配清单第 4 项第二步）。
 //!
 //! 员工要调模型时岗位今天的预算已经用满（`check_budget` 拒了），记下这个岗位，推一次
 //! `resource_contention`（`kind: role_budget_cap`），列出这个岗位的员工（含小兵），都是 `paused`。

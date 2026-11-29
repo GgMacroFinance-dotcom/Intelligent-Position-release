@@ -18,7 +18,7 @@
 //    - 排队的样子以 `resource_contention` 事件推来（`list_resource_contention` 连上时拉一次），
 //      [LiveContentionFeed] 收着，天穹顶上和员工三栏窗口的重要度卡片里显示。
 //
-// 3. 第二步（主机已做，m2-spec D-54）：
+// 3. 第二步（主机已做，m2-spec D-55）：
 //    - 岗位今天花到每日预算的 80% 算紧张：要升级的那一轮，只有协调员和重要度 ≥ 70% 的员工还用升级模型，
 //      其余退回默认模型（主机自己按人调的重要度判断，App 不用发什么）；
 //    - 岗位预算用满时主机推 `role_budget_cap`，这个岗位的员工都是 [ResourceQueueDisposition.paused]，
@@ -401,7 +401,7 @@ class LiveContentionFeed implements ContentionFeedbackPort {
     return null;
   }
 
-  /// 这位员工因为哪个来源停着（岗位预算用满，D-54），找不到时为 null。
+  /// 这位员工因为哪个来源停着（岗位预算用满，D-55），找不到时为 null。
   ({ResourceContentionSnapshot snapshot, ResourceQueueEntry entry})? pausedFor(String agentId) {
     for (final s in active) {
       for (final e in s.queue) {

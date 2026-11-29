@@ -2,6 +2,6 @@
 import type { RoleId } from "./RoleId";
 
 /**
- * 岗位预算用满时的账（D-54）。
+ * 岗位预算用满时的账（D-55）。
  */
 export type RoleBudget = { role_id: RoleId, spent_usd: number, limit_usd: number, };
