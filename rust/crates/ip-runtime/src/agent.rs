@@ -324,6 +324,9 @@ impl Worker {
         for step in 1..=max_steps {
             self.shared.live.step(&self.agent.id, step);
             let mut history = self.load(thread).await?;
+            if step == 1 {
+                files.paths = self.place_attachments(&history).await;
+            }
             self.fetch_files(&history, &mut files).await;
             if prompt_parts.is_none() {
                 let team = self.team_context(thread, team::task_text(&self.agent, &history)).await;
@@ -422,6 +425,28 @@ impl Worker {
             .store
             .thread_messages(thread, None, self.shared.config.history_limit)
             .await?)
+    }
+
+    /// 有工作目录的员工：把对话里人发的附件放进工作目录（D-58），回附件 id → 相对路径。没有工作目录时为空。
+    async fn place_attachments(&self, history: &[Message]) -> std::collections::HashMap<ip_core::AttachmentId, String> {
+        let Some(workspace) = self.toolbox.as_ref().map(Toolbox::workspace) else {
+            return Default::default();
+        };
+        let attachments = prompt::recent_attachments(history);
+        if attachments.is_empty() {
+            return Default::default();
+        }
+        let store = &self.shared.store;
+        crate::attachment_files::place(workspace, &attachments, |ids| async move {
+            match store.attachment_data(&ids).await {
+                Ok(found) => found.into_iter().map(|(id, (_, data))| (id, data)).collect(),
+                Err(e) => {
+                    tracing::warn!(agent = %self.agent.id, error = %e, "读附件失败，这一轮不放进工作目录");
+                    Default::default()
+                }
+            }
+        })
+        .await
     }
 
     /// 取这一轮要交给模型的附件内容（D-51）和 PDF、Word 转出来的文字（D-56）：只取还没取过的。
@@ -701,6 +726,9 @@ impl Worker {
             return Ok(0);
         }
         let mut input = prompt::transcript(None, &fresh, self.shared.config.utc_offset_minutes);
+        // 人发的附件放进工作目录，告诉引擎在哪（D-58）。
+        let placed = self.place_attachments(&history).await;
+        input.push_str(&prompt::placed_note(&fresh, &placed));
         let roster = self.shared.roster(&self.agent.id);
         let extras = self.extras().await;
         let team = self.team_context(thread, team::task_text(&self.agent, &history)).await;
