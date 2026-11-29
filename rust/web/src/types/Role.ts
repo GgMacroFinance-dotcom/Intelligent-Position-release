@@ -31,4 +31,13 @@ approve_completion?: boolean,
  * 这个岗位的员工有 `update_plan` 工具，开工先列计划、做一步报一步，主机按计划估进度（`docs/ip/m2-spec.md` D-45）。
  * 每个任务多几次工具调用，所以按岗位开。是 false 时不出现在协议里。
  */
-report_plan?: boolean, };
+report_plan?: boolean, 
+/**
+ * 这个岗位的组长有 `spawn_sub_agent` 工具，能自己派临时小兵做一段子任务（`docs/ip/m2-spec.md` D-59）。
+ * 每个小兵是一位新员工、从零读任务说明，会多花钱，所以按岗位开，默认关。是 false 时不出现在协议里。
+ */
+spawn_sub_agents?: boolean, 
+/**
+ * 每位组长同时最多几个临时小兵；省略时 [`DEFAULT_MAX_SUB_AGENTS`]。
+ */
+max_sub_agents?: number, };

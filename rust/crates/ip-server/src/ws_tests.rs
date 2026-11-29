@@ -69,6 +69,8 @@ async fn start_with_schedules(
         coordinator: false,
         approve_completion: false,
         report_plan: false,
+        spawn_sub_agents: false,
+        max_sub_agents: None,
     };
     let runtime = Runtime::new(store, models, RuntimeConfig::default());
     let agent = Agent {
@@ -1927,6 +1929,8 @@ async fn memory_background_task_distills_cooled_threads() {
         coordinator: false,
         approve_completion: false,
         report_plan: false,
+        spawn_sub_agents: false,
+        max_sub_agents: None,
     };
     // 闲置时间设成 0，对话一结束就算凉下来，测试不用等。
     let config = RuntimeConfig {
@@ -2979,6 +2983,96 @@ fn sub_agents_in_ip_yaml_are_validated() {
         let err = err.err().map(|e| e.to_string()).unwrap_or_default();
         assert!(err.contains(why), "{why}: {err}");
     }
+}
+
+/// 岗位开临时小兵的校验（D-59）：协调员不能开，上限 1 到 10。
+#[test]
+fn spawn_sub_agents_on_roles_are_validated() {
+    let with = |extra: &str| {
+        EXAMPLE.replacen(
+            "agents:",
+            &format!("  - id: lead\n    description: 组长岗位\n    model: {{ default: deepseek/deepseek-chat }}\n{extra}agents:"),
+            1,
+        )
+    };
+    let ok = Config::from_yaml(&with("    spawn_sub_agents: true\n    max_sub_agents: 2\n")).unwrap();
+    ok.validate().unwrap();
+    let role = ok.org().roles.into_iter().find(|r| r.id.as_str() == "lead").unwrap();
+    assert!(role.spawn_sub_agents);
+    assert_eq!(role.sub_agent_limit(), 2);
+    for (extra, why) in [
+        ("    coordinator: true\n    spawn_sub_agents: true\n", "协调员不带小兵"),
+        ("    max_sub_agents: 0\n", "1 到 10"),
+        ("    max_sub_agents: 11\n", "1 到 10"),
+    ] {
+        let err = Config::from_yaml(&with(extra)).and_then(|c| c.validate().map(|_| c));
+        let err = err.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(err.contains(why), "{why}: {err}");
+    }
+}
+
+/// 组长派的临时小兵（D-59）走在线改组织：建在组长麾下（临时、存数据库、推 org_changed），收起时删掉；常驻的不自动收。
+#[tokio::test]
+async fn temporary_sub_agents_go_through_online_org_changes() {
+    use ip_runtime::sub_agents::{SpawnRequest, SubAgentHost as _};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (_db, database) = crate::config::test_database();
+    let text = EXAMPLE.replace("api_key_env: DEEPSEEK_API_KEY, ", "");
+    std::fs::write(dir.path().join("ip.yaml"), &text).unwrap();
+    let mut c = Config::load(&dir.path().join("ip.yaml")).unwrap();
+    c.database = database.clone();
+    let app = App::from_config(&c).await.unwrap();
+    let host = crate::org_admin::SubAgentHost(app.clone());
+    let mut events = app.runtime.subscribe();
+
+    let sub = host
+        .spawn(SpawnRequest {
+            lead: "macro-1".into(),
+            role: "macro".into(),
+            name: "CPI 核对兵".into(),
+            specialty: "只核对 CPI 口径".into(),
+        })
+        .await
+        .unwrap();
+    assert!(sub.id.as_str().starts_with("macro-1-tmp-"), "{}", sub.id);
+    assert_eq!(sub.lead.as_ref().map(|l| l.as_str()), Some("macro-1"));
+    assert!(!sub.lifecycle.is_persistent());
+    assert_eq!(sub.specialty.as_deref(), Some("只核对 CPI 口径"));
+    assert!(ip_core::CHARM_STYLES.contains(&sub.charm_style.as_deref().unwrap()));
+    let lead = app
+        .runtime
+        .agents()
+        .into_iter()
+        .find(|a| a.id.as_str() == "macro-1")
+        .unwrap();
+    assert_eq!(sub.tools_enabled, lead.tools_enabled, "工具开关跟组长");
+    let changed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(ip_runtime::RuntimeEvent::OrgChanged { agents, .. }) = events.recv().await
+                && agents.iter().any(|a| a.id == sub.id)
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(changed.is_ok(), "要推 org_changed");
+    let saved = crate::org_admin::load(app.runtime.store()).await;
+    assert!(
+        saved.agents.iter().any(|a| a.id == sub.id.as_str()),
+        "存进数据库，重启后还在"
+    );
+
+    // 常驻的不自动收起。
+    let err = host.retire("macro-1".into()).await.unwrap_err();
+    assert!(err.contains("不是临时小兵"), "{err}");
+
+    host.retire(sub.id.clone()).await.unwrap();
+    assert!(app.runtime.agents().iter().all(|a| a.id != sub.id));
+    let saved = crate::org_admin::load(app.runtime.store()).await;
+    assert!(saved.agents.iter().all(|a| a.id != sub.id.as_str()));
+    app.runtime.shutdown().await;
 }
 
 /// 在线给组长编小兵（D-50）：带 lead 的 create_agent，改专项职责和石雕，组长有小兵时删不掉、换不了岗位。

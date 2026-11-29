@@ -12,7 +12,7 @@ use ip_core::{Agent, AgentId, RoleId, ThreadId};
 use ip_models::ToolSpec;
 use ip_tools::ToolOutput;
 
-use crate::{Runtime, RuntimeError, Shared, memory_tools, plan_tools, work_tools};
+use crate::{Runtime, RuntimeError, Shared, memory_tools, plan_tools, sub_agents, work_tools};
 
 /// 一轮结束后令牌还能用多久：引擎收尾时可能还有正在路上的调用。
 pub const TURN_TOKEN_GRACE: Duration = Duration::from_secs(60);
@@ -27,6 +27,8 @@ pub(crate) struct OrgTools {
     pub memory: bool,
     /// 这个岗位开了自报计划（`report_plan`）：多一个 `update_plan`（D-45）。
     pub plan: bool,
+    /// 这个岗位开了临时小兵（`spawn_sub_agents`）、他不是小兵：多一个 `spawn_sub_agent`，值是他同时最多几个（D-59）。
+    pub spawn: Option<u32>,
     /// 不给员工的 MCP 工具（完整的 `mcp__<服务器>__<工具>` 名）：团队上下文的 `context_get` 等由 harness 调。
     pub hidden: Vec<String>,
 }
@@ -49,6 +51,7 @@ impl OrgTools {
             mcp: setup.mcp.clone(),
             memory: config.memory.enabled_for(&setup.role.id),
             plan: setup.role.report_plan,
+            spawn: (setup.role.spawn_sub_agents && !setup.agent.is_sub_agent()).then(|| setup.role.sub_agent_limit()),
             hidden,
         }
     }
@@ -58,6 +61,9 @@ impl OrgTools {
         let mut tools = work_tools::specs();
         if self.plan {
             tools.push(plan_tools::spec());
+        }
+        if self.spawn.is_some() {
+            tools.push(sub_agents::spec());
         }
         if self.memory {
             tools.extend(memory_tools::specs());
@@ -89,6 +95,11 @@ impl OrgTools {
         }
         if self.plan && name == plan_tools::NAME {
             return Some(plan_tools::call(shared, me, thread, arguments).await);
+        }
+        if let Some(limit) = self.spawn
+            && name == sub_agents::NAME
+        {
+            return Some(sub_agents::call(shared, me, limit, thread, arguments).await);
         }
         if self.memory
             && let Some(out) = memory_tools::call(shared, me, thread, name, arguments).await

@@ -44,6 +44,25 @@ pub struct Role {
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
     pub report_plan: bool,
+    /// 这个岗位的组长有 `spawn_sub_agent` 工具，能自己派临时小兵做一段子任务（`docs/ip/m2-spec.md` D-59）。
+    /// 每个小兵是一位新员工、从零读任务说明，会多花钱，所以按岗位开，默认关。是 false 时不出现在协议里。
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub spawn_sub_agents: bool,
+    /// 每位组长同时最多几个临时小兵；省略时 [`DEFAULT_MAX_SUB_AGENTS`]。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_sub_agents: Option<u32>,
+}
+
+/// 每位组长同时最多几个临时小兵，岗位没写 `max_sub_agents` 时用（维护者 2026-11-28 定）。
+pub const DEFAULT_MAX_SUB_AGENTS: u32 = 3;
+
+impl Role {
+    /// 每位组长同时最多几个临时小兵。
+    pub fn sub_agent_limit(&self) -> u32 {
+        self.max_sub_agents.unwrap_or(DEFAULT_MAX_SUB_AGENTS)
+    }
 }
 
 fn is_false(value: &bool) -> bool {

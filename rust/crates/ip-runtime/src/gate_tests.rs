@@ -23,6 +23,8 @@ fn role(id: &str, coordinator: bool) -> Role {
         coordinator,
         approve_completion: false,
         report_plan: false,
+        spawn_sub_agents: false,
+        max_sub_agents: None,
     }
 }
 

@@ -456,6 +456,74 @@ pub async fn delete_agent(app: &App, id: &AgentId) -> Result<(), String> {
     .await
 }
 
+/// 组长派的临时小兵（D-59）：和 App 在线改组织走同一条路（存数据库、整份校验、推 `org_changed`）。
+pub struct SubAgentHost(pub App);
+
+impl ip_runtime::sub_agents::SubAgentHost for SubAgentHost {
+    fn spawn(
+        &self,
+        req: ip_runtime::sub_agents::SpawnRequest,
+    ) -> ip_runtime::engine::BoxFuture<'_, Result<Agent, String>> {
+        Box::pin(spawn_temporary(&self.0, req))
+    }
+
+    fn retire(&self, id: AgentId) -> ip_runtime::engine::BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            // 只收临时小兵：常驻的由人在 App 里删。
+            let temporary = self
+                .0
+                .runtime
+                .agents()
+                .iter()
+                .any(|a| a.id == id && a.is_sub_agent() && !a.lifecycle.is_persistent());
+            if !temporary {
+                return Err(format!("{id} 不是临时小兵，不自动收起"));
+            }
+            delete_agent(&self.0, &id).await
+        })
+    }
+}
+
+/// 建一个临时小兵：id 是 `<组长>-tmp-<6 位>`，工具开关跟组长，石雕形态轮着挑。
+async fn spawn_temporary(app: &App, req: ip_runtime::sub_agents::SpawnRequest) -> Result<Agent, String> {
+    let lead = app
+        .runtime
+        .agents()
+        .into_iter()
+        .find(|a| a.id == req.lead)
+        .ok_or_else(|| format!("找不到组长 {}", req.lead))?;
+    let mut last = String::new();
+    // id 撞上已有的员工时换一个再试。
+    for _ in 0..3 {
+        let tail = ip_core::ThreadId::new().to_string();
+        let tail = &tail[tail.len() - 6..];
+        let id = AgentId::from(format!("{}-tmp-{tail}", req.lead));
+        let style =
+            ip_core::CHARM_STYLES[usize::from_str_radix(&tail[5..], 16).unwrap_or(0) % ip_core::CHARM_STYLES.len()];
+        match create_agent(
+            app,
+            NewAgent {
+                id,
+                role: req.role.clone(),
+                name: req.name.clone(),
+                tools: lead.tools_enabled,
+                lead: Some(lead.id.clone()),
+                lifecycle: Lifecycle::Ephemeral,
+                specialty: Some(req.specialty.clone()),
+                charm_style: Some(style.to_string()),
+                ..NewAgent::default()
+            },
+        )
+        .await
+        {
+            Ok(a) => return Ok(a),
+            Err(e) if e.ends_with("已经有了") => last = e,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last)
+}
+
 /// 新建一条定时任务，或按 id 整个替换（D-46）。回复改完后的整张表。
 pub async fn save_schedule(app: &App, spec: ScheduleSpec) -> Result<Vec<ScheduleView>, String> {
     change(app, |_base, _current, overlay| {

@@ -70,6 +70,7 @@ class _RoleEditorState extends State<_RoleEditor> {
   );
   late bool _approve = widget.role.approveCompletion;
   late bool _plan = widget.role.reportPlan;
+  late bool _spawn = widget.role.spawnSubAgents;
   late bool _coordinator = widget.role.coordinator;
   bool _saving = false;
   String? _error;
@@ -103,6 +104,7 @@ class _RoleEditorState extends State<_RoleEditor> {
       budgetPerDayUsd: () => budget,
       approveCompletion: _approve,
       reportPlan: _plan,
+      spawnSubAgents: _spawn,
       coordinator: _coordinator,
     );
     setState(() {
@@ -185,11 +187,26 @@ class _RoleEditorState extends State<_RoleEditor> {
                 subtitle: Text(tr('进度条按计划走，哪一步要你拍板会提前列出来；每个任务多几次工具调用')),
               ),
               CheckboxListTile(
+                key: const ValueKey('role-spawn-sub-agents'),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _spawn,
+                onChanged: _coordinator ? null : (v) => setState(() => _spawn = v ?? false),
+                title: Text(tr('组长能自己派临时小兵')),
+                subtitle: Text(
+                  tr('子任务能独立做时拆给临时小兵，做完自动收起；每位组长同时最多 {n} 个，每个小兵另花钱', {'n': '${widget.role.maxSubAgents ?? 3}'}),
+                ),
+              ),
+              CheckboxListTile(
                 key: const ValueKey('role-coordinator'),
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
                 value: _coordinator,
-                onChanged: (v) => setState(() => _coordinator = v ?? false),
+                onChanged: (v) => setState(() {
+                  _coordinator = v ?? false;
+                  // 协调员不带小兵（D-59）。
+                  if (_coordinator) _spawn = false;
+                }),
                 title: Text(tr('协调岗位（星图中心的太阳，最多一个）')),
               ),
               Text(

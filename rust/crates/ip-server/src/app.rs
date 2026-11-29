@@ -427,6 +427,9 @@ impl App {
             app.channels.lock().await.push(handle);
         }
         crate::schedule::load_last(&app).await;
+        // 组长派的临时小兵（D-59）走在线改组织；运行时关停时放掉这份。
+        app.runtime
+            .set_sub_agent_host(Some(Arc::new(crate::org_admin::SubAgentHost(app.clone()))));
         Ok(app)
     }
 }

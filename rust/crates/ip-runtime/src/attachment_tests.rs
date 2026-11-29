@@ -201,6 +201,8 @@ async fn runtime(model: Arc<ScriptedModel>) -> (tempfile::TempDir, Runtime) {
                 coordinator: false,
                 approve_completion: false,
                 report_plan: false,
+                spawn_sub_agents: false,
+                max_sub_agents: None,
             },
             toolbox: None,
             mcp: None,

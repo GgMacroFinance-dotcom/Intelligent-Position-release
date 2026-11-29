@@ -104,6 +104,39 @@ void main() {
     await h.stop(tester);
   });
 
+  testWidgets('临时小兵的开关（D-59）：上限原样带回，勾协调岗位时关掉', (tester) async {
+    final h = _admin();
+    h.host.handlers['list_roles'] = (_) => [
+      {..._role('macro', '宏观研究'), 'max_sub_agents': 2},
+      _role('spare', '备用'),
+    ];
+    await _openRoles(h, tester);
+    await tester.tap(find.byKey(const ValueKey('edit-role-macro')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('最多 2 个'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('role-spawn-sub-agents')));
+    await tester.tap(find.byKey(const ValueKey('role-save')));
+    await tester.pumpAndSettle();
+    var sent = h.host.requests.lastWhere((r) => r['type'] == 'update_role')['role'] as Map;
+    expect(sent['spawn_sub_agents'], true);
+    expect(sent['max_sub_agents'], 2);
+
+    await tester.tap(find.byKey(const ValueKey('edit-role-macro')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('role-coordinator')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('role-coordinator')));
+    await tester.pumpAndSettle();
+    final box = tester.widget<CheckboxListTile>(find.byKey(const ValueKey('role-spawn-sub-agents')));
+    expect(box.value, isFalse);
+    expect(box.onChanged, isNull, reason: '协调员不带小兵');
+    await tester.tap(find.byKey(const ValueKey('role-save')));
+    await tester.pumpAndSettle();
+    sent = h.host.requests.lastWhere((r) => r['type'] == 'update_role')['role'] as Map;
+    expect(sent.containsKey('spawn_sub_agents'), isFalse);
+    await h.stop(tester);
+  });
+
   testWidgets('主机拒了：框不关，显示原因', (tester) async {
     final h = _admin();
     h.host.handlers['update_role'] = (_) => throw '数字员工 macro-1 正在处理工作，等这一轮做完再改';

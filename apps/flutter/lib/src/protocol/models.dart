@@ -554,6 +554,8 @@ class Role {
     this.coordinator = false,
     this.approveCompletion = false,
     this.reportPlan = false,
+    this.spawnSubAgents = false,
+    this.maxSubAgents,
   });
 
   factory Role.fromJson(Json j) => Role.fromWire(w.Role.fromJson(j));
@@ -569,6 +571,8 @@ class Role {
       coordinator: r.coordinator ?? false,
       approveCompletion: r.approveCompletion ?? false,
       reportPlan: r.reportPlan ?? false,
+      spawnSubAgents: r.spawnSubAgents ?? false,
+      maxSubAgents: r.maxSubAgents?.toInt(),
     );
   }
 
@@ -582,6 +586,8 @@ class Role {
     coordinator: coordinator ? true : null,
     approveCompletion: approveCompletion ? true : null,
     reportPlan: reportPlan ? true : null,
+    spawnSubAgents: spawnSubAgents ? true : null,
+    maxSubAgents: maxSubAgents,
   );
 
   Role copyWith({
@@ -593,6 +599,7 @@ class Role {
     bool? coordinator,
     bool? approveCompletion,
     bool? reportPlan,
+    bool? spawnSubAgents,
   }) => Role(
     id: id,
     name: name ?? this.name,
@@ -603,6 +610,8 @@ class Role {
     coordinator: coordinator ?? this.coordinator,
     approveCompletion: approveCompletion ?? this.approveCompletion,
     reportPlan: reportPlan ?? this.reportPlan,
+    spawnSubAgents: spawnSubAgents ?? this.spawnSubAgents,
+    maxSubAgents: maxSubAgents,
   );
 
   /// 派给这个岗位员工的任务做完要人验收（`approve_completion`，m2-spec D-41）。
@@ -610,6 +619,12 @@ class Role {
 
   /// 这个岗位的员工开工先列计划、做一步报一步（`report_plan`，m2-spec D-45）。旧主机没有这一项，都是 false。
   final bool reportPlan;
+
+  /// 这个岗位的组长能自己派临时小兵（`spawn_sub_agents`，m2-spec D-59）。旧主机没有这一项，都是 false。
+  final bool spawnSubAgents;
+
+  /// 每位组长同时最多几个临时小兵；没写时主机按 3 个算。App 只原样带回去，不改。
+  final int? maxSubAgents;
 
   /// 主机明确标了这是协调岗位（`ip.yaml` 里 `coordinator: true`，最多一个）。旧主机没有这一项，都是 false。
   final bool coordinator;
