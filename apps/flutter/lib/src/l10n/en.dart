@@ -1113,6 +1113,8 @@ const Map<String, String> en = {
   '岗位每日预算 \${budget}（最高的是 \${max}）': 'Role daily budget \${budget} (highest is \${max})',
   '岗位每日预算 \${budget}': 'Role daily budget \${budget}',
   '主机没接受：{error}': 'The host refused: {error}',
+  '小兵回复': 'Sub-agent reply',
+  '系统消息': 'System message',
   // 按员工记账、模型槽、员工能力（m2-spec D-53）
   '从主机配的模型里挑': "Pick from the host's models",
   '能看图': 'sees images',
