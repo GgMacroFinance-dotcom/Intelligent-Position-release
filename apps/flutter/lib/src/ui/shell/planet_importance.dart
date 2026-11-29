@@ -18,12 +18,14 @@
 //    - 排队的样子以 `resource_contention` 事件推来（`list_resource_contention` 连上时拉一次），
 //      [LiveContentionFeed] 收着，天穹顶上和员工三栏窗口的重要度卡片里显示。
 //
-// 3. 还没做（等维护者定）：
-//    - 配额与模型倾斜：总预算紧张时按 [PriorityAllocation.resourceShare] 加权，高顺位保留 `model.escalate`、
-//      低顺位收紧到默认模型（会改花费和质量）；
-//    - 模型限流（429）、共享预算见底、单岗预算触顶、共享工具争用这几种冲突的反馈（[ResourceContentionKind]
-//      里已经留了名字）；
-//    - [ResourceQueueDisposition.downgraded]、[ResourceQueueDisposition.paused] 两种结果。
+// 3. 第二步（主机已做，m2-spec D-54）：
+//    - 岗位今天花到每日预算的 80% 算紧张：要升级的那一轮，只有协调员和重要度 ≥ 70% 的员工还用升级模型，
+//      其余退回默认模型（主机自己按人调的重要度判断，App 不用发什么）；
+//    - 岗位预算用满时主机推 `role_budget_cap`，这个岗位的员工都是 [ResourceQueueDisposition.paused]，
+//      天穹顶上的提示条写“停着：…”，员工三栏窗口的重要度卡片写停下的原因；预算又够用时主机推空队伍收起。
+//
+// 4. 还没做：模型限流（429）、共享预算见底、共享工具争用这几种冲突的反馈（[ResourceContentionKind]
+//    里已经留了名字），以及 [ResourceQueueDisposition.downgraded]（退回默认模型时主机不推反馈）。
 // =============================================================================
 
 import 'dart:async';
@@ -392,6 +394,18 @@ class LiveContentionFeed implements ContentionFeedbackPort {
     for (final s in active) {
       for (final e in s.queue) {
         if (e.agentId == agentId && e.disposition == ResourceQueueDisposition.queued) {
+          return (snapshot: s, entry: e);
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 这位员工因为哪个来源停着（岗位预算用满，D-54），找不到时为 null。
+  ({ResourceContentionSnapshot snapshot, ResourceQueueEntry entry})? pausedFor(String agentId) {
+    for (final s in active) {
+      for (final e in s.queue) {
+        if (e.agentId == agentId && e.disposition == ResourceQueueDisposition.paused) {
           return (snapshot: s, entry: e);
         }
       }

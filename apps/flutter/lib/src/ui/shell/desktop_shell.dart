@@ -3392,22 +3392,33 @@ class _ContentionStrip extends StatelessWidget {
       for (final e in snapshot.queue)
         if (e.disposition == ResourceQueueDisposition.queued) e,
     ];
-    final names = queued.take(4).map((e) => state.agentName(e.agentId)).join(' › ');
-    final more = queued.length > 4 ? ' …' : '';
+    // 岗位预算用满（D-54）：没有排队的，列停着的。
+    final paused = [
+      for (final e in snapshot.queue)
+        if (e.disposition == ResourceQueueDisposition.paused) e,
+    ];
+    final listed = queued.isNotEmpty ? queued : paused;
+    final names = listed.take(4).map((e) => state.agentName(e.agentId)).join(queued.isNotEmpty ? ' › ' : '、');
+    final more = listed.length > 4 ? ' …' : '';
+    final budget = snapshot.kind == ResourceContentionKind.roleBudgetCap;
     return SizedBox(
       width: 300,
       child: BackdropGroup(
         child: _SkyGlassCapsule(
           key: const ValueKey('contention-strip'),
-          onTap: queued.isEmpty ? null : () => onOpenAgent(queued.first.agentId),
+          onTap: listed.isEmpty ? null : () => onOpenAgent(listed.first.agentId),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(13, 9, 13, 9),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Padding(
-                  padding: EdgeInsets.only(top: 1),
-                  child: Icon(Icons.hourglass_top_rounded, size: 15, color: ink),
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    budget ? Icons.pause_circle_outline_rounded : Icons.hourglass_top_rounded,
+                    size: 15,
+                    color: ink,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -3424,7 +3435,9 @@ class _ContentionStrip extends StatelessWidget {
                       if (names.isNotEmpty) ...[
                         const SizedBox(height: 3),
                         Text(
-                          tr('先后：{names}', {'names': '$names$more'}),
+                          queued.isNotEmpty
+                              ? tr('先后：{names}', {'names': '$names$more'})
+                              : tr('停着：{names}', {'names': '$names$more'}),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(color: Color(0xA614171F), fontSize: 11, height: 1.3),

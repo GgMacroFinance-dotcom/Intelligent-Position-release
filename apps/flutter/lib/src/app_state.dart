@@ -281,7 +281,8 @@ class AppState extends ChangeNotifier {
     if (kind == null) return null;
     return ResourceContentionSnapshot(
       kind: kind,
-      source: c.endpoint,
+      // 端点名和岗位 id 可能重名：模型端点照旧用端点名，别的种类前面加上种类（D-54）。
+      source: kind == ResourceContentionKind.concurrencyCap ? c.endpoint : '${c.kind}:${c.endpoint}',
       occurredAtMs: c.occurredAtMs,
       summary: c.summary,
       queue: [
@@ -290,7 +291,11 @@ class AppState extends ChangeNotifier {
             agentId: e.agentId,
             rank: e.rank,
             effectiveImportance: e.effectiveImportance,
-            disposition: e.running ? ResourceQueueDisposition.prioritized : ResourceQueueDisposition.queued,
+            disposition: e.running
+                ? ResourceQueueDisposition.prioritized
+                : e.paused
+                ? ResourceQueueDisposition.paused
+                : ResourceQueueDisposition.queued,
             waitingBehindAgentId: e.waitingBehindAgentId,
             reason: e.reason,
           ),

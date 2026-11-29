@@ -1,4 +1,4 @@
-// 星球大小存在主机上、模型端点满了时的排队（m2-spec D-47，backlog F-23 ④）。跑在假主机上。
+// 星球大小存在主机上、模型端点满了时的排队（m2-spec D-47，backlog F-23 ④）、岗位预算用满的反馈（D-54）。跑在假主机上。
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -197,6 +197,58 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const ValueKey('agent-importance-queue-alpha')), findsNothing);
     expect(h.state.contentionFeed.current, isNull);
+    await h.stop(tester);
+  });
+
+  testWidgets('岗位预算用满（D-54）：天穹右上角写停着的员工，点开看到原因；和同名的端点各算各的；预算够了就收起', (tester) async {
+    Map<String, Object?> capped({bool cleared = false}) => {
+      'kind': 'role_budget_cap',
+      'endpoint': 'research',
+      'capacity': 0,
+      'occurred_at_ms': 9000,
+      'summary': cleared ? '' : '岗位「研究」今天的预算用满了（已用 \$4.0100，上限 \$4.00），这个岗位的员工停下了，UTC 0 点后恢复；急用可以调高预算',
+      'queue': [
+        if (!cleared)
+          {
+            'agent_id': 'alpha',
+            'rank': 1,
+            'effective_importance': 0.5,
+            'disposition': 'paused',
+            'reason': '岗位今天的预算用满了，UTC 0 点后恢复',
+          },
+      ],
+      if (!cleared) 'budget': {'role_id': 'research', 'spent_usd': 4.01, 'limit_usd': 4.0},
+    };
+    final h = _host(contention: [capped()]);
+    await h.savePaired();
+    await h.start(tester, size: const Size(1280, 800));
+    final strip = find.byKey(const ValueKey('contention-strip'));
+    expect(strip, findsOneWidget);
+    expect(find.descendant(of: strip, matching: find.textContaining('预算用满了')), findsOneWidget);
+    expect(find.descendant(of: strip, matching: find.text('停着：小研')), findsOneWidget);
+    expect(h.state.contentionFeed.pausedFor('alpha')?.entry.reason, '岗位今天的预算用满了，UTC 0 点后恢复');
+    expect(h.state.contentionFeed.queuedFor('alpha'), isNull, reason: '停着不算排队');
+
+    // 一个也叫 research 的模型端点满了：两份反馈各算各的。
+    h.host.event({
+      'type': 'resource_contention',
+      'contention': _queue([('chief', true, 50), ('beta', false, 90)], endpoint: 'research'),
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(h.state.contentionFeed.active.length, 2);
+
+    // 点开停着的 alpha（排队的那份更新，提示条先显示它；直接打开 alpha 的窗口看卡片）。
+    await tester.tap(find.byKey(const ValueKey('planet-alpha')));
+    await tester.pumpAndSettle();
+    final line = find.byKey(const ValueKey('agent-importance-paused-alpha'));
+    expect(line, findsOneWidget);
+    expect(tester.widget<Text>(line).data, '停着：岗位今天的预算用满了，UTC 0 点后恢复');
+
+    // 预算够了：主机推空队伍，停着的那行没了，端点那份还在。
+    h.host.event({'type': 'resource_contention', 'contention': capped(cleared: true)});
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const ValueKey('agent-importance-paused-alpha')), findsNothing);
+    expect(h.state.contentionFeed.active.single.kind, ResourceContentionKind.concurrencyCap);
     await h.stop(tester);
   });
 
