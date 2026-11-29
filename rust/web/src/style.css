@@ -143,6 +143,7 @@ td .muted { font-size: 12px; }
 .attachments { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
 .attachment-name { word-break: break-all; }
+.attachment.deleted { color: var(--muted); }
 .attachment-preview { flex-basis: 100%; }
 .attachment-preview img { display: block; max-width: min(320px, 100%); max-height: 240px; border-radius: var(--radius); border: 1px solid var(--line); }
 .tool { max-width: 760px; font-size: 12px; color: var(--muted); }

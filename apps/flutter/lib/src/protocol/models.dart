@@ -114,6 +114,7 @@ sealed class RuntimeEvent {
     w.RuntimeEventSpendChanged e => SpendChanged(SpendToday.fromWire(e.spend)),
     w.RuntimeEventReportsChanged e => ReportsChanged(e.agentId, [for (final r in e.reports) ReportInfo.fromWire(r)]),
     w.RuntimeEventSchedulesChanged() => const SchedulesChanged(),
+    w.RuntimeEventAttachmentDeleted e => AttachmentDeleted(e.attachmentId),
     w.RuntimeEventUnknown e => UnknownEvent('${(e.json as Map?)?['type']}'),
   };
 }
@@ -324,6 +325,12 @@ class TurnCancelled extends RuntimeEvent {
 
   /// 是暂停停下的（m2-spec D-57）：这一轮恢复后接着做。
   final bool paused;
+}
+
+/// 管理设备删掉了一个附件（m2-spec D-61）：引用它的消息里显示成“已删除”。
+class AttachmentDeleted extends RuntimeEvent {
+  const AttachmentDeleted(this.attachmentId);
+  final String attachmentId;
 }
 
 /// 员工被暂停或恢复了（m2-spec D-57）。`pausedBy` 是谁暂停的，恢复时为空。

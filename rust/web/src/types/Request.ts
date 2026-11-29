@@ -79,4 +79,4 @@ name: string, data_base64: string,
 /**
  * 上传的人；设备连上时换成设备名。
  */
-author?: string, } | { "type": "read_attachment", attachment_id: AttachmentId, } | { "type": "list_model_slots" };
+author?: string, } | { "type": "read_attachment", attachment_id: AttachmentId, } | { "type": "delete_attachment", attachment_id: AttachmentId, author?: string, } | { "type": "list_model_slots" };

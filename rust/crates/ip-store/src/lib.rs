@@ -854,18 +854,51 @@ impl Store {
             .collect())
     }
 
-    /// 附件的说明，不带内容；没有这个附件时为 `None`。
+    /// 删掉一个附件（D-61）：只留说明，内容和转出来的文字清空，记下谁、什么时候删的。回删掉的附件的说明；
+    /// 没有这个附件时为 `None`。删过的再删照样回说明，删除时刻和删除人不变。
+    pub async fn delete_attachment(
+        &self,
+        id: &AttachmentId,
+        by: impl Into<String>,
+        at_ms: i64,
+    ) -> Result<Option<Attachment>> {
+        let (reply, receive) = oneshot::channel();
+        self.inner.writer.send(writer::Op::DeleteAttachment {
+            id: id.clone(),
+            by: by.into(),
+            at_ms,
+            reply,
+        })?;
+        receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 这些附件里已经删掉了的（D-61）。
+    pub async fn deleted_attachments(&self, ids: &[AttachmentId]) -> Result<std::collections::HashSet<AttachmentId>> {
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
+        let ids: Vec<&str> = ids.iter().map(AttachmentId::as_str).collect();
+        let rows = self
+            .query(
+                "SELECT id FROM attachments WHERE id = ANY($1) AND deleted_ms IS NOT NULL",
+                &[&ids],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| AttachmentId::from(r.get::<_, String>(0))).collect())
+    }
+
+    /// 附件的说明，不带内容；没有这个附件或已经删掉了（D-61）时为 `None`。
     pub async fn attachment(&self, id: &AttachmentId) -> Result<Option<Attachment>> {
         let row = self
             .query_opt(
-                "SELECT id, name, mime, bytes FROM attachments WHERE id = $1",
+                "SELECT id, name, mime, bytes FROM attachments WHERE id = $1 AND deleted_ms IS NULL",
                 &[&id.as_str()],
             )
             .await?;
         Ok(row.map(|r| attachment_row(&r)))
     }
 
-    /// 这些附件的说明和内容；找不到的不在结果里。
+    /// 这些附件的说明和内容；找不到的、删掉了的（D-61）不在结果里。
     pub async fn attachment_data(
         &self,
         ids: &[AttachmentId],
@@ -876,7 +909,7 @@ impl Store {
         let ids: Vec<&str> = ids.iter().map(AttachmentId::as_str).collect();
         let rows = self
             .query(
-                "SELECT id, name, mime, bytes, data FROM attachments WHERE id = ANY($1)",
+                "SELECT id, name, mime, bytes, data FROM attachments WHERE id = ANY($1) AND deleted_ms IS NULL",
                 &[&ids],
             )
             .await?;
@@ -1416,7 +1449,7 @@ mod tests;
 pub(crate) const PLAN_COLUMNS: &str =
     "thread_id, agent_id, steps::text, explanation, created_ms, updated_ms, revisions, first_total";
 
-fn attachment_row(row: &Row) -> Attachment {
+pub(crate) fn attachment_row(row: &Row) -> Attachment {
     Attachment {
         id: AttachmentId::from(row.get::<_, String>(0)),
         name: row.get(1),

@@ -118,6 +118,8 @@ pub struct Files {
     pub no_text: HashSet<AttachmentId>,
     /// 放进员工工作目录的附件 → 相对路径（D-58）。没有工作目录的员工是空的。
     pub paths: HashMap<AttachmentId, String>,
+    /// 管理员删掉了的附件（D-61）：只写一句已经删了，不取内容、不放进工作目录。
+    pub deleted: HashSet<AttachmentId>,
     /// 端点能不能看图。
     pub images: bool,
 }
@@ -298,6 +300,9 @@ fn attachment_note(
 ) -> String {
     let size = human_size(a.bytes);
     let name = &a.name;
+    if files.deleted.contains(&a.id) {
+        return format!("\n\n[附件「{name}」（{size}）已经被管理员删除，内容看不到了]");
+    }
     if a.is_text() {
         let Some(data) = files.data.get(&a.id) else {
             return format!("\n\n[附件「{name}」：文字（{size}），内容读不出来]");

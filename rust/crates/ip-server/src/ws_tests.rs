@@ -2459,6 +2459,98 @@ async fn attachments_upload_read_and_ride_along_with_messages() {
     }
 }
 
+/// 删除附件（D-61）：只有管理设备能删；删了以后推 `attachment_deleted`，读不到内容、不能再发，消息里的说明还在。
+#[tokio::test]
+async fn admins_delete_attachments_and_everyone_hears_about_it() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let s = start(Some("s3cret")).await;
+    let mut admin = connect(s.addr, "?token=s3cret").await.unwrap();
+    let (token, _) = pair_device(&s, &mut admin, "李四的电脑").await;
+    let mut phone = connect(s.addr, &format!("?token={token}")).await.unwrap();
+    let (r, _) = request(
+        &mut phone,
+        1,
+        json!({"type": "upload_attachment", "name": "要点.md", "data_base64": b64.encode("# 要点")}),
+    )
+    .await;
+    let doc = r["data"].clone();
+    let (r, _) = request(
+        &mut phone,
+        2,
+        json!({"type": "send", "agent_id": "macro-1", "text": "看", "attachments": [doc["id"]]}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    let thread = r["data"]["message"]["thread_id"].clone();
+
+    // 日常设备删不了。
+    let (r, _) = request(
+        &mut phone,
+        3,
+        json!({"type": "delete_attachment", "attachment_id": doc["id"]}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("管理"), "{r}");
+
+    // 管理设备删：回附件的说明，所有人收到事件。
+    let (r, _) = request(
+        &mut admin,
+        100,
+        json!({"type": "delete_attachment", "attachment_id": doc["id"]}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["data"]["attachment"], doc);
+    assert_eq!(r["data"]["workspace_copies"], 0, "测试里的员工没有工作目录");
+    let event = wait_event(&mut phone, "attachment_deleted").await;
+    assert_eq!(event["attachment_id"], doc["id"]);
+
+    // 读不到内容，也不能再发；对话里那条消息的说明还在。
+    let (r, _) = request(
+        &mut phone,
+        4,
+        json!({"type": "read_attachment", "attachment_id": doc["id"]}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("已删除"), "{r}");
+    let (r, _) = request(
+        &mut phone,
+        5,
+        json!({"type": "send", "agent_id": "macro-1", "text": "再看", "attachments": [doc["id"]]}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("已删除，不能再发"), "{r}");
+    let (r, _) = request(&mut phone, 6, json!({"type": "history", "thread_id": thread})).await;
+    let first = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["author"]["kind"] == "human")
+        .unwrap();
+    assert_eq!(first["body"]["attachments"], json!([doc]));
+
+    // 删过的再删照样成功；没有的报找不到。
+    let (r, _) = request(
+        &mut admin,
+        101,
+        json!({"type": "delete_attachment", "attachment_id": doc["id"]}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    let (r, _) = request(
+        &mut admin,
+        102,
+        json!({"type": "delete_attachment", "attachment_id": "nope"}),
+    )
+    .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("找不到附件"), "{r}");
+}
+
 /// PDF、Word 上传时转成文字存下（D-56）：日常设备从 App 上传，主机认出类型、转文字；转不出字的照样存。
 #[tokio::test]
 async fn uploaded_pdf_and_docx_are_stored_with_their_text() {

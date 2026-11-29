@@ -423,8 +423,16 @@ pub enum Request {
         #[ts(optional)]
         author: Option<String>,
     },
-    /// 回复 `AttachmentData`：附件的说明和内容（D-51）。
+    /// 回复 `AttachmentData`：附件的说明和内容（D-51）。删掉了的报“附件已删除”（D-61）。
     ReadAttachment { attachment_id: AttachmentId },
+    /// 删掉一个附件（D-61，管理权限）：库里只留说明，内容和转出来的文字清空，员工工作目录里放进去的副本也删掉；
+    /// 推 `attachment_deleted`。回复 `DeletedAttachment`。删过的再删照样成功。
+    DeleteAttachment {
+        attachment_id: AttachmentId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        author: Option<String>,
+    },
     /// 回复 `ModelEndpoint[]`（D-53）：ip.yaml 里配的模型端点和能填的模型，新建 Bot、改岗位的表单从这里挑。
     /// 只读；不带端点地址、读 API key 的环境变量名和 key 本身。管理权限。
     ListModelSlots,
@@ -458,6 +466,15 @@ pub struct ModelSlotInfo {
     pub roles: Vec<RoleId>,
     /// 换成它的小兵，按 id 排。
     pub agents: Vec<AgentId>,
+}
+
+/// `delete_attachment` 的回复（D-61）。
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(export)]
+pub struct DeletedAttachment {
+    pub attachment: Attachment,
+    /// 删掉了几份员工工作目录里的副本。
+    pub workspace_copies: u32,
 }
 
 /// `read_attachment` 的回复。

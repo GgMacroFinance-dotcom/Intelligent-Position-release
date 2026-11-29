@@ -120,6 +120,34 @@ async fn write_inside(workspace: &Path, rel: &Path, bytes: &[u8]) -> std::io::Re
     Ok(())
 }
 
+/// 删掉工作目录里放进去的这个附件（D-61）：整个 `attachments/<附件 id>/` 目录。回有没有删到东西。
+/// 和放的时候一样不跟着符号链接走：`attachments` 或 `<附件 id>` 是符号链接时只删链接本身（`<附件 id>`）或不碰
+/// （`attachments`，主机不会往那种地方放东西）。
+pub async fn remove(workspace: &Path, id: &AttachmentId) -> std::io::Result<bool> {
+    let root = match tokio::fs::canonicalize(workspace).await {
+        Ok(root) => root,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let dir = root.join(DIR);
+    match tokio::fs::symlink_metadata(&dir).await {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    let target = dir.join(safe_part(id.as_str()));
+    match tokio::fs::symlink_metadata(&target).await {
+        // 符号链接只删链接，不删它指着的东西。
+        Ok(meta) if meta.file_type().is_symlink() || meta.is_file() => tokio::fs::remove_file(&target).await?,
+        // remove_dir_all 不跟着里面的符号链接走。
+        Ok(_) => tokio::fs::remove_dir_all(&target).await?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    Ok(true)
+}
+
 /// 临时文件名用的随机后缀。
 fn uuid_like() -> String {
     format!(
@@ -223,5 +251,43 @@ mod tests {
         let target = ws.path().join("attachments/a1/x.txt");
         assert!(!std::fs::symlink_metadata(&target).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
+    }
+
+    #[tokio::test]
+    async fn removing_a_copy_deletes_its_directory_and_nothing_else() {
+        let ws = tempfile::tempdir().unwrap();
+        let fetch = |ids: Vec<AttachmentId>| async move { ids.into_iter().map(|id| (id, b"x".to_vec())).collect() };
+        place(ws.path(), &[att("a1", "x.txt", 1), att("a2", "y.txt", 1)], fetch).await;
+        assert!(remove(ws.path(), &"a1".into()).await.unwrap());
+        assert!(!ws.path().join("attachments/a1").exists());
+        assert!(ws.path().join("attachments/a2/y.txt").is_file(), "别的附件不动");
+        // 没有这个副本、没有 attachments 目录、工作目录不在了：都只是没删到。
+        assert!(!remove(ws.path(), &"a1".into()).await.unwrap());
+        let empty = tempfile::tempdir().unwrap();
+        assert!(!remove(empty.path(), &"a1".into()).await.unwrap());
+        assert!(!remove(&empty.path().join("gone"), &"a1".into()).await.unwrap());
+        // 清理过的 id：不会删到 attachments 外面。
+        assert!(!remove(ws.path(), &"..".into()).await.unwrap());
+        assert!(ws.path().join("attachments/a2/y.txt").is_file());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn removing_follows_no_symlinks() {
+        let ws = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("keep.txt"), b"keep").unwrap();
+        // <附件 id> 是指到外面的符号链接：只删链接。
+        std::fs::create_dir_all(ws.path().join("attachments")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), ws.path().join("attachments/a1")).unwrap();
+        assert!(remove(ws.path(), &"a1".into()).await.unwrap());
+        assert!(std::fs::symlink_metadata(ws.path().join("attachments/a1")).is_err());
+        assert!(outside.path().join("keep.txt").is_file(), "外面的东西不动");
+        // attachments 是指到外面的符号链接：不碰。
+        let ws2 = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(outside.path().join("a1")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), ws2.path().join("attachments")).unwrap();
+        assert!(!remove(ws2.path(), &"a1".into()).await.unwrap());
+        assert!(outside.path().join("a1").is_dir());
     }
 }
