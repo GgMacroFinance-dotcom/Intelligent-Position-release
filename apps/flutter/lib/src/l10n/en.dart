@@ -978,6 +978,10 @@ const Map<String, String> en = {
       '{name} done: {steps} steps, {secs} s, {tokens} tokens ({cached}% cached)',
   '{name} 这轮失败：{error}': '{name} failed this turn: {error}',
   '{by} 叫停了 {name} 的这轮工作': '{by} stopped {name}\'s turn',
+  '{by} 暂停了 {name}，恢复后接着做': '{by} paused {name}; the turn picks up again on resume',
+  '{by} 暂停了': 'Paused by {by}',
+  '已恢复，排着的接着做': 'Resumed; queued work carries on',
+  '这轮先停下，之后来的消息排着，恢复后接着做。': 'This turn stops now; new messages wait in the queue until resume.',
   '主机不认这台设备的令牌：可能已经吊销了，要重新配对': "The host does not accept this device's token. It may have been revoked; pair again",
   '主机拒绝了这个连接（403），请检查主机地址和主机的访问令牌设置':
       "The host refused the connection (403). Check the host address and the host's access token settings",

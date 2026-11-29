@@ -3143,3 +3143,207 @@ async fn stop_cancels_the_running_turn_and_drops_queued_work() {
     );
     f.runtime.shutdown().await;
 }
+
+/// 慢模型的测试台：每片之间等 300 毫秒，一轮一秒多，来得及暂停和叫停。
+async fn slow_fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ip_store::testing::store_at(dir.path().join("ip.db")).await;
+    let model = Arc::new(
+        ScriptedModel::new(vec![ScriptedTurn::Text("一二三四五六七八九十甲乙丙丁".into())])
+            .with_delay(Duration::from_millis(300)),
+    );
+    let mut models = ModelRegistry::new();
+    models.insert("fake", model.clone());
+    Fixture {
+        _dir: dir,
+        runtime: Runtime::new(store, models, memory_off()),
+        model,
+        workspace: tempfile::tempdir().unwrap(),
+    }
+}
+
+/// 收事件，直到 `pick` 认出一个；途中有一轮做完或失败就报错。
+async fn wait_for<T>(
+    rx: &mut broadcast::Receiver<RuntimeEvent>,
+    mut pick: impl FnMut(&RuntimeEvent) -> Option<T>,
+) -> T {
+    loop {
+        let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("等待事件超时")
+            .unwrap();
+        if let Some(t) = pick(&e) {
+            return t;
+        }
+    }
+}
+
+#[tokio::test]
+async fn pause_stops_the_turn_keeps_the_queue_and_resume_carries_on() {
+    let f = slow_fixture().await;
+    f.spawn("a1", false);
+    let id = AgentId::from("a1");
+    assert!(f.runtime.pause_agent(&"ghost".into(), "张三", false).is_err());
+
+    let mut rx = f.runtime.subscribe();
+    let (a, b) = (ThreadId::new(), ThreadId::new());
+    f.runtime.send(&id, a.clone(), human(), "写长文").await.unwrap();
+    wait_for(&mut rx, |e| {
+        matches!(e, RuntimeEvent::TurnStarted { thread_id, .. } if thread_id == &a).then_some(())
+    })
+    .await;
+
+    let paused = f.runtime.pause_agent(&id, "张三", false).unwrap();
+    assert_eq!(paused.len(), 1);
+    assert_eq!(paused[0].paused_by.as_deref(), Some("张三"));
+    // 再暂停一次不换暂停人，也不重复发事件。
+    assert_eq!(f.runtime.pause_agent(&id, "李四", false).unwrap(), paused);
+    assert_eq!(f.runtime.paused_agents(), paused);
+
+    let cancelled = wait_for(&mut rx, |e| match e {
+        RuntimeEvent::TurnCancelled {
+            thread_id, by, paused, ..
+        } => Some((thread_id.clone(), by.clone(), *paused)),
+        RuntimeEvent::TurnFinished { .. } | RuntimeEvent::TurnFailed { .. } => panic!("暂停的不该做完：{e:?}"),
+        _ => None,
+    })
+    .await;
+    assert_eq!(cancelled, (a.clone(), "张三".to_string(), true));
+    let turns = f
+        .runtime
+        .store()
+        .turns_in_threads(std::slice::from_ref(&a))
+        .await
+        .unwrap();
+    assert!(
+        turns.len() == 1 && turns[0].error.as_deref() == Some("被 张三 暂停"),
+        "{turns:?}"
+    );
+
+    // 暂停期间来的消息排着，不开始。
+    f.runtime.send(&id, b.clone(), human(), "再写一篇").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    while let Ok(e) = rx.try_recv() {
+        assert!(
+            !matches!(e, RuntimeEvent::TurnStarted { .. }),
+            "暂停中不该开新一轮：{e:?}"
+        );
+    }
+    let live = f.runtime.live_snapshot();
+    assert!(live.running.is_empty(), "{live:?}");
+    assert_eq!(
+        live.queued[&id],
+        vec![a.clone(), b.clone()],
+        "被打断的和新来的都排着：{live:?}"
+    );
+
+    // 恢复：被打断的那轮重做，排着的接着做。
+    assert_eq!(f.runtime.resume_agent(&id, false).unwrap().len(), 1);
+    assert!(f.runtime.paused_agents().is_empty());
+    let mut finished = Vec::new();
+    while finished.len() < 2 {
+        let t = wait_for(&mut rx, |e| match e {
+            RuntimeEvent::TurnFinished { thread_id, .. } => Some(thread_id.clone()),
+            RuntimeEvent::TurnFailed { .. } | RuntimeEvent::TurnCancelled { .. } => panic!("{e:?}"),
+            _ => None,
+        })
+        .await;
+        finished.push(t);
+    }
+    assert_eq!(finished, vec![a.clone(), b.clone()]);
+    f.runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn stop_while_paused_drops_the_queue() {
+    let f = slow_fixture().await;
+    f.spawn("a1", false);
+    let id = AgentId::from("a1");
+    let mut rx = f.runtime.subscribe();
+
+    f.runtime.pause_agent(&id, "张三", false).unwrap();
+    let a = ThreadId::new();
+    f.runtime.send(&id, a.clone(), human(), "写长文").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let outcome = f.runtime.stop_agent(&id, "张三").unwrap();
+    assert_eq!(outcome.running, None);
+    assert_eq!(outcome.queued, vec![a.clone()]);
+
+    // 叫停以后还在暂停；恢复后什么都不做，再来的活照常做。
+    assert_eq!(f.runtime.paused_agents().len(), 1);
+    f.runtime.resume_agent(&id, false).unwrap();
+    let c = ThreadId::new();
+    f.runtime.send(&id, c.clone(), human(), "简单说").await.unwrap();
+    let seen = until_agent_turn_end(&mut rx, "a1").await;
+    assert!(
+        seen.iter()
+            .all(|e| !matches!(e, RuntimeEvent::TurnStarted { thread_id, .. } if thread_id == &a)),
+        "叫停的那条不该开始：{seen:?}"
+    );
+    assert!(
+        matches!(seen.last(), Some(RuntimeEvent::TurnFinished { thread_id, .. }) if thread_id == &c),
+        "{seen:?}"
+    );
+    f.runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn pause_and_stop_cascade_to_sub_agents() {
+    let f = slow_fixture().await;
+    f.spawn("lead", false);
+    for sub in ["s2", "s1"] {
+        f.runtime
+            .spawn_agent(AgentSetup {
+                agent: Agent {
+                    lead: Some("lead".into()),
+                    ..agent(sub)
+                },
+                role: role("fake/m"),
+                toolbox: None,
+                mcp: None,
+                data: None,
+                engine: None,
+            })
+            .unwrap();
+    }
+    f.spawn("other", false);
+    let lead = AgentId::from("lead");
+
+    // 不连带时只停组长自己。
+    assert_eq!(f.runtime.pause_agent(&lead, "张三", false).unwrap().len(), 1);
+    f.runtime.resume_agent(&lead, false).unwrap();
+
+    let paused = f.runtime.pause_agent(&lead, "张三", true).unwrap();
+    let ids: Vec<_> = paused.iter().map(|p| p.agent_id.as_str().to_string()).collect();
+    assert_eq!(ids, ["lead", "s1", "s2"]);
+    assert_eq!(f.runtime.paused_agents(), paused);
+
+    let resumed = f.runtime.resume_agent(&lead, true).unwrap();
+    assert_eq!(resumed.len(), 3);
+    assert!(resumed.iter().all(|p| p.paused_by.is_none()));
+    assert!(f.runtime.paused_agents().is_empty());
+
+    // 连带叫停：小兵手上的活一起停。
+    let mut rx = f.runtime.subscribe();
+    let t = ThreadId::new();
+    f.runtime
+        .send(&"s1".into(), t.clone(), human(), "写长文")
+        .await
+        .unwrap();
+    wait_for(&mut rx, |e| {
+        matches!(e, RuntimeEvent::TurnStarted { thread_id, .. } if thread_id == &t).then_some(())
+    })
+    .await;
+    let outcome = f.runtime.stop_agent_with(&lead, "张三", true).unwrap();
+    assert_eq!(outcome.running, None);
+    assert_eq!(outcome.sub_agents, vec![AgentId::from("s1"), AgentId::from("s2")]);
+    let (thread, agent) = wait_for(&mut rx, |e| match e {
+        RuntimeEvent::TurnCancelled {
+            thread_id, agent_id, ..
+        } => Some((thread_id.clone(), agent_id.clone())),
+        _ => None,
+    })
+    .await;
+    assert_eq!((thread, agent.as_str()), (t, "s1"));
+    f.runtime.shutdown().await;
+}

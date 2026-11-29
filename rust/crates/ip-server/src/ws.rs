@@ -134,6 +134,10 @@ fn daily_allows(request: &Request) -> bool {
             | Request::ListResourceContention
             // 喊停员工手上的工作（D-49）：只停、不多花钱，日常设备随时能叫停
             | Request::StopAgent { .. }
+            // 暂停、恢复（D-56）：和叫停一样只停、不多花钱
+            | Request::PauseAgent { .. }
+            | Request::ResumeAgent { .. }
+            | Request::ListPausedAgents
     )
 }
 
@@ -263,6 +267,7 @@ fn sign(mut request: Request, device: Option<&Device>) -> Request {
         | Request::CreateTask { author, .. }
         | Request::UpdateTask { author, .. }
         | Request::StopAgent { author, .. }
+        | Request::PauseAgent { author, .. }
         | Request::ResolveApproval { author, .. } => *author = Some(device.name.clone()),
         _ => {}
     }
@@ -655,10 +660,35 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
             crate::org_admin::delete_agent(app, &agent_id).await?;
             Ok(Value::Null)
         }
-        Request::StopAgent { agent_id, author } => to_json(serde_json::to_value(
-            rt.stop_agent(&agent_id, author.unwrap_or_else(|| "用户".into()))
+        Request::StopAgent {
+            agent_id,
+            author,
+            cascade,
+        } => to_json(serde_json::to_value(
+            rt.stop_agent_with(
+                &agent_id,
+                author.unwrap_or_else(|| "用户".into()),
+                cascade.unwrap_or(false),
+            )
+            .map_err(|e| e.to_string())?,
+        )),
+        Request::PauseAgent {
+            agent_id,
+            author,
+            cascade,
+        } => to_json(serde_json::to_value(
+            rt.pause_agent(
+                &agent_id,
+                author.unwrap_or_else(|| "用户".into()),
+                cascade.unwrap_or(false),
+            )
+            .map_err(|e| e.to_string())?,
+        )),
+        Request::ResumeAgent { agent_id, cascade } => to_json(serde_json::to_value(
+            rt.resume_agent(&agent_id, cascade.unwrap_or(false))
                 .map_err(|e| e.to_string())?,
         )),
+        Request::ListPausedAgents => to_json(serde_json::to_value(rt.paused_agents())),
         Request::ListOrbitPins => to_json(serde_json::to_value(crate::star_map::list(app).await?)),
         Request::SetOrbitPins { changes } => to_json(serde_json::to_value(crate::star_map::set(app, changes).await?)),
         Request::ListAgentImportance => to_json(serde_json::to_value(crate::star_map::list_importance(app).await?)),

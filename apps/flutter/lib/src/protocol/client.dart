@@ -474,6 +474,21 @@ extension IpRequests on IpClient {
   Future<void> unsubscribePush(String endpoint) => rpc(w.RequestUnsubscribePush(endpoint: endpoint));
 
   /// 今天（UTC）各岗位和语义分派的模型费用。
+  /// 叫停员工手上的工作（m2-spec D-49）；`cascade` 时麾下小兵一起叫停（D-56）。
+  Future<w.StopOutcome> stopAgent(String agentId, {bool? cascade}) async =>
+      w.StopOutcome.fromJson(await _object(w.RequestStopAgent(agentId: agentId, cascade: cascade)));
+
+  /// 暂停员工（m2-spec D-56）：手上这一轮停下，排着的留着。回复先是他自己，`cascade` 时后面跟着麾下小兵。
+  Future<List<w.PauseState>> pauseAgent(String agentId, {bool? cascade}) =>
+      _list(w.RequestPauseAgent(agentId: agentId, cascade: cascade), w.PauseState.fromJson);
+
+  /// 恢复暂停的员工（m2-spec D-56），排着的接着做。
+  Future<List<w.PauseState>> resumeAgent(String agentId, {bool? cascade}) =>
+      _list(w.RequestResumeAgent(agentId: agentId, cascade: cascade), w.PauseState.fromJson);
+
+  /// 暂停着的员工（m2-spec D-56）。
+  Future<List<w.PauseState>> listPausedAgents() => _list(const w.RequestListPausedAgents(), w.PauseState.fromJson);
+
   Future<SpendToday> spendToday() async => SpendToday.fromJson(await _object(const w.RequestSpendToday()));
 
   /// 主机配的模型端点和能填的模型（m2-spec D-53），新建 Bot、改岗位的表单从这里挑。管理权限；旧主机没有这个请求。

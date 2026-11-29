@@ -72,7 +72,12 @@ impl Worker {
         cached.1.clone()
     }
 
-    pub async fn run(self, mut inbox: mpsc::Receiver<Work>, mut stop: watch::Receiver<Option<StopRequest>>) {
+    pub async fn run(
+        self,
+        mut inbox: mpsc::Receiver<Work>,
+        mut stop: watch::Receiver<Option<StopRequest>>,
+        mut paused: watch::Receiver<Option<String>>,
+    ) {
         let mut batch: Vec<Work> = Vec::new();
         // 已经处理过的叫停请求（D-49）。`stop_agent` 只在员工手上有活时发请求；一批做完时把还没处理的也标成
         // 已处理（做完前一刻来的，已经没有要停的了），免得留到下一批把新来的活误停。
@@ -98,15 +103,24 @@ impl Worker {
                 }
                 let request = match pending_stop.take() {
                     Some(r) => Some((r, None)),
-                    None => {
+                    None => loop {
+                        // 暂停着（D-56）：这一轮先不开始，等恢复；等的时候来了叫停，这一轮算没开始，一起清掉。
+                        if let Some(r) = wait_while_paused(&mut paused, &mut stop, handled).await {
+                            break Some((r, None));
+                        }
                         tokio::select! {
-                            () = self.turn(&work.thread, work.escalate) => None,
+                            () = self.turn(&work.thread, work.escalate) => break None,
                             Ok(()) = stop.changed() => {
                                 let r = stop.borrow_and_update().clone();
-                                r.map(|r| (r, Some(work.thread.clone())))
+                                break r.map(|r| (r, Some(work.thread.clone())));
+                            }
+                            by = became_paused(&mut paused) => {
+                                // 做到一半被暂停：这一轮停下，恢复后从对话里接着重新做这一轮。
+                                self.halted(Some(work.thread.clone()), Vec::new(), by, true).await;
+                                self.shared.live.queue(&self.agent.id, &work.thread);
                             }
                         }
-                    }
+                    },
                 };
                 let Some((request, cancelled)) = request else { continue };
                 handled = request.generation;
@@ -124,7 +138,7 @@ impl Worker {
                         dropped.push(w.thread);
                     }
                 }
-                self.cancelled(cancelled, dropped, request.by).await;
+                self.halted(cancelled, dropped, request.by, false).await;
             }
             self.pending.fetch_sub(received, Ordering::Relaxed);
             if let Some(r) = stop.borrow_and_update().as_ref() {
@@ -133,9 +147,10 @@ impl Worker {
         }
     }
 
-    /// 人叫停了（D-49）：`thread` 是做到一半被停的那一轮（排着的被清掉时为空），`dropped` 是清掉的。
-    /// 停下的这一轮照样记一行轮次（不算成功），在对话里留一句，发 `TurnCancelled`。任务的状态不动，交给人决定。
-    async fn cancelled(&self, thread: Option<ThreadId>, dropped: Vec<ThreadId>, by: String) {
+    /// 人叫停了（D-49），或暂停了（`paused`，D-56）：`thread` 是做到一半被停的那一轮（排着的被清掉时为空），
+    /// `dropped` 是清掉的（暂停时没有）。停下的这一轮照样记一行轮次（不算成功），在对话里留一句，
+    /// 发 `TurnCancelled`。任务的状态不动，交给人决定。
+    async fn halted(&self, thread: Option<ThreadId>, dropped: Vec<ThreadId>, by: String, paused: bool) {
         let agent_id = self.agent.id.clone();
         tracing::info!(agent = %agent_id, ?thread, dropped = dropped.len(), %by, "叫停");
         let Some(thread) = thread.or_else(|| dropped.first().cloned()) else {
@@ -152,7 +167,11 @@ impl Worker {
                 steps: run.step,
                 ok: false,
                 cost_usd: 0.0,
-                error: Some(format!("被 {by} 叫停")),
+                error: Some(if paused {
+                    format!("被 {by} 暂停")
+                } else {
+                    format!("被 {by} 叫停")
+                }),
             };
             if let Err(error) = self.shared.store.record_turn(record).await {
                 tracing::warn!(agent = %agent_id, %error, "叫停的这一轮没记上");
@@ -160,7 +179,11 @@ impl Worker {
             let note = Message::notice(
                 thread.clone(),
                 Notice::TurnCancelled,
-                format!("{by} 叫停了 {} 的这轮工作。", self.agent.name),
+                if paused {
+                    format!("{by} 暂停了 {}，这轮先停下，恢复后接着做。", self.agent.name)
+                } else {
+                    format!("{by} 叫停了 {} 的这轮工作。", self.agent.name)
+                },
             );
             let _ = self.append(note).await;
         }
@@ -174,6 +197,7 @@ impl Worker {
             thread_id: thread,
             by,
             dropped,
+            paused,
         });
     }
 
@@ -802,4 +826,43 @@ fn all_specs(toolbox: Option<&Toolbox>, org: &OrgTools, role: &Role) -> Vec<Tool
 
 fn mcp_version(org: &OrgTools) -> u64 {
     org.mcp.as_ref().map_or(0, |hub| hub.version())
+}
+
+/// 暂停着时等到恢复（D-56）。等的时候来了新的叫停请求就返回它（这一轮算没开始）；没暂停时马上返回 `None`。
+async fn wait_while_paused(
+    paused: &mut watch::Receiver<Option<String>>,
+    stop: &mut watch::Receiver<Option<StopRequest>>,
+    handled: u64,
+) -> Option<StopRequest> {
+    loop {
+        if paused.borrow_and_update().is_none() {
+            return None;
+        }
+        // 先看叫停：叫停后马上恢复，两个一起到时算叫停（这一轮清掉），不算恢复。
+        tokio::select! {
+            biased;
+            Ok(()) = stop.changed() => {
+                if let Some(r) = stop.borrow_and_update().clone().filter(|r| r.generation > handled) {
+                    return Some(r);
+                }
+            }
+            changed = paused.changed() => {
+                if changed.is_err() {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// 等到被暂停（D-56），返回谁暂停的。员工被拿掉、发送端没了时一直等下去（这一轮照常做完）。
+async fn became_paused(paused: &mut watch::Receiver<Option<String>>) -> String {
+    loop {
+        if let Some(by) = paused.borrow_and_update().clone() {
+            return by;
+        }
+        if paused.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
 }

@@ -87,7 +87,7 @@ void main() {
     expect(create, containsPair('specialty', '抓数据'));
     expect(create.containsKey('lifecycle'), isFalse, reason: '常驻的不写');
 
-    // 改材质：只发变了的一项。只改状态（暂停）不发。
+    // 改材质：只发变了的一项。暂停不发 update_agent（走 pause_agent，见下面的测试）。
     h.state.updateSubAgent('s-1', (cur) => cur.copyWith(tone: StoneCharmTone.stone));
     expect(await h.state.lastSubAgentSync, isNull);
     final update = h.host.requests.lastWhere((r) => r['type'] == 'update_agent');
@@ -185,6 +185,75 @@ void main() {
     expect(sent, containsPair('thread_id', 't-s1'));
     expect(sent, containsPair('text', '再核对一下环比'));
     expect(h.state.subAgentById('s-1')!.steps.last.detail, '再核对一下环比');
+
+    await h.stop(tester);
+  });
+
+  testWidgets('暂停、恢复、全停发给主机，状态跟着主机的推送走（D-56）', (tester) async {
+    final h = _admin();
+    // 连上时 s-1 已经被别人暂停了。
+    h.host.handlers['list_paused_agents'] = (_) => [
+      {'agent_id': 's-1', 'paused_by': '李四'},
+    ];
+    Object pauseReply(Map<String, Object?> req, String? by) => [
+      {'agent_id': req['agent_id'], 'paused_by': ?by},
+    ];
+    h.host.handlers['pause_agent'] = (req) => pauseReply(req, '张三的电脑');
+    h.host.handlers['resume_agent'] = (req) => pauseReply(req, null);
+    await h.savePaired();
+    await h.start(tester);
+
+    var s1 = h.state.subAgentById('s-1')!;
+    expect(s1.status, SubAgentStatus.paused);
+    expect(h.state.pausedAgents, {'s-1': '李四'});
+    expect(h.state.canPauseSubAgent(s1), isFalse, reason: '按钮是“恢复”');
+
+    // 恢复：发 resume_agent，没在干活时回到待命。
+    h.state.toggleSubAgentPause('s-1');
+    expect(await h.state.lastSubAgentSync, isNull);
+    expect(h.host.requests.last, containsPair('type', 'resume_agent'));
+    expect(h.host.requests.last, containsPair('agent_id', 's-1'));
+    expect(h.host.requests.last.containsKey('cascade'), isFalse);
+    s1 = h.state.subAgentById('s-1')!;
+    expect(s1.status, SubAgentStatus.idle);
+    expect(h.state.pausedAgents, isEmpty);
+    expect(h.state.canPauseSubAgent(s1), isTrue, reason: '待命的主机小兵也能暂停');
+
+    // 全停：每个没暂停的主机小兵各发一个 pause_agent，组长自己不停。
+    h.state.stopSubAgentsForLead('lead-1');
+    expect(h.state.subAgentById('s-1')!.status, SubAgentStatus.paused);
+    expect(await h.state.lastSubAgentSync, isNull);
+    final paused = h.host.requests.where((r) => r['type'] == 'pause_agent').toList();
+    expect(paused.map((r) => r['agent_id']), ['s-1']);
+    expect(h.state.pausedAgents, {'s-1': '张三的电脑'});
+
+    // 别处恢复了：主机推 agent_pause_changed。
+    h.host.event({'type': 'agent_pause_changed', 'agent_id': 's-1'});
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(h.state.subAgentById('s-1')!.status, SubAgentStatus.idle);
+    h.host.event({'type': 'agent_pause_changed', 'agent_id': 's-1', 'paused_by': '王五'});
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(h.state.subAgentById('s-1')!.status, SubAgentStatus.paused);
+    expect(h.state.subAgentById('s-1')!.currentAction, '王五 暂停了');
+
+    // 暂停停下的一轮：对话底部说恢复后接着做。
+    h.host.event({
+      'type': 'turn_cancelled',
+      'agent_id': 'lead-1',
+      'thread_id': 't-9',
+      'by': '王五',
+      'dropped': <Object>[],
+      'paused': true,
+    });
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(h.state.turnNote['t-9'], '王五 暂停了 小宏，恢复后接着做');
+
+    // 主机拒绝：退回暂停着。
+    h.host.handlers['resume_agent'] = (_) => throw '没有员工 s-1';
+    h.state.toggleSubAgentPause('s-1');
+    expect(h.state.subAgentById('s-1')!.status, SubAgentStatus.idle);
+    expect(await h.state.lastSubAgentSync, contains('没有员工 s-1'));
+    expect(h.state.subAgentById('s-1')!.status, SubAgentStatus.paused);
 
     await h.stop(tester);
   });

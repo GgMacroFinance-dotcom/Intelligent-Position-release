@@ -13,6 +13,7 @@ class _RecordingSubAgentSyncPort implements SubAgentSyncPort {
   final updated = <SubAgentRecord>[];
   final steered = <(String, String)>[];
   final removed = <String>[];
+  final paused = <(String, bool)>[];
 
   @override
   Future<void> syncSpawned(SubAgentRecord subAgent) async => spawned.add(subAgent);
@@ -25,6 +26,9 @@ class _RecordingSubAgentSyncPort implements SubAgentSyncPort {
 
   @override
   Future<void> syncRemoved(String subAgentId) async => removed.add(subAgentId);
+
+  @override
+  Future<void> syncPaused(String subAgentId, {required bool paused}) async => this.paused.add((subAgentId, paused));
 }
 
 void main() {

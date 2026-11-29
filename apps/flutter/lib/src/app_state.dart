@@ -125,6 +125,9 @@ class AppState extends ChangeNotifier {
   /// 正在处理一轮的员工。
   final agentsWorking = <String>{};
 
+  /// 主机上暂停着的员工 → 谁暂停的（m2-spec D-56）。连上时拉、`agent_pause_changed` 时改；旧主机上一直是空的。
+  final pausedAgents = <String, String>{};
+
   /// 上一轮失败的员工 → 错误的第一行；之后成功跑完一轮就清掉。
   final agentFailures = <String, String>{};
 
@@ -523,7 +526,7 @@ class AppState extends ChangeNotifier {
   // 主机上的小兵（m2-spec D-50）就是带 `lead` 的员工：主机的员工表（`list_agents`、`org_changed`）里带 `lead` 的
   // 不放进 [agents]（不画成行星），合进 [_subAgents]。连着主机、有“管理”权限、组长在主机上时，
   // 建、改、删经 [subAgentSyncPort] 走 `create_agent`、`update_agent`、`delete_agent`；否则只在本机。
-  // 插话发到小兵最近的对话（`send`，D-54），面板的步骤从主机拉。暂停和级联全停是第 3 步，现在还只在本机。
+  // 插话发到小兵最近的对话（`send`，D-54），面板的步骤从主机拉。暂停、恢复走 `pause_agent`、`resume_agent`（D-56）。
   final _subAgents = <SubAgentRecord>[];
 
   /// 主机员工表里的小兵，按 id。用来认出哪些 [_subAgents] 在主机上，和改的时候比对有没有主机认的变化。
@@ -571,7 +574,9 @@ class AppState extends ChangeNotifier {
         charm: StoneCharmStyle.fromWire(a.charmStyle),
         tone: StoneCharmTone.fromWire(a.charmTone),
         lifecycle: a.ephemeral ? SubAgentLifecycle.ephemeral : SubAgentLifecycle.persistent,
-        status: cur?.status ?? SubAgentStatus.idle,
+        status: pausedAgents.containsKey(a.id)
+            ? SubAgentStatus.paused
+            : (cur?.status == SubAgentStatus.paused ? SubAgentStatus.idle : cur?.status ?? SubAgentStatus.idle),
         currentAction: cur?.currentAction ?? tr('待命 · 随组长调遣'),
         model: a.model,
         tools: cur?.tools ?? true,
@@ -679,9 +684,30 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  /// 主机上的小兵按暂停与否切换，本机的小兵按在不在干活切换。
+  bool canPauseSubAgent(SubAgentRecord sub) =>
+      isHostSubAgent(sub.id) ? sub.status != SubAgentStatus.paused : sub.status.isActive;
+
   /// 切换小兵运行/暂停状态（单兵容错隔离：不影响同组其他小兵）。
+  /// 主机上的小兵发 `pause_agent`、`resume_agent`（m2-spec D-56），主机拒绝时退回。
   void toggleSubAgentPause(String id) {
     final now = DateTime.now().millisecondsSinceEpoch;
+    if (isHostSubAgent(id)) {
+      final idx = _subAgents.indexWhere((s) => s.id == id);
+      if (idx < 0) return;
+      final cur = _subAgents[idx];
+      final pausing = canPauseSubAgent(cur);
+      _subAgents[idx] = _pausedLocally(cur, pausing: pausing, nowMs: now);
+      notifyListeners();
+      _sync(
+        () => subAgentSyncPort.syncPaused(id, paused: pausing),
+        undo: () {
+          final i = _subAgents.indexWhere((s) => s.id == id);
+          if (i >= 0) _subAgents[i] = cur;
+        },
+      );
+      return;
+    }
     updateSubAgent(id, (cur) {
       final pausing = cur.status == SubAgentStatus.running || cur.status == SubAgentStatus.waiting;
       return cur.copyWith(
@@ -701,13 +727,68 @@ class AppState extends ChangeNotifier {
     });
   }
 
+  /// 主机上的小兵先在本机标成暂停或恢复，等主机的 `agent_pause_changed` 再定。
+  SubAgentRecord _pausedLocally(SubAgentRecord cur, {required bool pausing, required int nowMs}) => cur.copyWith(
+    status: pausing
+        ? SubAgentStatus.paused
+        : (agentsWorking.contains(cur.id) ? SubAgentStatus.running : SubAgentStatus.idle),
+    currentAction: pausing ? tr('已人工暂停') : tr('已恢复，排着的接着做'),
+    steps: [
+      ...cur.steps,
+      SubAgentStep(
+        id: '${cur.id}-toggle-$nowMs',
+        title: pausing ? tr('已暂停执行') : tr('已恢复执行'),
+        detail: pausing ? tr('这轮先停下，之后来的消息排着，恢复后接着做。') : tr('继续处理所属组长分派的子任务。'),
+        atMs: nowMs,
+        kind: SubAgentStepKind.tool,
+      ),
+    ],
+  );
+
+  /// 主机说某位员工暂停或恢复了（m2-spec D-56）：记下来，是小兵时改他的状态。
+  void _applyHostPause(String agentId, String? pausedBy) {
+    if (pausedBy == null) {
+      pausedAgents.remove(agentId);
+    } else {
+      pausedAgents[agentId] = pausedBy;
+    }
+    final idx = _subAgents.indexWhere((s) => s.id == agentId);
+    if (idx < 0 || !isHostSubAgent(agentId)) return;
+    final cur = _subAgents[idx];
+    final paused = pausedBy != null;
+    if ((cur.status == SubAgentStatus.paused) == paused) return;
+    _subAgents[idx] = cur.copyWith(
+      status: paused
+          ? SubAgentStatus.paused
+          : (agentsWorking.contains(agentId) ? SubAgentStatus.running : SubAgentStatus.idle),
+      currentAction: paused ? tr('{by} 暂停了', {'by': pausedBy}) : tr('已恢复，排着的接着做'),
+    );
+  }
+
+  void _applyHostPauses(List<(String, String?)> states) {
+    for (final (id, by) in states) {
+      _applyHostPause(id, by);
+    }
+    notifyListeners();
+  }
+
   /// 级联暂停某位组长麾下全部活跃小兵（供组长中止控制调用）。
+  /// 主机上的小兵各发一个 `pause_agent`（m2-spec D-56），组长自己不停；主机拒绝时退回。
   void stopSubAgentsForLead(String parentAgentId) {
     final now = DateTime.now().millisecondsSinceEpoch;
     var changed = false;
+    final onHost = <(String, SubAgentRecord)>[];
     for (var i = 0; i < _subAgents.length; i++) {
       final cur = _subAgents[i];
-      if (cur.parentAgentId != parentAgentId || !cur.status.isActive) continue;
+      if (cur.parentAgentId != parentAgentId) continue;
+      if (isHostSubAgent(cur.id)) {
+        if (cur.status == SubAgentStatus.paused) continue;
+        _subAgents[i] = _pausedLocally(cur, pausing: true, nowMs: now);
+        onHost.add((cur.id, cur));
+        changed = true;
+        continue;
+      }
+      if (!cur.status.isActive) continue;
       final next = cur.copyWith(
         status: SubAgentStatus.paused,
         currentAction: tr('随组长级联暂停'),
@@ -727,6 +808,22 @@ class AppState extends ChangeNotifier {
       unawaited(subAgentSyncPort.syncUpdated(next));
     }
     if (changed) notifyListeners();
+    if (onHost.isEmpty) return;
+    _sync(
+      () async {
+        for (final (id, _) in onHost) {
+          await subAgentSyncPort.syncPaused(id, paused: true);
+        }
+      },
+      undo: () {
+        // 主机拒了的那位和后面没发出去的退回去；已经暂停的由 `agent_pause_changed` 定。
+        for (final (id, before) in onHost) {
+          if (pausedAgents.containsKey(id)) continue;
+          final i = _subAgents.indexWhere((s) => s.id == id);
+          if (i >= 0) _subAgents[i] = before;
+        }
+      },
+    );
   }
 
   /// 人类在小兵面板直接发出隔离插话/纠偏指令（不污染组长主对话）。
@@ -1642,6 +1739,7 @@ class AppState extends ChangeNotifier {
     threadAgent.clear();
     turnNote.clear();
     agentsWorking.clear();
+    pausedAgents.clear();
     agentFailures.clear();
     _localCompletionApprovals.clear();
     completionApprovedAtMs.clear();
@@ -1817,6 +1915,17 @@ class AppState extends ChangeNotifier {
       } on RequestError {
         // 主机太旧，没有重要度表：调好的星球大小只留在本机，主机排队不看它。
         importanceOnHost = false;
+      }
+      try {
+        final paused = await c.listPausedAgents();
+        if (_client != c) return;
+        pausedAgents.clear();
+        for (final p in paused) {
+          _applyHostPause(p.agentId, p.pausedBy ?? '');
+        }
+      } on RequestError {
+        // 主机太旧，不会暂停：小兵的暂停只在本机。
+        pausedAgents.clear();
       }
       try {
         final queues = await c.listResourceContention();
@@ -2287,11 +2396,16 @@ class AppState extends ChangeNotifier {
         agentsWorking.remove(agentId);
         agentFailures[agentId] = error.split('\n').first;
         turnNote[threadId] = tr('{name} 这轮失败：{error}', {'name': agentName(agentId), 'error': error});
-      case TurnCancelled(:final agentId, :final threadId, :final by):
+      case TurnCancelled(:final agentId, :final threadId, :final by, :final paused):
         _refreshProgressSoon();
         drafts.remove(agentId);
         agentsWorking.remove(agentId);
-        turnNote[threadId] = tr('{by} 叫停了 {name} 的这轮工作', {'by': by, 'name': agentName(agentId)});
+        turnNote[threadId] = paused
+            ? tr('{by} 暂停了 {name}，恢复后接着做', {'by': by, 'name': agentName(agentId)})
+            : tr('{by} 叫停了 {name} 的这轮工作', {'by': by, 'name': agentName(agentId)});
+        if (isHostSubAgent(agentId)) unawaited(refreshSubAgentFromHost(agentId).catchError((_) {}));
+      case AgentPauseChanged(:final agentId, :final pausedBy):
+        _applyHostPause(agentId, pausedBy);
       case TaskChanged(:final task):
         _refreshProgressSoon();
         tasks = [task, ...tasks.where((t) => t.id != task.id)]..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
@@ -2427,5 +2541,14 @@ class HostSubAgentSyncPort implements SubAgentSyncPort {
     if (c == null || !_state.canEditOrg || !_state.isHostSubAgent(subAgentId)) return;
     await c.deleteAgent(subAgentId);
     _state._hostSubAgents.remove(subAgentId);
+  }
+
+  @override
+  Future<void> syncPaused(String subAgentId, {required bool paused}) async {
+    // 暂停、恢复是日常操作（m2-spec D-56），不要“管理”权限。
+    final c = _state._client;
+    if (c == null || !_state.isHostSubAgent(subAgentId)) return;
+    final states = paused ? await c.pauseAgent(subAgentId) : await c.resumeAgent(subAgentId);
+    _state._applyHostPauses([for (final s in states) (s.agentId, s.pausedBy)]);
   }
 }

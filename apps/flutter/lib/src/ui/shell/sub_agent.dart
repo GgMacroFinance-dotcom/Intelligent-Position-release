@@ -310,6 +310,9 @@ abstract interface class SubAgentSyncPort {
   Future<void> syncUpdated(SubAgentRecord subAgent);
   Future<void> syncSteered(String subAgentId, String instruction);
   Future<void> syncRemoved(String subAgentId);
+
+  /// 暂停或恢复（m2-spec D-56）。
+  Future<void> syncPaused(String subAgentId, {required bool paused});
 }
 
 /// 当前阶段默认空实现：所有小兵操作先在前端本地闭环生效，不向主机发未实现的 RPC。
@@ -327,4 +330,7 @@ class NoopSubAgentSyncPort implements SubAgentSyncPort {
 
   @override
   Future<void> syncRemoved(String subAgentId) async {}
+
+  @override
+  Future<void> syncPaused(String subAgentId, {required bool paused}) async {}
 }

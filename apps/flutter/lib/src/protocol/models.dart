@@ -98,7 +98,8 @@ sealed class RuntimeEvent {
       elapsedMs: e.elapsedMs.toInt(),
     ),
     w.RuntimeEventTurnFailed e => TurnFailed(e.agentId, e.threadId, e.error),
-    w.RuntimeEventTurnCancelled e => TurnCancelled(e.agentId, e.threadId, e.by),
+    w.RuntimeEventTurnCancelled e => TurnCancelled(e.agentId, e.threadId, e.by, paused: e.paused ?? false),
+    w.RuntimeEventAgentPauseChanged e => AgentPauseChanged(e.agentId, e.pausedBy),
     w.RuntimeEventTaskChanged e => TaskChanged(Task.fromWire(e.task)),
     w.RuntimeEventApprovalChanged e => ApprovalChanged(Approval.fromWire(e.approval)),
     w.RuntimeEventOrbitPinsChanged e => OrbitPinsChanged([for (final p in e.pins) PinnedOrbit.fromWire(p)]),
@@ -309,12 +310,22 @@ class TurnFailed extends RuntimeEvent {
 
 /// 人叫停了这一轮（m2-spec D-49）。叫停的这一轮不再有 `TurnFinished`、`TurnFailed`。
 class TurnCancelled extends RuntimeEvent {
-  const TurnCancelled(this.agentId, this.threadId, this.by);
+  const TurnCancelled(this.agentId, this.threadId, this.by, {this.paused = false});
   final String agentId;
   final String threadId;
 
   /// 谁叫停的。
   final String by;
+
+  /// 是暂停停下的（m2-spec D-56）：这一轮恢复后接着做。
+  final bool paused;
+}
+
+/// 员工被暂停或恢复了（m2-spec D-56）。`pausedBy` 是谁暂停的，恢复时为空。
+class AgentPauseChanged extends RuntimeEvent {
+  const AgentPauseChanged(this.agentId, this.pausedBy);
+  final String agentId;
+  final String? pausedBy;
 }
 
 class TaskChanged extends RuntimeEvent {
