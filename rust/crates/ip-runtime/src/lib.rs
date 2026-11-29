@@ -9,6 +9,7 @@
 mod agent;
 #[cfg(test)]
 mod agent_view_tests;
+pub mod attachment_files;
 #[cfg(test)]
 mod attachment_tests;
 mod budget;
@@ -34,6 +35,8 @@ mod team_tests;
 mod tests;
 mod work;
 mod work_tools;
+#[cfg(test)]
+mod workspace_attachment_tests;
 
 pub use budget::{KEEP_ESCALATE_IMPORTANCE, TIGHT_SHARE};
 pub use gate::{ContentionEntry, ContentionKind, QueueDisposition, ResourceContention, RoleBudget};
