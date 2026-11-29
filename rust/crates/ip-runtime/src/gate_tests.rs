@@ -32,15 +32,19 @@ struct Fixture {
     model: Arc<ScriptedModel>,
 }
 
-async fn fixture() -> Fixture {
+/// `hold` 给了的话，每次调模型流出第一片后要等测试放行：排队的测试靠它让第一位一直占着位置，
+/// 不靠流得慢卡时间窗（CI 上数据库慢，原来约 180 毫秒的窗口有时来不及排齐四位）。
+async fn fixture(hold: Option<Arc<tokio::sync::Semaphore>>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let store = ip_store::testing::store_at(dir.path().join("ip.db")).await;
-    // 每次回复 6 片，每片 30 毫秒：一次调用约 180 毫秒，够排上队。
-    let model = Arc::new(
-        ScriptedModel::new([ScriptedTurn::Text("收到，这就去办，稍后回报结果。".into())])
-            .with_delay(Duration::from_millis(30))
-            .with_max_concurrency(1),
-    );
+    // 每次回复 6 片，每片 30 毫秒。
+    let mut scripted = ScriptedModel::new([ScriptedTurn::Text("收到，这就去办，稍后回报结果。".into())])
+        .with_delay(Duration::from_millis(30))
+        .with_max_concurrency(1);
+    if let Some(hold) = hold {
+        scripted = scripted.with_hold(hold);
+    }
+    let model = Arc::new(scripted);
     let mut models = ModelRegistry::new();
     models.insert("fake", model.clone());
     let config = RuntimeConfig {
@@ -144,7 +148,8 @@ fn callers(model: &ScriptedModel) -> Vec<String> {
 
 #[tokio::test]
 async fn full_endpoint_serves_the_coordinator_then_bigger_planets_first() {
-    let f = fixture().await;
+    let hold = Arc::new(tokio::sync::Semaphore::new(0));
+    let f = fixture(Some(Arc::clone(&hold))).await;
     f.runtime
         .set_importance(HashMap::from([(AgentId::from("a"), 0.1), (AgentId::from("b"), 0.9)]));
     let mut w = Watch {
@@ -154,7 +159,7 @@ async fn full_endpoint_serves_the_coordinator_then_bigger_planets_first() {
     };
     let human = Author::human("张三");
 
-    // first 先拿到唯一的位置，开始流式输出。
+    // first 先拿到唯一的位置，流出第一片后停着，等下面排齐了再放行。
     f.runtime
         .send(&"first".into(), ThreadId::new(), human.clone(), "写一份周报")
         .await
@@ -184,7 +189,8 @@ async fn full_endpoint_serves_the_coordinator_then_bigger_planets_first() {
     assert_eq!(c[0].queue[0].agent_id.as_str(), "first");
     assert_eq!(c[0].queue[0].disposition, QueueDisposition::Prioritized);
 
-    // 都做完；排完时推一次空队伍。
+    // 放行五次调用：都做完；排完时推一次空队伍。
+    hold.add_permits(5);
     while w.finished < 5 {
         w.next().await;
     }
@@ -195,7 +201,7 @@ async fn full_endpoint_serves_the_coordinator_then_bigger_planets_first() {
 
 #[tokio::test]
 async fn coordinator_roster_shows_manual_importance_rounded_to_tens() {
-    let f = fixture().await;
+    let f = fixture(None).await;
     f.runtime
         .set_importance(HashMap::from([(AgentId::from("a"), 0.73), (AgentId::from("b"), 0.0)]));
     let mut rx = f.runtime.subscribe();

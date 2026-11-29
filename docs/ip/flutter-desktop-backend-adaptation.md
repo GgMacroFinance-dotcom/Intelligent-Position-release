@@ -24,7 +24,7 @@
 | **1** | ✅ 已做（D-40） | 第一批适配 | 三条固定轨道手动拖拽落位 & 满环级联挤出同步 | 主机已提供 `list_orbit_pins` / `set_orbit_pins` / `orbit_pins_changed`，App 已接入 | — |
 | **2** | ✅ 已做（D-41） | 第二批适配 | 任务「完成 · 待审批」离轨停泊 & 双向审批回流 | 主机已提供 `pending_approval`、`task_completion`、打回 `note`，App 已接入 | — |
 | **3** | ✅ 已做（D-42） | 第二批适配 | `+ 新建 Bot` 动态增删岗位/员工 & 星球形态持久化 | 主机已提供 `create_role` / `create_agent` / `update_agent` / `delete_agent` / `celestial_style` / `org_changed`，App 已接入 | — |
-| **4** | 🟡 第一步已做（D-47） | 显式预留 | 星球滚轮/左栏调重要度 → AI 优先级并发/预算调度 & 冲突反馈 | 重要度存在主机上、各端同步；模型端点满了按重要度排队并推 `resource_contention`，App 两个端口都接上了；预算倾斜、模型降级没做 | `ip-runtime/src/budget.rs`（第二步） |
+| **4** | 🟡 第二步已做（D-47、D-55） | 显式预留 | 星球滚轮/左栏调重要度 → AI 优先级并发/预算调度 & 冲突反馈 | 重要度存在主机上、各端同步；模型端点满了按重要度排队；岗位预算紧张时按重要度保留升级模型；岗位预算用满推 `role_budget_cap`；限流（429）等反馈没做 | — |
 | **5** | ✅ 已做（D-40） | 协议缺口 | 对话归属员工字段（`ThreadSummary.last_agent_id`） | 主机与 App 均已接通（迁移 `0002_thread_agent.sql`） | — |
 | **6** | 🟡 第一步已做（D-51） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 能选文件、经 `/ws` 上传、随消息发；文字附件和（能看图的端点）图片交给模型；PDF 转文字、工作目录、引擎和 Slack 还没做 | `ip-runtime`（第二步） |
 | **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
@@ -154,6 +154,11 @@
 > - 2：并发闸门在 `ip-runtime`（`gate.rs`）里，按“协调员 → 等了 2 分钟的 → 重要度 → 先来后到”放行，没按轨道排（轨道是紧急度，主机只知道人固定了的那些）；顺位注入的是协调员的同事名单，写的是重要度，不是 App 算的 `#N`。
 > - 3：照做了，`ResourceContention` 多了 `endpoint`、`capacity`，`kind` 现在只有 `concurrency_cap`，`disposition` 只有 `prioritized`、`queued`；另有 `list_resource_contention` 连上时拉。
 > - 没做：预算紧张时高顺位保留 `model.escalate`、低顺位回退 `model.default`，429 限流的反馈。会改花费和质量，等维护者定。
+>
+> **第二步已做（`docs/ip/m2-spec.md` D-55，维护者 2026-11-29 定）**：
+> - 预算紧张的线是岗位今天用到每日预算的 80%；没有全队共享预算，只看岗位的。
+> - 紧张时要升级的那一轮，只有协调员和重要度 ≥ 70% 的员工保留升级模型，其余退回默认模型；按重要度的绝对值分，不按顺位分。
+> - 冲突反馈只加了岗位预算用满（`role_budget_cap`，员工 `paused`）；限流（429）、共享预算、共享工具争用和退回默认模型（`downgraded`）的反馈没做。
 
 - **Rust 源码核实缺口**：
   - `rust/crates/ip-models/src/openai.rs`（L62）当前使用普通 FIFO `tokio::sync::Semaphore` 控制 `max_concurrency`，高重要度星球无法在并发打满或 429 限流时插队放行；

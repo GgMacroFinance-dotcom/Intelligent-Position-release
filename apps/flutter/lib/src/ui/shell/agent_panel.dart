@@ -948,6 +948,7 @@ class _SidebarImportanceControl extends StatelessWidget {
     final id = body.agent.id;
     final isManual = state.hasManualImportance(id);
     final queued = state.contentionFeed.queuedFor(id);
+    final paused = queued == null ? state.contentionFeed.pausedFor(id) : null;
     final value = body.importance.clamp(0.0, 1.0);
     final pct = importancePercent(value);
 
@@ -1090,6 +1091,16 @@ class _SidebarImportanceControl extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 10.5, color: s.inkSecondary, height: 1.3),
+              ),
+            ],
+            if (paused != null) ...[
+              const SizedBox(height: 3),
+              Text(
+                tr('停着：{reason}', {'reason': paused.entry.reason}),
+                key: ValueKey('agent-importance-paused-$id'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, color: s.danger, height: 1.3),
               ),
             ],
           ],

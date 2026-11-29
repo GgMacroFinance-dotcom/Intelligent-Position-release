@@ -4,6 +4,9 @@
 //! 没登记价格的模型不计费（配置校验会要求设了预算的岗位给模型配价格）。
 //! 服务端语义分派调用模型的费用记在 [`ROUTING`] 名下，不占任何岗位的预算。
 //!
+//! 岗位预算紧张（今天用到 [`TIGHT_SHARE`]）时，要升级的那一轮只有协调员和重要度高的员工用升级模型，
+//! 其余退回默认模型（D-55）；用满时员工停下，运行时推一次 `role_budget_cap` 的冲突反馈（`budget_cap.rs`）。
+//!
 //! 同一个账本还按岗位累计当天的 token 用量（输入、其中命中前缀缓存的、输出），存在 `tokens.<日期>` 里，
 //! 用来算提示词缓存命中率。它每轮结束时记一次，不参与预算判断；没登记价格的模型也照记。
 //!
@@ -21,6 +24,22 @@ use crate::{AgentSpend, RuntimeError};
 
 /// 账本里记语义分派费用的条目名。岗位 id 不会以 `@` 开头。
 pub(crate) const ROUTING: &str = "@routing";
+
+/// 岗位今天花到每日预算的这么多就算紧张（`docs/ip/m2-spec.md` D-55，维护者 2026-11-29 定）：
+/// 之后要升级的那一轮，只有协调员和重要度不低于 [`KEEP_ESCALATE_IMPORTANCE`] 的员工还用升级模型。
+pub const TIGHT_SHARE: f64 = 0.8;
+/// 预算紧张时保留升级模型的重要度下限（人在星图上调的，没调过的按 0.5 算，D-55）。
+pub const KEEP_ESCALATE_IMPORTANCE: f64 = 0.7;
+
+/// 岗位预算紧张了吗：设了预算、今天已用到 [`TIGHT_SHARE`]。
+pub fn is_tight(spent: f64, limit: f64) -> bool {
+    limit > 0.0 && spent >= limit * TIGHT_SHARE
+}
+
+/// 预算紧张时这位员工还能不能用升级模型（D-55）。重要度按百分比比较，滑块给的 0.69999 也算 70%。
+pub fn keeps_escalate(coordinator: bool, importance: f64) -> bool {
+    coordinator || importance + 1e-9 >= KEEP_ESCALATE_IMPORTANCE
+}
 
 #[derive(Default)]
 struct Day {

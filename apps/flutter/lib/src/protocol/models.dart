@@ -197,7 +197,7 @@ class Contention {
   factory Contention.fromJson(Json j) => Contention.fromWire(w.ResourceContention.fromJson(j));
 
   factory Contention.fromWire(w.ResourceContention c) => Contention(
-    kind: c.kind,
+    kind: c.kind.wire,
     endpoint: c.endpoint,
     capacity: c.capacity.toInt(),
     occurredAtMs: c.occurredAtMs.toInt(),
@@ -209,16 +209,17 @@ class Contention {
           rank: e.rank.toInt(),
           effectiveImportance: e.effectiveImportance.toDouble(),
           running: e.disposition == w.QueueDisposition.prioritized,
+          paused: e.disposition == w.QueueDisposition.paused,
           waitingBehindAgentId: e.waitingBehindAgentId,
           reason: e.reason,
         ),
     ],
   );
 
-  /// 争的是什么：现在只有 `concurrency_cap`（模型端点的并发上限）。
+  /// 争的是什么：`concurrency_cap`（模型端点的并发上限，D-47）或 `role_budget_cap`（岗位今天的预算用满了，D-55）。
   final String kind;
 
-  /// 哪个模型端点（ip.yaml `endpoints` 里的名字）。
+  /// 争的是哪一份资源：`concurrency_cap` 时是模型端点名，`role_budget_cap` 时是岗位 id。
   final String endpoint;
   final int capacity;
   final int occurredAtMs;
@@ -235,6 +236,7 @@ class ContentionSlot {
     required this.rank,
     required this.effectiveImportance,
     required this.running,
+    this.paused = false,
     this.waitingBehindAgentId,
     required this.reason,
   });
@@ -247,6 +249,9 @@ class ContentionSlot {
 
   /// true 是正在用，false 是在排队。
   final bool running;
+
+  /// 停着：岗位预算用满了（D-55）。
+  final bool paused;
   final String? waitingBehindAgentId;
   final String reason;
 }

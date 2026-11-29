@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::engine::{BoxFuture, Engine, McpGrant, TurnContext, TurnSink};
 use crate::gateway::{OrgTools, TURN_TOKEN_GRACE};
-use crate::{AgentSetup, RuntimeEvent, Shared, StopRequest, Work, memory, prompt, team};
+use crate::{AgentSetup, RuntimeEvent, Shared, StopRequest, Work, budget, memory, prompt, team};
 
 pub(crate) struct Worker {
     shared: Arc<Shared>,
@@ -294,9 +294,11 @@ impl Worker {
         cost: &mut f64,
     ) -> Result<u32, TurnError> {
         // 小兵可以换掉岗位的默认模型（D-50）；升级模型照旧用岗位的。
+        // 岗位预算紧张时（D-55），只有协调员和重要度高的员工保留升级模型，其余退回默认模型。
+        let default = self.agent.model.as_ref().unwrap_or(&self.role.model.default);
         let slot = match (&self.role.model.escalate, escalate) {
-            (Some(big), true) => big,
-            _ => self.agent.model.as_ref().unwrap_or(&self.role.model.default),
+            (Some(big), true) if self.keeps_escalate().await? => big,
+            _ => default,
         };
         let (client, model) = self
             .shared
@@ -534,13 +536,40 @@ impl Worker {
         Ok(true)
     }
 
-    /// 岗位设了每日预算且今天已用满时，不再调用模型。
+    /// 这一轮要升级时能不能用升级模型（D-55）：岗位没设预算、或今天还没用到 [`budget::TIGHT_SHARE`] 时都能；
+    /// 紧张了只有协调员和人调的重要度不低于 [`budget::KEEP_ESCALATE_IMPORTANCE`] 的能。
+    async fn keeps_escalate(&self) -> Result<bool, TurnError> {
+        let Some(limit) = self.role.budget_per_day_usd.filter(|l| *l > 0.0) else {
+            return Ok(true);
+        };
+        let spent = self.shared.ledger.spent(&self.shared.store, &self.role.id).await?;
+        if !budget::is_tight(spent, limit) {
+            return Ok(true);
+        }
+        let importance = self
+            .shared
+            .importance
+            .manual(&self.agent.id)
+            .unwrap_or(ip_core::DEFAULT_IMPORTANCE);
+        let keep = budget::keeps_escalate(self.role.coordinator, importance);
+        if !keep {
+            tracing::info!(agent = %self.agent.id, spent, limit, importance, "岗位预算紧张，这一轮退回默认模型");
+        }
+        Ok(keep)
+    }
+
+    /// 岗位设了每日预算且今天已用满时，不再调用模型；推一次岗位预算用满的反馈（D-55）。
+    /// 又能调了（换日、调高了预算），清掉这个岗位用满的反馈。
     async fn check_budget(&self) -> Result<(), TurnError> {
         let Some(limit) = self.role.budget_per_day_usd else {
+            self.shared.budget_available(&self.role.id);
             return Ok(());
         };
         let spent = self.shared.ledger.spent(&self.shared.store, &self.role.id).await?;
-        if spent >= limit {
+        if spent < limit {
+            self.shared.budget_available(&self.role.id);
+        } else {
+            crate::budget_cap::capped(&self.shared, &self.role, spent, limit);
             return Err(TurnError::Budget(format!(
                 "岗位 {} 今天的模型费用已达上限 ${limit:.2}（已用 ${spent:.4}），UTC 0 点后恢复；急用可调高 budget_per_day_usd",
                 self.role.display_name()

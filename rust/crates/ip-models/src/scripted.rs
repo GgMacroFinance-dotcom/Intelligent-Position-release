@@ -1,7 +1,7 @@
 //! 按脚本回复的假模型，给测试和基准用，不访问网络。
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -27,6 +27,7 @@ pub struct ScriptedModel {
     requests: Mutex<Vec<ChatRequest>>,
     max_concurrency: Option<usize>,
     images: bool,
+    hold: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 impl ScriptedModel {
@@ -40,7 +41,16 @@ impl ScriptedModel {
             requests: Mutex::new(Vec::new()),
             max_concurrency: None,
             images: false,
+            hold: None,
         }
+    }
+
+    /// 每次调用流出第一片以后，先从 `hold` 拿一个放行（拿了不还）再接着流。测试里用它让一次调用
+    /// 一直占着端点的位置，等别的员工都排上队再放行，不靠流得快慢卡时间窗。
+    #[must_use]
+    pub fn with_hold(mut self, hold: Arc<tokio::sync::Semaphore>) -> Self {
+        self.hold = Some(hold);
+        self
     }
 
     /// 报给运行时“能看图”（[`ModelClient::accepts_images`]），测试附件用。
@@ -104,14 +114,23 @@ impl ModelClient for ScriptedModel {
             .push(request);
         let turn = self.next_turn();
         let (chunk, delay, usage) = (self.chunk.max(1), self.delay, self.usage);
+        let hold = self.hold.clone();
         let (sender, receiver) = mpsc::channel(64);
         tokio::spawn(async move {
             let finish = match turn {
                 ScriptedTurn::Text(text) => {
                     let chars: Vec<char> = text.chars().collect();
-                    for piece in chars.chunks(chunk) {
+                    for (i, piece) in chars.chunks(chunk).enumerate() {
                         if !delay.is_zero() {
                             tokio::time::sleep(delay).await;
+                        }
+                        if i == 1
+                            && let Some(hold) = &hold
+                        {
+                            match hold.acquire().await {
+                                Ok(permit) => permit.forget(),
+                                Err(_) => return,
+                            }
                         }
                         if sender
                             .send(Ok(StreamEvent::TextDelta(piece.iter().collect())))
