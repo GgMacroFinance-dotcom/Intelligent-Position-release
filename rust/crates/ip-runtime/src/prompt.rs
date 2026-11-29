@@ -116,8 +116,30 @@ pub struct Files {
     pub texts: HashMap<AttachmentId, String>,
     /// 查过、没转出字的 PDF、Word，一轮里不再查。
     pub no_text: HashSet<AttachmentId>,
+    /// 放进员工工作目录的附件 → 相对路径（D-58）。没有工作目录的员工是空的。
+    pub paths: HashMap<AttachmentId, String>,
     /// 端点能不能看图。
     pub images: bool,
+}
+
+/// 摘要之后人发的所有附件（D-58：放进员工的工作目录）。
+pub fn recent_attachments(messages: &[Message]) -> Vec<Attachment> {
+    let start = after_summary(messages);
+    messages[start..].iter().flat_map(attachments_of).cloned().collect()
+}
+
+/// 外部引擎的输入后面列出放进工作目录的附件（D-58）；一个都没有时为空。
+pub fn placed_note(messages: &[Message], paths: &HashMap<AttachmentId, String>) -> String {
+    let listed: Vec<String> = messages
+        .iter()
+        .flat_map(attachments_of)
+        .filter_map(|a| paths.get(&a.id).map(|p| format!("{}：{p}", a.name)))
+        .collect();
+    if listed.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n[人发的附件已经放进你的工作目录：{}]", listed.join("、"))
+    }
 }
 
 /// 要取转出来的文字的附件：摘要之后的 PDF、Word（D-56）。
@@ -252,6 +274,9 @@ pub fn history_with(me: &Agent, messages: &[Message], utc_offset_minutes: i64, f
                 let mut images = Vec::new();
                 for a in attachments {
                     content.push_str(&attachment_note(a, files, &picks, &mut images));
+                    if let Some(path) = files.paths.get(&a.id) {
+                        content.push_str(&format!("\n[附件「{}」的原文件在你的工作目录：{path}]", a.name));
+                    }
                 }
                 out.push(ChatMessage::User { content, images });
             }

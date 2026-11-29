@@ -26,7 +26,7 @@
 | **3** | ✅ 已做（D-42） | 第二批适配 | `+ 新建 Bot` 动态增删岗位/员工 & 星球形态持久化 | 主机已提供 `create_role` / `create_agent` / `update_agent` / `delete_agent` / `celestial_style` / `org_changed`，App 已接入 | — |
 | **4** | 🟡 第二步已做（D-47、D-55） | 显式预留 | 星球滚轮/左栏调重要度 → AI 优先级并发/预算调度 & 冲突反馈 | 重要度存在主机上、各端同步；模型端点满了按重要度排队；岗位预算紧张时按重要度保留升级模型；岗位预算用满推 `role_budget_cap`；限流（429）等反馈没做 | — |
 | **5** | ✅ 已做（D-40） | 协议缺口 | 对话归属员工字段（`ThreadSummary.last_agent_id`） | 主机与 App 均已接通（迁移 `0002_thread_agent.sql`） | — |
-| **6** | 🟡 第一步和第二步的转文字已做（D-51、D-56） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 能选文件、经 `/ws` 上传、随消息发；文字附件、PDF 和 Word 转出来的文字、（能看图的端点）图片交给模型；工作目录、引擎和 Slack 还没做 | `ip-runtime`（工作目录） |
+| **6** | 🟡 第一步和第二步已做（D-51、D-56、D-58） | 协议缺口 | 聊天输入框 `+` 附件上传与多模态消息透传 | 能选文件、经 `/ws` 上传、随消息发；文字附件、PDF 和 Word 转出来的文字、（能看图的端点）图片交给模型；附件放进员工工作目录，工具和外部引擎能打开；Slack、控制台还没做 | — |
 | **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
 | **8** | ✅ 已做（D-46） | 协议缺口 | 定时任务热加载 & 客户端在线增删改启停 | 主机已提供 `save_schedule` / `set_schedule_enabled` / `delete_schedule`，换表时调度循环马上重算，App 已接入 | — |
 | **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
@@ -200,7 +200,7 @@
 > - 附件引用加在 `Body::Text.attachments` 上，`send` 加 `attachments`；`SteerSubAgent` 还没有，等第 11 项；
 > - 交给模型：文字附件写进消息，图片只交给 ip.yaml 写了 `images: true` 的端点，别的文件只写一句说明。
 >
-> **第二步的转文字已做（`docs/ip/m2-spec.md` D-56）**：PDF 和 Word（docx）上传时转成文字，存进附件表（迁移 0007），员工的每一轮当文字附件交给模型。在子进程（`ip attachment-text`）里转，限时间、限内存，解析坏文件崩了也不拖垮主机。扫描版 PDF、旧的 .doc 转不出字。附件放进员工的工作目录是下一个 PR。
+> **第二步的转文字已做（`docs/ip/m2-spec.md` D-56）**：PDF 和 Word（docx）上传时转成文字，存进附件表（迁移 0007），员工的每一轮当文字附件交给模型。在子进程（`ip attachment-text`）里转，限时间、限内存，解析坏文件崩了也不拖垮主机。扫描版 PDF、旧的 .doc 转不出字。附件放进员工的工作目录见 D-58：有工作目录的员工每一轮开始时把附件写进 `attachments/<附件 id>/<文件名>`，工具和外部引擎都能打开，不跟着符号链接写到外面。
 
 - **现状缺口**：`apps/flutter/lib/src/ui/chat_page.dart`（L559–L566）左下角 `+` 按钮置灰占位；`rust/crates/ip-core/src/message.rs` 的 `Body` 仅含 `Text / ToolCall / ToolResult / Summary`。
 - **需后端增进**：新增受鉴权 HTTP 上传/下载端点（`POST /attachments`、`GET /attachments/:id`，校验 MIME 与体积并存 `<data_dir>/attachments/`）；`Request::Send`（及 `SteerSubAgent`）与 `Body` 增加附件引用并在 `ip-models` 转为多模态内容透传。
