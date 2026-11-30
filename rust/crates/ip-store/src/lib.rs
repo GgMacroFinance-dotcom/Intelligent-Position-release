@@ -1197,7 +1197,8 @@ impl Store {
         let rows = self
             .query(
                 "SELECT id, role_id, created_ms, thread_id, text, applied_ms FROM memory_notes \
-                 WHERE role_id = $1 AND created_ms >= $2 ORDER BY created_ms DESC, id DESC LIMIT $3",
+                 WHERE role_id = $1 AND created_ms >= $2 AND revoked_ms IS NULL \
+                 ORDER BY created_ms DESC, id DESC LIMIT $3",
                 &[&role.as_str(), &since_ms, &limit_param(limit)],
             )
             .await?;
@@ -1214,6 +1215,30 @@ impl Store {
             .collect();
         notes.reverse();
         Ok(notes)
+    }
+
+    /// 撤回一个对话记下的更正（人关掉了这个对话的记忆）：还没合并用上的直接删；已经合并进岗位记忆的
+    /// 标上撤回时间，下一次合并时从岗位记忆里拿掉，见 [`Store::revoked_memory_notes`]。返回涉及几条。
+    pub async fn revoke_thread_memory_notes(&self, thread: &ThreadId, at_ms: i64) -> Result<usize> {
+        let (reply, receive) = oneshot::channel();
+        self.inner.writer.send(writer::Op::RevokeThreadMemoryNotes {
+            thread: thread.clone(),
+            at_ms,
+            reply,
+        })?;
+        receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 一个岗位被撤回、但岗位记忆里可能还留着的更正：编号和原文，旧的在前。合并成功后按编号删掉。
+    pub async fn revoked_memory_notes(&self, role: &RoleId) -> Result<Vec<(i64, String)>> {
+        let rows = self
+            .query(
+                "SELECT id, text FROM memory_notes WHERE role_id = $1 AND revoked_ms IS NOT NULL \
+                 ORDER BY created_ms, id",
+                &[&role.as_str()],
+            )
+            .await?;
+        Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
     }
 
     /// 一个岗位还没被合并用上的更正有多少条。

@@ -18,8 +18,8 @@ const SYSTEM_PROMPT: &str = "\
 你是记忆整理员，负责维护一个岗位的“岗位记忆”。它会放进这个岗位每位数字员工的系统提示词，\
 让他们知道以前的工作里学到了什么。请根据下面的材料，写出新的一版岗位记忆，整篇替换旧的。
 
-材料有五部分：现有的岗位记忆；新增或改过的对话记录（全文）；没有变化的对话记录（只有标题）；\
-已经移除的对话；人要求的更正。
+材料有六部分：现有的岗位记忆；新增或改过的对话记录（全文）；没有变化的对话记录（只有标题）；\
+已经移除的对话；人要求的更正；人撤回的更正。
 
 怎么写：
 - 在现有岗位记忆的基础上改，不要推倒重来。没有新材料涉及的内容原样保留。
@@ -27,6 +27,8 @@ const SYSTEM_PROMPT: &str = "\
 - “人要求的更正”是人明确说要记住、要改或要忘掉的，比对话记录和旧版岗位记忆都优先。要求记住的写进去；\
 要求忘掉的必须删干净，哪怕对话记录里还有，也不要再写回来。标着“已处理”的更正仍然有效，继续照办。\
 更正之间有冲突时以日期新的为准。
+- “人撤回的更正”以前照办过、现在人收回了：岗位记忆里只因为这些更正才写进去的内容要删掉；\
+别的对话记录或仍有效的更正也支持的，可以留着。
 - 只有人明说是惯例的，或者在不同对话里出现过不止一次的做法，才能写成惯例。只出现过一次的，写成“某次对方要求……”。
 - 新材料和旧内容冲突时，以较新的为准，并写明是哪一次改的。
 - 不要写数据的数值。可以写哪个序列用哪个工具取、口径上踩过什么坑；数值以后要重新取。
@@ -90,7 +92,9 @@ pub(crate) async fn run_pass(shared: &Shared, now_ms: i64) -> Result<Consolidate
         // 人要求的更正：还在保留期内的都交给模型（已处理过的也给，免得忘掉的内容被新材料带回来）。
         let notes = shared.store.memory_notes(&role.id, since, NOTES_LIMIT).await?;
         let pending: Vec<i64> = notes.iter().filter(|n| n.applied_ms.is_none()).map(|n| n.id).collect();
-        if plan.changed.is_empty() && plan.removed.is_empty() && pending.is_empty() {
+        // 人关掉对话记忆时撤回的更正（#111 第 2 条）：这一轮让整理员拿掉，合并成功后删掉。
+        let revoked = shared.store.revoked_memory_notes(&role.id).await?;
+        if plan.changed.is_empty() && plan.removed.is_empty() && pending.is_empty() && revoked.is_empty() {
             continue;
         }
         if !budget_allows(shared, config, &role).await? {
@@ -99,12 +103,15 @@ pub(crate) async fn run_pass(shared: &Shared, now_ms: i64) -> Result<Consolidate
             continue;
         }
         let slot = config.consolidation_model.as_deref().unwrap_or(&role.model.default);
-        let input = redact(&render(&role, &old_text, &plan, &notes));
+        let input = redact(&render(&role, &old_text, &plan, &notes, &revoked));
         match complete(shared, slot, &role, SYSTEM_PROMPT, input).await {
             Ok(text) if !text.trim().is_empty() => {
                 let text = redact(text.trim());
                 super::put_entry(&shared.store, Layer::Summary, &role.id, &text, now_ms, plan.inputs()).await?;
                 shared.store.apply_memory_notes(&role.id, pending, now_ms).await?;
+                for (id, _) in &revoked {
+                    shared.store.delete_memory_notes(&role.id, Some(*id)).await?;
+                }
                 report.consolidated += 1;
             }
             // 空输出不能当成“清空记忆”，旧的一版留着。
@@ -189,7 +196,7 @@ fn plan<'a>(selected: &'a [ThreadMemory], old_inputs: &[Input], config: &MemoryC
 }
 
 /// 交给模型的材料。
-fn render(role: &Role, old_text: &str, plan: &Plan<'_>, notes: &[MemoryNote]) -> String {
+fn render(role: &Role, old_text: &str, plan: &Plan<'_>, notes: &[MemoryNote], revoked: &[(i64, String)]) -> String {
     let mut s = format!("岗位：{}\n\n# 现有的岗位记忆\n", role.display_name());
     s.push_str(if old_text.trim().is_empty() {
         "（还没有）"
@@ -236,6 +243,13 @@ fn render(role: &Role, old_text: &str, plan: &Plan<'_>, notes: &[MemoryNote]) ->
             },
             note.text.trim().replace('\n', " ")
         ));
+    }
+    s.push_str("\n# 人撤回的更正\n");
+    if revoked.is_empty() {
+        s.push_str("（没有）\n");
+    }
+    for (_, text) in revoked {
+        s.push_str(&format!("- {}\n", text.trim().replace('\n', " ")));
     }
     s
 }

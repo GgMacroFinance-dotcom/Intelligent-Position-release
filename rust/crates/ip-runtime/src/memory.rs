@@ -296,7 +296,8 @@ pub async fn threads_off(store: &Store) -> Result<Vec<ThreadId>, StoreError> {
 }
 
 /// 关掉或重新打开一个对话的记忆。关掉时把这个对话在各岗位下已经提炼出的内容一并抹掉，
-/// 下次合并时岗位记忆摘要里来自它的内容会被拿掉。重新打开后，等对话有新消息才会再提炼。
+/// 在这个对话里记下的更正也一起撤回（#111 第 2 条）；下次合并时岗位记忆摘要里来自它们的内容会被拿掉。
+/// 重新打开后，等对话有新消息才会再提炼；撤回的更正不会回来。
 pub async fn set_thread_off(store: &Store, thread: &ThreadId, off: bool) -> Result<(), StoreError> {
     let mut threads = threads_off(store).await?;
     threads.retain(|t| t != thread);
@@ -308,6 +309,7 @@ pub async fn set_thread_off(store: &Store, thread: &ThreadId, off: bool) -> Resu
         .await?;
     if off {
         store.forget_thread_memories(None, Some(thread)).await?;
+        store.revoke_thread_memory_notes(thread, ip_core::now_ms()).await?;
     }
     Ok(())
 }
