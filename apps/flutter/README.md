@@ -97,6 +97,7 @@ cd ../apps/flutter && dart run tool/gen_protocol.dart
 | `lib/src/desktop/` | 桌面的托盘和窗口（`shell.dart`）、开机启动（`autostart.dart`）（F-17）；只开一个、`--hidden` 在 `linux/runner/`、`windows/runner/` 里，macOS 的开机启动在 `macos/Runner/MainFlutterWindow.swift` |
 | `lib/src/l10n/` | 界面语言（F-26）：`l10n.dart` 的 `tr()` 把中文原文换成现在的语言，`en.dart` 是英文对照表 |
 | `lib/src/app_state.dart` | App 的状态：连接、员工、对话、审批、任务、哪些员工正在处理或上一轮失败 |
+| `lib/src/local_task_progress.dart` | 本地任务进度池：没连主机时（演示、测试）派发、例行、完成和解除阻塞，`app_state.dart` 只留门面 |
 | `lib/src/star_map.dart` | 星图的数据：谁坐太阳、每位员工的紧急度、重要度、理由和天体 |
 | `lib/src/progress.dart` | 进度表（F-24）：`list_progress` 的回复换成界面用的样子，按时间往前推、时刻和可能性的写法、时间轴列哪些 |
 | `lib/src/ui/admin/` | “管理”权限才有的页（F-18）：`devices_page.dart` 是设备页，`schedules_page.dart` 是定时任务页，`memory_page.dart` 是记忆页，`rules_page.dart` 是路由规则页 |
