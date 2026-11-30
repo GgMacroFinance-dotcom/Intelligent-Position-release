@@ -1080,6 +1080,7 @@ const Map<String, String> en = {
   '约 {day}{hm}–{endDay}{endHm}': '~{day}{hm}–{endDay}{endHm}',
   '员工自己说的': 'Per the agent',
   '按速度估': 'Estimated from pace',
+  '粗估': 'rough',
   '可能 {percent}%': 'Maybe {percent}%',
 
   // ── 路由条件（router）──

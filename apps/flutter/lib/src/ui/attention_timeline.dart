@@ -93,7 +93,7 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = attentionColor(item.kind);
-    final chance = likelihoodText(item);
+    final chance = attentionTagText(item);
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,

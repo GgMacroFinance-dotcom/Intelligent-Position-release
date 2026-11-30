@@ -9,7 +9,7 @@ import 'l10n/l10n.dart';
 import 'protocol/models.dart' show Json;
 import 'protocol/wire.dart' as w;
 
-export 'protocol/wire.dart' show AttentionKind, PlanStep, PlanStepStatus, ProgressPhase;
+export 'protocol/wire.dart' show AttentionKind, BaselineSource, PlanStep, PlanStepStatus, ProgressPhase;
 
 /// 没做完时进度最多显示到这里（和主机一致）。
 const maxFraction = 0.95;
@@ -32,6 +32,7 @@ class ProgressEstimate {
     required this.basis,
     this.plan,
     this.scheduleId,
+    this.baseline,
   });
 
   factory ProgressEstimate.fromWire(w.Estimate e) => ProgressEstimate(
@@ -50,6 +51,7 @@ class ProgressEstimate {
     basis: e.basis,
     plan: e.plan,
     scheduleId: e.scheduleId,
+    baseline: e.baseline,
   );
 
   final bool isTask;
@@ -83,6 +85,12 @@ class ProgressEstimate {
 
   /// 这段对话是哪条定时任务开的（m2-spec D-48）；不是定时任务开的或旧主机时为空。
   final String? scheduleId;
+
+  /// 用到的历史出自哪一层（backlog F-25）；没估、完全按计划算的、或旧主机时为空。
+  final w.BaselineSource? baseline;
+
+  /// 借同类岗位的历史估的，界面标“粗估”。
+  bool get rough => baseline.rough;
 
   /// 计划做完了几步。
   int get planDone => plan?.where((s) => s.status == w.PlanStepStatus.completed).length ?? 0;
@@ -119,6 +127,7 @@ class AttentionItem {
     required this.lateMs,
     required this.likelihood,
     required this.text,
+    this.baseline,
   });
 
   factory AttentionItem.fromWire(w.AttentionPoint p) => AttentionItem(
@@ -131,6 +140,7 @@ class AttentionItem {
     lateMs: p.lateMs?.toInt(),
     likelihood: p.likelihood?.toDouble(),
     text: p.text,
+    baseline: p.baseline,
   );
 
   final w.AttentionKind kind;
@@ -150,6 +160,12 @@ class AttentionItem {
 
   /// 主机写的一句话，不含时刻。
   final String text;
+
+  /// 用到的历史出自哪一层（backlog F-25）；已经发生的、按速度外推的、员工自己说的、或旧主机时为空。
+  final w.BaselineSource? baseline;
+
+  /// 借同类岗位的历史估的，时间轴上标“粗估”。
+  bool get rough => baseline.rough;
 
   /// 还没发生、是估出来的。
   bool get predicted => kind.predicted;
@@ -188,6 +204,11 @@ extension AttentionKindLabel on w.AttentionKind {
     w.AttentionKind.budget => tr('预算'),
     w.AttentionKind.unknown => tr('要你看'),
   };
+}
+
+extension BaselineRough on w.BaselineSource? {
+  /// 借来的（同模型、同类岗位）算“粗估”；本岗位的、空的、以后新加的不认识的值都不算。
+  bool get rough => this == w.BaselineSource.sameModel || this == w.BaselineSource.sameKind;
 }
 
 extension ProgressPhaseLabel on w.ProgressPhase {
@@ -304,6 +325,12 @@ String attentionTimeText(AttentionItem item, ProgressBoard board, DateTime now) 
     'endDay': end.day == start.day ? '' : end.day,
     'endHm': end.hm,
   });
+}
+
+/// 时间轴上一项的标签：可能性和“粗估”用“ · ”连起来，如“可能 40% · 粗估”“粗估”；都没有时为空。
+String? attentionTagText(AttentionItem item) {
+  final parts = [?likelihoodText(item), if (item.rough) tr('粗估')];
+  return parts.isEmpty ? null : parts.join(' · ');
 }
 
 /// “可能 67%”“按速度估”“员工自己说的”；确定的为空。

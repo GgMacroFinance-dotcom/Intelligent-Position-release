@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/progress.dart';
 import 'package:ip_app/src/protocol/wire.dart' as w2;
+import 'package:ip_app/src/ui/progress_bar.dart';
 import 'package:ip_app/src/ui/shell/tokens.dart';
 
 import 'fake_host.dart';
@@ -26,6 +27,7 @@ Map<String, Object?> estimate({
   int samples = 5,
   String basis = '按宏观研究员最近 5 个做完的任务：中位数 8 步，每步约 1 秒',
   List<Map<String, Object?>>? plan,
+  String? baseline,
 }) => {
   'scope': scope,
   'thread_id': thread,
@@ -41,6 +43,8 @@ Map<String, Object?> estimate({
   'samples': samples,
   'basis': basis,
   'plan': plan,
+  // 不给时不带这个键，和旧主机一样。
+  'baseline': ?baseline,
 };
 
 Map<String, Object?> point(
@@ -52,6 +56,7 @@ Map<String, Object?> point(
   String? agent,
   String? task,
   String? thread,
+  String? baseline,
 }) => {
   'kind': kind,
   'agent_id': agent,
@@ -62,6 +67,7 @@ Map<String, Object?> point(
   'late_ms': late,
   'likelihood': likelihood,
   'text': text,
+  'baseline': ?baseline,
 };
 
 /// 宏观研究员在做“整理本周的 CPI”，运维在等你回答；幕僚长空闲。
@@ -132,6 +138,7 @@ int progressRequests(Harness h) => h.host.requests.where((r) => r['type'] == 'li
 
 void main() {
   group('员工自报计划', planTests);
+  group('借同类岗位的粗估', roughTests);
 
   group('解析和计算', () {
     // 主机的时钟比这台设备快 49 秒：表里的时刻都按主机的算。
@@ -407,5 +414,96 @@ void planTests() {
     final e = b.of('a')!.headline!;
     expect((e.plan!.length, e.planDone), (2, 1));
     expect(e.plan![1].status, PlanStepStatus.inProgress);
+  });
+}
+
+/// 新岗位借同类岗位的历史（backlog F-25，progress-design 第 7.6 节）：标“粗估”，进度条半透明。
+void roughTests() {
+  const roughBasis = '新岗做完的任务还不到 3 个，借同样用 openai/gpt-6-luna 的岗位最近 14 个粗估：中位数 9 步，每步约 6 秒';
+  Map<String, Object?> roughBoard(int now) {
+    final b = board(now);
+    final cpi = estimate(eta: now + 240000, late: now + 300000, baseline: 'same_model', basis: roughBasis);
+    (b['agents']! as List)[1] = {
+      'agent_id': 'macro-1',
+      'phase': 'working',
+      'headline': cpi,
+      'tasks': [cpi],
+    };
+    b['attention'] = [
+      point(
+        'result',
+        now + 240000,
+        late: now + 300000,
+        agent: 'macro-1',
+        task: 'k2',
+        thread: 'tcpi',
+        text: '小宏 交回结果：整理本周的 CPI',
+        baseline: 'same_model',
+      ),
+      point(
+        'due_risk',
+        now + 60000,
+        likelihood: 0.4,
+        agent: 'macro-1',
+        task: 'k2',
+        thread: 'tcpi',
+        text: '小宏 的任务可能赶不上截止：整理本周的 CPI',
+        baseline: 'same_kind',
+      ),
+    ];
+    return b;
+  }
+
+  test('解析 baseline：借来的算粗估，本岗位的、旧主机没有的、不认识的都不算', () {
+    ProgressEstimate parse(String? baseline) => ProgressBoard.fromJson({
+      'now_ms': 0,
+      'agents': [
+        {'agent_id': 'a', 'phase': 'working', 'headline': estimate(baseline: baseline), 'tasks': <Object>[]},
+      ],
+      'attention': <Object>[],
+    }, receivedAtMs: 0).of('a')!.headline!;
+    expect(parse('same_model').baseline, BaselineSource.sameModel);
+    expect(parse('same_model').rough, isTrue);
+    expect(parse('same_kind').rough, isTrue);
+    expect(parse('role').rough, isFalse);
+    expect(parse(null).baseline, isNull, reason: '旧主机没有这个字段');
+    expect(parse(null).rough, isFalse);
+    expect(parse('borrowed_from_mars').baseline, BaselineSource.unknown);
+    expect(parse('borrowed_from_mars').rough, isFalse);
+  });
+
+  test('进度条旁边的字和时间轴的标签加“粗估”', () {
+    final b = ProgressBoard.fromJson(roughBoard(50000), receivedAtMs: 50000);
+    final p = b.of('macro-1')!;
+    expect(progressCaption(p, b, 50000), '60% · 约 4 分钟 · 粗估');
+    expect(progressCaption(b.of('ops-1')!, b, 50000), '在等你 · 40%', reason: '本岗位的不标');
+    final result = b.attention.firstWhere((x) => x.kind == AttentionKind.result);
+    final risk = b.attention.firstWhere((x) => x.kind == AttentionKind.dueRisk);
+    expect(attentionTagText(result), '粗估');
+    expect(attentionTagText(risk), '可能 40% · 粗估');
+    final own = AttentionItem.fromWire(w(point('result', 0)));
+    expect(attentionTagText(own), isNull);
+  });
+
+  setUp(() => Sizes.shellMin = 100000);
+  tearDown(() => Sizes.shellMin = 980);
+
+  testWidgets('手机：时间轴标“粗估”，气泡里每一行的说明后面加“粗估”', (tester) async {
+    final h = staffed();
+    h.host.handlers['list_progress'] = (_) => roughBoard(_now());
+    await h.savePaired();
+    await h.start(tester, size: const Size(390, 844));
+    expect(find.text('粗估'), findsOneWidget);
+    expect(find.text('可能 40% · 粗估'), findsOneWidget);
+
+    await tester.tap(find.text('星图'));
+    await settle(tester);
+    final bar = tester.widget<HeadProgressBar>(find.byKey(const ValueKey('star-progress-macro-1')));
+    expect(bar.progress.headline!.rough, isTrue);
+    await tester.tap(find.byKey(const ValueKey('star-macro-1')));
+    await settle(tester);
+    expect(find.textContaining('6/10 步 · 约 4 分钟 · 粗估'), findsOneWidget);
+    expect(find.text(roughBasis), findsOneWidget, reason: '依据照主机写的原样显示');
+    await h.stop(tester);
   });
 }
