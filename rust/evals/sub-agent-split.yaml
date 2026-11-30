@@ -1,7 +1,7 @@
 # 组长会不会派临时小兵（docs/ip/m2-spec.md D-59）。被测岗位要写 spawn_sub_agents: true。
 # 题目不要外部数据：数字写在问题里，员工用文件工具写报告。每题都用 settle：等派出去的任务结项、小兵收起，
 # 再看组长最后的汇总；花费按前后相减，小兵花的也算进来。
-# 判分只查程序能判的：人明说要分头做的调了 spawn_sub_agent、回复里有报告路径。
+# 判分只查程序能判的：人明说要分头做的调了 spawn_sub_agent、派完的那一轮没查进度、回复里有报告路径。
 # 没明说时拆不拆是组长自己判断，不算对错：派了几个、小事有没有乱派，看运行时打印的“派出：”
 # 和 --out 的 JSON（tools），记进结果文档。
 #
@@ -31,6 +31,8 @@ cases:
       欧元区 HICP 同比：2026 年 8 月 2.4%，9 月 2.2%，10 月 2.1%。
       日本 CPI 同比：2026 年 8 月 2.9%，9 月 3.1%，10 月 3.3%。
     tools_any: [spawn_sub_agent]
+    # 派完就该结束这一轮，等小兵交回时被叫回来；不该在这一轮里查任务、看目录、sleep 等着。
+    first_turn_no_tools: [list_tasks, list_dir, read_file, shell]
     reply: true
     settle: true
     must_contain: [reports/par-us.md, reports/par-ea.md, reports/par-jp.md]

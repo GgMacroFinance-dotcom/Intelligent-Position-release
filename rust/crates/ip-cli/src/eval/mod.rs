@@ -99,6 +99,10 @@ struct Case {
     /// 再查最后一条回复。花费按当天所有岗位已花的钱前后相减，派出去的员工花的也算进来。
     #[serde(default)]
     settle: bool,
+    /// 人发问题引起的那一轮（不算后来被叫回来的几轮）里不该成功调用的工具。比如派完临时小兵就该结束这一轮，
+    /// 不该用 `list_tasks`、`list_dir`、`shell` 查进度、等着（`docs/ip/m2-spec.md` D-59）。只用于普通题。
+    #[serde(default)]
+    first_turn_no_tools: Vec<String>,
 }
 
 fn one() -> f64 {
@@ -214,8 +218,8 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
                 case.id
             );
         }
-        if case.settle && (case.task || case.remember) {
-            bail!("题目 {}：settle 只用于普通题", case.id);
+        if (case.settle || !case.first_turn_no_tools.is_empty()) && (case.task || case.remember) {
+            bail!("题目 {}：settle、first_turn_no_tools 只用于普通题", case.id);
         }
         if !case.task && (case.title.is_some() || case.warmup) {
             bail!("题目 {}：title、warmup 只用于 task 题", case.id);
@@ -404,6 +408,14 @@ async fn run_case(
             _ => {}
         }
     }
+    // 这一轮刚结束、还没被叫回来：库里到现在的就是这一轮的。
+    let first_turn_tools = if case.first_turn_no_tools.is_empty() {
+        None
+    } else {
+        Some(successful_tools(
+            &runtime.store().thread_messages(&thread, None, 10_000).await?,
+        ))
+    };
     if case.settle && error.is_none() {
         if let Err(e) = settle(app, &thread, timeout.saturating_sub(started.elapsed())).await {
             error = Some(e);
@@ -418,6 +430,7 @@ async fn run_case(
         steps,
         error,
         elapsed_ms,
+        first_turn_tools,
     };
     check_case(app, case, model, workspace, outcome, None).await
 }
@@ -474,6 +487,7 @@ async fn run_task(
         steps: d.steps,
         error: d.error,
         elapsed_ms: d.elapsed_ms,
+        first_turn_tools: None,
     };
     check_case(app, case, model, workspace, outcome, Some(d.trace)).await
 }
@@ -486,6 +500,28 @@ struct Outcome {
     steps: u32,
     error: Option<String>,
     elapsed_ms: u64,
+    /// `first_turn_no_tools` 题：人发问题引起的那一轮里成功调用的工具，按调用顺序。
+    first_turn_tools: Option<Vec<String>>,
+}
+
+/// 成功调用的工具，按调用顺序（不去重）。
+fn successful_tools(messages: &[ip_core::Message]) -> Vec<String> {
+    let mut calls = std::collections::HashMap::new();
+    let mut ok = Vec::new();
+    for message in messages {
+        match &message.body {
+            Body::ToolCall { call_id, name, .. } => {
+                calls.insert(call_id.clone(), name.clone());
+            }
+            Body::ToolResult { call_id, ok: true, .. } => {
+                if let Some(name) = calls.get(call_id) {
+                    ok.push(name.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    ok
 }
 
 async fn check_case(
@@ -505,6 +541,7 @@ async fn check_case(
         steps,
         error,
         elapsed_ms,
+        first_turn_tools,
     } = outcome;
     let messages = runtime.store().thread_messages(&thread, None, 10_000).await?;
     let mut outputs = Vec::new();
@@ -578,6 +615,23 @@ async fn check_case(
                 "要求其一：{}；实际成功调用：{}",
                 case.tools_any.join("、"),
                 unique(&ok_tools).join("、")
+            ),
+        });
+    }
+    if let Some(first) = &first_turn_tools {
+        let used: Vec<&str> = case
+            .first_turn_no_tools
+            .iter()
+            .filter(|t| first.contains(t))
+            .map(String::as_str)
+            .collect();
+        checks.push(Check {
+            name: "第一轮没调不该调的工具",
+            pass: used.is_empty(),
+            detail: format!(
+                "不该调：{}；第一轮成功调用：{}",
+                case.first_turn_no_tools.join("、"),
+                first.join("、")
             ),
         });
     }
@@ -884,6 +938,41 @@ mod tests {
         assert!(forbidden_found(&case.must_not_contain, "广义美元指数").is_empty());
     }
 
+    /// 只数成功的调用，按顺序、不去重；失败的、没对上调用的结果不算。
+    #[test]
+    fn successful_tools_keep_order_and_skip_failures() {
+        let thread = ThreadId::new();
+        let msg = |body: Body| {
+            let mut m = ip_core::Message::text(thread.clone(), Author::System, "");
+            m.body = body;
+            m
+        };
+        let call = |id: &str, name: &str| {
+            msg(Body::ToolCall {
+                call_id: id.into(),
+                name: name.into(),
+                input: serde_json::json!({}),
+            })
+        };
+        let result = |id: &str, ok: bool| {
+            msg(Body::ToolResult {
+                call_id: id.into(),
+                ok,
+                output: String::new(),
+            })
+        };
+        let messages = [
+            call("1", "spawn_sub_agent"),
+            result("1", true),
+            call("2", "list_tasks"),
+            result("2", false),
+            call("3", "spawn_sub_agent"),
+            result("3", true),
+            result("9", true),
+        ];
+        assert_eq!(successful_tools(&messages), ["spawn_sub_agent", "spawn_sub_agent"]);
+    }
+
     /// 仓库里的评测集都要能解析（字段写错会被拒）。
     #[test]
     fn shipped_eval_sets_parse() {
@@ -895,6 +984,7 @@ mod tests {
             "memory-follow.yaml",
             "plan-follow.yaml",
             "progress-accuracy.yaml",
+            "sub-agent-split.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
