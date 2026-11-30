@@ -69,7 +69,7 @@ flowchart TB
 
 ## 跑起来
 
-需要 Linux、Rust 1.85 以上和 Node.js 18.17 以上（宏观研究员的取数工具 `macro-mcp/` 用 Node 跑）。第一次编译在 4 核主机上约 5 分钟，之后服务启动只要几毫秒。
+需要 Linux、Rust 1.85 以上、Node.js 18.17 以上（宏观研究员的取数工具 `macro-mcp/` 用 Node 跑）、PostgreSQL 14 以上（不用装扩展），以及 bubblewrap（员工的 shell 命令跑在它的沙箱里）。想用 Docker 一次起齐服务和数据库，见[《Docker 部署》](docs/ip/deploy-docker.md)。第一次编译在 4 核主机上约 5 分钟，之后服务启动只要几毫秒。
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
@@ -83,11 +83,23 @@ cd Intelligent-Position-release/rust && cargo build --release --locked
 cp ip.example.yaml ip.yaml
 ```
 
+准备数据库。已有 PostgreSQL 的，把 `IP_DATABASE_URL` 设成你自己的连接串就行；没有的话，下面起一个只给本机用的（开发示例，密码不要用在生产上；本机 5432 被占用时，端口映射和连接串一起改）：
+
+```bash
+docker run -d --name ip-pg -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17
+```
+
+```bash
+export IP_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
+```
+
+等数据库起来（几秒）再往下走。第一次连接时会自己建 schema `ip` 和表。长期使用要配持久化卷、单独的账号和备份。
+
 然后按你手头有什么，改 `ip.yaml`：
 
 | 情况 | 怎么改 |
 | --- | --- |
-| 没装 bubblewrap | 装上：`sudo apt-get install -y bubblewrap`。只是本机试用，也可以把 `sandbox.mode` 改成 `none`，这样员工的 shell 命令不隔离 |
+| 没装 bubblewrap | 装上：`sudo apt-get install -y bubblewrap`，或者用上面的 Docker 部署（镜像里带）。不要为了省事把 `sandbox.mode` 改成 `none`，见下面的“无隔离模式” |
 | 没有 WhichAPI 的 key | 不用改。FRED 数据经 WhichAPI 托管服务取，没有 key 时取不到，研究员会写“未取得”；纽约联储、财政部、TIC、Federal Register、SEC 的数据照常。有 key 时取消 `mcp_servers.macro.env_from` 的注释，并 `export WHICHAPI_API_KEY=...` |
 | 不用 OpenAI | 照 `endpoints` 里注释掉的 `deepseek` 写一个 OpenAI 兼容端点，再把各岗位的 `model` 改成 `<端点>/<模型>` |
 
@@ -109,21 +121,25 @@ export OPENAI_API_KEY=你的密钥
 
 浏览器打开 `http://127.0.0.1:7878/`，在控制台里给“小宏”发一句话，比如“点评一下本月 CPI”。
 
-`ip check` 逐项打印 ✓、!、✗，有 ✗ 时按提示改。它不发消息，也不调模型。
+`ip check` 逐项打印 ✓、!、✗，有 ✗ 时按提示改。它不发消息，也不调模型；但会连上数据库、需要时建表，不是完全不写的检查。
 用 Slack、Codex 和真实数据完整走一遍的步骤，见[《M2 真实验收手册》](docs/ip/m2-acceptance.md)。
+
+### 无隔离模式（只用于调试）
+
+`sandbox.mode: none` 让模型生成的 shell 命令以服务账号的权限直接在主机上运行。切换工作目录、清空子进程的环境变量都不算隔离：命令照样能读写这个账号能碰到的文件（项目代码、云凭据、SSH 配置等），也没有每条命令的资源上限。只在一次性的、没有敏感数据的开发环境里用，不要在自己的主力电脑或生产主机上打开。沙箱起不来时 `ip check` 报 ✗，服务不会自动降级到无隔离。
 
 ## 路线
 
 先后顺序已经定下，真实跑通之前不加新功能。每一项的状态在 [`docs/ip/backlog.md`](docs/ip/backlog.md)。
 
 1. **先验证。** 宏观岗位已用真实模型跑通一次。Codex 也用真实的跑通过一次示例项目。国家统计局的数据 2026-11-15 在境内网络上真实取到过。Slack 在真实工作区里走通过一次（2026-11-16）。还差：工程师照手册从头跑一遍。
-2. **质量评测。** 两个问题的冒烟测试已有，以后扩到 10 到 20 题再比较模型。
+2. **质量评测。** 评测集 16 题（`rust/evals/macro.yaml`），2026-11-30 用真实模型比过研究员用 `gpt-6-luna` 和 `gpt-6-astra` 的差别（[记录](docs/ip/evals/2026-11-30-macro-models/README.md)）。
 3. **开源发布准备。** 从一个干净的新仓库公开；Finance Macro Data API 已放进 `macro-mcp/`；CI 已恢复；还差工程师通读代码。
 4. **上下文机制和员工记忆。** 设计已写，分 7 步做，都已做；2026-11-15 用真实模型跑过一遍；2026-11-16 维护者定默认开。
 5. **第二个岗位“运维、测试”。** 用真实 Codex 跑通了示例项目，还没在真实项目上跑过。
 6. **专家小模型测试。** 这一版不训练，只把现成的后训练模型换端点接进来，用评测集测一遍。
 
-现在不做：新渠道（飞书、邮件）、更多岗位、小模型训练、完整的前端界面。
+现在不做：新渠道（飞书、邮件）、更多岗位、小模型训练。各平台 App（Flutter，`apps/flutter/`）在做，见 backlog F。
 
 ## 文档
 

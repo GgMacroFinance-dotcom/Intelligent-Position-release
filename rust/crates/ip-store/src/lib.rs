@@ -456,6 +456,27 @@ impl Store {
         receive.await.map_err(|_| StoreError::Closed)?
     }
 
+    /// 只在任务的版本还是 `expected`（[`Store::task_versioned`] 读到的）时整体更新，返回新版本；
+    /// 期间被别人改过时不写，返回 `None`。读改写任务都走这个，不会覆盖别人刚写的（#111 第 1 条）。
+    pub async fn put_task_if(&self, task: Task, expected: Seq) -> Result<Option<Seq>> {
+        let (reply, receive) = oneshot::channel();
+        self.inner
+            .writer
+            .send(writer::Op::PutTaskIf { task, expected, reply })?;
+        receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 任务和它现在的版本（最后一次写入的事件序号），给 [`Store::put_task_if`] 用。
+    pub async fn task_versioned(&self, id: &TaskId) -> Result<Option<(Task, Seq)>> {
+        match self
+            .query_opt("SELECT json::text, seq FROM tasks WHERE id = $1", &[&id.as_str()])
+            .await?
+        {
+            Some(row) => Ok(Some((serde_json::from_str(row.get::<_, &str>(0))?, row.get(1)))),
+            None => Ok(None),
+        }
+    }
+
     pub async fn task(&self, id: &TaskId) -> Result<Option<Task>> {
         self.json_opt("SELECT json::text FROM tasks WHERE id = $1", &[&id.as_str()])
             .await

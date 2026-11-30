@@ -209,6 +209,38 @@ async fn tasks_upsert_and_filter() {
     assert_eq!(store.last_seq().await.unwrap(), 3, "每次变更一条事件");
 }
 
+/// #111 第 1 条：按版本条件写任务。拿旧版本写不进去，也不留下 `task.put` 事件。
+#[tokio::test]
+async fn task_conditional_put_rejects_stale_versions() {
+    use ip_core::TaskStatus::*;
+    let store = crate::testing::store().await;
+    store.put_task(task("a", Open, 1)).await.unwrap();
+    let (read, v1) = store.task_versioned(&"a".into()).await.unwrap().unwrap();
+    assert_eq!(read.status, Open);
+    // 两边都读到 v1：先写的一方成功，版本前进。
+    let v2 = store.put_task_if(task("a", InProgress, 2), v1).await.unwrap();
+    assert!(v2.is_some_and(|v| v > v1));
+    let before = store.last_seq().await.unwrap();
+    // 后写的一方拿着旧版本：不写，也不记事件。
+    assert_eq!(store.put_task_if(task("a", Cancelled, 3), v1).await.unwrap(), None);
+    assert_eq!(store.last_seq().await.unwrap(), before, "冲突时不留下没生效的事件");
+    assert_eq!(store.task(&"a".into()).await.unwrap().unwrap().status, InProgress);
+    // 重读到最新版本再写就行。
+    let (_, latest) = store.task_versioned(&"a".into()).await.unwrap().unwrap();
+    assert_eq!(Some(latest), v2);
+    assert!(
+        store
+            .put_task_if(task("a", Cancelled, 3), latest)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(store.task(&"a".into()).await.unwrap().unwrap().status, Cancelled);
+    // 不存在的任务不会被条件写建出来。
+    assert_eq!(store.put_task_if(task("zz", Open, 1), latest).await.unwrap(), None);
+    assert!(store.task(&"zz".into()).await.unwrap().is_none());
+}
+
 #[tokio::test]
 async fn approval_resolves_exactly_once() {
     use ip_core::{Approval, ApprovalOption, ApprovalState, ApprovalSubject};

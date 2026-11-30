@@ -302,9 +302,10 @@ impl Worker {
         if task.assignee.as_ref() != Some(&self.agent.id) {
             return;
         }
-        let id = task.id.clone();
+        let id = task.id;
         let reason = format!("{} 的工作中断：{error}", self.agent.name);
-        if let Err(e) = self.shared.fail_task(task, reason).await {
+        // 只把 id 交过去：fail_task 重读最新的任务，确认负责人还是我再改（#111 第 1 条）。
+        if let Err(e) = self.shared.fail_task(&id, &self.agent.id, reason).await {
             tracing::warn!(error = %e, task = %id, "没能把任务标为受阻");
         }
     }

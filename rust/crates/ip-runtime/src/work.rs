@@ -159,61 +159,66 @@ impl Shared {
     }
 
     /// `by` 是改任务的人或员工，用来避免把消息回报给改的人自己。
+    ///
+    /// 读改写按版本条件写入（#111 第 1 条）：两边同时改同一个任务时，后写的一方重读最新的任务、
+    /// 重新检查再改，不会整行盖掉对方刚写的；“是不是第一次结束”也按真正写进去的那一版算，
+    /// 同一次结束只回报一次。
     pub(crate) async fn update_task(&self, id: &TaskId, update: TaskUpdate, by: &Author) -> Result<Task, RuntimeError> {
-        let mut task = self
-            .store
-            .task(id)
+        let (task, (was_closed, reassigned, review)) = self
+            .modify_task(id, |mut task| {
+                if task.status == TaskStatus::PendingApproval {
+                    return Err(RuntimeError::Invalid(format!(
+                        "任务「{}」已交给人验收，等人在验收卡片上通过或打回；在那之前不能改",
+                        task.title
+                    )));
+                }
+                if update.status == Some(TaskStatus::PendingApproval) {
+                    return Err(RuntimeError::Invalid(
+                        "pending_approval 由系统在交回要验收的任务时设置，不能直接设；做完请设为 done".into(),
+                    ));
+                }
+                let was_closed = finished(task.status);
+                // 要验收的任务由员工交回 done：先等人验收。人直接设 done 就是验收了。
+                let submitted = update.status == Some(TaskStatus::Done)
+                    && !task.status.is_closed()
+                    && !matches!(by, Author::Human { .. });
+                let reassigned = update.assignee.is_some() && update.assignee != task.assignee;
+                if let Some(s) = update.status {
+                    task.status = s;
+                }
+                if let Some(r) = update.result.as_deref().filter(|r| !r.trim().is_empty()) {
+                    task.result = Some(r.trim().to_string());
+                }
+                if let Some(title) = &update.title {
+                    let title = title.trim();
+                    if title.is_empty() {
+                        return Err(RuntimeError::Invalid("任务标题不能为空".into()));
+                    }
+                    task.title = title.to_string();
+                }
+                if let Some(due) = update.due_ms {
+                    task.due_ms = due;
+                }
+                if reassigned {
+                    // 换负责人时岗位跟着负责人走。
+                    let (role, assignee) = self.check_assignment(None, update.assignee.clone())?;
+                    self.check_sub_agent(by, assignee.as_ref())?;
+                    task.needs_approval |= self.role_approves(role.as_ref());
+                    task.role = role;
+                    task.assignee = assignee;
+                    if task.thread_id.is_none() {
+                        task.thread_id = Some(ThreadId::new());
+                    }
+                }
+                let review = submitted && task.needs_approval;
+                if review {
+                    task.status = TaskStatus::PendingApproval;
+                }
+                task.updated_at_ms = now_ms();
+                Ok(Some((task, (was_closed, reassigned, review))))
+            })
             .await?
             .ok_or_else(|| RuntimeError::Invalid(format!("找不到任务 {id}")))?;
-        if task.status == TaskStatus::PendingApproval {
-            return Err(RuntimeError::Invalid(format!(
-                "任务「{}」已交给人验收，等人在验收卡片上通过或打回；在那之前不能改",
-                task.title
-            )));
-        }
-        if update.status == Some(TaskStatus::PendingApproval) {
-            return Err(RuntimeError::Invalid(
-                "pending_approval 由系统在交回要验收的任务时设置，不能直接设；做完请设为 done".into(),
-            ));
-        }
-        let was_closed = finished(task.status);
-        // 要验收的任务由员工交回 done：先等人验收。人直接设 done 就是验收了。
-        let submitted =
-            update.status == Some(TaskStatus::Done) && !task.status.is_closed() && !matches!(by, Author::Human { .. });
-        let reassigned = update.assignee.is_some() && update.assignee != task.assignee;
-        if let Some(s) = update.status {
-            task.status = s;
-        }
-        if let Some(r) = update.result.filter(|r| !r.trim().is_empty()) {
-            task.result = Some(r.trim().to_string());
-        }
-        if let Some(title) = update.title {
-            let title = title.trim();
-            if title.is_empty() {
-                return Err(RuntimeError::Invalid("任务标题不能为空".into()));
-            }
-            task.title = title.to_string();
-        }
-        if let Some(due) = update.due_ms {
-            task.due_ms = due;
-        }
-        if reassigned {
-            // 换负责人时岗位跟着负责人走。
-            let (role, assignee) = self.check_assignment(None, update.assignee)?;
-            self.check_sub_agent(by, assignee.as_ref())?;
-            task.needs_approval |= self.role_approves(role.as_ref());
-            task.role = role;
-            task.assignee = assignee;
-            if task.thread_id.is_none() {
-                task.thread_id = Some(ThreadId::new());
-            }
-        }
-        let review = submitted && task.needs_approval;
-        if review {
-            task.status = TaskStatus::PendingApproval;
-        }
-        task.updated_at_ms = now_ms();
-        let task = self.save_task(task).await?;
         if reassigned {
             self.hand_over(&task).await?;
         }
@@ -234,23 +239,24 @@ impl Shared {
         by: &Author,
         note: Option<&str>,
     ) -> Result<Task, RuntimeError> {
-        let mut task = self
-            .store
-            .task(id)
+        // 两个人同时点同一张验收卡片：只有先写进去的那次算数，另一次重读后看到已经不在等验收。
+        let (task, ()) = self
+            .modify_task(id, |mut task| {
+                if task.status != TaskStatus::PendingApproval {
+                    return Err(RuntimeError::Invalid(format!("任务「{}」不在等验收", task.title)));
+                }
+                task.status = if approved {
+                    TaskStatus::Done
+                } else {
+                    TaskStatus::InProgress
+                };
+                task.updated_at_ms = now_ms();
+                Ok(Some((task, ())))
+            })
             .await?
             .ok_or_else(|| RuntimeError::Invalid(format!("找不到任务 {id}")))?;
-        if task.status != TaskStatus::PendingApproval {
-            return Err(RuntimeError::Invalid(format!("任务「{}」不在等验收", task.title)));
-        }
         let note = note.map(str::trim).filter(|n| !n.is_empty());
         let who = self.author_name(by);
-        task.status = if approved {
-            TaskStatus::Done
-        } else {
-            TaskStatus::InProgress
-        };
-        task.updated_at_ms = now_ms();
-        let task = self.save_task(task).await?;
         let Some(thread) = task.thread_id.clone() else {
             if approved {
                 self.report_back(&task, by, true).await?;
@@ -348,16 +354,27 @@ impl Shared {
 
     /// 负责人这一轮失败了（费用用满、模型出错、步数超限）：任务标为受阻，原因写回派活的对话。
     /// 不叫回派活的员工：重新派活多半还会失败，自动重试会一圈圈地花钱，交给人处理。
-    pub(crate) async fn fail_task(&self, mut task: Task, reason: String) -> Result<(), RuntimeError> {
-        // 已经交给人验收的不改：结论已经交了，等人的决定。
-        if finished(task.status) || task.status == TaskStatus::PendingApproval {
-            return Ok(());
+    /// 按 id 重读最新的任务再改（#111 第 1 条）：这期间人把任务改派给了别人、或者已经有了结论，就不动它。
+    pub(crate) async fn fail_task(&self, id: &TaskId, agent: &AgentId, reason: String) -> Result<(), RuntimeError> {
+        let changed = self
+            .modify_task(id, |mut task| {
+                // 已经交给人验收的不改：结论已经交了，等人的决定。
+                if task.assignee.as_ref() != Some(agent)
+                    || finished(task.status)
+                    || task.status == TaskStatus::PendingApproval
+                {
+                    return Ok(None);
+                }
+                task.status = TaskStatus::Blocked;
+                task.result = Some(reason.clone());
+                task.updated_at_ms = now_ms();
+                Ok(Some((task, ())))
+            })
+            .await?;
+        match changed {
+            Some((task, ())) => self.report_back(&task, &Author::System, false).await,
+            None => Ok(()),
         }
-        task.status = TaskStatus::Blocked;
-        task.result = Some(reason);
-        task.updated_at_ms = now_ms();
-        let task = self.save_task(task).await?;
-        self.report_back(&task, &Author::System, false).await
     }
 
     /// 任务结束（完成、受阻、取消）时把结果写回派活的对话；派活的是员工、且 `wake` 时叫他回来接着做。
@@ -490,14 +507,51 @@ impl Shared {
         Ok(())
     }
 
-    async fn save_task(&self, mut task: Task) -> Result<Task, RuntimeError> {
-        // 受阻计时（D-48）：刚变成受阻时记下时刻，一直受阻不变，解除时清掉。
+    /// 读改写一个任务：读最新的一版交给 `change`，按读到的版本条件写入；被别人抢先改了就重读、重来，
+    /// `change` 会再看到最新的任务，所以权限、负责人、状态的检查都按最新的算。
+    /// `change` 返回 `Ok(None)` 表示不用改；任务不存在时返回 `Ok(None)`。
+    async fn modify_task<T>(
+        &self,
+        id: &TaskId,
+        mut change: impl FnMut(Task) -> Result<Option<(Task, T)>, RuntimeError>,
+    ) -> Result<Option<(Task, T)>, RuntimeError> {
+        for _ in 0..TASK_WRITE_ATTEMPTS {
+            let Some((current, version)) = self.store.task_versioned(id).await? else {
+                return Ok(None);
+            };
+            let Some((task, extra)) = change(current)? else {
+                return Ok(None);
+            };
+            let task = Self::blocked_clock(task);
+            if self.store.put_task_if(task.clone(), version).await?.is_some() {
+                self.after_save(&task);
+                return Ok(Some((task, extra)));
+            }
+        }
+        Err(RuntimeError::Invalid(format!(
+            "任务 {id} 正被同时修改，{TASK_WRITE_ATTEMPTS} 次都没写进去，请稍后再试"
+        )))
+    }
+
+    /// 受阻计时（D-48）：刚变成受阻时记下时刻，一直受阻不变，解除时清掉。
+    fn blocked_clock(mut task: Task) -> Task {
         if task.status == TaskStatus::Blocked {
             task.blocked_since_ms.get_or_insert(task.updated_at_ms);
         } else {
             task.blocked_since_ms = None;
         }
+        task
+    }
+
+    /// 新建任务时用：id 是新生成的，没有别人在改。改已有的任务走 [`Self::modify_task`]。
+    async fn save_task(&self, task: Task) -> Result<Task, RuntimeError> {
+        let task = Self::blocked_clock(task);
         self.store.put_task(task.clone()).await?;
+        self.after_save(&task);
+        Ok(task)
+    }
+
+    fn after_save(&self, task: &Task) {
         self.emit(RuntimeEvent::TaskChanged { task: task.clone() });
         // 有任务做完：进度估算的历史基线马上重算，不等缓存过期（F-27 ④）。借来的基线也按岗位分组缓存，一起清掉。
         if task.status == TaskStatus::Done {
@@ -509,9 +563,11 @@ impl Shared {
         {
             self.retire_when_idle(assignee);
         }
-        Ok(task)
     }
 }
+
+/// 同一个任务读改写时，被别人抢先写了最多重来几次。
+const TASK_WRITE_ATTEMPTS: usize = 8;
 
 /// 已经有结论的状态：完成、受阻、取消。受阻也要回报，派活人才能决定怎么办。
 fn finished(s: TaskStatus) -> bool {
