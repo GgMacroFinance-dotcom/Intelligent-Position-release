@@ -219,6 +219,12 @@ pub struct ReportInfo {
     pub modified_ms: i64,
 }
 
+/// [`Runtime::memory_lock`] 拿到的两把锁，放掉时一起放。
+pub struct MemoryLock<'a> {
+    _pass: tokio::sync::MutexGuard<'a, ()>,
+    _write: tokio::sync::MutexGuard<'a, ()>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
     #[error("数字员工 {0} 已存在")]
@@ -296,6 +302,10 @@ pub(crate) struct Shared {
     pub ledger: budget::Ledger,
     /// 同一时间只跑一轮记忆提炼。
     pub memory_pass: tokio::sync::Mutex<()>,
+    /// 写更正和人关掉、清空记忆用的轻量锁（#111 第 2 条）。拿着它时不调模型，只做几次存储读写。
+    /// 要两把锁时先拿 `memory_pass` 再拿它（见 [`Runtime::memory_lock`]），员工记更正只拿它，
+    /// 所以记一条更正不用等正在跑的合并。只管住同一个进程里的写入。
+    pub memory_write: tokio::sync::Mutex<()>,
     /// 已经处理完的对话和当时它最后一条消息的时间。没有新消息的对话下一轮直接跳过，不用再读一遍。
     /// 只在内存里，重启后重新看一遍。
     pub memory_seen: std::sync::Mutex<HashMap<ThreadId, i64>>,
@@ -491,6 +501,7 @@ impl Runtime {
                 directory: RwLock::default(),
                 ledger: budget::Ledger::default(),
                 memory_pass: tokio::sync::Mutex::new(()),
+                memory_write: tokio::sync::Mutex::new(()),
                 memory_seen: std::sync::Mutex::default(),
                 grants: gateway::Grants::default(),
                 team_openings: team::OpeningCache::default(),
@@ -518,9 +529,15 @@ impl Runtime {
         memory::extract::run_pass(&self.shared, now_ms).await
     }
 
-    /// 提炼和合并用的那把锁。人在控制台改记忆时先拿它，免得正在跑的一轮合并把刚删掉的内容又写回去。
-    pub async fn memory_lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.shared.memory_pass.lock().await
+    /// 人在控制台改记忆时拿的锁：先拿提炼和合并用的那把，免得正在跑的一轮合并把刚删掉的内容又写回去；
+    /// 再拿写更正用的那把，员工记更正的“查开关、查数量、写入”就不会和关掉、清空交错（#111 第 2 条）。
+    pub async fn memory_lock(&self) -> MemoryLock<'_> {
+        let pass = self.shared.memory_pass.lock().await;
+        let write = self.shared.memory_write.lock().await;
+        MemoryLock {
+            _pass: pass,
+            _write: write,
+        }
     }
 
     /// 这个岗位开没开记忆。

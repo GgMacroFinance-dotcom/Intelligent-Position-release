@@ -1513,6 +1513,53 @@ async fn role_memory_is_on_by_default_and_respects_the_switch_roles_and_limits()
 }
 
 /// 开了记忆的运行时参数：闲置 6 小时后提炼。
+/// #111 第 2 条：员工记更正和人关掉、清空记忆共用一把写锁；两个员工同时记也不超过上限。
+#[tokio::test]
+async fn memory_notes_respect_the_admin_lock_and_the_pending_limit() {
+    let f = fixture(vec![], memory_on()).await;
+    let me = agent("a1");
+    let store = f.runtime.store();
+    let thread = ThreadId::new();
+    store
+        .append_message(ip_core::Message::text(thread.clone(), human(), "记住：CPI 一律用同比"))
+        .await
+        .unwrap();
+    let (shared, me_ref, thread_ref) = (&f.runtime.shared, &me, &thread);
+    let note = |text: &'static str| async move {
+        let args = serde_json::json!({ "text": text }).to_string();
+        crate::memory_tools::call(shared, me_ref, thread_ref, "memory_note", &args).await
+    };
+
+    // 人正在关这个对话的记忆（拿着锁）：员工的这条更正等着，锁放开后重新查到已关，不记。
+    let guard = f.runtime.memory_lock().await;
+    let pending = note("CPI 用同比");
+    tokio::pin!(pending);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut pending)
+            .await
+            .is_err(),
+        "人拿着锁时，记更正要等"
+    );
+    crate::memory::set_thread_off(store, &thread, true).await.unwrap();
+    drop(guard);
+    let out = pending.await.unwrap();
+    assert!(!out.ok && out.output.contains("关掉了记忆"), "{out:?}");
+    assert_eq!(store.pending_memory_note_count(&me.role).await.unwrap(), 0);
+    crate::memory::set_thread_off(store, &thread, false).await.unwrap();
+
+    // 已经攒了 49 条，两个调用同时来：只有一条能记上，不会变成 51 条。
+    for i in 0..49 {
+        store
+            .add_memory_note(&me.role, None, &format!("旧更正{i}"), 1)
+            .await
+            .unwrap();
+    }
+    let (a, b) = tokio::join!(note("第一条"), note("第二条"));
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_eq!([a.ok, b.ok].iter().filter(|ok| **ok).count(), 1, "{a:?} {b:?}");
+    assert_eq!(store.pending_memory_note_count(&me.role).await.unwrap(), 50);
+}
+
 fn memory_on() -> RuntimeConfig {
     RuntimeConfig {
         memory: crate::memory::MemoryConfig {
