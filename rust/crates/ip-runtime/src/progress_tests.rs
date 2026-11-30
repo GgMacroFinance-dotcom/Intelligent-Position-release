@@ -102,6 +102,7 @@ struct World {
     live: LiveSnapshot,
     last_turns: HashMap<AgentId, TurnRecord>,
     baselines: HashMap<RoleId, Arc<Baseline>>,
+    borrowed: HashMap<RoleId, Arc<Baseline>>,
     spent_today: HashMap<RoleId, f64>,
     spent_recent: HashMap<RoleId, f64>,
     plans: HashMap<ThreadId, PlanRecord>,
@@ -120,6 +121,7 @@ impl World {
             live: LiveSnapshot::default(),
             last_turns: HashMap::new(),
             baselines: HashMap::from([("r".into(), Arc::new(baseline))]),
+            borrowed: HashMap::new(),
             spent_today: HashMap::new(),
             spent_recent: HashMap::new(),
             plans: HashMap::new(),
@@ -152,6 +154,7 @@ impl World {
             live: &self.live,
             last_turns: &self.last_turns,
             baselines: &self.baselines,
+            borrowed: &self.borrowed,
             spent_today: &self.spent_today,
             spent_recent: &self.spent_recent,
             plans: &self.plans,
@@ -814,4 +817,239 @@ fn ms_per_step_is_total_time_over_total_steps() {
     turns.push(turn("x", "old", 90_000, 100, 1, false));
     let b = Baseline::new(Vec::new(), &turns);
     assert_eq!(b.ms_per_step, Some(5_000.0));
+}
+
+// ---------------------------------------------------------------------------
+// 冷启动：借同类岗位的历史（F-25）
+
+fn role_with(id: &str, model: &str, report_plan: bool) -> Role {
+    let mut r = role(id, None);
+    r.model.default = model.into();
+    r.report_plan = report_plan;
+    r
+}
+
+fn engine_agent(id: &str, role: &str, kind: &str) -> Agent {
+    let mut a = agent(id, role);
+    a.engine_kind = Some(kind.into());
+    a
+}
+
+#[test]
+fn borrow_groups_go_from_same_model_to_same_kind() {
+    let roles: HashMap<RoleId, Role> = [
+        role_with("new", "openai/luna", false),
+        role_with("old", "openai/luna", false),
+        role_with("other", "openai/astra", false),
+        role_with("planner", "openai/luna", true),
+        role_with("codex", "openai/luna", false),
+        role_with("empty", "openai/luna", false),
+    ]
+    .into_iter()
+    .map(|r| (r.id.clone(), r))
+    .collect();
+    let agents = vec![
+        agent("a1", "new"),
+        agent("a2", "old"),
+        agent("a3", "other"),
+        agent("a4", "planner"),
+        engine_agent("a5", "codex", "codex"),
+        // empty 岗位没有员工：看不出走哪种循环，不借给别人。
+    ];
+    let kinds = role_kinds(&agents);
+    let groups = borrow_groups(&"new".into(), &roles, &kinds);
+    let got: Vec<(BaselineSource, Vec<&str>, &str)> = groups
+        .iter()
+        .map(|g| (g.layer, g.roles.iter().map(RoleId::as_str).collect(), g.label.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                BaselineSource::SameModel,
+                vec!["new", "old"],
+                "同样用 openai/luna 的岗位"
+            ),
+            (
+                BaselineSource::SameKind,
+                vec!["new", "old", "other"],
+                "所有内置循环岗位"
+            ),
+        ],
+        "开了自报计划的、外部引擎的、没有员工的都不借"
+    );
+
+    // 内置循环的岗位都用同一个模型：第二层和第一层是同一组，跳过。
+    let mut same = roles.clone();
+    same.insert("other".into(), role_with("other", "openai/luna", false));
+    let groups = borrow_groups(&"new".into(), &same, &kinds);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].layer, BaselineSource::SameModel);
+
+    // 外部引擎看不到用的模型：没有同模型那一层，只借同一种引擎的。
+    let mut with_codex = roles.clone();
+    with_codex.insert("codex2".into(), role_with("codex2", "openai/astra", false));
+    let mut agents2 = agents.clone();
+    agents2.push(engine_agent("a6", "codex2", "codex"));
+    let groups = borrow_groups(&"codex".into(), &with_codex, &role_kinds(&agents2));
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        (groups[0].layer, groups[0].label.as_str()),
+        (BaselineSource::SameKind, "所有用 codex 的岗位")
+    );
+
+    // 同类岗位只有自己：不借。
+    assert!(borrow_groups(&"planner".into(), &roles, &kinds).is_empty());
+}
+
+/// 新岗位 r 自己什么历史都没有；借来的和 [`history`] 一样（任务 4–12 步，每步 1 秒）。
+fn borrowed_world(task_layer: BaselineSource, turn_layer: BaselineSource) -> World {
+    let mut w = World::new(Baseline::default());
+    let h = history();
+    let turns: Vec<TurnRecord> = (0..10).map(|i| turn("x", "old", i * 10_000, 3_000, 3, true)).collect();
+    let from = |l: BaselineSource| match l {
+        BaselineSource::Role => String::new(),
+        BaselineSource::SameModel => "同样用 fake/m 的岗位".to_string(),
+        BaselineSource::SameKind => "所有内置循环岗位".to_string(),
+    };
+    w.borrowed.insert(
+        "r".into(),
+        Arc::new(Baseline::borrowed(
+            h.tasks.clone(),
+            task_layer,
+            from(task_layer),
+            &turns,
+            turn_layer,
+            from(turn_layer),
+        )),
+    );
+    w
+}
+
+#[test]
+fn new_role_borrows_and_is_marked_rough() {
+    let mut w = borrowed_world(BaselineSource::SameModel, BaselineSource::SameModel);
+    w.tasks.push(task("1", Some("a1"), TaskStatus::InProgress));
+    w.run("a1", "th-1", NOW, 1);
+    let board = w.board();
+    let head = board.agents[0].headline.clone().unwrap();
+    assert_eq!(head.baseline, Some(BaselineSource::SameModel));
+    assert_eq!(head.samples, 5);
+    // 还剩中位数 8 步，每步 1 秒。
+    assert_eq!(head.eta_ms, Some(NOW + 8_000));
+    assert!(
+        head.basis
+            .starts_with("r岗做完的任务还不到 3 个，借同样用 fake/m 的岗位最近 5 个粗估：中位数 8 步，每步约 1 秒"),
+        "{}",
+        head.basis
+    );
+    // 借来的最晚时刻用 90 分位：还剩 4、6、8、10、12 步的 90 分位是 11.2 步。
+    assert_eq!(head.eta_late_ms, Some(NOW + 11_200));
+    let result = point(&board, AttentionKind::Result);
+    assert_eq!(result.baseline, Some(BaselineSource::SameModel));
+    assert_eq!(result.late_ms, Some(NOW + 11_200));
+    // 会不会问人只看本岗位的：借来的历史里有问过人的，也不报。
+    assert!(!kinds(&board).contains(&AttentionKind::LikelyQuestion));
+
+    // 本岗位自己的照旧是 80 分位，标 role。
+    let mut own = World::new(history());
+    own.tasks.push(task("1", Some("a1"), TaskStatus::InProgress));
+    own.run("a1", "th-1", NOW, 1);
+    let head = own.board().agents[0].headline.clone().unwrap();
+    assert_eq!(head.baseline, Some(BaselineSource::Role));
+    assert_eq!(head.eta_late_ms, Some(NOW + 10_400));
+}
+
+#[test]
+fn task_and_turn_samples_are_borrowed_separately() {
+    // 本岗位的轮次够了、做完的任务不够：任务步数借同类的，每步用时用本岗位的。
+    let mut w = borrowed_world(BaselineSource::SameKind, BaselineSource::Role);
+    w.tasks.push(task("1", Some("a1"), TaskStatus::InProgress));
+    w.run("a1", "th-1", NOW, 1);
+    let head = w.board().agents[0].headline.clone().unwrap();
+    assert_eq!(head.baseline, Some(BaselineSource::SameKind), "取用到的最宽的一层");
+    assert!(
+        head.basis
+            .contains("借所有内置循环岗位最近 5 个粗估：中位数 8 步；每步约 1 秒（按r岗最近 10 轮）"),
+        "{}",
+        head.basis
+    );
+
+    // 反过来：任务步数用本岗位的，每步用时借来的。
+    let mut w = borrowed_world(BaselineSource::Role, BaselineSource::SameModel);
+    w.tasks.push(task("1", Some("a1"), TaskStatus::InProgress));
+    w.run("a1", "th-1", NOW, 1);
+    let head = w.board().agents[0].headline.clone().unwrap();
+    assert_eq!(head.baseline, Some(BaselineSource::SameModel));
+    assert!(
+        head.basis
+            .starts_with("按r岗最近 5 个做完的任务：中位数 8 步；每步约 1 秒（借同样用 fake/m 的岗位最近 10 轮）"),
+        "{}",
+        head.basis
+    );
+
+    // 只估了步数（在等人、不估时间）：只看任务样本那一层。
+    let mut w = borrowed_world(BaselineSource::Role, BaselineSource::SameModel);
+    w.tasks.push(task("1", Some("a1"), TaskStatus::Blocked));
+    let head = w.board().agents[0].headline.clone().unwrap();
+    assert_eq!((head.eta_ms, head.baseline), (None, Some(BaselineSource::Role)));
+}
+
+#[test]
+fn borrowed_turns_estimate_a_chat_turn_but_not_the_step_limit() {
+    let mut w = borrowed_world(BaselineSource::SameModel, BaselineSource::SameModel);
+    w.max_steps = 4;
+    w.run("a1", "chat", NOW, 3);
+    let board = w.board();
+    let head = board.agents[0].headline.clone().unwrap();
+    assert_eq!(head.scope, EstimateScope::Turn);
+    assert_eq!(head.baseline, Some(BaselineSource::SameModel));
+    assert!(
+        head.basis
+            .starts_with("r岗记下的轮次还不到 5 个，借同样用 fake/m 的岗位最近 10 轮粗估"),
+        "{}",
+        head.basis
+    );
+    // 走满步数上限只看本岗位的历史：没有，就照旧离上限 2 步以内才列，不标用了历史。
+    let limit = point(&board, AttentionKind::StepLimit);
+    assert_eq!((limit.likelihood, limit.baseline), (None, None));
+}
+
+#[test]
+fn nothing_to_borrow_still_estimates_nothing() {
+    let mut w = World::new(Baseline::default());
+    w.tasks.push(task("1", Some("a1"), TaskStatus::InProgress));
+    w.run("a1", "th-1", NOW, 1);
+    let head = w.board().agents[0].headline.clone().unwrap();
+    assert_eq!((head.fraction, head.eta_ms, head.baseline), (None, None, None));
+    assert!(
+        head.basis
+            .contains("r岗和主机上同类岗位做完的任务都还不到 3 个，先不估"),
+        "{}",
+        head.basis
+    );
+}
+
+#[test]
+fn plan_pace_needs_no_history() {
+    use PlanStepStatus::*;
+    let mut w = borrowed_world(BaselineSource::SameModel, BaselineSource::SameModel);
+    w.tasks.push(task("1", Some("a1"), TaskStatus::InProgress));
+    w.totals.insert(
+        "th-1".into(),
+        TurnTotals {
+            turns: 1,
+            steps: 3,
+            active_ms: 4_000,
+            last_finished_ms: NOW - 1_000,
+        },
+    );
+    w.run("a1", "th-1", NOW - 1_000, 1);
+    w.plans.insert(
+        "th-1".into(),
+        plan("a1", "th-1", &[("取数", Completed, false), ("写", InProgress, false)]),
+    );
+    let head = w.board().agents[0].headline.clone().unwrap();
+    assert!(head.eta_ms.is_some());
+    assert_eq!(head.baseline, None, "按这件事自己的速度算的，没用历史");
 }

@@ -2,8 +2,9 @@
 //! 一轮结束、任务或卡片变了就防抖重拉一次 `list_progress`，几台设备同时开着时每秒可能有好几次，算在热路径上。
 //!
 //! 量两样：
-//! - 估算本身（纯函数）：500 位员工、2000 个没结束的任务、每个岗位 50 个做完的任务和 200 轮的历史；
+//! - 估算本身（纯函数）：500 位员工、2000 个没结束的任务、每个岗位 50 个做完的任务和 200 轮的历史，其中一半岗位用借来的历史（F-25）；
 //! - 从存储取数据再估（`Runtime::progress`）：50 位员工、200 个没结束的任务、2 万轮历史，基线第一次要现算，之后 60 秒内复用。
+//!   5 个岗位里 2 个是新的（没有做完的任务），要借同模型岗位的历史，每次重拉都现并一次。
 //!
 //! 每一轮多写一行 `turns`、每一步更新一次内存里的状态，这部分算进 `ip bench agents` 的并发开销里。
 
@@ -16,7 +17,7 @@ use ip_core::{
     PlanStepStatus, Role, RoleId, Task, TaskStatus, ThreadId,
 };
 use ip_models::{ModelRegistry, ScriptedModel, ScriptedTurn};
-use ip_runtime::progress::{Baseline, Inputs, LiveSnapshot, Running, TaskSample, estimate};
+use ip_runtime::progress::{Baseline, BaselineSource, Inputs, LiveSnapshot, Running, TaskSample, estimate};
 use ip_runtime::{AgentSetup, Runtime, RuntimeConfig};
 use ip_store::{PlanRecord, TurnRecord, TurnTotals};
 use serde::Serialize;
@@ -34,6 +35,8 @@ const DB_ROLES: usize = 5;
 const DB_AGENTS: usize = 50;
 const DB_OPEN_TASKS: usize = 200;
 const DB_DONE_TASKS_PER_ROLE: usize = 50;
+/// 其中这么多个岗位没有做完的任务，要借同模型岗位的历史（F-25）。
+const DB_NEW_ROLES: usize = 2;
 const DB_TURNS: usize = 20_000;
 const DB_ROUNDS: usize = 40;
 /// 基线已经算好时，从存储取数据再估一次的 p95 上限。
@@ -272,6 +275,28 @@ async fn measure() -> anyhow::Result<Report> {
         .enumerate()
         .map(|(i, r)| (r.clone(), Arc::new(baseline(i))))
         .collect();
+    // 一半岗位用借来的历史（F-25）：样本一样，标成同模型借来的，走依据文字和 90 分位的那条路。
+    let borrowed: HashMap<RoleId, Arc<Baseline>> = roles
+        .keys()
+        .enumerate()
+        .filter(|(i, _)| i % 2 == 0)
+        .map(|(i, r)| {
+            let b = baseline(i + 1);
+            let turns: Vec<TurnRecord> = (0..200)
+                .map(|k| turn(&agents[0], "old", k * 10_000, 1 + (k % 5) as u32))
+                .collect();
+            let tasks = b.tasks.clone();
+            let borrowed = Baseline::borrowed(
+                tasks,
+                BaselineSource::SameModel,
+                "同样用 fake/m 的岗位".into(),
+                &turns,
+                BaselineSource::SameModel,
+                "同样用 fake/m 的岗位".into(),
+            );
+            (r.clone(), Arc::new(borrowed))
+        })
+        .collect();
     let spent_today: HashMap<RoleId, f64> = roles.keys().map(|r| (r.clone(), 20.0)).collect();
     let spent_recent: HashMap<RoleId, f64> = roles.keys().map(|r| (r.clone(), 3.0)).collect();
     let last_turns = HashMap::new();
@@ -311,6 +336,7 @@ async fn measure() -> anyhow::Result<Report> {
         live: &live,
         last_turns: &last_turns,
         baselines: &baselines,
+        borrowed: &borrowed,
         spent_today: &spent_today,
         spent_recent: &spent_recent,
         plans: &plans,
@@ -354,7 +380,8 @@ async fn measure() -> anyhow::Result<Report> {
     // 做完的任务和它们的轮次（基线用），再加大量别的轮次（表里的历史量）。
     let mut writes = Vec::new();
     let mut n = 0;
-    for (r, a) in db_agents.iter().take(DB_ROLES).enumerate() {
+    // 后 2 个岗位是新的：没有做完的任务，要借（F-25）。
+    for (r, a) in db_agents.iter().take(DB_ROLES - DB_NEW_ROLES).enumerate() {
         for k in 0..DB_DONE_TASKS_PER_ROLE {
             n += 1;
             let mut t = task(100_000 + n, a, TaskStatus::Done, now);
