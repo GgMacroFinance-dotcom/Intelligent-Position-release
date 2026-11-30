@@ -6,7 +6,7 @@
 // - 例行：主机的 `ScheduleView`。“均耗”是 `avg_duration_ms`（最近 20 次里成功、做完的那几次用时的中位数），还没有
 //   这样的运行时不写；今天跑没跑、跑完用了多久看 `today_runs`（旧主机退回 `last_run`）。
 // - 定时任务开的对话：`list_progress` 的估算带 `schedule_id`，这一轮画成金色的例行航迹，对应的例行标成执行中。
-// - [TaskProgressSnapshot.collect] 把这些和演示模式的本地数据（`_localProgressRuns` / `_localRoutines`）合成一份快照，
+// - [TaskProgressSnapshot.collect] 把这些和演示模式的本地数据（`LocalTaskProgress`，local_task_progress.dart）合成一份快照，
 //   顶部进度条、小组卷帘、天穹星球悬停的卡片共用。排序：活跃的按 `createdAtMs` 降序，最新的在最左。
 // - 小组：岗位写了 `squad_name`（m2-spec D-60）就用它当小组名。小兵（带 `lead` 的员工）的任务和正在做的一轮，
 //   主机进度表里本来就有一行，这里挂到组长名下（`agentId` 是组长、`subAgentId` 是小兵），进度用主机的估算。

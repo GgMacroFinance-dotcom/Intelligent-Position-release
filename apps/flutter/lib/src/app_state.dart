@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'attachments.dart';
 import 'host.dart';
 import 'l10n/l10n.dart';
+import 'local_task_progress.dart';
 import 'notifications.dart';
 import 'pairing.dart';
 import 'progress.dart';
@@ -16,7 +17,6 @@ import 'push/lock_push.dart';
 import 'qr/scanner.dart';
 import 'star_map.dart';
 import 'storage.dart';
-import 'ui/shell/celestial_body.dart';
 import 'ui/shell/completion_approval.dart';
 import 'ui/shell/local_bot.dart';
 import 'ui/shell/orbit.dart';
@@ -481,8 +481,7 @@ class AppState extends ChangeNotifier {
     manualOrbitPins.remove(agentId);
     manualImportanceOverrides.remove(agentId);
     _subAgents.removeWhere((s) => s.parentAgentId == agentId);
-    _localProgressRuns.removeWhere((r) => r.agentId == agentId);
-    _localRoutines.removeWhere((r) => r.agentId == agentId);
+    _localProgress.forgetAgent(agentId);
     _localCompletionApprovals.removeWhere((x) => x.agentId == agentId);
     completionApprovedAtMs.remove(agentId);
     completionReworkAgents.remove(agentId);
@@ -530,8 +529,7 @@ class AppState extends ChangeNotifier {
     manualOrbitPins.remove(agentId);
     manualImportanceOverrides.remove(agentId);
     _subAgents.removeWhere((s) => s.parentAgentId == agentId);
-    _localProgressRuns.removeWhere((r) => r.agentId == agentId);
-    _localRoutines.removeWhere((r) => r.agentId == agentId);
+    _localProgress.forgetAgent(agentId);
     notifyListeners();
   }
 
@@ -1142,19 +1140,22 @@ class AppState extends ChangeNotifier {
 
   // ---------- 并发任务进度与每日固定例行（方案 A 裸悬细条 + 下缘护盾轨，详见 ui/shell/task_progress.dart） ----------
   //
-  // 连上主机时进度和例行都用主机的数据（任务、`list_progress`、定时任务表，m2-spec D-48）；下面两个本地池只给演示模式
-  // 和测试用，和主机的数据在 [TaskProgressSnapshot.collect] 里合成一份。
-  final _localProgressRuns = <TaskProgressItem>[];
-  final _localRoutines = <DailyRoutineItem>[];
+  // 演示模式和测试用的本地进度池在 [LocalTaskProgress]（local_task_progress.dart）；这里只留门面，原来的调用方不用改。
+  late final LocalTaskProgress _localProgress = LocalTaskProgress(
+    agentName: agentName,
+    roleName: roleName,
+    onChanged: notifyListeners,
+  );
 
-  /// 演示模式是否已完成首轮并发进度与每日例行注入（挂在全局，避免跨 980px 缩放重复注入）。
-  bool demoTaskProgressSeeded = false;
+  /// 演示模式是否已完成首轮并发进度与每日例行注入。
+  bool get demoTaskProgressSeeded => _localProgress.demoSeeded;
 
-  /// 本地池的同步端口（演示模式用，默认空实现，不向主机发请求）。真实主机的任务、例行走任务页和定时任务页。
-  TaskProgressSyncPort taskProgressSyncPort = const NoopTaskProgressSyncPort();
+  /// 本地池的同步端口（演示模式用），见 [LocalTaskProgress.syncPort]。
+  TaskProgressSyncPort get taskProgressSyncPort => _localProgress.syncPort;
+  set taskProgressSyncPort(TaskProgressSyncPort port) => _localProgress.syncPort = port;
 
-  List<TaskProgressItem> get localProgressRuns => List.unmodifiable(_localProgressRuns);
-  List<DailyRoutineItem> get localRoutines => List.unmodifiable(_localRoutines);
+  List<TaskProgressItem> get localProgressRuns => _localProgress.runs;
+  List<DailyRoutineItem> get localRoutines => _localProgress.routines;
 
   /// 顶部进度条、下拉双栏面板、天穹星球悬停 ETA 卡三处共用的统一只读快照。
   TaskProgressSnapshot taskProgressSnapshot({required List<BotBody> bodies, int? nowMs}) =>
@@ -1166,8 +1167,8 @@ class AppState extends ChangeNotifier {
         schedules: schedules,
         subAgents: _subAgents,
         hostProgress: progress,
-        localRuns: _localProgressRuns,
-        localRoutines: _localRoutines,
+        localRuns: _localProgress.runs,
+        localRoutines: _localProgress.routines,
         nowMs: nowMs,
       );
 
@@ -1176,71 +1177,11 @@ class AppState extends ChangeNotifier {
     CreateTaskProgressDraft draft, {
     required List<BotBody> bodies,
     int? nowMs,
-  }) {
-    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final body = _bodyById(bodies, draft.agentId);
-    final style = body != null ? CelestialStyle.fromCelestial(body.celestial) : CelestialStyle.oceanic;
-    final name = body?.agent.name ?? agentName(draft.agentId);
-    final role = body == null || body.agent.role == 'demo' ? tr('数字员工') : roleName(body.agent.role);
-    final item = TaskProgressItem(
-      id: 'local-run-$ts-${_localProgressRuns.length}',
-      title: draft.title.trim(),
-      agentId: draft.agentId,
-      agentName: name,
-      celestial: style,
-      roleLabel: role,
-      kind: TaskTrackKind.adhoc,
-      stage: TaskRunStage.running,
-      progress: 0.18,
-      stepIndex: 1,
-      stepTotal: 4,
-      stepSummary: draft.stepSummary.isNotEmpty ? draft.stepSummary : tr('第 1/4 步 · 已派发并开始执行'),
-      etaMinutes: draft.estimatedMinutes.clamp(1, 240),
-      dueMs: draft.dueMs,
-      createdAtMs: ts,
-      startedAtMs: ts,
-      source: TaskProgressSource.localDemo,
-    );
-    _localProgressRuns.insert(0, item);
-    notifyListeners();
-    unawaited(taskProgressSyncPort.syncDispatched(item));
-    return item;
-  }
+  }) => _localProgress.dispatch(draft, bodies: bodies, nowMs: nowMs);
 
   /// 新增一条每日固定例行（立即追加到下缘 3.5px 护盾例行轨）。
-  DailyRoutineItem addLocalRoutine(CreateTaskProgressDraft draft, {required List<BotBody> bodies, int? nowMs}) {
-    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final body = _bodyById(bodies, draft.agentId);
-    final style = body != null ? CelestialStyle.fromCelestial(body.celestial) : CelestialStyle.ringed;
-    final name = body?.agent.name ?? agentName(draft.agentId);
-    final mins = parseTimeOfDayMinutes(draft.timeOfDay);
-    final hh = (mins ~/ 60).toString().padLeft(2, '0');
-    final mm = (mins % 60).toString().padLeft(2, '0');
-    final routine = DailyRoutineItem(
-      id: 'local-routine-$ts-${_localRoutines.length}',
-      title: draft.title.trim(),
-      cron: '${mins % 60} ${mins ~/ 60} * * *',
-      timeLabel: '$hh:$mm',
-      sortMinutesOfDay: mins,
-      agentId: draft.agentId,
-      roleId: body?.agent.role,
-      agentName: name,
-      celestial: style,
-      status: RoutineStatus.upcoming,
-      avgMinutes: draft.estimatedMinutes.clamp(1, 120),
-      detail: tr('每日 {hh}:{mm} 自动触发 · 均耗 ~{estimatedMinutes} 分钟', {
-        'hh': hh,
-        'mm': mm,
-        'estimatedMinutes': draft.estimatedMinutes,
-      }),
-      enabled: true,
-      source: TaskProgressSource.localDemo,
-    );
-    _localRoutines.add(routine);
-    notifyListeners();
-    unawaited(taskProgressSyncPort.syncRoutineSaved(routine));
-    return routine;
-  }
+  DailyRoutineItem addLocalRoutine(CreateTaskProgressDraft draft, {required List<BotBody> bodies, int? nowMs}) =>
+      _localProgress.addRoutine(draft, bodies: bodies, nowMs: nowMs);
 
   /// 立即触发一条固定例行：真实主机例行走 `runSchedule` 并刷新列表，本地例行立即在顶部最左压入运行段。
   Future<String?> triggerRoutineNow(DailyRoutineItem item, {int? nowMs}) async {
@@ -1255,260 +1196,18 @@ class AppState extends ChangeNotifier {
       unawaited(taskProgressSyncPort.syncRoutineTriggered(item));
       return result.message.threadId;
     }
-
-    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final rIdx = _localRoutines.indexWhere((r) => r.id == item.id);
-    if (rIdx >= 0) {
-      _localRoutines[rIdx] = _localRoutines[rIdx].copyWith(
-        status: RoutineStatus.running,
-        detail: item.avgMinutes != null
-            ? tr('已手动触发 · 正在执行中（预计 ~{avgMinutes}m）', {'avgMinutes': item.avgMinutes})
-            : tr('已手动触发 · 正在执行中'),
-      );
-    }
-    _localProgressRuns.removeWhere((x) => x.scheduleId == item.id && x.stage != TaskRunStage.done);
-    final run = TaskProgressItem(
-      id: 'local-routine-run-${item.id}-$ts',
-      title: item.title,
-      agentId: item.agentId ?? '',
-      agentName: item.agentName,
-      celestial: item.celestial,
-      roleLabel: tr('每日固定例行'),
-      kind: TaskTrackKind.routine,
-      stage: TaskRunStage.running,
-      progress: 0.24,
-      stepIndex: 1,
-      stepTotal: 4,
-      stepSummary: tr('第 1/4 步 · 例行任务已启动'),
-      etaMinutes: item.avgMinutes?.clamp(1, 120),
-      createdAtMs: ts,
-      startedAtMs: ts,
-      scheduleId: item.id,
-      source: TaskProgressSource.localDemo,
-    );
-    _localProgressRuns.insert(0, run);
-    notifyListeners();
-    unawaited(taskProgressSyncPort.syncRoutineTriggered(item));
+    _localProgress.triggerRoutine(item, nowMs: nowMs);
     return null;
   }
 
   /// 本地演示闭环：把某条并发任务标记完成（同步更新关联例行槽为绿色完成）。
-  void completeLocalProgressRun(String id, {int? nowMs}) {
-    final idx = _localProgressRuns.indexWhere((x) => x.id == id);
-    if (idx < 0) return;
-    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final cur = _localProgressRuns[idx];
-    final dur = ((ts - cur.startedAtMs) / 60000).round().clamp(1, 180);
-    final next = cur.copyWith(
-      stage: TaskRunStage.done,
-      progress: 1.0,
-      stepIndex: cur.stepTotal,
-      stepSummary: tr('已完成交付'),
-      clearEta: true,
-      clearBlocked: true,
-      completedAtMs: ts,
-      durationMinutes: dur,
-    );
-    _localProgressRuns[idx] = next;
-    if (cur.scheduleId != null) {
-      final rIdx = _localRoutines.indexWhere((r) => r.id == cur.scheduleId);
-      if (rIdx >= 0) {
-        _localRoutines[rIdx] = _localRoutines[rIdx].copyWith(
-          status: RoutineStatus.done,
-          lastDurationMinutes: dur,
-          detail: tr('今日已完成（用时 {dur}m）', {'dur': dur}),
-        );
-      }
-    }
-    notifyListeners();
-    unawaited(taskProgressSyncPort.syncUpdated(next));
-  }
+  void completeLocalProgressRun(String id, {int? nowMs}) => _localProgress.complete(id, nowMs: nowMs);
 
   /// 本地演示闭环：解除一条受阻任务的阻塞并恢复推进。
-  void unblockLocalProgressRun(String id) {
-    final idx = _localProgressRuns.indexWhere((x) => x.id == id);
-    if (idx < 0) return;
-    final cur = _localProgressRuns[idx];
-    final next = cur.copyWith(
-      stage: TaskRunStage.running,
-      progress: (cur.progress + 0.16).clamp(0.45, 0.85),
-      stepIndex: (cur.stepIndex + 1).clamp(1, cur.stepTotal),
-      stepSummary: tr('已解除阻塞，恢复并发执行'),
-      etaMinutes: 8,
-      clearBlocked: true,
-    );
-    _localProgressRuns[idx] = next;
-    notifyListeners();
-    unawaited(taskProgressSyncPort.syncUpdated(next));
-  }
+  void unblockLocalProgressRun(String id) => _localProgress.unblock(id);
 
   /// 演示模式首次进入时，按当前在轨星球自动注入一组并发任务 + 5 项每日固定例行，方便实机立即预览。
-  void seedDemoTaskProgress(List<BotBody> bodies, {int? nowMs}) {
-    if (demoTaskProgressSeeded || bodies.isEmpty) return;
-    demoTaskProgressSeeded = true;
-    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-
-    final b0 = bodies[0];
-    final b1 = bodies.length > 1 ? bodies[1] : b0;
-    final b2 = bodies.length > 2 ? bodies[2] : b1;
-    final b3 = bodies.length > 3 ? bodies[3] : b0;
-
-    final s0 = CelestialStyle.fromCelestial(b0.celestial);
-    final s1 = CelestialStyle.fromCelestial(b1.celestial);
-    final s2 = CelestialStyle.fromCelestial(b2.celestial);
-    final s3 = CelestialStyle.fromCelestial(b3.celestial);
-
-    _localRoutines.addAll([
-      DailyRoutineItem(
-        id: 'demo-rt-morning',
-        title: tr('中转站早巡检'),
-        cron: '0 8 * * *',
-        timeLabel: '08:00',
-        sortMinutesOfDay: 8 * 60,
-        agentId: b1.agent.id,
-        agentName: b1.agent.name,
-        celestial: s1,
-        status: RoutineStatus.done,
-        avgMinutes: 5,
-        lastDurationMinutes: 5,
-        detail: tr('已于 08:05 正常完成（用时 5m）'),
-        enabled: true,
-        source: TaskProgressSource.localDemo,
-      ),
-      DailyRoutineItem(
-        id: 'demo-rt-data',
-        title: tr('公开数据校核'),
-        cron: '30 9 * * 1-5',
-        timeLabel: '09:30',
-        sortMinutesOfDay: 9 * 60 + 30,
-        agentId: b1.agent.id,
-        agentName: b1.agent.name,
-        celestial: s1,
-        status: RoutineStatus.done,
-        avgMinutes: 4,
-        lastDurationMinutes: 4,
-        detail: tr('已于 09:34 正常完成（用时 4m）'),
-        enabled: true,
-        source: TaskProgressSource.localDemo,
-      ),
-      DailyRoutineItem(
-        id: 'demo-rt-prices',
-        title: tr('模型价格目录校对'),
-        cron: '20 14 * * *',
-        timeLabel: '14:20',
-        sortMinutesOfDay: 14 * 60 + 20,
-        agentId: b1.agent.id,
-        agentName: b1.agent.name,
-        celestial: s1,
-        status: RoutineStatus.running,
-        avgMinutes: 6,
-        detail: tr('正在执行中 · 预计还剩 ~2m（80%）'),
-        enabled: true,
-        source: TaskProgressSource.localDemo,
-      ),
-      DailyRoutineItem(
-        id: 'demo-rt-rates',
-        title: tr('盘后利率纪要'),
-        cron: '0 17 * * 1-5',
-        timeLabel: '17:00',
-        sortMinutesOfDay: 17 * 60,
-        agentId: b3.agent.id,
-        agentName: b3.agent.name,
-        celestial: s3,
-        status: RoutineStatus.upcoming,
-        avgMinutes: 10,
-        detail: tr('17:00 自动触发 · 历史均耗 ~10m'),
-        enabled: true,
-        source: TaskProgressSource.localDemo,
-      ),
-      DailyRoutineItem(
-        id: 'demo-rt-nightly',
-        title: tr('每日用量与报错晚报'),
-        cron: '0 23 * * *',
-        timeLabel: '23:00',
-        sortMinutesOfDay: 23 * 60,
-        agentId: b1.agent.id,
-        agentName: b1.agent.name,
-        celestial: s1,
-        status: RoutineStatus.upcoming,
-        avgMinutes: 6,
-        detail: tr('23:00 自动触发 · 历史均耗 ~6m'),
-        enabled: true,
-        source: TaskProgressSource.localDemo,
-      ),
-    ]);
-
-    _localProgressRuns.addAll([
-      TaskProgressItem(
-        id: 'demo-run-cpi',
-        title: tr('写 10 月 CPI 点评'),
-        agentId: b0.agent.id,
-        agentName: b0.agent.name,
-        celestial: s0,
-        roleLabel: b0.agent.role == 'demo' ? tr('宏观研究') : roleName(b0.agent.role),
-        kind: TaskTrackKind.adhoc,
-        stage: TaskRunStage.running,
-        progress: 0.68,
-        stepIndex: 3,
-        stepTotal: 4,
-        stepSummary: tr('第 3/4 步 · 撰写结论与图表'),
-        etaMinutes: 14,
-        dueMs: ts + 3 * 3600 * 1000,
-        createdAtMs: ts - 5000,
-        startedAtMs: ts - 18 * 60000,
-        subAgentNotes: [tr('检索兵 ✓'), tr('核对兵 ✓')],
-        source: TaskProgressSource.localDemo,
-      ),
-      TaskProgressItem(
-        id: 'demo-run-prices',
-        title: tr('模型价格目录校对'),
-        agentId: b1.agent.id,
-        agentName: b1.agent.name,
-        celestial: s1,
-        roleLabel: b1.agent.role == 'demo' ? tr('运维测试') : roleName(b1.agent.role),
-        kind: TaskTrackKind.routine,
-        stage: TaskRunStage.running,
-        progress: 0.80,
-        stepIndex: 3,
-        stepTotal: 4,
-        stepSummary: tr('通常耗时 6m · 已运行 4m'),
-        etaMinutes: 2,
-        createdAtMs: ts - 18000,
-        startedAtMs: ts - 4 * 60000,
-        scheduleId: 'demo-rt-prices',
-        subAgentNotes: [tr('巡检兵 运行中')],
-        source: TaskProgressSource.localDemo,
-      ),
-      TaskProgressItem(
-        id: 'demo-run-spread',
-        title: tr('补拉美债利差历史'),
-        agentId: b2.agent.id,
-        agentName: b2.agent.name,
-        celestial: s2,
-        roleLabel: b2.agent.role == 'demo' ? tr('量化数据') : roleName(b2.agent.role),
-        kind: TaskTrackKind.adhoc,
-        stage: TaskRunStage.blocked,
-        progress: 0.38,
-        stepIndex: 2,
-        stepTotal: 4,
-        stepSummary: tr('卡在第 2/4 步 · 缺少 FRED API Key'),
-        blockedMinutes: 38,
-        createdAtMs: ts - 360000,
-        startedAtMs: ts - 45 * 60000,
-        subAgentNotes: [tr('校对兵 暂停')],
-        source: TaskProgressSource.localDemo,
-      ),
-    ]);
-
-    notifyListeners();
-  }
-
-  BotBody? _bodyById(List<BotBody> bodies, String id) {
-    for (final b in bodies) {
-      if (b.agent.id == id) return b;
-    }
-    return null;
-  }
+  void seedDemoTaskProgress(List<BotBody> bodies, {int? nowMs}) => _localProgress.seedDemo(bodies, nowMs: nowMs);
 
   // ---------- 通知（F-16） ----------
 
