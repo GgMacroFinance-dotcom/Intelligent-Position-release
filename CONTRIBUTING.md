@@ -6,7 +6,7 @@
 ## 先看哪里
 
 - 这是什么、现在真实做到哪一步：[`README.md`](README.md)。
-- 还没做完的事，按建议的先后排好了：[`docs/ip/backlog.md`](docs/ip/backlog.md)。
+- 还没做完的事，按建议的先后排好了：[`docs/ip/backlog.md`](docs/ip/backlog.md)；每条对应一个带 `backlog` 标签的 issue。
 - 已经敲定的决定：[`docs/ip/project-spec.md`](docs/ip/project-spec.md)。
 - harness 的结构、本地检查、编码约定、敏感路径清单：[`rust/README.md`](rust/README.md)、[`rust/CONTRIBUTING.md`](rust/CONTRIBUTING.md)。
 - 宏观数据工具（Node.js，MIT）：[`macro-mcp/README.md`](macro-mcp/README.md)。
