@@ -30,13 +30,13 @@
 | **7** | ✅ 已做（D-44） | 协议缺口 | 三栏右栏「高级」页与岗位页在线编辑 | 主机已提供 `update_role` / `delete_role`，App 已支持管理权限在线编辑 | — |
 | **8** | ✅ 已做（D-46） | 协议缺口 | 定时任务热加载 & 客户端在线增删改启停 | 主机已提供 `save_schedule` / `set_schedule_enabled` / `delete_schedule`，换表时调度循环马上重算，App 已接入 | — |
 | **9** | ✅ 已做（D-40） | 协议缺口 | 中心「太阳（幕僚长）」显式标识（`Role.coordinator`） | 主机与 App 均已接通，旧主机仍自动回退名称猜测 | — |
-| **10** | 🟡 大部分已做（D-49、D-52） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | 费用、报告、定时任务、叫停都推了，App 不再在一轮结束后重拉；小兵事件随第 11 项 | `ip-runtime`（随 ⑪） |
+| **10** | ✅ 已做（D-49、D-52、D-57） | 体验优化 | 补齐剩余实时推送事件（消除前端防抖轮询） | 费用、报告、定时任务、叫停、暂停都推了，App 不再在一轮结束后重拉；小兵不另加事件：生成、收起走 `org_changed`，进度走 `list_progress` | — |
 | **11** | ✅ 已做（D-50、D-54、D-57、D-59） | 本轮新功能 | 组长行星麾下「执行小兵（石雕卫星 Bot）」编配、隔离插话与步骤流 | 组织字段和隔离、对话列表分来源和插话、暂停和级联全停、组长自己派临时小兵（做完收起）都做了，App 已接入；真模型小评测跑过（`docs/ip/evals/2026-11-29-sub-agent-split/`） | — |
 | **12** | ✅ 已做（D-48、D-60） | 本轮新功能 | 顶部连续玻璃进度条 & 等宽「小组进程」下拉卷帘（`SquadProgressPanel`）与日程/进度补全 | 主机给了日程的用时中位数和今天的运行、任务受阻时刻、改标题和截止时间，进度表标出定时任务开的对话，App 都接上了；岗位能写 `squad_name`，小兵的进度用进度表里小兵那一行、挂在组长名下 | `ip-server/src/ws.rs` & `schedule.rs`、`ip-core/src/work.rs`、`ip-runtime/src/progress.rs` & `work_tools.rs` |
 | **13** | ✅ 已做（D-49、D-57） | 🆕 源码扫出 | 运行中轮次主动中止 / 暂停 & 组长级联全停 | 叫停（`stop_agent`）、暂停和恢复（`pause_agent`、`resume_agent`）、带 `cascade` 时连带麾下小兵；App 小兵面板的暂停和全停接到主机 | — |
 | **14** | ✅ 已做（D-53） | 🆕 源码扫出 | 按员工/小兵粒度记账（Token/费用）+ 只读模型槽列表 & 能力摘要 | `SpendToday.by_agent` 每一轮按员工记一份；`list_model_slots` 列端点和模型，不带地址和密钥；`Agent` 带只读的工具、引擎、MCP 服务器；App 已接入 | — |
 | **15** | ✅ 已做（迁移 0006） | 🆕 源码扫出 | PostgreSQL 迁移与高频查询索引补全 | 任务表按执行对话、派活对话查走表达式索引，`ip bench store` 盯着；定时任务运行记录、重要度、小兵字段已在 D-48、D-47、D-50 里存了；对话的 `kind`、`title` 随第 11 项 | — |
-| **16** | 🟡 部分完成（D-48） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ws.rs::daily_allows()` 漏放 `ListSchedules`；新增小兵/中止/日程 RPC 需明确日常/管理边界 | `ip-server/src/ws.rs`、`ip-server/src/org_admin.rs` |
+| **16** | ✅ 已做（D-48 起各项） | 🆕 源码扫出 | 权限矩阵收口（`daily_allows`）与安全边界审计 | `ListSchedules` 已放行；后来新加的请求各自定了日常还是管理（叫停、暂停、恢复、重要度给日常，改组织、改定时任务、模型槽给管理）；在线建的员工和小兵只用默认工作目录 | — |
 
 ---
 
@@ -209,7 +209,7 @@
 
 #### 10. 补齐剩余实时推送事件（**P2**）
 
-> **已做（`docs/ip/m2-spec.md` D-52；叫停在 D-49）**：`spend_changed`（带整张表，一轮结束前推）、`reports_changed`（员工的报告变了才推，带他的全部报告）、`schedules_changed`（不带内容，各端重拉）。和建议不同：`ScheduleChanged` 叫 `schedules_changed`、不带内容。小兵的事件随第 11 项。
+> **已做（`docs/ip/m2-spec.md` D-52；叫停在 D-49）**：`spend_changed`（带整张表，一轮结束前推）、`reports_changed`（员工的报告变了才推，带他的全部报告）、`schedules_changed`（不带内容，各端重拉）。和建议不同：`ScheduleChanged` 叫 `schedules_changed`、不带内容。小兵不另加事件（方案见 `sub-agents-design.md` 第 2 节，2026-11-29 核对）：生成、收起（含 D-59 的临时小兵）和在线改组织走同一条路，推 `org_changed`；暂停推 `agent_pause_changed`（D-57），叫停推 `turn_cancelled`（D-49），进度走 `list_progress`。
 
 - **现状**：`OrgChanged`（D-42）与 `OrbitPinsChanged`（D-40）已补齐；但报告新增、费用变动、定时任务变更、轮次取消仍缺少事件，前端靠防抖定时器重拉。
 - **需后端增进**：`RuntimeEvent` 按需补齐 `ReportChanged`、`SpendChanged`、`ScheduleChanged`、`TurnCancelled` 及第 11 项小兵事件，并纳入 `EventLog` 序号体系以支持断线 `since` 补发。
@@ -238,7 +238,11 @@
 
 #### 16. 权限矩阵收口（`daily_allows`）与安全边界（**P0**，🆕 源码扫出）
 
-> **`ListSchedules` 已放行给日常（D-48）**。其余的请求还没有，随第 11、13、14 项各自定日常还是管理。
+> **`ListSchedules` 已放行给日常（D-48）**。后来新加的请求各自定了日常还是管理（2026-11-29 核对 `ws.rs::daily_allows()`）：
+> - 日常：叫停 `stop_agent`（D-49）、暂停和恢复 `pause_agent`、`resume_agent`、`list_paused_agents`（D-57，带 `cascade` 时连带小兵），插话走 `send`（D-54），重要度 `set_agent_importance`、`clear_agent_importance`（D-47）。
+> - 管理：改组织 `create_role`、`update_role`、`delete_role`、`create_agent`、`update_agent`、`delete_agent`（D-42、D-44，建小兵也走这几个），改定时任务 `save_schedule`、`set_schedule_enabled`、`delete_schedule` 和 `run_schedule`（D-46），`list_model_slots`（D-53，只有管理设备的表单用得上）。
+> - 重要度和建议不同，留在日常（维护者 2026-11-29 定）：D-55 以后它会影响预算紧张时谁保留升级模型，但花费总量仍被岗位每日预算封顶。
+> - 路径：在线建的员工和组长派的临时小兵（D-59）都只用默认工作目录，客户端传不了宿主机路径（D-42）。
 
 - **权限划分建议（`rust/crates/ip-server/src/ws.rs`）**：
   - **放行 `Scope::Daily`（日常设备）**：`ListSchedules`（**当前漏放，需立即补上**）、`ListModelSlots`（只读，不含密钥）、`SteerSubAgent`、`StopAgent` / `StopSubAgent` / `PauseSubAgent` / `ResumeSubAgent`（若希望日常设备可随时喊停/纠偏；否则按安全策略归入 Admin）。
