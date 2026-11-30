@@ -499,6 +499,10 @@ impl Shared {
         }
         self.store.put_task(task.clone()).await?;
         self.emit(RuntimeEvent::TaskChanged { task: task.clone() });
+        // 有任务做完：进度估算的历史基线马上重算，不等缓存过期（F-27 ④）。借来的基线也按岗位分组缓存，一起清掉。
+        if task.status == TaskStatus::Done {
+            self.baselines.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        }
         // 临时小兵的任务结项了：等他这一轮做完收起（D-59）。
         if task.status.is_closed()
             && let Some(assignee) = &task.assignee

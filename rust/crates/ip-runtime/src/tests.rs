@@ -2663,6 +2663,22 @@ async fn turns_are_recorded_and_feed_the_progress_board() {
     assert_eq!(later.attention.len(), 1);
     assert_eq!(later.attention[0].kind, AttentionKind::Stalled);
     assert_eq!(later.attention[0].task_id.as_ref(), Some(&task.id));
+
+    // 岗位的基线算过一次就缓存着；有任务做完时马上清掉，下一次重算（F-27 ④）。
+    let cached = || f.runtime.shared.baselines.lock().unwrap().len();
+    assert_eq!(cached(), 1);
+    f.runtime
+        .update_task(
+            &task.id,
+            crate::TaskUpdate {
+                status: Some(ip_core::TaskStatus::Done),
+                ..Default::default()
+            },
+            &human(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cached(), 0);
 }
 
 /// 要验收的任务（D-41）：员工交回 done 先变成待验收、发验收卡片，派活的协调员先不叫回；

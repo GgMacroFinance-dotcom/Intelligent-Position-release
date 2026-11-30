@@ -38,6 +38,12 @@ pub const MIN_LIKELIHOOD: f64 = 0.2;
 pub const STALL_GRACE_MS: i64 = 120_000;
 /// 预算按最近这么久的花费速度外推。
 pub const SPEND_WINDOW_MS: i64 = 3_600_000;
+/// 按计划估时，正在做的那一步已经超过这件事的平均每步用时以后，剩下的时间至少留这么多步（F-27 ①）。
+/// 评测里试过半步，快做完时留多了；离线模拟 0 到 0.5 之间差别很小，取 0.25。
+pub const PLAN_FLOOR_STEPS: f64 = 0.25;
+/// 员工没列计划时，按历史猜“可能会问你”的门槛（F-27 ③）。评测里门槛 0.2 时几乎每个任务都报、多半没问，
+/// 所以没计划时只报一半以上会问的。列了计划的任务只看计划里有没有要人拍板的步骤，不按历史猜。
+pub const LIKELY_QUESTION_NO_PLAN: f64 = 0.5;
 
 // ---------------------------------------------------------------------------
 // 内存里的实时状态
@@ -176,7 +182,8 @@ pub struct Baseline {
     pub turn_steps: Vec<f64>,
     /// 各轮的用时（毫秒），从小到大。
     pub turn_ms: Vec<f64>,
-    /// 每步用时（毫秒）：各轮“用时 ÷ 步数”的中位数；轮次不够时为空。
+    /// 每步用时（毫秒）：成功的各轮用时加起来 ÷ 步数加起来；轮次不够时为空。
+    /// 不用各轮“用时 ÷ 步数”的中位数：写文件这类长步会被中位数漏掉，剩下好几步加起来要多久该按平均算（F-27 ②）。
     pub ms_per_step: Option<f64>,
     /// `tasks` 的总步数，从小到大（和 `tasks` 同序）。
     task_steps: Vec<f64>,
@@ -193,9 +200,9 @@ impl Baseline {
         let ok: Vec<&TurnRecord> = turns.iter().filter(|t| t.ok && t.steps > 0).collect();
         let mut turn_ms: Vec<f64> = ok.iter().map(|t| t.active_ms() as f64).collect();
         turn_ms.sort_by(f64::total_cmp);
-        let mut per_step: Vec<f64> = ok.iter().map(|t| t.active_ms() as f64 / f64::from(t.steps)).collect();
-        per_step.sort_by(f64::total_cmp);
-        let ms_per_step = (per_step.len() >= MIN_TURN_SAMPLES).then(|| quantile(&per_step, 0.5).max(1.0));
+        let ok_ms: f64 = ok.iter().map(|t| t.active_ms() as f64).sum();
+        let ok_steps: f64 = ok.iter().map(|t| f64::from(t.steps)).sum();
+        let ms_per_step = (ok.len() >= MIN_TURN_SAMPLES).then(|| (ok_ms / ok_steps).max(1.0));
         Self {
             tasks,
             turn_steps,
@@ -441,8 +448,15 @@ struct TaskEst {
     estimate: Estimate,
     /// 还剩几步的历史样本，算“赶不上截止”的可能性用：开始的时刻、每步用时、剩下的步数。
     residual: Option<Residual>,
-    /// 按计划估时间时：在时间轴上开始的时刻、计划里每一步的用时（毫秒）。
-    plan_pace: Option<(f64, f64)>,
+    /// 按计划估时间时：在时间轴上开始的时刻、计划里每一步的用时（毫秒）、正在做的那一步已经花的时间（毫秒）。
+    plan_pace: Option<PlanPace>,
+}
+
+#[derive(Clone, Copy)]
+struct PlanPace {
+    start_ms: f64,
+    ms_per_step: f64,
+    current_ms: f64,
 }
 
 #[derive(Clone)]
@@ -540,10 +554,21 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                         offset,
                     );
                     if let Some(plan) = input.plans.get(thread).filter(|p| p.agent_id == agent.id) {
-                        let live_ms = running
-                            .filter(|_| is_running)
-                            .map_or(0, |r| (now - r.started_ms).max(0));
-                        apply_plan(&mut est, plan, (totals.active_ms + live_ms) as f64, offset);
+                        let r = running.filter(|_| is_running);
+                        let live_ms = r.map_or(0, |r| (now - r.started_ms).max(0));
+                        // 正在做的那一步已经花了多久：从做完上一步（或这一轮开始，取晚的）到现在。
+                        // 上一步是在前几轮做完的，前几轮结尾那段算不上，偏少一点。排着的还没开始，算 0。
+                        let current_ms = r.map_or(0, |r| {
+                            let since = plan.done_ms.unwrap_or(plan.updated_ms).max(r.started_ms);
+                            (now - since).clamp(0, live_ms)
+                        });
+                        apply_plan(
+                            &mut est,
+                            plan,
+                            (totals.active_ms + live_ms) as f64,
+                            current_ms as f64,
+                            offset,
+                        );
                     }
                     // 按计划估的只有预计时刻，没有最晚时刻：后面排着的两条线都从预计时刻接着算。
                     offset = match (offset, est.estimate.eta_ms, est.estimate.eta_late_ms) {
@@ -592,10 +617,12 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             .and_then(|th| children.get(th))
             .map(|c| c.iter().copied().filter(|c| !c.status.is_closed()).collect())
             .unwrap_or_default();
-        let phase = if task.status == TaskStatus::Blocked {
-            ProgressPhase::Blocked
-        } else if task.status == TaskStatus::PendingApproval || thread.is_some_and(|th| questions_on.contains(th)) {
+        // 员工发了卡片又把任务设成受阻（F-27 ⑤，评测里 20 次问人有 2 次）：有卡片在等人回答时按“在等你”算。
+        let phase = if task.status == TaskStatus::PendingApproval || thread.is_some_and(|th| questions_on.contains(th))
+        {
             ProgressPhase::WaitingHuman
+        } else if task.status == TaskStatus::Blocked {
+            ProgressPhase::Blocked
         } else if !open_children.is_empty() {
             ProgressPhase::WaitingColleague
         } else {
@@ -639,7 +666,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
         if let (Some(th), Some(a)) = (thread, task.assignee.as_ref())
             && let Some(plan) = input.plans.get(th).filter(|p| &p.agent_id == a)
         {
-            apply_plan(&mut est, plan, totals.active_ms as f64, None);
+            apply_plan(&mut est, plan, totals.active_ms as f64, 0.0, None);
         }
         by_task.insert(task.id.clone(), est);
     }
@@ -901,16 +928,13 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             let at = if steps[i].status == PlanStepStatus::InProgress {
                 Some(now)
             } else {
-                // 它前面还没做完的步骤：正在做的算半步。
-                let before: f64 = steps[..i]
+                // 它前面还没做完的步骤各算一步，正在做的那一步已经花的时间扣掉（和 apply_plan 估做完的时刻一样）。
+                let before = steps[..i]
                     .iter()
-                    .map(|s| match s.status {
-                        PlanStepStatus::Completed => 0.0,
-                        PlanStepStatus::InProgress => 0.5,
-                        PlanStepStatus::Pending => 1.0,
-                    })
-                    .sum();
-                est.plan_pace.map(|(start, pace)| (start + before * pace) as i64)
+                    .filter(|s| s.status != PlanStepStatus::Completed)
+                    .count() as f64;
+                est.plan_pace
+                    .map(|p| (p.start_ms + (before * p.ms_per_step - p.current_ms).max(0.0)) as i64)
             };
             if let Some(at) = at {
                 attention.push(point(
@@ -927,7 +951,9 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             }
         }
         // 可能会问你：这个任务还没问过人，按历史上比它走得长的任务里、走过这一步以后还问过人的比例。
+        // 员工列了计划、计划里又没有要人拍板的步骤时不猜（F-27 ③）；没列计划时门槛提高到一半。
         if planned_ask.is_none()
+            && e.plan.is_none()
             && matches!(e.phase, ProgressPhase::Working | ProgressPhase::Queued)
             && !task.thread_id.as_ref().is_some_and(|th| input.asked.contains(th))
         {
@@ -939,7 +965,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                 let mut ask_steps: Vec<f64> = longer.iter().filter_map(|t| t.asked_at.filter(|a| *a > s)).collect();
                 if !longer.is_empty() && !ask_steps.is_empty() {
                     let p = ask_steps.len() as f64 / longer.len() as f64;
-                    if p >= MIN_LIKELIHOOD {
+                    if p >= LIKELY_QUESTION_NO_PLAN {
                         ask_steps.sort_by(f64::total_cmp);
                         let at = r.start_ms + (quantile(&ask_steps, 0.5) - s) * msps;
                         let late = r.start_ms + (quantile(&ask_steps, 0.8) - s) * msps;
@@ -1129,10 +1155,11 @@ fn task_estimate(
 }
 
 /// 员工自报的计划改写一项任务的估算（D-45）。进度按“做完几步 / 一共几步”，正在做的那一步算半步，没做完时最多 95%。
-/// 在时间轴上、且至少做完了一步时，时间按这件事自己的速度：干活的时间 ÷ 做完的步数 = 每步多久，乘剩下的步数；
+/// 在时间轴上、且至少做完了一步时，时间按这件事自己的速度（F-27 ①）：每步用时 = 做完最后一步那一刻的干活时间 ÷ 做完的步数，
+/// 剩下的（正在做的那步也算一整步）乘每步用时，再扣掉正在做的那一步已经花的时间；扣过头了至少留 [`PLAN_FLOOR_STEPS`] 步。
 /// 只有这一个点估计，不给最晚时刻。第一步还没做完、或不在时间轴上时，时间照旧（按历史、按子任务，或不估）。
-/// [active_ms] 是这件事到现在干活的时间（各轮用时之和，加上正在跑的这一轮）。
-fn apply_plan(est: &mut TaskEst, plan: &PlanRecord, active_ms: f64, start: Option<(f64, f64)>) {
+/// [active_ms] 是这件事到现在干活的时间（各轮用时之和，加上正在跑的这一轮），[current_ms] 是其中正在做的那一步花的。
+fn apply_plan(est: &mut TaskEst, plan: &PlanRecord, active_ms: f64, current_ms: f64, start: Option<(f64, f64)>) {
     let steps = &plan.steps;
     if steps.is_empty() {
         return;
@@ -1148,22 +1175,35 @@ fn apply_plan(est: &mut TaskEst, plan: &PlanRecord, active_ms: f64, start: Optio
     if let Some(c) = current {
         basis.push_str(&format!("，正在做“{}”", c.step));
     }
-    let left = (total - done as f64 - half).max(0.0);
     match start {
         Some((s50, _)) if done > 0 => {
-            let pace = active_ms / done as f64;
-            e.eta_ms = Some((s50 + left * pace) as i64);
+            let current_ms = current_ms.clamp(0.0, active_ms);
+            let pace = ((active_ms - current_ms) / done as f64).max(1.0);
+            let todo = total - done as f64;
+            let left_ms = if todo > 0.0 {
+                (todo * pace - current_ms).max(PLAN_FLOOR_STEPS * pace)
+            } else {
+                0.0
+            };
+            e.eta_ms = Some((s50 + left_ms) as i64);
             e.eta_late_ms = None;
             est.residual = None;
-            est.plan_pace = Some((s50, pace));
+            est.plan_pace = Some(PlanPace {
+                start_ms: s50,
+                ms_per_step: pace,
+                current_ms,
+            });
             basis.push_str(&format!("；按这件事前 {done} 步的速度，每步约 {}", duration_text(pace)));
         }
         Some((s50, _)) => {
-            // 第一步还没做完：时间沿用原来的估法；要人拍板的那一步按平均分摊估。
-            if let Some(eta) = e.eta_ms
-                && left > 0.0
-            {
-                est.plan_pace = Some((s50, (eta as f64 - s50).max(0.0) / left));
+            // 第一步还没做完：时间沿用原来的估法；要人拍板的那一步按平均分摊估（每一步，包括正在做的，各占一份）。
+            let left = total;
+            if let Some(eta) = e.eta_ms {
+                est.plan_pace = Some(PlanPace {
+                    start_ms: s50,
+                    ms_per_step: (eta as f64 - s50).max(0.0) / left,
+                    current_ms: 0.0,
+                });
             }
             basis.push_str("；第一步还没做完，时间");
             basis.push_str(if e.eta_ms.is_some() {

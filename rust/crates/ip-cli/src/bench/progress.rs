@@ -293,6 +293,7 @@ async fn measure() -> anyhow::Result<Report> {
                     updated_ms: now - 60_000,
                     revisions: 2,
                     first_total: 5,
+                    done_ms: Some(now - 60_000),
                 },
             ))
         })

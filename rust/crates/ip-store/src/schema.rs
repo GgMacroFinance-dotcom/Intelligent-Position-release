@@ -21,6 +21,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     (6, include_str!("../migrations/0006_task_threads.sql")),
     (7, include_str!("../migrations/0007_attachment_text.sql")),
     (8, include_str!("../migrations/0008_attachment_deleted.sql")),
+    (9, include_str!("../migrations/0009_plan_done.sql")),
 ];
 
 /// 第二个键按 schema 名区分，同一个库里多个 schema（测试时每个测试一个）互不影响。
