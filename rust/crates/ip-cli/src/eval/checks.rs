@@ -29,19 +29,30 @@ pub struct ToolNumbers {
     numbers: Vec<Vec<f64>>,
 }
 
+/// 年份只认 19xx、20xx，前面不能紧挨着数字、小数点或千分位逗号：否则 46462.5、3590550.61 这样的大数里的
+/// “6462.5”“0550.61”会被当成日期抹掉（2026-11-30 跑中国数据的题时发现）。前面那个字符一起被替换成空格，不影响数字。
 static DATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"\d{4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2}\s*日?)?\s*月?|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{1,2}\s*月(?:份|末|初|中)?|\d{1,2}\s*日|\d{4}\s*年",
+        r"(?:^|[^\d.,])(?:19|20)\d{2}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2}\s*日?)?\s*月?|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{1,2}\s*月(?:份|末|初|中)?|\d{1,2}\s*日|\d{4}\s*年",
     )
     .unwrap()
 });
 static FULL_DATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\d{4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2}\s*日?)?|\d{1,2}\s*月\s*\d{1,2}\s*日").unwrap()
 });
-static ISO_DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2}").unwrap());
+/// ISO 格式的日期，或只到月（月度数据：统计局、TIC 的结果写 2026-10）。
+static ISO_DATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|[^\d.])((?:19|20)\d{2}-\d{2}(?:-\d{2})?)").unwrap());
+/// 报告里的中文写法：2026年10月、2026年10月31日。
+static CN_DATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"((?:19|20)\d{2})\s*年\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日)?").unwrap());
+/// 把月度观测写成整月的起止：2026-10-01 至 2026-10-31。起止在同一个月、从 1 号到月末时算作这个月。
+static MONTH_RANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"((?:19|20)\d{2}-\d{2})-01\s*(?:至|到|~|～|—|–|-)\s*((?:19|20)\d{2}-\d{2})-(\d{2})").unwrap()
+});
 static NOISE: LazyLock<Regex> = LazyLock::new(|| {
-    // 行内代码、链接地址、裸网址。
-    Regex::new(r"`[^`]*`|\]\([^)]*\)|https?://\S+").unwrap()
+    // 行内代码、链接地址、裸网址；时区（UTC+08:00）和钟点（17:54）也不是数据（2026-11-30 报告里写“报告时点”时发现）。
+    Regex::new(r"`[^`]*`|\]\([^)]*\)|https?://\S+|(?i:utc|gmt)\s*[+-]\s*\d{1,2}(?::\d{2})?|(?:^|[^\d.])\d{1,2}:\d{2}(?::\d{2})?").unwrap()
 });
 /// 指数基期，如 1982–84=100、1982-1984=100、2017=100：是指数的定义，不是观测数据。
 static INDEX_BASE: LazyLock<Regex> =
@@ -51,8 +62,13 @@ static LIST_MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:[-*]\s*)?\d+\s*(?:[、)）]|\.(?:\D|$))").unwrap());
 
 /// 后面跟着这些字的数字是期限、时间范围或计数，不是数据（“最近 5 个交易日”里的 5 不是数据）。
-const NOT_DATA_AFTER: [&str; 15] = [
+const NOT_DATA_AFTER: [&str; 19] = [
     "年期",
+    // 英文序列名里的期限：10-Year Constant Maturity。
+    "-Year",
+    "-year",
+    "-Month",
+    "-month",
     "年",
     "个月",
     "月",
@@ -169,21 +185,51 @@ pub fn table_rows_without_date(report: &str) -> Vec<String> {
     rows
 }
 
-/// 报告里写到、工具结果里也出现过的观测日期（ISO 格式）。
+/// 报告里写到、工具结果里也出现过的观测日期（ISO 格式；月度数据只到月，如 2026-10）。
+/// 报告里的 2026/11/09、2026年10月 也认，换成 ISO 格式再比。
 pub fn shared_dates<'a>(report: &str, outputs: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let tool_dates: std::collections::BTreeSet<&str> = outputs
         .into_iter()
-        .flat_map(|output| ISO_DATE.find_iter(output).map(|m| m.as_str()))
+        .flat_map(|output| {
+            ISO_DATE
+                .captures_iter(output)
+                .map(|c| c.get(1).map_or("", |m| m.as_str()))
+        })
         .collect();
     let normalized = report.replace('/', "-");
+    let normalized = CN_DATE.replace_all(&normalized, |c: &regex::Captures<'_>| {
+        let num = |i: usize| c.get(i).and_then(|m| m.as_str().parse::<u32>().ok());
+        match (num(2), num(3)) {
+            (Some(m), Some(d)) => format!("{}-{m:02}-{d:02}", &c[1]),
+            (Some(m), None) => format!("{}-{m:02}", &c[1]),
+            _ => c[0].to_owned(),
+        }
+    });
+    let normalized = MONTH_RANGE.replace_all(&normalized, |c: &regex::Captures<'_>| {
+        let whole_month = c[1] == c[2] && month_end(&c[1]).is_some_and(|end| c[3].parse() == Ok(end));
+        if whole_month { c[1].to_owned() } else { c[0].to_owned() }
+    });
     let mut found: Vec<String> = ISO_DATE
-        .find_iter(&normalized)
-        .map(|m| m.as_str().to_owned())
+        .captures_iter(&normalized)
+        .filter_map(|c| c.get(1).map(|m| m.as_str().to_owned()))
         .filter(|d| tool_dates.contains(d.as_str()))
         .collect();
     found.sort();
     found.dedup();
     found
+}
+
+/// `2026-02` 这个月的最后一天。
+fn month_end(year_month: &str) -> Option<u32> {
+    let (y, m) = year_month.split_once('-')?;
+    let (y, m): (u32, u32) = (y.parse().ok()?, m.parse().ok()?);
+    Some(match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        _ => return None,
+    })
 }
 
 /// 标题行里没出现的必需小节。
@@ -219,6 +265,21 @@ mod tests {
             raws("CPIAUCSL 337.476（指数，1982–84=100）；PCE 128.3（2017=100）；1982-1984 = 100"),
             ["337.476", "128.3"]
         );
+        // 英文序列名里的期限不是数据
+        assert_eq!(
+            raws("DGS10（Market Yield on U.S. Treasury Securities at 10-Year Constant Maturity）4.85；3-Month 4.10"),
+            ["4.85", "4.10"]
+        );
+        // 钟点和时区不是数据
+        assert_eq!(
+            raws("信息截止北京时间2026-11-30 17:54（UTC+08:00），报告时点18:02，SOFR 3.90%"),
+            ["3.90"]
+        );
+        // 大数里的四位数字不是年份（统计局的结果：2026-10  46462.5）
+        assert_eq!(
+            raws("2026-10  46462.5\n2026-09  3590550.61\n零售总额46,462.5亿元"),
+            ["46462.5", "3590550.61", "46,462.5"]
+        );
     }
 
     #[test]
@@ -250,6 +311,28 @@ mod tests {
             shared_dates("截至 2026/11/09 的数据，2026-11-10 无", outputs),
             ["2026-11-09"]
         );
+        // 月度数据只到月；报告写中文的年月也认。
+        let monthly = ["社会消费品零售总额当期值 (亿元), newest first:\n2026-10  46462.5\n2026-09  42432.5"];
+        assert_eq!(
+            shared_dates(
+                "| 零售总额 | 46,462.5 亿元 | 2026-10 |\n2026年9月为 42,432.5 亿元",
+                monthly
+            ),
+            ["2026-09", "2026-10"]
+        );
+        assert!(shared_dates("2026-10-31", monthly).is_empty(), "写成具体某天对不上");
+        // 写成整月的起止也认（2026-11-30 gpt-6-astra 的写法）；不是整月的不认。
+        assert_eq!(
+            shared_dates(
+                "| 2026-10-01 至 2026-10-31 | 46,462.5 |\n2026-09-01–2026-09-30",
+                monthly
+            ),
+            ["2026-09", "2026-10"]
+        );
+        assert!(shared_dates("2026-10-01 至 2026-10-30", monthly).is_empty());
+        assert!(shared_dates("2026-09-01 至 2026-10-31", monthly).is_empty());
+        assert_eq!(month_end("2028-02"), Some(29));
+        assert_eq!(month_end("2026-02"), Some(28));
         let report = "# 题目\n## 结论\n## 关键数据表\n## 数据来源\n";
         let required = ["结论", "关键数据", "解读", "数据来源"].map(String::from);
         assert_eq!(missing_sections(report, &required), ["解读"]);

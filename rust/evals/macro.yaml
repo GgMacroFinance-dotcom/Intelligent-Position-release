@@ -6,7 +6,8 @@
 # - FRED 的题（us-cpi-*、us-unemployment-*、us-credit-spreads、us-dollar）经 WhichAPI 取：先设 WHICHAPI_API_KEY，
 #   并取消 ip.yaml 里 mcp_servers.macro.env_from 的注释（见 ../macro-mcp/README.md）。
 # - us-big-tech-capex 用 SEC 的接口：要设 SEC_USER_AGENT（带联系邮箱）。
-# - china-* 四题用国家统计局网站的接口，境内网络上真实取到过（backlog A-2），境外能否访问没测。
+# - china-* 四题用国家统计局网站的接口，境内网络上真实取到过（backlog A-2）；境外的开发容器连不上，
+#   2026-11-30 改用托管的 Finance Macro Data API（mcp_servers.macro 写 url: https://whichapi-macro.onrender.com/mcp）跑的。
 # 检查项都用程序判定，规则见 crates/ip-cli/src/eval/checks.rs。每题都看报告文件 reports/*.md：
 # 数字要全部来自工具结果、带观测日期，结构齐全；取不到的数据要写“未取得”。
 # 题目分四类：美国利率与资金面、美国通胀就业与信用、外部与财政、中国数据；每类里至少有一题要写“未取得”。
