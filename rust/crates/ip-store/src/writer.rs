@@ -28,6 +28,12 @@ pub enum Op {
         task: Task,
         reply: oneshot::Sender<Result<Seq>>,
     },
+    /// 只在任务的版本（`tasks.seq`）还是 `expected` 时更新，见 [`put_task_if`]。
+    PutTaskIf {
+        task: Task,
+        expected: Seq,
+        reply: oneshot::Sender<Result<Option<Seq>>>,
+    },
     PutApproval {
         approval: Approval,
         reply: oneshot::Sender<Result<Seq>>,
@@ -300,6 +306,11 @@ async fn run_batch(
                 step!(transaction, cache, finishes, reply, |c| append_message(&c, &message))
             }
             Op::PutTask { task, reply } => step!(transaction, cache, finishes, reply, |c| put_task(&c, &task)),
+            Op::PutTaskIf { task, expected, reply } => {
+                step!(transaction, cache, finishes, reply, |c| put_task_if(
+                    &c, &task, expected
+                ))
+            }
             Op::PutApproval { approval, reply } => {
                 step!(transaction, cache, finishes, reply, |c| put_approval(&c, &approval))
             }
@@ -658,6 +669,22 @@ async fn put_task(c: &Tx<'_, '_>, task: &Task) -> Result<Seq> {
     )
     .await?;
     Ok(seq)
+}
+
+/// 条件更新（#111 第 1 条）：任务现在的版本还是调用方读到的 `expected` 才写，返回新版本；
+/// 已经被别人改过（或任务不在了）就什么都不写、不记事件，返回 `None`，由调用方重读再改。
+async fn put_task_if(c: &Tx<'_, '_>, task: &Task, expected: Seq) -> Result<Option<Seq>> {
+    let current: Option<Seq> = c
+        .query_opt(
+            "SELECT seq FROM tasks WHERE id = $1 FOR UPDATE",
+            &[&clean_text(task.id.as_str())],
+        )
+        .await?
+        .map(|row| row.get(0));
+    if current != Some(expected) {
+        return Ok(None);
+    }
+    put_task(c, task).await.map(Some)
 }
 
 /// 外部会话还没有绑定时写入新绑定（事件 `binding.put`）；已经有了就原样返回已有的，不写事件。

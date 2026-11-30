@@ -1262,6 +1262,151 @@ async fn failed_turn_blocks_the_task() {
     );
 }
 
+/// #111 第 1 条：同一个任务同时被设成 done 和 cancelled，只回报一次；两个字段同时改，两边都留下。
+#[tokio::test]
+async fn concurrent_task_updates_do_not_overwrite_or_report_twice() {
+    use ip_core::TaskStatus::*;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(
+        ip_store::testing::store_at(dir.path().join("ip.db")).await,
+        ModelRegistry::new(),
+        RuntimeConfig::default(),
+    );
+    let origin = ThreadId::new();
+    let mut tasks = Vec::new();
+    for i in 0..12 {
+        let task = runtime
+            .create_task(
+                crate::NewTask {
+                    title: format!("任务{i:02}"),
+                    origin_thread_id: Some(origin.clone()),
+                    ..Default::default()
+                },
+                human(),
+            )
+            .await
+            .unwrap();
+        tasks.push(task);
+    }
+    let set = |status| crate::TaskUpdate {
+        status: Some(status),
+        ..Default::default()
+    };
+    let me = human();
+    for task in &tasks {
+        let (a, b) = tokio::join!(
+            runtime.update_task(&task.id, set(Done), &me),
+            runtime.update_task(&task.id, set(Cancelled), &me),
+        );
+        a.unwrap();
+        b.unwrap();
+    }
+    let reports: Vec<String> = runtime
+        .store()
+        .thread_messages(&origin, None, 200)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|m| match m.body {
+            Body::Text { text, .. } if m.author == Author::System => Some(text),
+            _ => None,
+        })
+        .collect();
+    for task in &tasks {
+        let n = reports
+            .iter()
+            .filter(|t| t.contains(&format!("「{}」", task.title)))
+            .count();
+        assert_eq!(n, 1, "{}: {reports:?}", task.title);
+    }
+
+    // 一边改标题，一边写结果：两次修改都在，谁也没盖掉谁。
+    let task = runtime
+        .create_task(
+            crate::NewTask {
+                title: "旧标题".into(),
+                ..Default::default()
+            },
+            human(),
+        )
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        runtime.update_task(
+            &task.id,
+            crate::TaskUpdate {
+                title: Some("新标题".into()),
+                ..Default::default()
+            },
+            &me,
+        ),
+        runtime.update_task(
+            &task.id,
+            crate::TaskUpdate {
+                result: Some("结论".into()),
+                ..Default::default()
+            },
+            &me,
+        ),
+    );
+    a.unwrap();
+    b.unwrap();
+    let task = runtime.store().task(&task.id).await.unwrap().unwrap();
+    assert_eq!((task.title.as_str(), task.result.as_deref()), ("新标题", Some("结论")));
+}
+
+/// #111 第 1 条：员工这一轮失败时，任务已经被人改派给别人，就不能再被旧负责人标成受阻。
+#[tokio::test]
+async fn failure_of_a_former_assignee_does_not_block_a_reassigned_task() {
+    use ip_core::TaskStatus::*;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(
+        ip_store::testing::store_at(dir.path().join("ip.db")).await,
+        ModelRegistry::new(),
+        RuntimeConfig::default(),
+    );
+    let origin = ThreadId::new();
+    let mut task = runtime
+        .create_task(
+            crate::NewTask {
+                title: "写周报".into(),
+                origin_thread_id: Some(origin.clone()),
+                ..Default::default()
+            },
+            human(),
+        )
+        .await
+        .unwrap();
+    // 模拟人已经把任务改派给 a2（直接写库，不叫醒员工）。
+    task.assignee = Some("a2".into());
+    task.status = InProgress;
+    runtime.store().put_task(task.clone()).await.unwrap();
+
+    runtime
+        .shared
+        .fail_task(&task.id, &"a1".into(), "a1 的工作中断".into())
+        .await
+        .unwrap();
+    let now = runtime.store().task(&task.id).await.unwrap().unwrap();
+    assert_eq!(now.status, InProgress, "旧负责人失败不改别人的任务");
+    assert!(now.result.is_none());
+
+    runtime
+        .shared
+        .fail_task(&task.id, &"a2".into(), "a2 的工作中断".into())
+        .await
+        .unwrap();
+    let now = runtime.store().task(&task.id).await.unwrap().unwrap();
+    assert_eq!(now.status, Blocked);
+    assert_eq!(now.result.as_deref(), Some("a2 的工作中断"));
+    let back = runtime.store().thread_messages(&origin, None, 10).await.unwrap();
+    assert_eq!(
+        back.iter().filter(|m| m.author == Author::System).count(),
+        1,
+        "{back:?}"
+    );
+}
+
 /// 运维测试岗位的流程骨架：跑测试失败 → 最小修改 → 复跑通过 → 写报告。用的是 examples/ops-demo。
 #[tokio::test]
 async fn ops_reproduces_fixes_and_verifies() {
