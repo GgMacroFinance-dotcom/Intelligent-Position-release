@@ -60,7 +60,7 @@ WebSocket 接口在 `/ws`。发一条消息：
 ```sh
 cargo run --release -p ip-cli -- bench startup --check   # 启动时间、空闲内存
 cargo run --release -p ip-cli -- bench store --check     # 5 万条消息写入与搜索，每轮读岗位上下文，找待提炼的对话，2 万个任务时按对话找任务
-cargo run --release -p ip-cli -- bench agents --check    # 500 个数字员工常驻与并发
+cargo run --release -p ip-cli -- bench agents --check    # 500 个数字员工常驻与并发；连测 3 次，并发开销取中位数
 cargo run --release -p ip-cli -- bench team --check      # 每轮开头取团队上下文包的开销
 cargo run --release -p ip-cli -- bench deliver --check   # 发往渠道的回复里认报告、改写链接
 cargo run --release -p ip-cli -- bench progress --check  # 估一张员工进度表（list_progress）
@@ -78,7 +78,7 @@ cargo run --release -p ip-cli -- bench gate --check      # 模型端点排队：
 | 5 万条消息搜索 p95 | 7.0–8.4 ms（p50 3.1–3.6 ms）；PostgreSQL 16 在同一台机器上，2026-11-22。SQLite 时是 5.4 ms | 10 ms | 113–136 ms，中文搜不到 |
 | 写入吞吐（64 路并发） | 约 1,600 条/秒（PostgreSQL，同上）；SQLite 时约 1 万条/秒 | — | — |
 | 每个空闲数字员工的内存 | 4–12 KB | 64 KB | 每个 agent 一个 CLI 进程 |
-| 500 个员工同时工作，每轮额外耗时 p95 | 23–25 ms | 80 ms | — |
+| 500 个员工同时工作，每轮额外耗时 p95（连测 3 次取中位数，2026-11-30 起；CI 的共享机器上单次波动大，测出过 11–205 ms） | 23–25 ms | 80 ms | — |
 | 估一张 500 位员工、2000 个任务的进度表（中位） | 3.3–3.5 ms（2026-11-27） | 10 ms | — |
 | 从存储取数据再估进度表 p95（50 位员工、200 个任务、2 万轮历史，基线已算好） | 7.8–9.9 ms；第一次现算基线 25–27 ms（目标 200 ms） | 30 ms | — |
 
