@@ -1,5 +1,7 @@
 # intelligent-position（I.P.）
 
+中文 · [English](README.en.md)
+
 一套开源的“AI 原生组织架构”：把公司里的岗位做成由数字员工承担的单元，人只在关键节点拍板。
 运行底座是一个 Rust 进程，跑在一台云 Linux 主机上，每个数字员工是进程里的一个异步任务。
 
