@@ -44,7 +44,7 @@ WebSocket 接口在 `/ws`。发一条消息：
 放在反向代理后面且代理改写了 `Host` 时，把对外地址写进 `allowed_origins`，如 `[https://ip.example.com]`。
 
 `/mcp` 是给 Codex 这类外部引擎用的 MCP 服务端（Streamable HTTP），开放的是组织工具、本岗位的数据工具和外部 MCP 工具，不含 shell 和文件工具。
-它只认运行时为每一轮签发的令牌（`Runtime::grant_turn`），不认上面的访问令牌，并且只接受本机地址的请求。详见[《M2 规格》](../docs/ip/m2-spec.md) D-17 到 D-19。
+它只认运行时为每一轮签发的令牌（`Runtime::grant_turn`），不认上面的访问令牌。另有本机 `Host` 白名单（`localhost`、`127.0.0.1`、`[::1]`），用来挡 DNS rebinding；它查的是请求里写的主机名，不是连接从哪来。`/mcp` 和控制台共用一个监听端口，能不能从别的机器连到它，取决于监听地址、端口发布和反向代理：默认监听 `127.0.0.1`，Docker 部署只把端口发布到宿主机的本机地址。对外监听或加反向代理时，不要把 `/mcp` 转发出去。详见[《M2 规格》](../docs/ip/m2-spec.md) D-17 到 D-19。
 
 启动前可以先检查配置：`ip check --config ip.yaml` 逐项检查模型端点的 key、工具沙箱、数据源、MCP 服务器、外部引擎（Codex、Claude Code）、Slack 令牌和团队上下文能不能用，有失败时退出码为 1。它不发消息、不调模型。用真实账号验收的步骤见[《M2 真实验收手册》](../docs/ip/m2-acceptance.md)。
 

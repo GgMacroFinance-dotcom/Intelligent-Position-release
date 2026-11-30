@@ -580,7 +580,7 @@ channels:
 
 - 服务是无状态的：不发会话 id，每个请求单独处理，回复用 JSON。
 - 请求先在 HTTP 层检查令牌，没有令牌或令牌无效直接返回 401，不进 MCP 协议层。
-- 只接受本机的 `Host`（`localhost`、`127.0.0.1`、`::1`），这是 rmcp 默认的 DNS rebinding 防护。引擎和 ip 跑在同一台机器上，用 `http://127.0.0.1:<端口>/mcp` 连接。
+- 只接受本机的 `Host`（`localhost`、`127.0.0.1`、`::1`），这是 rmcp 默认的 DNS rebinding 防护。它查的是请求里的主机名，不是连接的来源地址，不能当成“只有本机能连”的保证；能不能从别处连到，取决于监听地址、端口发布和反向代理（见 `rust/README.md`）。引擎和 ip 跑在同一台机器上，用 `http://127.0.0.1:<端口>/mcp` 连接。
 - 协议层在 `ip_mcp::server`（`http_service`、`TurnTools`），挂载和 401 检查在 `ip-server/src/mcp.rs`。
 
 ### D-18 每轮一个令牌 · 已实现（#21）
