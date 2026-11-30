@@ -95,6 +95,10 @@ struct Case {
     /// `task` 题只用来攒历史（岗位做完的任务不到 3 个时估不出），不算进准确度统计。
     #[serde(default)]
     warmup: bool,
+    /// 员工这一轮做完后接着等：这个对话派出去的任务都结项、所有员工都闲下来、临时小兵都收起（D-59），
+    /// 再查最后一条回复。花费按当天所有岗位已花的钱前后相减，派出去的员工花的也算进来。
+    #[serde(default)]
+    settle: bool,
 }
 
 fn one() -> f64 {
@@ -209,6 +213,9 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
                 "题目 {}：remember 这一步只能写 agent、must_contain、must_not_contain；其他题要写 question",
                 case.id
             );
+        }
+        if case.settle && (case.task || case.remember) {
+            bail!("题目 {}：settle 只用于普通题", case.id);
         }
         if !case.task && (case.title.is_some() || case.warmup) {
             bail!("题目 {}：title、warmup 只用于 task 题", case.id);
@@ -354,6 +361,8 @@ async fn run_case(
         name: "eval".into(),
         via: None,
     };
+    let total = |today: ip_runtime::SpendToday| today.roles.values().sum::<f64>();
+    let before_usd = total(runtime.spend_today().await?);
     runtime.send(&agent, thread.clone(), author, &case.question).await?;
 
     let started = Instant::now();
@@ -395,6 +404,12 @@ async fn run_case(
             _ => {}
         }
     }
+    if case.settle && error.is_none() {
+        if let Err(e) = settle(app, &thread, timeout.saturating_sub(started.elapsed())).await {
+            error = Some(e);
+        }
+        cost = (total(runtime.spend_today().await?) - before_usd).max(0.0);
+    }
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let outcome = Outcome {
         thread,
@@ -405,6 +420,39 @@ async fn run_case(
         elapsed_ms,
     };
     check_case(app, case, model, workspace, outcome, None).await
+}
+
+/// `settle` 题：等这个对话派出去的任务都结项、所有员工都闲下来、临时小兵都收起。打印派出去的任务。
+async fn settle(app: &ip_server::App, thread: &ThreadId, left: Duration) -> Result<(), String> {
+    let runtime = app.runtime();
+    let deadline = Instant::now() + left;
+    loop {
+        let tasks = runtime
+            .store()
+            .tasks_from_thread(thread)
+            .await
+            .map_err(|e| e.to_string())?;
+        let live = runtime.live_snapshot();
+        let temporary = runtime
+            .agents()
+            .iter()
+            .any(|a| a.is_sub_agent() && !a.lifecycle.is_persistent());
+        let idle = live.running.is_empty() && live.queued.values().all(Vec::is_empty);
+        if idle && !temporary && tasks.iter().all(|t| t.status.is_closed()) {
+            for t in &tasks {
+                let who = t.assignee.as_ref().map_or("待分配", |a| a.as_str());
+                println!("  派出：{}（{who}，{:?}）", t.title, t.status);
+            }
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            return Err(format!(
+                "派出去的 {} 个任务没在时限内都结项、或员工没闲下来",
+                tasks.len()
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 /// `task` 题：建任务、等它结束，查的和普通题一样（看的是任务的执行对话），另外查员工有没有自己把任务设成 done。
