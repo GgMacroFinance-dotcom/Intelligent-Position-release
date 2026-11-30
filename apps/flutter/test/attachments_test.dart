@@ -69,6 +69,7 @@ Future<void> _openNewChat(Harness h, WidgetTester tester) async {
 }
 
 void main() {
+  _attachmentTests();
   testWidgets('选文件就上传，太大的不传；发消息时带上传好的，发出去后输入框里清掉', (tester) async {
     final h = _host();
     h.state.pickFiles = () async => [
@@ -147,6 +148,89 @@ void main() {
     await tester.tap(find.byTooltip('发送'));
     await tester.pumpAndSettle();
     expect(h.host.requests.where((r) => r['type'] == 'send'), isEmpty);
+    await h.stop(tester);
+  });
+}
+
+/// 发一条带一张图、一个文字附件的消息，停在对话里。
+Future<void> _sendTwo(Harness h, WidgetTester tester) async {
+  h.state.pickFiles = () async => [
+    PickedFile('图.png', _png),
+    PickedFile('要点.md', Uint8List.fromList(utf8.encode('# 要点'))),
+  ];
+  await _openNewChat(h, tester);
+  await tester.tap(find.byKey(const ValueKey('composer-attach')));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField), '看看');
+  await tester.tap(find.byTooltip('发送'));
+  await tester.pumpAndSettle();
+}
+
+void _asAdmin(Harness h) {
+  h.host.handlers['who_am_i'] = (_) => {
+    'device': {'id': 'd1', 'name': '张三的电脑', 'scope': 'admin', 'paired_at_ms': 1, 'last_seen_ms': 1, 'online': true},
+    'scope': 'admin',
+  };
+}
+
+void _attachmentTests() {
+  testWidgets('管理设备长按附件能删（m2-spec D-61）：确认后发给主机，消息里只留“附件已删除”', (tester) async {
+    final h = _host();
+    _asAdmin(h);
+    h.host.handlers['delete_attachment'] = (req) => {
+      'attachment': {'id': req['attachment_id'], 'name': '要点.md', 'mime': 'text/markdown', 'bytes': 9},
+      'workspace_copies': 1,
+    };
+    await _sendTwo(h, tester);
+    // 先取消一次：不发。
+    await tester.longPress(find.byKey(const ValueKey('attachment-att-2')));
+    await tester.pumpAndSettle();
+    expect(find.text('删除附件'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(h.host.requests.where((r) => r['type'] == 'delete_attachment'), isEmpty);
+    // 再长按，确认删除。
+    await tester.longPress(find.byKey(const ValueKey('attachment-att-2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-delete-attachment')));
+    await tester.pumpAndSettle();
+    final req = h.host.requests.lastWhere((r) => r['type'] == 'delete_attachment');
+    expect(req['attachment_id'], 'att-2');
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('attachment-att-2')),
+        matching: find.textContaining('附件已删除', findRichText: true),
+      ),
+      findsOneWidget,
+    );
+    // 别的设备删的：收到事件，图片也换成“附件已删除”。
+    h.host.event({'type': 'attachment_deleted', 'attachment_id': 'att-1'});
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('attachment-att-1')),
+        matching: find.textContaining('附件已删除', findRichText: true),
+      ),
+      findsOneWidget,
+    );
+    expect(h.state.deletedAttachments, {'att-1', 'att-2'});
+    await h.stop(tester);
+  });
+
+  testWidgets('日常设备长按附件不弹删除；主机说删了的图显示“附件已删除”', (tester) async {
+    final h = _host();
+    h.host.handlers['read_attachment'] = (_) => throw '附件 att-1 已删除';
+    await _sendTwo(h, tester);
+    await tester.longPress(find.byKey(const ValueKey('attachment-att-2')));
+    await tester.pumpAndSettle();
+    expect(find.text('删除附件'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('attachment-att-1')),
+        matching: find.textContaining('附件已删除', findRichText: true),
+      ),
+      findsOneWidget,
+    );
     await h.stop(tester);
   });
 }

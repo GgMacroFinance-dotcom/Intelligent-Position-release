@@ -197,6 +197,10 @@ pub enum RuntimeEvent {
     /// 定时任务新建、改了、启停、删了，或者跑了一次（D-52）。不带内容：定时任务表只给“管理”权限看，
     /// 收到的设备有权限就自己重拉 `list_schedules`。
     SchedulesChanged,
+    /// 管理设备删掉了一个附件（D-61）：各端把引用它的消息里的附件显示成“已删除”，丢掉取过的内容。
+    AttachmentDeleted {
+        attachment_id: ip_core::AttachmentId,
+    },
 }
 
 /// 员工写的一份报告（`list_reports` 的一项，`reports_changed` 事件里也有）。
@@ -410,6 +414,8 @@ struct AgentEntry {
     pending: Arc<AtomicUsize>,
     /// 经 MCP 服务端开放给外部引擎的工具。
     tools: gateway::OrgTools,
+    /// 工作目录（有工具箱的员工才有）：删附件时去这里删放进去的副本（D-61）。
+    workspace: Option<std::path::PathBuf>,
     task: JoinHandle<()>,
 }
 
@@ -620,6 +626,7 @@ impl Runtime {
         }
         let pending = Arc::new(AtomicUsize::new(0));
         let tools = gateway::OrgTools::new(&self.shared.config, &setup);
+        let workspace = setup.toolbox.as_ref().map(|t| t.workspace().to_path_buf());
         let worker = agent::Worker::new(self.shared.clone(), setup, pending.clone());
         let task = tokio::spawn(worker.run(rx, stop_rx, paused_rx));
         agents.insert(
@@ -632,6 +639,7 @@ impl Runtime {
                 paused,
                 pending,
                 tools,
+                workspace,
                 task,
             },
         );
@@ -736,6 +744,27 @@ impl Runtime {
             });
         }
         Ok(states)
+    }
+
+    /// 删掉各员工工作目录里放进去的这个附件（D-61）：`<工作目录>/attachments/<附件 id>/`。回删掉了几份；
+    /// 删不掉的只记日志。附件本身由存储那边先删，这里只管副本。
+    pub async fn remove_attachment_copies(&self, id: &ip_core::AttachmentId) -> usize {
+        let workspaces: Vec<(AgentId, std::path::PathBuf)> = {
+            let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());
+            agents
+                .iter()
+                .filter_map(|(agent, e)| e.workspace.clone().map(|w| (agent.clone(), w)))
+                .collect()
+        };
+        let mut removed = 0;
+        for (agent, workspace) in workspaces {
+            match attachment_files::remove(&workspace, id).await {
+                Ok(true) => removed += 1,
+                Ok(false) => {}
+                Err(e) => tracing::warn!(agent = %agent, attachment = %id, error = %e, "工作目录里的附件副本没删掉"),
+            }
+        }
+        removed
     }
 
     /// 暂停着的员工（D-57），按 id 排。

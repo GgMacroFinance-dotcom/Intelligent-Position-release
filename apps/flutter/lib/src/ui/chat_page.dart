@@ -388,19 +388,54 @@ class MessageTile extends StatelessWidget {
   }
 }
 
-/// 消息里的一个附件：图片是缩略图，点开看大图；别的是名字和大小。
+/// 消息里的一个附件：图片是缩略图，点开看大图；别的是名字和大小。删掉了的（m2-spec D-61）只写“附件已删除”。
+/// 管理设备上长按（桌面上右键）能删。
 class _AttachmentView extends StatelessWidget {
   const _AttachmentView({super.key, required this.attachment});
 
   final Attachment attachment;
 
+  Future<void> _delete(BuildContext context) async {
+    final a = attachment;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('删除附件')),
+        content: Text(tr('删掉「{name}」？主机上的内容和转出来的文字都会清掉，放进员工工作目录的副本也删掉；消息里只留文件名。删了找不回来。', {'name': a.name})),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
+          FilledButton(
+            key: const ValueKey('confirm-delete-attachment'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('删除')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    try {
+      await AppScope.read(context).deleteAttachment(a.id);
+    } on RequestError catch (e) {
+      if (context.mounted) showError(context, tr('没删掉：{e}', {'e': e}));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final view = _content(context, state);
+    if (!state.isAdmin || !state.connected || state.deletedAttachments.contains(attachment.id)) return view;
+    return GestureDetector(onLongPress: () => _delete(context), onSecondaryTap: () => _delete(context), child: view);
+  }
+
+  Widget _content(BuildContext context, AppState state) {
     final a = attachment;
+    if (state.deletedAttachments.contains(a.id)) {
+      return _FileChip(icon: Icons.delete_outline, name: a.name, note: tr('附件已删除'));
+    }
     if (!a.isImage) {
       return _FileChip(icon: a.isText ? Icons.description_outlined : Icons.attach_file, name: a.name, note: a.size);
     }
-    final state = AppScope.of(context);
     return FutureBuilder<Uint8List>(
       future: state.attachmentBytes(a.id),
       builder: (context, snap) {

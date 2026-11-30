@@ -1013,6 +1013,23 @@ final class DecisionUnknown extends Decision {
   Object? toJson() => json;
 }
 
+/// `delete_attachment` 的回复（D-61）。
+final class DeletedAttachment {
+  const DeletedAttachment({required this.attachment, required this.workspaceCopies});
+
+  factory DeletedAttachment.fromJson(Map<String, Object?> j) => DeletedAttachment(
+    attachment: Attachment.fromJson(j['attachment'] as Map<String, Object?>),
+    workspaceCopies: j['workspace_copies'] as num,
+  );
+
+  final Attachment attachment;
+
+  /// 删掉了几份员工工作目录里的副本。
+  final num workspaceCopies;
+
+  Map<String, Object?> toJson() => {'attachment': attachment.toJson(), 'workspace_copies': workspaceCopies};
+}
+
 /// 控制台“设备”页看到的一台设备。
 final class DeviceInfo {
   const DeviceInfo({
@@ -1895,6 +1912,7 @@ sealed class Request {
       'send' => RequestSend.fromJson(j),
       'upload_attachment' => RequestUploadAttachment.fromJson(j),
       'read_attachment' => RequestReadAttachment.fromJson(j),
+      'delete_attachment' => RequestDeleteAttachment.fromJson(j),
       'list_model_slots' => RequestListModelSlots.fromJson(j),
       _ => RequestUnknown(j),
     };
@@ -2957,6 +2975,22 @@ final class RequestReadAttachment extends Request {
   Map<String, Object?> toJson() => {'type': 'read_attachment', 'attachment_id': attachmentId};
 }
 
+final class RequestDeleteAttachment extends Request {
+  const RequestDeleteAttachment({required this.attachmentId, this.author});
+
+  factory RequestDeleteAttachment.fromJson(Map<String, Object?> j) => RequestDeleteAttachment(
+    attachmentId: j['attachment_id'] as String,
+    author: j['author'] == null ? null : j['author'] as String,
+  );
+
+  final AttachmentId attachmentId;
+
+  final String? author;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'delete_attachment', 'attachment_id': attachmentId, 'author': ?author};
+}
+
 final class RequestListModelSlots extends Request {
   const RequestListModelSlots();
 
@@ -3254,6 +3288,7 @@ sealed class RuntimeEvent {
       'spend_changed' => RuntimeEventSpendChanged.fromJson(j),
       'reports_changed' => RuntimeEventReportsChanged.fromJson(j),
       'schedules_changed' => RuntimeEventSchedulesChanged.fromJson(j),
+      'attachment_deleted' => RuntimeEventAttachmentDeleted.fromJson(j),
       _ => RuntimeEventUnknown(j),
     };
   }
@@ -3554,6 +3589,18 @@ final class RuntimeEventSchedulesChanged extends RuntimeEvent {
 
   @override
   Map<String, Object?> toJson() => {'type': 'schedules_changed'};
+}
+
+final class RuntimeEventAttachmentDeleted extends RuntimeEvent {
+  const RuntimeEventAttachmentDeleted({required this.attachmentId});
+
+  factory RuntimeEventAttachmentDeleted.fromJson(Map<String, Object?> j) =>
+      RuntimeEventAttachmentDeleted(attachmentId: j['attachment_id'] as String);
+
+  final AttachmentId attachmentId;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'attachment_deleted', 'attachment_id': attachmentId};
 }
 
 /// 这个版本还不认识的RuntimeEvent（主机比 App 新），原样留着。

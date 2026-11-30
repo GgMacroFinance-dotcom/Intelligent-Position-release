@@ -60,6 +60,12 @@ pub enum Op {
         at_ms: i64,
         reply: oneshot::Sender<Result<()>>,
     },
+    DeleteAttachment {
+        id: ip_core::AttachmentId,
+        by: String,
+        at_ms: i64,
+        reply: oneshot::Sender<Result<Option<ip_core::Attachment>>>,
+    },
     PutPlan {
         thread: ip_core::ThreadId,
         agent: ip_core::AgentId,
@@ -343,6 +349,22 @@ async fn run_batch(
                 )
                 .await?;
                 Ok(())
+            }),
+            Op::DeleteAttachment { id, by, at_ms, reply } => step!(transaction, cache, finishes, reply, |c| async {
+                // 删过的再删不改删除时刻和删除人；没有这个附件时什么都不记。
+                let row = c
+                    .query_opt(
+                        "UPDATE attachments SET data = ''::bytea, text = NULL,
+                             deleted_ms = COALESCE(deleted_ms, $2), deleted_by = COALESCE(deleted_by, $3)
+                         WHERE id = $1
+                         RETURNING id, name, mime, bytes",
+                        &[&clean_text(id.as_str()), &at_ms, &clean_text(&by)],
+                    )
+                    .await?;
+                let Some(row) = row else { return Ok(None) };
+                let payload = to_jsonb(&serde_json::json!({ "id": id.as_str(), "by": &by }))?;
+                event(&c, "attachment.delete", &payload).await?;
+                Ok(Some(crate::attachment_row(&row)))
             }),
             Op::PutPlan {
                 thread,

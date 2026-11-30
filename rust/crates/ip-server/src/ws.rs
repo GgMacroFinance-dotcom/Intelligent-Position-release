@@ -264,6 +264,7 @@ fn sign(mut request: Request, device: Option<&Device>) -> Request {
         Request::Route { author, .. }
         | Request::Send { author, .. }
         | Request::UploadAttachment { author, .. }
+        | Request::DeleteAttachment { author, .. }
         | Request::CreateTask { author, .. }
         | Request::UpdateTask { author, .. }
         | Request::StopAgent { author, .. }
@@ -453,6 +454,12 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
         Request::ReadAttachment { attachment_id } => to_json(serde_json::to_value(
             crate::attachments::read(app, &attachment_id).await?,
         )),
+        Request::DeleteAttachment { attachment_id, author } => {
+            let by = author.unwrap_or_else(|| "用户".into());
+            to_json(serde_json::to_value(
+                crate::attachments::delete(app, &attachment_id, &by).await?,
+            ))
+        }
         Request::ListModelSlots => to_json(serde_json::to_value(crate::model_slots::list(app))),
         Request::ListTasks { open_only, limit: l } => {
             let tasks = rt

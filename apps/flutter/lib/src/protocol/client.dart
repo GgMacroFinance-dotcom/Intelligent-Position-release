@@ -668,6 +668,12 @@ extension IpRequests on IpClient {
   Future<Attachment> uploadAttachment(String name, List<int> bytes) async =>
       Attachment.fromJson(await _object(w.RequestUploadAttachment(name: name, dataBase64: base64Encode(bytes))));
 
+  /// 删掉一个附件（m2-spec D-61，管理权限）：主机只留说明，员工工作目录里的副本也删掉。回删掉了几份副本。
+  Future<int> deleteAttachment(String attachmentId) async {
+    final data = await _object(w.RequestDeleteAttachment(attachmentId: attachmentId));
+    return (data['workspace_copies'] as num?)?.toInt() ?? 0;
+  }
+
   /// 取一个附件的内容。
   Future<Uint8List> readAttachment(String attachmentId) async {
     final data = w.AttachmentData.fromJson(await _object(w.RequestReadAttachment(attachmentId: attachmentId)));

@@ -10,7 +10,7 @@ use ip_core::{Attachment, AttachmentId, now_ms};
 use sha2::{Digest, Sha256};
 
 use crate::App;
-use crate::protocol::AttachmentData;
+use crate::protocol::{AttachmentData, DeletedAttachment};
 
 /// 一个附件最大多少字节。
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -59,7 +59,9 @@ pub async fn read(app: &App, id: &AttachmentId) -> Result<AttachmentData, String
         .attachment_data(std::slice::from_ref(id))
         .await
         .map_err(|e| e.to_string())?;
-    let (attachment, data) = found.remove(id).ok_or_else(|| format!("找不到附件 {id}"))?;
+    let Some((attachment, data)) = found.remove(id) else {
+        return Err(missing(app, id).await);
+    };
     Ok(AttachmentData {
         attachment,
         data_base64: base64::engine::general_purpose::STANDARD.encode(data),
@@ -76,14 +78,43 @@ pub async fn resolve(app: &App, ids: Vec<AttachmentId>) -> Result<Vec<Attachment
     let store = app.runtime.store();
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
-        let attachment = store
-            .attachment(&id)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("找不到附件 {id}，先用 upload_attachment 上传"))?;
+        let Some(attachment) = store.attachment(&id).await.map_err(|e| e.to_string())? else {
+            return Err(match missing(app, &id).await {
+                e if e.contains("已删除") => format!("{e}，不能再发"),
+                _ => format!("找不到附件 {id}，先用 upload_attachment 上传"),
+            });
+        };
         out.push(attachment);
     }
     Ok(out)
+}
+
+/// 删掉一个附件（D-61）：存储里只留说明，再删员工工作目录里放进去的副本，推 `attachment_deleted`。
+pub async fn delete(app: &App, id: &AttachmentId, by: &str) -> Result<DeletedAttachment, String> {
+    let attachment = app
+        .runtime
+        .store()
+        .delete_attachment(id, by, ip_core::now_ms())
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("找不到附件 {id}"))?;
+    let copies = app.runtime.remove_attachment_copies(id).await;
+    tracing::info!(attachment = %id, by, copies, "删掉了附件");
+    app.runtime.publish(ip_runtime::RuntimeEvent::AttachmentDeleted {
+        attachment_id: id.clone(),
+    });
+    Ok(DeletedAttachment {
+        attachment,
+        workspace_copies: u32::try_from(copies).unwrap_or(u32::MAX),
+    })
+}
+
+/// 取不到的附件说清楚是删掉了（D-61）还是根本没有。
+async fn missing(app: &App, id: &AttachmentId) -> String {
+    match app.runtime.store().deleted_attachments(std::slice::from_ref(id)).await {
+        Ok(deleted) if deleted.contains(id) => format!("附件 {id} 已删除"),
+        _ => format!("找不到附件 {id}"),
+    }
 }
 
 fn too_big() -> String {

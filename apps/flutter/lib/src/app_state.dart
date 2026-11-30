@@ -2047,6 +2047,12 @@ class AppState extends ChangeNotifier {
   /// 取过的附件内容（显示图片用），同一个附件只取一次。
   final _attachmentBytes = <String, Future<Uint8List>>{};
 
+  /// 主机读删掉了的附件时报的错里有这几个字（m2-spec D-61）。
+  static const _hostSaysDeleted = '已删除'; // l10n: 不翻译
+
+  /// 知道已经删掉了的附件（m2-spec D-61）：收到 `attachment_deleted`、或者读的时候主机说删了。消息里显示“已删除”。
+  final deletedAttachments = <String>{};
+
   /// 待发的附件里有没有还在传的。
   bool get attachmentsUploading => draftAttachments.any((d) => d.uploading);
 
@@ -2094,12 +2100,31 @@ class AppState extends ChangeNotifier {
     if (c == null) return Future.error(const RequestError('尚未连接'));
     return _attachmentBytes.putIfAbsent(attachmentId, () {
       final f = c.readAttachment(attachmentId);
-      f.catchError((_) {
+      f.catchError((Object e) {
         _attachmentBytes.remove(attachmentId);
+        // 主机说删了（D-61）：记下，消息里显示“已删除”，不再去取。
+        if (e is RequestError && e.message.contains(_hostSaysDeleted) && deletedAttachments.add(attachmentId)) {
+          notifyListeners();
+        }
         return Uint8List(0);
       });
       return f;
     });
+  }
+
+  /// 删掉一个附件（m2-spec D-61，管理权限）：主机只留说明，员工工作目录里的副本也删掉。回删掉了几份副本。
+  Future<int> deleteAttachment(String attachmentId) async {
+    final c = _client;
+    if (c == null || !connected) throw RequestError(tr('尚未连接'));
+    final copies = await c.deleteAttachment(attachmentId);
+    _markAttachmentDeleted(attachmentId);
+    notifyListeners();
+    return copies;
+  }
+
+  void _markAttachmentDeleted(String attachmentId) {
+    deletedAttachments.add(attachmentId);
+    _attachmentBytes.remove(attachmentId);
   }
 
   /// 发一条消息，带上传好的待发附件；发出去后这些附件从输入框里拿掉。新对话的第一条发出后，这个对话就是打开着的对话。
@@ -2457,6 +2482,8 @@ class AppState extends ChangeNotifier {
           ..sort((a, b) => b.modifiedMs.compareTo(a.modifiedMs));
       case SchedulesChanged():
         _refreshSchedulesSoon();
+      case AttachmentDeleted(:final attachmentId):
+        _markAttachmentDeleted(attachmentId);
       case UnknownEvent():
         return;
     }

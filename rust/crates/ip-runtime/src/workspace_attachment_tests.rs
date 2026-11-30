@@ -235,3 +235,57 @@ async fn engines_find_the_files_in_their_workspace() {
         "{input}"
     );
 }
+
+/// 删除附件（D-61）：工作目录里放进去的副本删掉；之后的一轮不再放回去，模型看到“已经被管理员删除”。
+#[tokio::test]
+async fn deleted_attachments_leave_the_workspace_and_the_prompt() {
+    let f = fixture().await;
+    let thread = ThreadId::new();
+    send_files(&f, "tooled", thread.clone()).await;
+    let ws = f.workspace.path().join("tooled");
+    assert!(ws.join("attachments/tooled-pdf/季报.pdf").is_file());
+    let store = f.rt.store();
+    store
+        .delete_attachment(&"tooled-pdf".into(), "管理员", 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.rt.remove_attachment_copies(&"tooled-pdf".into()).await, 1);
+    assert!(!ws.join("attachments/tooled-pdf").exists());
+    assert!(ws.join("attachments/tooled-md/要点.md").is_file(), "别的附件不动");
+    assert_eq!(
+        f.rt.remove_attachment_copies(&"tooled-pdf".into()).await,
+        0,
+        "删过就没了"
+    );
+
+    // 同一个对话再来一轮：删掉的不放回去，模型知道它删了。
+    let mut rx = f.rt.subscribe();
+    f.rt.send_attached(&"tooled".into(), thread, Author::human("张三"), "继续", vec![], false)
+        .await
+        .unwrap();
+    loop {
+        let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("等这一轮结束")
+            .unwrap();
+        if matches!(e, RuntimeEvent::TurnFinished { .. } | RuntimeEvent::TurnFailed { .. }) {
+            break;
+        }
+    }
+    assert!(!ws.join("attachments/tooled-pdf").exists(), "删掉的不放回去");
+    let request = f.model.requests().last().unwrap().clone();
+    let all: String = request
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            ChatMessage::User { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(all.contains("附件「季报.pdf」（5 字节）已经被管理员删除"), "{all}");
+    assert!(!all.contains("一季度"), "转出来的文字也不给了：{all}");
+    assert!(!all.contains("attachments/tooled-pdf"), "{all}");
+    assert!(all.contains("attachments/tooled-md/要点.md"), "{all}");
+}

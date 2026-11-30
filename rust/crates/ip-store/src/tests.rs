@@ -1120,3 +1120,67 @@ async fn documents_keep_the_text_they_were_turned_into() {
         vec![1, 2, 3]
     );
 }
+
+/// 删除附件（D-61）：只留说明，内容和转出来的文字清空；读不到内容、不能再发，删过的再删不改删除人。
+#[tokio::test]
+async fn deleted_attachments_keep_only_their_description() {
+    use ip_core::{Attachment, MIME_PDF};
+    let store = crate::testing::store().await;
+    let pdf = Attachment {
+        id: "pdf".into(),
+        name: "季报.pdf".into(),
+        mime: MIME_PDF.into(),
+        bytes: 3,
+    };
+    store
+        .put_attachment_with_text(pdf.clone(), "h".into(), vec![1, 2, 3], Some("一季度".into()), "张三", 1)
+        .await
+        .unwrap();
+    store
+        .put_attachment(
+            Attachment {
+                id: "keep".into(),
+                ..pdf.clone()
+            },
+            "h".into(),
+            vec![4],
+            "张三",
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.delete_attachment(&"pdf".into(), "管理员甲", 5).await.unwrap(),
+        Some(pdf.clone())
+    );
+    assert_eq!(
+        store.delete_attachment(&"nope".into(), "管理员甲", 5).await.unwrap(),
+        None
+    );
+    // 内容、文字、说明都取不到了；没删的照旧。
+    let data = store.attachment_data(&["pdf".into(), "keep".into()]).await.unwrap();
+    assert_eq!(data.keys().map(|k| k.as_str()).collect::<Vec<_>>(), ["keep"]);
+    assert!(store.attachment_texts(&["pdf".into()]).await.unwrap().is_empty());
+    assert!(store.attachment(&"pdf".into()).await.unwrap().is_none());
+    assert!(store.attachment(&"keep".into()).await.unwrap().is_some());
+    let deleted = store
+        .deleted_attachments(&["pdf".into(), "keep".into(), "nope".into()])
+        .await
+        .unwrap();
+    assert_eq!(deleted.into_iter().map(|k| k.to_string()).collect::<Vec<_>>(), ["pdf"]);
+    // 再删一次：照样回说明，删除时刻和删除人不变。
+    assert_eq!(
+        store.delete_attachment(&"pdf".into(), "管理员乙", 9).await.unwrap(),
+        Some(pdf)
+    );
+    let row = store
+        .query_one(
+            "SELECT deleted_ms, deleted_by, length(data) FROM attachments WHERE id = 'pdf'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, Option<i64>>(0), Some(5));
+    assert_eq!(row.get::<_, Option<String>>(1).as_deref(), Some("管理员甲"));
+    assert_eq!(row.get::<_, i32>(2), 0, "内容清空了");
+}

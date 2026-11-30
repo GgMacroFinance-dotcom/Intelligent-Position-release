@@ -251,7 +251,8 @@ impl Rules {
             | RuntimeEvent::SpendChanged { .. }
             | RuntimeEvent::ReportsChanged { .. }
             | RuntimeEvent::SchedulesChanged
-            | RuntimeEvent::AgentPauseChanged { .. } => None,
+            | RuntimeEvent::AgentPauseChanged { .. }
+            | RuntimeEvent::AttachmentDeleted { .. } => None,
         }
     }
 

@@ -1495,8 +1495,27 @@ function renderAttachments(list) {
   return h('div.attachments', null, ...list.map(attachmentChip));
 }
 
+/** 知道已经删掉了的附件（D-61）：收到 `attachment_deleted`、或者读的时候主机说删了。 */
+const deletedAttachments = new Set();
+
+/** 删掉了的附件只留名字（D-61）。 @param {Attachment} a */
+function deletedChip(a) {
+  return h('div.attachment.deleted', { 'data-attachment-id': a.id }, h('span.attachment-name', null, `📎 ${a.name} · 附件已删除`));
+}
+
+/** 页面上这个附件都换成“已删除”（消息节点有缓存，就地换掉）。 @param {string} id */
+function markAttachmentDeleted(id) {
+  deletedAttachments.add(id);
+  for (const el of document.querySelectorAll('.attachment[data-attachment-id]')) {
+    if (el.getAttribute('data-attachment-id') !== id || el.classList.contains('deleted')) continue;
+    const name = el.getAttribute('data-attachment-name') ?? '';
+    el.replaceWith(deletedChip({ id, name, mime: '', bytes: 0 }));
+  }
+}
+
 /** @param {Attachment} a */
 function attachmentChip(a) {
+  if (deletedAttachments.has(a.id)) return deletedChip(a);
   const status = h('span.muted.small', null);
   const preview = h('div.attachment-preview', null);
   /** @param {string} label @param {(r: AttachmentData) => void} use */
@@ -1511,7 +1530,9 @@ function attachmentChip(a) {
         use(r);
         status.textContent = '';
       } catch (err) {
-        status.textContent = err instanceof Error ? err.message : String(err);
+        const text = err instanceof Error ? err.message : String(err);
+        if (text.includes('已删除')) return markAttachmentDeleted(a.id);
+        status.textContent = text;
       } finally {
         btn.disabled = false;
       }
@@ -1528,7 +1549,30 @@ function attachmentChip(a) {
     buttons.push(show);
   }
   buttons.push(action('下载', (r) => downloadAttachment(r.attachment.name, r.data_base64)));
-  return h('div.attachment', null, h('span.attachment-name', null, '📎 ', describe(a)), ...buttons, status, preview);
+  // 管理权限能删（D-61）：主机上只留说明，员工工作目录里的副本也删掉。
+  if (isAdmin()) {
+    const del = /** @type {HTMLButtonElement} */ (h('button.ghost.small.danger', { type: 'button' }, '删除'));
+    del.addEventListener('click', async () => {
+      if (!confirm(`删掉「${a.name}」？主机上的内容和转出来的文字都会清掉，员工工作目录里的副本也删掉，消息里只留文件名。删了找不回来。`)) return;
+      del.disabled = true;
+      try {
+        await client.request({ type: 'delete_attachment', attachment_id: a.id });
+        markAttachmentDeleted(a.id);
+      } catch (err) {
+        status.textContent = err instanceof Error ? err.message : String(err);
+        del.disabled = false;
+      }
+    });
+    buttons.push(del);
+  }
+  return h(
+    'div.attachment',
+    { 'data-attachment-id': a.id, 'data-attachment-name': a.name },
+    h('span.attachment-name', null, '📎 ', describe(a)),
+    ...buttons,
+    status,
+    preview,
+  );
 }
 
 /**
@@ -1660,6 +1704,9 @@ function onEvent(e) {
       state.roles = e.roles;
       state.agents = e.agents;
       return render();
+    case 'attachment_deleted':
+      // 管理设备删掉了一个附件（D-61）：消息里换成“已删除”。
+      return markAttachmentDeleted(e.attachment_id);
   }
   if (page() === 'chat') updateChat();
 }

@@ -349,7 +349,8 @@ impl Worker {
             self.shared.live.step(&self.agent.id, step);
             let mut history = self.load(thread).await?;
             if step == 1 {
-                files.paths = self.place_attachments(&history).await;
+                files.deleted = self.deleted_attachments(&history).await;
+                files.paths = self.place_attachments(&history, &files.deleted).await;
             }
             self.fetch_files(&history, &mut files).await;
             if prompt_parts.is_none() {
@@ -452,11 +453,34 @@ impl Worker {
     }
 
     /// 有工作目录的员工：把对话里人发的附件放进工作目录（D-58），回附件 id → 相对路径。没有工作目录时为空。
-    async fn place_attachments(&self, history: &[Message]) -> std::collections::HashMap<ip_core::AttachmentId, String> {
+    /// 对话里（最近一次摘要之后）人发的附件，哪些已经被管理员删掉了（D-61）。查不了时当作都还在。
+    async fn deleted_attachments(&self, history: &[Message]) -> std::collections::HashSet<ip_core::AttachmentId> {
+        let ids: Vec<_> = prompt::recent_attachments(history).into_iter().map(|a| a.id).collect();
+        if ids.is_empty() {
+            return Default::default();
+        }
+        match self.shared.store.deleted_attachments(&ids).await {
+            Ok(deleted) => deleted,
+            Err(e) => {
+                tracing::warn!(agent = %self.agent.id, error = %e, "查附件删没删失败，这一轮当作都还在");
+                Default::default()
+            }
+        }
+    }
+
+    /// 删掉了的附件（D-61）不放。
+    async fn place_attachments(
+        &self,
+        history: &[Message],
+        deleted: &std::collections::HashSet<ip_core::AttachmentId>,
+    ) -> std::collections::HashMap<ip_core::AttachmentId, String> {
         let Some(workspace) = self.toolbox.as_ref().map(Toolbox::workspace) else {
             return Default::default();
         };
-        let attachments = prompt::recent_attachments(history);
+        let attachments: Vec<_> = prompt::recent_attachments(history)
+            .into_iter()
+            .filter(|a| !deleted.contains(&a.id))
+            .collect();
         if attachments.is_empty() {
             return Default::default();
         }
@@ -751,7 +775,8 @@ impl Worker {
         }
         let mut input = prompt::transcript(None, &fresh, self.shared.config.utc_offset_minutes);
         // 人发的附件放进工作目录，告诉引擎在哪（D-58）。
-        let placed = self.place_attachments(&history).await;
+        let deleted = self.deleted_attachments(&history).await;
+        let placed = self.place_attachments(&history, &deleted).await;
         input.push_str(&prompt::placed_note(&fresh, &placed));
         let roster = self.shared.roster(&self.agent.id);
         let extras = self.extras().await;
