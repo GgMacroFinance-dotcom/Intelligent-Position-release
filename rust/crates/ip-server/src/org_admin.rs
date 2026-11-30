@@ -205,10 +205,19 @@ pub struct AgentFactory {
 }
 
 impl AgentFactory {
-    /// 按员工的配置组装 [`AgentSetup`]；有工具时建好工作目录，一起返回。
-    pub fn setup(&self, a: &AgentConfig, role: &Role) -> anyhow::Result<(AgentSetup, Option<PathBuf>)> {
+    /// 按员工的配置组装 [`AgentSetup`]；有工具时建好工作目录，一起返回。`agents` 是整个组织的员工，
+    /// 用来找临时小兵的组长：临时小兵和组长用同一个工作目录（D-59），组长读得到他写的报告。
+    pub fn setup(
+        &self,
+        a: &AgentConfig,
+        role: &Role,
+        agents: &[AgentConfig],
+    ) -> anyhow::Result<(AgentSetup, Option<PathBuf>)> {
+        let lead = agents
+            .iter()
+            .find(|l| a.lifecycle == ip_core::Lifecycle::Ephemeral && a.lead.as_deref() == Some(l.id.as_str()));
         let (toolbox, workspace) = if a.tools {
-            let ws = match &a.workspace {
+            let ws = match lead.map_or(&a.workspace, |l| &l.workspace) {
                 Some(ws) => {
                     if !ws.is_dir() {
                         bail!("数字员工 {} 的工作目录 {} 不存在", a.id, ws.display());
@@ -216,7 +225,7 @@ impl AgentFactory {
                     ws.clone()
                 }
                 None => {
-                    let ws = self.data_dir.join("workspaces").join(&a.id);
+                    let ws = self.data_dir.join("workspaces").join(lead.map_or(&a.id, |l| &l.id));
                     std::fs::create_dir_all(&ws).with_context(|| format!("创建工作目录 {}", ws.display()))?;
                     ws
                 }
@@ -654,7 +663,10 @@ async fn change(
     for (id, b) in &new {
         if old.get(id).is_none_or(|a| respawn(a, b)) {
             let role = org.role(&RoleId::from(b.role.as_str())).ok_or("岗位不存在")?;
-            let (setup, workspace) = admin.factory.setup(b, role).map_err(|e| format!("{e:#}"))?;
+            let (setup, workspace) = admin
+                .factory
+                .setup(b, role, &next.agents)
+                .map_err(|e| format!("{e:#}"))?;
             rt.spawn_agent(setup).map_err(|e| e.to_string())?;
             if let Some(ws) = workspace {
                 workspaces.insert(AgentId::from(*id), ws);

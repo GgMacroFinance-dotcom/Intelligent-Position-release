@@ -3055,6 +3055,13 @@ async fn temporary_sub_agents_go_through_online_org_changes() {
         .find(|a| a.id.as_str() == "macro-1")
         .unwrap();
     assert_eq!(sub.tools_enabled, lead.tools_enabled, "工具开关跟组长");
+    let workspaces = app.workspaces();
+    assert_eq!(
+        workspaces.get(&sub.id),
+        workspaces.get(&lead.id),
+        "和组长用同一个工作目录，组长读得到他写的报告"
+    );
+    assert!(workspaces.get(&sub.id).is_some());
     let changed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Ok(ip_runtime::RuntimeEvent::OrgChanged { agents, .. }) = events.recv().await
