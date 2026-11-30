@@ -1705,6 +1705,65 @@ async fn memory_notes_respect_the_admin_lock_and_the_pending_limit() {
     assert_eq!(store.pending_memory_note_count(&me.role).await.unwrap(), 50);
 }
 
+/// #111 第 2 条（2026-11-30 维护者定）：关掉一个对话的记忆时，这个对话里记下的更正一起撤回。
+/// 还没用上的直接删；已经合并进岗位记忆的交给下一次合并拿掉，合并成功后删掉。
+#[tokio::test]
+async fn turning_off_thread_memory_revokes_its_corrections() {
+    let f = fixture(
+        vec![ScriptedTurn::Text("## 怎么和这个团队配合\n（无）".into())],
+        memory_on(),
+    )
+    .await;
+    f.spawn("a1", false);
+    let store = f.runtime.store();
+    let role: RoleId = "researcher".into();
+    let (off, other) = (ThreadId::new(), ThreadId::new());
+    let now = ip_core::now_ms();
+    let applied = store
+        .add_memory_note(&role, Some(&off), "收益率统一写两位小数", now)
+        .await
+        .unwrap();
+    store.apply_memory_notes(&role, vec![applied], now).await.unwrap();
+    store
+        .add_memory_note(&role, Some(&off), "CPI 用同比", now)
+        .await
+        .unwrap();
+    store
+        .add_memory_note(&role, Some(&other), "图表用中文标题", now)
+        .await
+        .unwrap();
+
+    crate::memory::set_thread_off(store, &off, true).await.unwrap();
+    let left = store.memory_notes(&role, 0, 10).await.unwrap();
+    assert_eq!(
+        left.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(),
+        ["图表用中文标题"],
+        "关掉的对话里记的更正不再出现"
+    );
+    assert_eq!(store.pending_memory_note_count(&role).await.unwrap(), 1);
+    assert_eq!(
+        store.revoked_memory_notes(&role).await.unwrap(),
+        [(applied, "收益率统一写两位小数".to_string())],
+        "已经合并过的等下一次合并拿掉"
+    );
+
+    assert_eq!(f.runtime.memory_consolidate(now).await.unwrap().consolidated, 1);
+    let input = user_input(&f, 0);
+    assert!(input.contains("# 人撤回的更正\n- 收益率统一写两位小数"), "{input}");
+    assert!(!input.contains("CPI 用同比"), "{input}");
+    let ChatMessage::System { content: system } = &f.model.requests()[0].messages[0] else {
+        panic!("第一条应该是系统提示词");
+    };
+    assert!(system.contains("人撤回的更正"), "{system}");
+    assert!(
+        store.revoked_memory_notes(&role).await.unwrap().is_empty(),
+        "合并成功后删掉"
+    );
+    // 重新打开对话，撤回的更正不会回来。
+    crate::memory::set_thread_off(store, &off, false).await.unwrap();
+    assert_eq!(store.memory_notes(&role, 0, 10).await.unwrap().len(), 1);
+}
+
 fn memory_on() -> RuntimeConfig {
     RuntimeConfig {
         memory: crate::memory::MemoryConfig {

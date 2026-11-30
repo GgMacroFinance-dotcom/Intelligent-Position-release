@@ -110,6 +110,12 @@ pub enum Op {
         id: Option<i64>,
         reply: oneshot::Sender<Result<usize>>,
     },
+    /// 撤回一个对话记下的更正，见 [`crate::Store::revoke_thread_memory_notes`]。
+    RevokeThreadMemoryNotes {
+        thread: ip_core::ThreadId,
+        at_ms: i64,
+        reply: oneshot::Sender<Result<usize>>,
+    },
     TouchThreadMemory {
         role: ip_core::RoleId,
         thread: ip_core::ThreadId,
@@ -487,6 +493,24 @@ async fn run_batch(
                     .await?;
                 Ok(count(n))
             }),
+            Op::RevokeThreadMemoryNotes { thread, at_ms, reply } => {
+                step!(transaction, cache, finishes, reply, |c| async {
+                    let deleted = c
+                        .execute(
+                            "DELETE FROM memory_notes WHERE thread_id = $1 AND applied_ms IS NULL",
+                            &[&thread.as_str()],
+                        )
+                        .await?;
+                    let revoked = c
+                        .execute(
+                            "UPDATE memory_notes SET revoked_ms = $2
+                             WHERE thread_id = $1 AND applied_ms IS NOT NULL AND revoked_ms IS NULL",
+                            &[&thread.as_str(), &at_ms],
+                        )
+                        .await?;
+                    Ok(count(deleted) + count(revoked))
+                })
+            }
             Op::TouchThreadMemory {
                 role,
                 thread,
