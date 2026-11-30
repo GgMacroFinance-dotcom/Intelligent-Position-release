@@ -222,6 +222,18 @@ async fn lead_spawns_a_temporary_sub_agent_that_is_retired_when_the_task_closes(
     assert!(tool_names(&o.main, 0).contains(&"spawn_sub_agent".to_string()));
     let results = tool_results(&o.runtime, &thread).await;
     assert!(results[0].0 && results[0].1.contains("lead-tmp-1"), "{results:?}");
+    // 真模型评测里组长派完会查进度、sleep 等着：工具说明和结果都叫他派完就结束这一轮。
+    assert!(results[0].1.contains("派完手上没有别的事就结束这一轮"), "{results:?}");
+    let spec = o.main.requests()[0]
+        .tools
+        .iter()
+        .find(|t| t.name == "spawn_sub_agent")
+        .map(|t| t.description.clone())
+        .unwrap();
+    assert!(
+        spec.contains("结束这一轮") && spec.contains("不要用 list_tasks"),
+        "{spec}"
+    );
 
     // 建了一个临时小兵，同岗位、归组长管。
     let req = o.host.spawned.lock().unwrap()[0].clone();
