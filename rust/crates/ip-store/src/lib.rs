@@ -315,6 +315,9 @@ pub struct PlanRecord {
     pub revisions: u32,
     /// 第一次列的步数。
     pub first_total: u32,
+    /// 做完的步数最后一次变化（多做完一步，或改计划时变少）的时刻；还没做完过一步时为空。
+    /// 主机按这一刻的速度估剩下的时间（F-27 ①）。
+    pub done_ms: Option<i64>,
 }
 
 /// 一个对话里已经结束的各轮加起来。
@@ -1447,7 +1450,7 @@ impl Store {
 mod tests;
 
 pub(crate) const PLAN_COLUMNS: &str =
-    "thread_id, agent_id, steps::text, explanation, created_ms, updated_ms, revisions, first_total";
+    "thread_id, agent_id, steps::text, explanation, created_ms, updated_ms, revisions, first_total, done_ms";
 
 pub(crate) fn attachment_row(row: &Row) -> Attachment {
     Attachment {
@@ -1468,6 +1471,7 @@ pub(crate) fn plan_row(row: &Row) -> Result<PlanRecord> {
         updated_ms: row.get(5),
         revisions: to_u32(row.get(6)),
         first_total: to_u32(row.get(7)),
+        done_ms: row.get(8),
     })
 }
 

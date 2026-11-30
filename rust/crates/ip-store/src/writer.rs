@@ -376,14 +376,26 @@ async fn run_batch(
             } => step!(transaction, cache, finishes, reply, |c| async {
                 let json = serde_json::to_string(&steps)?;
                 let total = i64::try_from(steps.len()).unwrap_or(i64::MAX);
+                let done = steps
+                    .iter()
+                    .filter(|s| s.status == ip_core::PlanStepStatus::Completed)
+                    .count();
+                let done = i64::try_from(done).unwrap_or(i64::MAX);
+                // 做完的步数变了才更新 done_ms；改计划但做完的步数没变时留着原来的。
                 let row = c
                     .query_one(
-                        "INSERT INTO plans (thread_id, agent_id, steps, explanation, created_ms, updated_ms, revisions, first_total)
-                         VALUES ($1, $2, $3::text::jsonb, $4, $5, $5, 1, $6)
+                        "INSERT INTO plans (thread_id, agent_id, steps, explanation, created_ms, updated_ms, revisions, first_total, done_steps, done_ms)
+                         VALUES ($1, $2, $3::text::jsonb, $4, $5, $5, 1, $6, $7, CASE WHEN $7::bigint > 0 THEN $5::bigint END)
                          ON CONFLICT (thread_id) DO UPDATE SET
                              agent_id = excluded.agent_id, steps = excluded.steps, explanation = excluded.explanation,
-                             updated_ms = excluded.updated_ms, revisions = plans.revisions + 1
-                         RETURNING thread_id, agent_id, steps::text, explanation, created_ms, updated_ms, revisions, first_total",
+                             updated_ms = excluded.updated_ms, revisions = plans.revisions + 1,
+                             done_steps = excluded.done_steps,
+                             done_ms = CASE
+                                 WHEN excluded.done_steps = 0 THEN NULL
+                                 WHEN excluded.done_steps <> plans.done_steps THEN excluded.updated_ms
+                                 ELSE COALESCE(plans.done_ms, plans.updated_ms)
+                             END
+                         RETURNING thread_id, agent_id, steps::text, explanation, created_ms, updated_ms, revisions, first_total, done_ms",
                         &[
                             &clean_text(thread.as_str()),
                             &clean_text(agent.as_str()),
@@ -391,6 +403,7 @@ async fn run_batch(
                             &explanation.as_deref().map(clean_text),
                             &at_ms,
                             &total,
+                            &done,
                         ],
                     )
                     .await?;

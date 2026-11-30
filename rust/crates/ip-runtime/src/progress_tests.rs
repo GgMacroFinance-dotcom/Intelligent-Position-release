@@ -278,11 +278,16 @@ fn working_task_gets_fraction_eta_result_and_likely_question() {
     let result = point(&board, AttentionKind::Result);
     assert_eq!(result.at_ms, NOW + 4_000);
     assert_eq!(result.likelihood, Some(1.0));
-    // 比 6 长的 3 个里有 2 个在第 7 步问过人。
+    // 比 6 长的 3 个里有 2 个在第 7 步问过人：没列计划时门槛是一半，够了。
     let ask = point(&board, AttentionKind::LikelyQuestion);
     assert_eq!(ask.likelihood, Some(0.67));
     assert_eq!(ask.at_ms, NOW + 1_000);
     assert!(ask.text.contains("2/3"), "{}", ask.text);
+
+    // 刚开始时 5 个里只有 2 个问过人，不到一半，不报（F-27 ③）。
+    w.totals.clear();
+    w.run("a1", "th-1", NOW, 1);
+    assert!(!kinds(&w.board()).contains(&AttentionKind::LikelyQuestion));
 
     // 已经问过人的任务不再预测“可能会问你”；员工派的任务不算“交回结果”。
     w.asked.insert("th-1".into());
@@ -419,6 +424,21 @@ fn waiting_states_and_what_needs_a_human_now() {
     // 刚停下的不算“停着要人看”。
     w.tasks[2].updated_at_ms = NOW - 1_000;
     assert!(!kinds(&w.board()).contains(&AttentionKind::Stalled));
+
+    // 员工发了卡片又把任务设成受阻：有卡片在等人回答，按“在等你”算，不另报受阻（F-27 ⑤）。
+    w.tasks[1].status = TaskStatus::Blocked;
+    let board = w.board();
+    let a2 = board.agents.iter().find(|a| a.agent_id.as_str() == "a2").unwrap();
+    assert_eq!(a2.phase, ProgressPhase::WaitingHuman);
+    assert_eq!(
+        board
+            .attention
+            .iter()
+            .filter(|p| p.kind == AttentionKind::Blocked)
+            .count(),
+        1,
+        "只有 a1 那个真受阻的"
+    );
 }
 
 #[test]
@@ -603,6 +623,7 @@ fn plan(agent: &str, thread: &str, steps: &[(&str, PlanStepStatus, bool)]) -> Pl
         updated_ms: NOW - 1_000,
         revisions: 3,
         first_total: steps.len() as u32,
+        done_ms: Some(NOW - 1_000),
     }
 }
 
@@ -637,9 +658,10 @@ fn plan_sets_fraction_and_the_task_own_pace() {
     );
     let board = w.board();
     let head = board.agents[0].headline.clone().unwrap();
-    // (2 + 半步) / 4；每步 3.5 秒，还剩 1.5 步。
+    // (2 + 半步) / 4。第 2 步在 1 秒前做完：做完那一刻干了 6 秒、2 步，每步 3 秒；
+    // 还剩 2 步（正在做的算一整步）6 秒，扣掉正在做的那步已经花的 1 秒。
     assert_eq!(head.fraction, Some(0.63));
-    assert_eq!(head.eta_ms, Some(NOW + 5_250));
+    assert_eq!(head.eta_ms, Some(NOW + 5_000));
     assert_eq!(head.eta_late_ms, None, "计划只给一个预计时刻");
     assert_eq!(head.plan.as_ref().unwrap().len(), 4);
     assert!(
@@ -647,9 +669,23 @@ fn plan_sets_fraction_and_the_task_own_pace() {
         "{}",
         head.basis
     );
-    assert!(head.basis.contains("前 2 步的速度，每步约 4 秒"), "{}", head.basis);
+    assert!(head.basis.contains("前 2 步的速度，每步约 3 秒"), "{}", head.basis);
     let result = point(&board, AttentionKind::Result);
-    assert_eq!((result.at_ms, result.late_ms), (NOW + 5_250, None));
+    assert_eq!((result.at_ms, result.late_ms), (NOW + 5_000, None));
+
+    // 正在做的那一步已经做了 4 秒，比前面每步（1 秒）长得多：剩下的扣光了，至少留四分之一步。
+    let mut long = plan(
+        "a1",
+        "th-1",
+        &[("取数", Completed, false), ("写点评", InProgress, false)],
+    );
+    long.done_ms = Some(NOW - 4_000);
+    w.plans.insert("th-1".into(), long);
+    w.totals.remove(&ThreadId::from("th-1"));
+    w.run("a1", "th-1", NOW - 5_000, 3);
+    let head = w.board().agents[0].headline.clone().unwrap();
+    assert_eq!(head.eta_ms, Some(NOW + 250));
+    w.run("a1", "th-1", NOW - 1_000, 2);
 
     // 计划全做完了、任务还没关：95%，预计就是现在。
     w.plans.insert(
@@ -675,7 +711,7 @@ fn planned_question_replaces_the_history_guess() {
     let mut w = World::new(history());
     w.tasks.push(task("1", Some("a1"), TaskStatus::InProgress));
     w.run("a1", "th-1", NOW, 1);
-    // 第一步还没做完：时间照历史（还剩 8 步 × 1 秒），平均分给剩下的 2.5 步，每步 3.2 秒。
+    // 第一步还没做完：时间照历史（还剩 8 步 × 1 秒），平均分给计划的 3 步，每步约 2.67 秒。
     w.plans.insert(
         "th-1".into(),
         plan(
@@ -703,7 +739,7 @@ fn planned_question_replaces_the_history_guess() {
         head.basis
     );
     let ask = point(&board, AttentionKind::PlannedQuestion);
-    assert_eq!(ask.at_ms, NOW + 1_600, "前面还有半步");
+    assert_eq!(ask.at_ms, NOW + 2_666, "前面还有正在做的一步");
     assert_eq!(ask.likelihood, None, "员工自己说的，不是按历史算的可能性");
     assert!(ask.text.contains("第 2 步“选口径”"), "{}", ask.text);
     assert!(
@@ -722,13 +758,13 @@ fn planned_question_replaces_the_history_guess() {
     );
     assert_eq!(point(&w.board(), AttentionKind::PlannedQuestion).at_ms, NOW);
 
-    // 没标要拍板的步骤：照旧按历史猜。
+    // 列了计划、没标要拍板的步骤：员工说了不用问，不再按历史猜（F-27 ③）。
     w.plans.insert(
         "th-1".into(),
         plan("a1", "th-1", &[("取数", InProgress, false), ("写点评", Pending, false)]),
     );
     let board = w.board();
-    assert!(kinds(&board).contains(&AttentionKind::LikelyQuestion));
+    assert!(!kinds(&board).contains(&AttentionKind::LikelyQuestion));
     assert!(!kinds(&board).contains(&AttentionKind::PlannedQuestion));
 }
 
@@ -767,4 +803,15 @@ fn plan_off_the_timeline_only_changes_progress() {
     assert_eq!(head.scope, EstimateScope::Turn);
     assert_eq!(head.plan.as_ref().unwrap().len(), 2);
     assert_eq!(head.steps_expected, Some(3), "一轮的估算没变");
+}
+
+#[test]
+fn ms_per_step_is_total_time_over_total_steps() {
+    // 4 轮 1 步 1 秒，1 轮 1 步 21 秒（写长文件）：每轮“用时 ÷ 步数”的中位数是 1 秒，平均是 5 秒（F-27 ②）。
+    let mut turns: Vec<TurnRecord> = (0..4).map(|i| turn("x", "old", i * 10_000, 1_000, 1, true)).collect();
+    turns.push(turn("x", "old", 50_000, 21_000, 1, true));
+    // 失败的轮次不算进每步用时。
+    turns.push(turn("x", "old", 90_000, 100, 1, false));
+    let b = Baseline::new(Vec::new(), &turns);
+    assert_eq!(b.ms_per_step, Some(5_000.0));
 }

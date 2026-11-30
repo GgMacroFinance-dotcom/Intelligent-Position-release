@@ -1021,12 +1021,37 @@ async fn plans_upsert_keep_first_and_count_revisions() {
         (2, 3, 100, 250)
     );
     assert_eq!(store.last_seq().await.unwrap(), before, "计划不进事件日志");
+    assert_eq!(first.done_ms, None, "还没做完过一步");
+    assert_eq!(second.done_ms, Some(250), "做完一步的时刻");
+    // 改了说法、做完的步数没变：做完的时刻不动。
+    let third = store
+        .put_plan(
+            "t1".into(),
+            "a1".into(),
+            vec![step("取数", Completed, false), step("写报告和图", InProgress, false)],
+            None,
+            300,
+        )
+        .await
+        .unwrap();
+    assert_eq!((third.updated_ms, third.done_ms), (300, Some(250)));
+    let fourth = store
+        .put_plan(
+            "t1".into(),
+            "a1".into(),
+            vec![step("取数", Completed, false), step("写报告和图", Completed, false)],
+            None,
+            420,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fourth.done_ms, Some(420));
     let got = store.plans_for_threads(&["t1".into(), "t2".into()]).await.unwrap();
     assert_eq!(got.len(), 1);
     let p = &got[&ThreadId::from("t1")];
     assert_eq!(p.steps.len(), 2);
-    assert_eq!(p.steps[0].status, Completed);
-    assert_eq!(p.explanation.as_deref(), Some("口径人已经定了，去掉那一步"));
+    assert_eq!(p.steps[1].status, Completed);
+    assert_eq!(p.done_ms, Some(420));
     assert!(store.plans_for_threads(&[]).await.unwrap().is_empty());
 }
 
