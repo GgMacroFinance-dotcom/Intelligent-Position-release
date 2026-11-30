@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        先看一眼 docs/ip/backlog.md：已经排了先后的事项和“现在不做”的范围都在那里。
+        先看一眼 docs/ip/backlog.md 和带 backlog 标签的 issue：已经排了先后的事项和“现在不做”的范围都在那里。
   - type: textarea
     id: problem
     attributes:
