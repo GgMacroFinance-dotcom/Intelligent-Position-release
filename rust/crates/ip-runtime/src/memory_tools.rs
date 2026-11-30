@@ -139,6 +139,9 @@ async fn note_tool(
     if !shared.config.memory.include_channels && crate::memory::from_channel(&shared.store, thread).await? {
         return Ok(ToolOutput::err("这个对话来自外部渠道，不能写岗位记忆"));
     }
+    // 从查开关到写入都拿着写更正的锁：人这时关掉对话记忆或清空岗位记忆，要么在它之前（这里查到就不记），
+    // 要么等它写完（清空会把它一起清掉）；两个员工同时记，数量也不会超过上限（#111 第 2 条）。
+    let _write = shared.memory_write.lock().await;
     if crate::memory::threads_off(&shared.store).await?.contains(thread) {
         return Ok(ToolOutput::err("这个对话被人关掉了记忆，不能写岗位记忆"));
     }
