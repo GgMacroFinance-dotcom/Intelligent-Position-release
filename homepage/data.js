@@ -15,8 +15,9 @@ window.IP_DATA = {
     titleC: "开源共建。",
     sub: "I.P. 把公司里的岗位重新设计成 AI 原生的单元：协调 Bot 用云端最顶尖的模型，执行 Bot 现阶段也调用云端模型，并为后训练的专家小模型预留了位置；人类决策者只在关键节点修改方案。整个 harness 用 Rust 重写。宏观研报岗位是第一个展示。",
     tags: ["AI 原生组织架构", "协调 / 执行两层 Bot", "Rust 重写整个 harness", "70/20/5/5 上下文设计理念"],
-    install: "cargo install ip-cli && ip init --position macro-research",
-    trust: "Apache-2.0 开源 · 宏观研报岗位已上线 · 欢迎提交 PR",
+    // 和根 README“跑起来”一致：还没发到 crates.io，也没有 ip init，从源码编译。
+    install: "git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git && cd Intelligent-Position-release/rust && cargo build --release --locked",
+    trust: "Apache-2.0 开源 · 宏观研报岗位已用真实模型跑通，可自托管试用 · 欢迎提交 PR",
   },
 
   arch: {
@@ -69,8 +70,9 @@ window.IP_DATA = {
     title: "展示：宏观研报智能岗位",
     sub: "现阶段只用一个岗位展示整套架构的真实生产力。",
     featured: {
-      name: "宏观研报 I.P.", en: "MACRO RESEARCH · LIVE", status: "已上线", statusKind: "live",
-      line: "追踪中国与全球宏观数据发布，整理政策文件，生成研究简报。美国和全球数据来自 Finance Macro Data API（测试版已部署），中国数据来自国家统计局。正在用真实模型和真实数据验收。",
+      // 状态写成有记录可查的范围（issue #111 第 11 条）：不是托管服务，也不代表 App 和可选能力都在生产上验过。
+      name: "宏观研报 I.P.", en: "MACRO RESEARCH · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+      line: "追踪中国与全球宏观数据发布，整理政策文件，生成研究简报。美国和全球数据来自 Finance Macro Data API（测试版已部署），中国数据来自国家统计局。2026-11-11 用真实模型和美国数据跑通一次，2026-11-30 用 16 道评测题比较过两个模型；可以自托管试用，记录见仓库 docs/ip/acceptance-2026-11-11.md 和 docs/ip/evals/。App 和可选集成各自的验证情况见 README。",
       flow: [
         ["L1 上下文", "研究员公开 JD + 研究所报告口径 + 指标字典"],
         ["L2 算力", "协调 Bot 用云端顶尖模型（GPT-6 Astra）拆任务、写观点；执行 Bot 调用云端快速档模型（GPT-6 Luna）拉数据、做计算"],
