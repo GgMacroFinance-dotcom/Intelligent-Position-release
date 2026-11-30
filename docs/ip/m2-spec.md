@@ -1088,7 +1088,7 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 
 - **每一轮的记录**：新表 `turns`（迁移 0003）：`agent_id`、`role_id`、`thread_id`、`started_ms`、`finished_ms`、`steps`、`ok`、`cost_usd`、`error`（截到 300 字）。每一轮结束（成功或失败）记一行，在发 `turn_finished`、`turn_failed` 之前写好。不进事件日志，不自动清理。`approvals` 加一个按卡片对话找的表达式索引。
 - **内存里的实时状态**：员工正在跑的一轮（对话、开始时刻、第几步，外部引擎看不到步数）和收件箱里排着的对话。只在内存里，重启后从空的开始。
-- **估算**：一步是一次模型调用。基线按岗位：最近 30 天做完的任务（最多 50 个，至少 3 个才估）和最近 200 轮（至少 5 轮才估时间），60 秒内复用。已经走了 `s` 步时，只看历史上比 `s` 长的样本估还剩几步（中位数和 80 分位），进度 = `s ÷ (s + 还剩)`，没做完时最多 0.95；时间 = 还剩几步 × 每步用时（各轮“用时 ÷ 步数”的中位数）。同一位员工的事按“正在跑的、收件箱里排着的”顺序往后排。等同事的任务 = 子任务里最晚的做完 + 一轮的中位用时。在等人、受阻、停着的不估时间。样本不够的字段为空，`basis` 写明为什么。
+- **估算**：一步是一次模型调用。基线按岗位：最近 30 天做完的任务（最多 50 个，至少 3 个才估）和最近 200 轮（至少 5 轮才估时间），60 秒内复用，这个岗位有任务做完时马上重算（F-27）。已经走了 `s` 步时，只看历史上比 `s` 长的样本估还剩几步（中位数和 80 分位），进度 = `s ÷ (s + 还剩)`，没做完时最多 0.95；时间 = 还剩几步 × 每步用时（这些轮次的总用时 ÷ 总步数；F-27 前是各轮“用时 ÷ 步数”的中位数）。同一位员工的事按“正在跑的、收件箱里排着的”顺序往后排。等同事的任务 = 子任务里最晚的做完 + 一轮的中位用时。在等人、受阻、停着的不估时间；有卡片在等人回答时，任务就算是受阻也按在等人算（F-27）。样本不够的字段为空，`basis` 写明为什么。
 - **`list_progress`**：回复 `ProgressBoard { now_ms, agents: AgentProgress[], attention: AttentionPoint[] }`。
   - `AgentProgress { agent_id, phase, headline: Estimate | null, tasks: Estimate[] }`，`phase` 是 `idle`、`queued`、`working`、`waiting_human`、`waiting_colleague`、`blocked`、`stalled`、`failed` 之一，按员工 id 排。
   - `Estimate { scope: task | turn, thread_id, task_id, title, phase, started_ms, steps_done, steps_expected, fraction, eta_ms, eta_late_ms, samples, basis }`。
@@ -1128,9 +1128,9 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 - **新类型** `PlanStep { step, status: PlanStepStatus, needs_human? }`、`PlanStepStatus`（`ip-core`）。
 - **进度表**（D-43 的 `list_progress`）：
   - `Estimate` 加 `plan: PlanStep[] | null`：员工自报的计划；计划不是这件事的负责人写的不算。
-  - 有计划的任务：进度 =（做完的步数 + 正在做的算半步）÷ 总步数，最多 0.95；在时间轴上、至少做完一步时，`eta_ms` = 开始的时刻 + 剩下的步数 ×（干活的时间 ÷ 做完的步数），`eta_late_ms` 为空；其他情况时间照 D-43。`basis` 以“按员工自报的计划：……”开头。
+  - 有计划的任务：进度 =（做完的步数 + 正在做的算半步）÷ 总步数，最多 0.95；在时间轴上、至少做完一步时，`eta_ms` = 开始的时刻 + max(没做完的步数 × 每步用时 − 正在做的那一步已经花的时间, 四分之一步)，每步用时 = 做完最后一步那一刻的干活时间 ÷ 做完的步数（做完最后一步的时刻存在 `plans.done_ms`，迁移 0009；F-27 前是到现在的干活时间 ÷ 做完的步数），`eta_late_ms` 为空；其他情况时间照 D-43。`basis` 以“按员工自报的计划：……”开头。
   - 没挂任务的对话：只附上 `plan`，进度和时间照旧。
-  - `AttentionKind` 加 `planned_question`：计划里第一个没做完、标了 `needs_human` 的步骤，时刻按上面的速度估（正在做的是现在），`likelihood` 为空，`late_ms` 为空。列了这样的步骤，这个任务就不再出 `likely_question`。
+  - `AttentionKind` 加 `planned_question`：计划里第一个没做完、标了 `needs_human` 的步骤，时刻按上面的速度估（正在做的是现在），`likelihood` 为空，`late_ms` 为空。列了计划的任务就不再出 `likely_question`，不管标没标（F-27 前只有标了的才不出）；没列计划的，`likely_question` 可能性到 0.5 才列（F-27）。
   - `result`、`reply` 和等同事的任务，在子任务只有 `eta_ms` 时用它当最晚时刻往后算。
 - 基准：`ip bench progress` 的输入里三分之一的任务带计划，目标不变。
 - App：“手上的事”列出计划的每一步（打勾、在做、要你拍板），步数写“计划做完 k/n 步”；时间轴的 `planned_question` 标“员工自己说的”；改岗位的框里多一个“员工自报计划”的勾选，存着的不会在改别的设置时被丢掉。
