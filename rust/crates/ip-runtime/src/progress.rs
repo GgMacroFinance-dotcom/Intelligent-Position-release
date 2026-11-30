@@ -3,6 +3,8 @@
 //! 第一步只按历史推算：主机记每一轮的步数和用时（`turns` 表），按同岗位做完的任务估还剩几步，
 //! 再按每步用时换算成时间。不改提示词，不为估算多调模型；样本不够就留空，不编数。
 //!
+//! 本岗位的历史不够时，借同类岗位的粗估（F-25，`docs/ip/progress-design.md` 第 7 节）。
+//!
 //! [`estimate`] 是纯函数，单元测试和 `ip bench progress` 直接喂数据；
 //! [`crate::Runtime::progress`] 从存储和内存里取齐数据后调它。
 
@@ -28,6 +30,9 @@ pub const HISTORY_TASKS: usize = 50;
 pub const HISTORY_TURNS: usize = 200;
 /// 基线算好以后复用多久。
 pub const BASELINE_TTL_MS: i64 = 60_000;
+/// 最晚时刻用的分位数：本岗位的历史用 80 分位，借来的放宽到 90 分位（F-25）。
+pub const LATE_QUANTILE: f64 = 0.8;
+pub const BORROWED_LATE_QUANTILE: f64 = 0.9;
 /// 没做完时进度最多显示到这里。
 pub const MAX_FRACTION: f64 = 0.95;
 /// 预测的时间点只列这么远以内的。
@@ -173,7 +178,42 @@ pub fn task_sample(created_ms: i64, done_ms: i64, turns: &[TurnRecord], question
     })
 }
 
+/// 估算用到的历史出自哪一层（F-25）。从窄到宽：本岗位、同一种循环同一个模型的岗位、同一种循环的全部岗位。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum BaselineSource {
+    #[default]
+    Role,
+    SameModel,
+    SameKind,
+}
+
+impl BaselineSource {
+    /// 借来的（不是本岗位的）：界面标“粗估”，最晚时刻放宽。
+    pub fn borrowed(self) -> bool {
+        self != Self::Role
+    }
+
+    fn late_quantile(self) -> f64 {
+        if self.borrowed() {
+            BORROWED_LATE_QUANTILE
+        } else {
+            LATE_QUANTILE
+        }
+    }
+}
+
+/// 两个来源里宽的那个；有一个为空时取另一个。
+fn widest(a: Option<BaselineSource>, b: Option<BaselineSource>) -> Option<BaselineSource> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// 一个岗位的历史：做完的任务和最近的轮次。
+/// 本岗位的不够时，可以是借来的（[`Baseline::task_layer`]、[`Baseline::turn_layer`] 不是 `Role`）。
 #[derive(Clone, Debug, Default)]
 pub struct Baseline {
     /// 按总步数从小到大。
@@ -187,6 +227,12 @@ pub struct Baseline {
     pub ms_per_step: Option<f64>,
     /// `tasks` 的总步数，从小到大（和 `tasks` 同序）。
     task_steps: Vec<f64>,
+    /// 任务样本、轮次样本各自出自哪一层（F-25）；本岗位的是 `Role`。
+    pub task_layer: BaselineSource,
+    pub turn_layer: BaselineSource,
+    /// 借来时依据里怎么说出处，如“同样用 openai/gpt-6-luna 的岗位”；本岗位的为空。
+    pub task_from: String,
+    pub turn_from: String,
 }
 
 impl Baseline {
@@ -209,6 +255,25 @@ impl Baseline {
             turn_ms,
             ms_per_step,
             task_steps,
+            ..Self::default()
+        }
+    }
+
+    /// 任务样本和轮次样本分开借（F-25）：各自给出样本和出处，两类可以出自不同的层。
+    pub fn borrowed(
+        tasks: Vec<TaskSample>,
+        task_layer: BaselineSource,
+        task_from: String,
+        turns: &[TurnRecord],
+        turn_layer: BaselineSource,
+        turn_from: String,
+    ) -> Self {
+        Self {
+            task_layer,
+            turn_layer,
+            task_from,
+            turn_from,
+            ..Self::new(tasks, turns)
         }
     }
 
@@ -220,9 +285,23 @@ impl Baseline {
         self.turn_steps.len() >= MIN_TURN_SAMPLES
     }
 
-    /// 一轮的用时（中位数、80 分位）；成功的轮次不够时为空。
+    /// 一轮的用时（中位数、最晚）；成功的轮次不够时为空。最晚用 80 分位，借来的用 90 分位。
     pub fn turn_duration(&self) -> Option<(f64, f64)> {
-        (self.turn_ms.len() >= MIN_TURN_SAMPLES).then(|| (quantile(&self.turn_ms, 0.5), quantile(&self.turn_ms, 0.8)))
+        (self.turn_ms.len() >= MIN_TURN_SAMPLES).then(|| {
+            (
+                quantile(&self.turn_ms, 0.5),
+                quantile(&self.turn_ms, self.turn_layer.late_quantile()),
+            )
+        })
+    }
+
+    /// 估一个任务用到的最宽的一层：只估了步数时是任务样本的，也估了时间时两类取宽的。
+    fn task_source(&self, timed: bool) -> BaselineSource {
+        if timed {
+            self.task_layer.max(self.turn_layer)
+        } else {
+            self.task_layer
+        }
     }
 }
 
@@ -230,6 +309,7 @@ impl Baseline {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Remaining {
     pub p50: f64,
+    /// 最晚：一般是 80 分位，借来的历史是 90 分位。
     pub p80: f64,
     /// 历史上没有比 `x` 更长的：按“再走一点”估，依据里写明。
     pub longer_than_all: bool,
@@ -238,6 +318,11 @@ pub struct Remaining {
 /// 只看历史上超过 `x` 的样本，用“样本 − x”的中位数和 80 分位。没有超过的时候，中位数按 `unit`、80 分位按 `x` 的四分之一（至少 `unit`）。
 /// `sorted` 从小到大。
 pub fn remaining(sorted: &[f64], x: f64, unit: f64) -> Remaining {
+    remaining_at(sorted, x, unit, LATE_QUANTILE)
+}
+
+/// 同 [`remaining`]，最晚的那个用 `late` 分位（借来的历史用 90 分位）。
+pub fn remaining_at(sorted: &[f64], x: f64, unit: f64, late: f64) -> Remaining {
     let longer = &sorted[sorted.partition_point(|v| *v <= x)..];
     if longer.is_empty() {
         return Remaining {
@@ -248,7 +333,7 @@ pub fn remaining(sorted: &[f64], x: f64, unit: f64) -> Remaining {
     }
     Remaining {
         p50: quantile(longer, 0.5) - x,
-        p80: quantile(longer, 0.8) - x,
+        p80: quantile(longer, late) - x,
         longer_than_all: false,
     }
 }
@@ -354,6 +439,9 @@ pub struct Estimate {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub schedule_id: Option<String>,
+    /// 用到的历史出自哪一层（F-25）：`same_model`、`same_kind` 是借来的，界面标“粗估”。
+    /// 没估出来、或完全按员工自报的计划和这件事自己的速度算的，为空。
+    pub baseline: Option<BaselineSource>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -408,6 +496,8 @@ pub struct AttentionPoint {
     pub likelihood: Option<f64>,
     /// 给人看的一句话，不含时刻（时刻由界面按本地时区显示）。
     pub text: String,
+    /// 用到的历史出自哪一层（F-25），同 [`Estimate::baseline`]。已经发生的、按花费速度外推的、员工自己说的为空。
+    pub baseline: Option<BaselineSource>,
 }
 
 // ---------------------------------------------------------------------------
@@ -433,7 +523,10 @@ pub struct Inputs<'a> {
     pub live: &'a LiveSnapshot,
     /// 每位员工最近结束的一轮。
     pub last_turns: &'a HashMap<AgentId, TurnRecord>,
+    /// 各岗位自己的历史。“可能会问你”“可能走满步数上限”只看这个，不借（F-25）。
     pub baselines: &'a HashMap<RoleId, Arc<Baseline>>,
+    /// 自己的历史不够、借了同类岗位的（F-25）。有的岗位估算时用这个。
+    pub borrowed: &'a HashMap<RoleId, Arc<Baseline>>,
     /// 各岗位今天已花的美元。
     pub spent_today: &'a HashMap<RoleId, f64>,
     /// 各岗位最近 [`SPEND_WINDOW_MS`] 里结束的轮次花的美元。
@@ -472,7 +565,14 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
     let empty = Arc::new(Baseline::default());
     let names: HashMap<&AgentId, &str> = input.agents.iter().map(|a| (&a.id, a.name.as_str())).collect();
     let role_of: HashMap<&AgentId, &RoleId> = input.agents.iter().map(|a| (&a.id, &a.role)).collect();
+    // 估算用的：借来的优先（只有本岗位不够时才有借来的）。
     let baseline = |role: Option<&RoleId>| -> Arc<Baseline> {
+        role.and_then(|r| input.borrowed.get(r).or_else(|| input.baselines.get(r)))
+            .cloned()
+            .unwrap_or_else(|| empty.clone())
+    };
+    // 只看本岗位的：会不会问人、会不会走满步数上限。
+    let own = |role: Option<&RoleId>| -> Arc<Baseline> {
         role.and_then(|r| input.baselines.get(r))
             .cloned()
             .unwrap_or_else(|| empty.clone())
@@ -590,7 +690,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                         _ => None,
                     };
                     if is_running {
-                        step_limit(input, agent, running, &base, &mut attention);
+                        step_limit(input, agent, running, &own(Some(role)), &mut attention);
                     }
                     turn_heads.entry(agent.id.clone()).or_insert(est);
                 }
@@ -652,6 +752,11 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             if let (Some((e, l)), Some((t50, t80))) = (latest, base.turn_duration()) {
                 est.estimate.eta_ms = Some(e + t50 as i64);
                 est.estimate.eta_late_ms = Some(l + t80 as i64);
+                est.estimate.baseline = open_children
+                    .iter()
+                    .filter_map(|c| by_task.get(&c.id).and_then(|ce| ce.estimate.baseline))
+                    .fold(base.turn_layer, BaselineSource::max)
+                    .into();
                 est.estimate.basis = format!(
                     "等 {} 件子任务做完，再加汇总的一轮（{}一轮的中位用时约 {}）",
                     open_children.len(),
@@ -749,6 +854,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                             .map(|e| format!("：{}", short(e, 40)))
                             .unwrap_or_default()
                     ),
+                    baseline: None,
                 });
             }
         }
@@ -807,6 +913,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             late_ms: None,
             likelihood: Some(1.0),
             text,
+            baseline: None,
         });
     }
 
@@ -822,6 +929,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             late_ms,
             likelihood,
             text,
+            baseline: None,
         };
         let Some(assignee) = &task.assignee else {
             attention.push(point(
@@ -895,13 +1003,15 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                     _ => (late > due).then_some(if eta > due { 1.0 } else { 0.5 }),
                 };
                 if let Some(p) = risk.filter(|p| *p >= MIN_LIKELIHOOD) {
-                    attention.push(point(
+                    let mut due_risk = point(
                         AttentionKind::DueRisk,
                         now,
                         None,
                         Some(round2(p)),
                         format!("{who} 的任务可能赶不上截止：{title}"),
-                    ));
+                    );
+                    due_risk.baseline = e.baseline;
+                    attention.push(due_risk);
                 }
             } else if due - now <= HORIZON_MS && e.phase != ProgressPhase::Blocked {
                 attention.push(point(
@@ -937,7 +1047,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                     .map(|p| (p.start_ms + (before * p.ms_per_step - p.current_ms).max(0.0)) as i64)
             };
             if let Some(at) = at {
-                attention.push(point(
+                let mut planned = point(
                     AttentionKind::PlannedQuestion,
                     at,
                     None,
@@ -947,7 +1057,14 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                         i + 1,
                         short(&steps[i].step, 24)
                     ),
-                ));
+                );
+                // 时刻是按历史推的（第一步还没做完）时，标上历史出自哪一层；按这件事自己的速度推的为空。
+                planned.baseline = if steps[i].status == PlanStepStatus::InProgress {
+                    None
+                } else {
+                    e.baseline
+                };
+                attention.push(planned);
             }
         }
         // 可能会问你：这个任务还没问过人，按历史上比它走得长的任务里、走过这一步以后还问过人的比例。
@@ -957,8 +1074,9 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             && matches!(e.phase, ProgressPhase::Working | ProgressPhase::Queued)
             && !task.thread_id.as_ref().is_some_and(|th| input.asked.contains(th))
         {
+            // 只看本岗位的历史，不借（F-25）：会不会问人和岗位职责关系很大。
             let role = task.role.as_ref().or_else(|| role_of.get(assignee).copied());
-            let base = baseline(role);
+            let base = own(role);
             if let (true, Some(msps), Some(r)) = (base.has_tasks(), base.ms_per_step, &est.residual) {
                 let s = f64::from(e.steps_done);
                 let longer: Vec<&TaskSample> = base.tasks.iter().filter(|t| t.steps > s).collect();
@@ -969,7 +1087,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                         ask_steps.sort_by(f64::total_cmp);
                         let at = r.start_ms + (quantile(&ask_steps, 0.5) - s) * msps;
                         let late = r.start_ms + (quantile(&ask_steps, 0.8) - s) * msps;
-                        attention.push(point(
+                        let mut likely = point(
                             AttentionKind::LikelyQuestion,
                             at as i64,
                             Some(late as i64),
@@ -981,7 +1099,9 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                                 longer.len(),
                                 quantile(&ask_steps, 0.5).round()
                             ),
-                        ));
+                        );
+                        likely.baseline = Some(BaselineSource::Role);
+                        attention.push(likely);
                     }
                 }
             }
@@ -991,7 +1111,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
         if (matches!(task.created_by, Author::Human { .. }) || task.needs_approval)
             && let Some(eta) = e.eta_ms
         {
-            attention.push(point(
+            let mut result = point(
                 AttentionKind::Result,
                 eta,
                 e.eta_late_ms,
@@ -1001,7 +1121,9 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                 } else {
                     format!("{who} 交回结果：{title}")
                 },
-            ));
+            );
+            result.baseline = e.baseline;
+            attention.push(result);
         }
     }
 
@@ -1025,8 +1147,10 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
         }
         let mut latest = (now, now);
         let mut known = true;
+        let mut source = None;
         for t in &open {
             match by_task.get(&t.id).and_then(|e| {
+                source = widest(source, e.estimate.baseline);
                 e.estimate
                     .eta_ms
                     .map(|eta| (eta, e.estimate.eta_late_ms.unwrap_or(eta)))
@@ -1036,7 +1160,8 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             }
         }
         let boss_role = role_of.get(boss).copied();
-        let Some((t50, t80)) = baseline(boss_role).turn_duration() else {
+        let boss_base = baseline(boss_role);
+        let Some((t50, t80)) = boss_base.turn_duration() else {
             continue;
         };
         if !known {
@@ -1052,6 +1177,7 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
             late_ms: Some(latest.1 + t80 as i64),
             likelihood: Some(1.0),
             text: format!("{} 收齐 {} 件子任务的结果后回复你", name_of(boss), open.len()),
+            baseline: widest(source, Some(boss_base.turn_layer)),
         });
     }
 
@@ -1107,9 +1233,10 @@ fn task_estimate(
         eta_ms: None,
         eta_late_ms: None,
         samples: 0,
-        basis: format!("{role_name}做完的任务还不到 {MIN_TASK_SAMPLES} 个，先不估"),
+        basis: format!("{role_name}和主机上同类岗位做完的任务都还不到 {MIN_TASK_SAMPLES} 个，先不估"),
         plan: None,
         schedule_id: None,
+        baseline: None,
     };
     if !base.has_tasks() {
         return TaskEst {
@@ -1118,19 +1245,49 @@ fn task_estimate(
             plan_pace: None,
         };
     }
-    let rem = remaining(&base.task_steps, s, 1.0);
+    // 最晚时刻：任务步数或每步用时有一样是借来的，就放宽到 90 分位（F-25）。
+    let late_q = base
+        .task_source(start.is_some() && base.ms_per_step.is_some())
+        .late_quantile();
+    let rem = remaining_at(&base.task_steps, s, 1.0, late_q);
     estimate.samples = base.tasks.len() as u32;
     estimate.steps_expected = Some((s + rem.p50).round() as u32);
     estimate.fraction = Some(round2((s / (s + rem.p50)).min(MAX_FRACTION)));
-    let mut basis = format!(
-        "按{role_name}最近 {} 个做完的任务：中位数 {} 步",
-        base.tasks.len(),
-        quantile(&base.task_steps, 0.5).round()
-    );
+    let median = quantile(&base.task_steps, 0.5).round();
+    let mut basis = if base.task_layer.borrowed() {
+        format!(
+            "{role_name}做完的任务还不到 {MIN_TASK_SAMPLES} 个，借{}最近 {} 个粗估：中位数 {median} 步",
+            base.task_from,
+            base.tasks.len()
+        )
+    } else {
+        format!(
+            "按{role_name}最近 {} 个做完的任务：中位数 {median} 步",
+            base.tasks.len()
+        )
+    };
+    estimate.baseline = Some(base.task_layer);
     let mut residual = None;
     match (base.ms_per_step, start) {
         (Some(msps), Some((s50, s80))) => {
-            basis.push_str(&format!("，每步约 {}", duration_text(msps)));
+            // 每步用时和任务步数出自同一层时接着写；不同层时写明每步用时是按谁的几轮算的。
+            if base.turn_layer == base.task_layer {
+                basis.push_str(&format!("，每步约 {}", duration_text(msps)));
+            } else if base.turn_layer.borrowed() {
+                basis.push_str(&format!(
+                    "；每步约 {}（借{}最近 {} 轮）",
+                    duration_text(msps),
+                    base.turn_from,
+                    base.turn_steps.len()
+                ));
+            } else {
+                basis.push_str(&format!(
+                    "；每步约 {}（按{role_name}最近 {} 轮）",
+                    duration_text(msps),
+                    base.turn_steps.len()
+                ));
+            }
+            estimate.baseline = Some(base.task_source(true));
             estimate.eta_ms = Some((s50 + rem.p50 * msps) as i64);
             estimate.eta_late_ms = Some((s80 + rem.p80 * msps).max(s50 + rem.p50 * msps) as i64);
             residual = Some(Residual {
@@ -1139,7 +1296,9 @@ fn task_estimate(
                 left: base.task_steps.iter().filter(|v| **v > s).map(|v| v - s).collect(),
             });
         }
-        (None, _) => basis.push_str(&format!("；成功的轮次还不到 {MIN_TURN_SAMPLES} 个，估不出时间")),
+        (None, _) => basis.push_str(&format!(
+            "；{role_name}和主机上同类岗位成功的轮次都还不到 {MIN_TURN_SAMPLES} 个，估不出时间"
+        )),
         // 不在时间轴上（在等人、受阻、停着）：时间取决于人什么时候回，不估。
         (Some(_), None) => {}
     }
@@ -1187,6 +1346,8 @@ fn apply_plan(est: &mut TaskEst, plan: &PlanRecord, active_ms: f64, current_ms: 
             };
             e.eta_ms = Some((s50 + left_ms) as i64);
             e.eta_late_ms = None;
+            // 完全按这件事自己的速度，没用历史。
+            e.baseline = None;
             est.residual = None;
             est.plan_pace = Some(PlanPace {
                 start_ms: s50,
@@ -1248,9 +1409,10 @@ fn turn_estimate(
         eta_ms: None,
         eta_late_ms: None,
         samples: 0,
-        basis: format!("{role_name}记下的轮次还不到 {MIN_TURN_SAMPLES} 个，先不估"),
+        basis: format!("{role_name}和主机上同类岗位记下的轮次都还不到 {MIN_TURN_SAMPLES} 个，先不估"),
         plan: None,
         schedule_id: None,
+        baseline: None,
     };
     let (Some(msps), true) = (base.ms_per_step, base.has_turns()) else {
         return estimate;
@@ -1259,16 +1421,25 @@ fn turn_estimate(
     let s = running.map_or(0, |r| live_steps(r, now, base));
     estimate.steps_done = s;
     let x = f64::from(s);
-    let rem = remaining(&base.turn_steps, x, 1.0);
+    let rem = remaining_at(&base.turn_steps, x, 1.0, base.turn_layer.late_quantile());
     estimate.steps_expected = Some((x + rem.p50).round() as u32);
     estimate.fraction = Some(round2((x / (x + rem.p50)).min(MAX_FRACTION)));
+    estimate.baseline = Some(base.turn_layer);
     if let Some((s50, s80)) = start {
         estimate.eta_ms = Some((s50 + rem.p50 * msps) as i64);
         estimate.eta_late_ms = Some((s80 + rem.p80 * msps).max(s50 + rem.p50 * msps) as i64);
     }
+    let source = if base.turn_layer.borrowed() {
+        format!(
+            "{role_name}记下的轮次还不到 {MIN_TURN_SAMPLES} 个，借{}最近 {} 轮粗估",
+            base.turn_from,
+            base.turn_steps.len()
+        )
+    } else {
+        format!("按{role_name}最近 {} 轮", base.turn_steps.len())
+    };
     estimate.basis = format!(
-        "按{role_name}最近 {} 轮：中位数 {} 步，每步约 {}{}",
-        base.turn_steps.len(),
+        "{source}：中位数 {} 步，每步约 {}{}",
         quantile(&base.turn_steps, 0.5).round(),
         duration_text(msps),
         if rem.longer_than_all {
@@ -1323,6 +1494,8 @@ fn step_limit(
             "{} 这一轮可能走满 {} 步上限而中断（已走 {} 步）",
             agent.name, input.max_steps, s
         ),
+        // 只用本岗位的历史；没有历史、离上限 2 步以内才列的不算用了历史。
+        baseline: likelihood.map(|_| BaselineSource::Role),
     });
 }
 
@@ -1349,6 +1522,7 @@ fn budget(input: &Inputs<'_>, out: &mut Vec<AttentionPoint>) {
             late_ms: None,
             likelihood,
             text,
+            baseline: None,
         };
         if spent >= limit {
             if !members.is_empty() {
@@ -1461,8 +1635,23 @@ impl crate::Runtime {
             .collect();
         let wanted: HashSet<&RoleId> = agents.iter().map(|a| &a.role).collect();
         let mut baselines = HashMap::with_capacity(wanted.len());
+        let mut short: Vec<RoleId> = Vec::new();
         for role in wanted {
-            baselines.insert(role.clone(), self.baseline(role, now_ms).await?);
+            let own = self.history(role, now_ms).await?.baseline.clone();
+            if !own.has_tasks() || !own.has_turns() || own.ms_per_step.is_none() {
+                short.push(role.clone());
+            }
+            baselines.insert(role.clone(), own);
+        }
+        // 本岗位不够的，借同类岗位的（F-25）。
+        let mut borrowed = HashMap::new();
+        if !short.is_empty() {
+            let kinds = role_kinds(&agents);
+            for role in short {
+                if let Some(b) = self.borrow(&role, &roles, &kinds, now_ms).await? {
+                    borrowed.insert(role, Arc::new(b));
+                }
+            }
         }
         let spent_today = shared.ledger.today(store).await?.spent;
         let spent_recent = store.turn_cost_since(now_ms - SPEND_WINDOW_MS).await?;
@@ -1486,22 +1675,23 @@ impl crate::Runtime {
             live: &live,
             last_turns: &last_turns,
             baselines: &baselines,
+            borrowed: &borrowed,
             spent_today: &spent_today,
             spent_recent: &spent_recent,
             plans: &plans,
         }))
     }
 
-    /// 这个岗位的历史基线；[`BASELINE_TTL_MS`] 内复用上次算的。
-    async fn baseline(&self, role: &RoleId, now_ms: i64) -> Result<Arc<Baseline>, crate::RuntimeError> {
+    /// 这个岗位的历史（样本和算好的基线）；[`BASELINE_TTL_MS`] 内复用上次取的。有任务做完时缓存整个清掉（F-27 ④）。
+    async fn history(&self, role: &RoleId, now_ms: i64) -> Result<Arc<RoleHistory>, crate::RuntimeError> {
         let shared = &self.shared;
         {
             let cache = shared.baselines.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some((at, b)) = cache.get(role)
+            if let Some((at, h)) = cache.get(role)
                 && now_ms >= *at
                 && now_ms - at < BASELINE_TTL_MS
             {
-                return Ok(b.clone());
+                return Ok(h.clone());
             }
         }
         let store = &shared.store;
@@ -1530,14 +1720,150 @@ impl crate::Runtime {
             })
             .collect();
         let recent = store.recent_turns(role, false, HISTORY_TURNS).await?;
-        let baseline = Arc::new(Baseline::new(samples, &recent));
+        let history = Arc::new(RoleHistory::new(samples, recent));
         shared
             .baselines
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(role.clone(), (now_ms, baseline.clone()));
-        Ok(baseline)
+            .insert(role.clone(), (now_ms, history.clone()));
+        Ok(history)
     }
+
+    /// 本岗位的历史不够时，借同类岗位的（F-25）。分层和规则见 [`borrow_groups`]；两类样本各从自己第一个够用的层里取。
+    /// 本岗位的已经够了的那一类照旧用本岗位的。哪一类都借不到时为空（照旧用本岗位的、不估）。
+    async fn borrow(
+        &self,
+        role: &RoleId,
+        roles: &HashMap<RoleId, Role>,
+        kinds: &HashMap<RoleId, LoopKind>,
+        now_ms: i64,
+    ) -> Result<Option<Baseline>, crate::RuntimeError> {
+        let groups = borrow_groups(role, roles, kinds);
+        if groups.is_empty() {
+            return Ok(None);
+        }
+        let own = self.history(role, now_ms).await?;
+        let mut tasks = (BaselineSource::Role, String::new(), own.tasks.clone());
+        let mut turns = (BaselineSource::Role, String::new(), own.turns.clone());
+        let mut tasks_ok = own.baseline.has_tasks();
+        let mut turns_ok = own.baseline.has_turns() && own.baseline.ms_per_step.is_some();
+        for group in groups {
+            if tasks_ok && turns_ok {
+                break;
+            }
+            let mut union_tasks = Vec::new();
+            let mut union_turns = Vec::new();
+            for r in &group.roles {
+                let h = self.history(r, now_ms).await?;
+                union_tasks.extend_from_slice(&h.tasks);
+                union_turns.extend_from_slice(&h.turns);
+            }
+            let probe = Baseline::new(union_tasks.clone(), &union_turns);
+            if !tasks_ok && probe.has_tasks() {
+                tasks = (group.layer, group.label.clone(), union_tasks);
+                tasks_ok = true;
+            }
+            if !turns_ok && probe.has_turns() && probe.ms_per_step.is_some() {
+                turns = (group.layer, group.label.clone(), union_turns);
+                turns_ok = true;
+            }
+        }
+        if tasks.0 == BaselineSource::Role && turns.0 == BaselineSource::Role {
+            return Ok(None);
+        }
+        Ok(Some(Baseline::borrowed(
+            tasks.2, tasks.0, tasks.1, &turns.2, turns.0, turns.1,
+        )))
+    }
+}
+
+/// 一个岗位的历史样本和由它算的基线。借的时候要把几个岗位的样本并起来重算，所以样本也留着。
+pub struct RoleHistory {
+    pub tasks: Vec<TaskSample>,
+    pub turns: Vec<TurnRecord>,
+    pub baseline: Arc<Baseline>,
+}
+
+impl RoleHistory {
+    pub fn new(tasks: Vec<TaskSample>, turns: Vec<TurnRecord>) -> Self {
+        let baseline = Arc::new(Baseline::new(tasks.clone(), &turns));
+        Self { tasks, turns, baseline }
+    }
+}
+
+/// 岗位走哪种循环：内置循环，或某一种外部引擎（`codex`、`claude_code` 等）。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LoopKind {
+    Builtin,
+    Engine(String),
+}
+
+/// 从员工表看每个岗位走哪种循环。没有员工的岗位看不出来，不在表里，也就不借给别人（F-25）。
+pub fn role_kinds(agents: &[Agent]) -> HashMap<RoleId, LoopKind> {
+    agents
+        .iter()
+        .map(|a| {
+            let kind = a.engine_kind.clone().map_or(LoopKind::Builtin, LoopKind::Engine);
+            (a.role.clone(), kind)
+        })
+        .collect()
+}
+
+/// 借历史的一层：哪些岗位（含本岗位）、依据里怎么说。
+#[derive(Clone, Debug, PartialEq)]
+pub struct BorrowGroup {
+    pub layer: BaselineSource,
+    pub roles: Vec<RoleId>,
+    pub label: String,
+}
+
+/// 本岗位历史不够时依次试的几层（F-25，progress-design 第 7.2 节），从窄到宽：
+/// 1. 同一种循环、同一个默认模型、自报计划开关一样的岗位（`same_model`）。外部引擎的岗位看不到引擎用的模型，跳过这一层；
+/// 2. 同一种循环、自报计划开关一样的全部岗位（`same_kind`）。
+///
+/// 只借现在配置里有、而且有员工（看得出走哪种循环）的岗位；每一层都包括本岗位。和上一层是同一组岗位、
+/// 或者只有本岗位自己的层跳过。
+pub fn borrow_groups(
+    role: &RoleId,
+    roles: &HashMap<RoleId, Role>,
+    kinds: &HashMap<RoleId, LoopKind>,
+) -> Vec<BorrowGroup> {
+    let (Some(me), Some(kind)) = (roles.get(role), kinds.get(role)) else {
+        return Vec::new();
+    };
+    let mut same_kind: Vec<&Role> = roles
+        .values()
+        .filter(|r| kinds.get(&r.id) == Some(kind) && r.report_plan == me.report_plan)
+        .collect();
+    same_kind.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    let ids = |list: &[&Role]| -> Vec<RoleId> { list.iter().map(|r| r.id.clone()).collect() };
+    let mut out: Vec<BorrowGroup> = Vec::new();
+    if *kind == LoopKind::Builtin {
+        let same_model: Vec<&Role> = same_kind
+            .iter()
+            .copied()
+            .filter(|r| r.model.default == me.model.default)
+            .collect();
+        if same_model.len() > 1 {
+            out.push(BorrowGroup {
+                layer: BaselineSource::SameModel,
+                roles: ids(&same_model),
+                label: format!("同样用 {} 的岗位", me.model.default),
+            });
+        }
+    }
+    let wider = ids(&same_kind);
+    if wider.len() > 1 && out.last().is_none_or(|g| g.roles != wider) {
+        out.push(BorrowGroup {
+            layer: BaselineSource::SameKind,
+            roles: wider,
+            label: match kind {
+                LoopKind::Builtin => "所有内置循环岗位".to_string(),
+                LoopKind::Engine(k) => format!("所有用 {k} 的岗位"),
+            },
+        });
+    }
+    out
 }
 
 #[cfg(test)]

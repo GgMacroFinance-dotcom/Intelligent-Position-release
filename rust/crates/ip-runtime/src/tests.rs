@@ -3366,3 +3366,99 @@ async fn pause_and_stop_cascade_to_sub_agents() {
     assert_eq!((thread, agent.as_str()), (t, "s1"));
     f.runtime.shutdown().await;
 }
+
+/// 冷启动（F-25）：同模型的老岗位攒了历史，新岗位的第一个任务就有进度和预计时刻，标成借来的。
+#[tokio::test]
+async fn new_role_borrows_progress_history_from_the_same_model() {
+    use crate::progress::{BaselineSource, ProgressPhase};
+    use ip_core::{Task, TaskStatus};
+    use ip_store::TurnRecord;
+    let f = fixture(Vec::new(), memory_off()).await;
+    let mut old = role("fake/m");
+    old.id = "old".into();
+    let mut new = role("fake/m");
+    new.id = "new".into();
+    new.name = Some("新岗".into());
+    for (id, r) in [("o1", old), ("n1", new)] {
+        f.runtime
+            .spawn_agent(AgentSetup {
+                agent: Agent {
+                    id: id.into(),
+                    role: r.id.clone(),
+                    name: format!("员工{id}"),
+                    ..Default::default()
+                },
+                role: r,
+                toolbox: None,
+                mcp: None,
+                data: None,
+                engine: None,
+            })
+            .unwrap();
+    }
+    let store = f.runtime.store();
+    let now = ip_core::now_ms();
+    let task = |id: &str, role: &str, agent: &str, status: TaskStatus, at: i64| Task {
+        id: id.into(),
+        title: format!("任务{id}"),
+        description: String::new(),
+        status,
+        role: Some(role.into()),
+        assignee: Some(agent.into()),
+        thread_id: Some(format!("th-{id}").into()),
+        origin_thread_id: None,
+        result: None,
+        depth: 0,
+        created_by: human(),
+        created_at_ms: at,
+        updated_at_ms: at + 10_000,
+        due_ms: None,
+        blocked_since_ms: None,
+        needs_approval: false,
+    };
+    // 老岗位：3 个做完的任务，各一轮 4 步、4 秒。
+    for i in 0..3 {
+        let at = now - 600_000 + i * 60_000;
+        let id = format!("d{i}");
+        store
+            .put_task(task(&id, "old", "o1", TaskStatus::Done, at))
+            .await
+            .unwrap();
+        for j in 0..2 {
+            store
+                .record_turn(TurnRecord {
+                    agent_id: "o1".into(),
+                    role_id: "old".into(),
+                    thread_id: format!("th-{id}").into(),
+                    started_ms: at + 1 + j * 4_000,
+                    finished_ms: at + 1 + j * 4_000 + 4_000,
+                    steps: 4,
+                    ok: true,
+                    cost_usd: 0.0,
+                    error: None,
+                })
+                .await
+                .unwrap();
+        }
+    }
+    // 新岗位的第一个任务，排在收件箱里。
+    let first = task("n", "new", "n1", TaskStatus::InProgress, now - 1_000);
+    store.put_task(first.clone()).await.unwrap();
+    f.runtime
+        .shared
+        .live
+        .queue(&"n1".into(), first.thread_id.as_ref().unwrap());
+
+    let board = f.runtime.progress(now).await.unwrap();
+    let n1 = board.agents.iter().find(|a| a.agent_id.as_str() == "n1").unwrap();
+    assert_eq!(n1.phase, ProgressPhase::Queued);
+    let head = n1.headline.as_ref().unwrap();
+    assert_eq!(head.baseline, Some(BaselineSource::SameModel));
+    assert_eq!(head.steps_expected, Some(8));
+    // 每步 1 秒，还剩 8 步。
+    assert_eq!(head.eta_ms, Some(now + 8_000));
+    assert!(head.basis.contains("借同样用 fake/m 的岗位"), "{}", head.basis);
+    // 老岗位自己的不借。
+    let o1 = board.agents.iter().find(|a| a.agent_id.as_str() == "o1").unwrap();
+    assert!(o1.headline.is_none());
+}

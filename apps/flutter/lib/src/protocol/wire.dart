@@ -570,6 +570,7 @@ final class AttentionPoint {
     this.lateMs,
     this.likelihood,
     required this.text,
+    this.baseline,
   });
 
   factory AttentionPoint.fromJson(Map<String, Object?> j) => AttentionPoint(
@@ -582,6 +583,7 @@ final class AttentionPoint {
     lateMs: j['late_ms'] == null ? null : j['late_ms'] as num,
     likelihood: j['likelihood'] == null ? null : j['likelihood'] as num,
     text: j['text'] as String,
+    baseline: j['baseline'] == null ? null : BaselineSource.fromJson(j['baseline']),
   );
 
   final AttentionKind kind;
@@ -607,6 +609,9 @@ final class AttentionPoint {
   /// 给人看的一句话，不含时刻（时刻由界面按本地时区显示）。
   final String text;
 
+  /// 用到的历史出自哪一层（F-25），同 [`Estimate::baseline`]。已经发生的、按花费速度外推的、员工自己说的为空。
+  final BaselineSource? baseline;
+
   Map<String, Object?> toJson() => {
     'kind': kind.toJson(),
     'agent_id': agentId,
@@ -617,6 +622,7 @@ final class AttentionPoint {
     'late_ms': lateMs,
     'likelihood': likelihood,
     'text': text,
+    'baseline': baseline?.toJson(),
   };
 }
 
@@ -681,6 +687,26 @@ final class AuthorUnknown extends Author {
 
   @override
   Object? toJson() => json;
+}
+
+/// 估算用到的历史出自哪一层（F-25）。从窄到宽：本岗位、同一种循环同一个模型的岗位、同一种循环的全部岗位。
+enum BaselineSource {
+  role('role'),
+  sameModel('same_model'),
+  sameKind('same_kind'),
+
+  /// 这个版本还不认识的值（主机比 App 新）。
+  unknown('');
+
+  const BaselineSource(this.wire);
+
+  /// JSON 里的写法。
+  final String wire;
+
+  static BaselineSource fromJson(Object? v) =>
+      values.firstWhere((e) => e != unknown && e.wire == v, orElse: () => unknown);
+
+  String toJson() => wire;
 }
 
 /// 消息内容。
@@ -1093,6 +1119,7 @@ final class Estimate {
     required this.basis,
     this.plan,
     this.scheduleId,
+    this.baseline,
   });
 
   factory Estimate.fromJson(Map<String, Object?> j) => Estimate(
@@ -1113,6 +1140,7 @@ final class Estimate {
         ? null
         : [for (final x in j['plan'] as List<Object?>) PlanStep.fromJson(x as Map<String, Object?>)],
     scheduleId: j['schedule_id'] == null ? null : j['schedule_id'] as String,
+    baseline: j['baseline'] == null ? null : BaselineSource.fromJson(j['baseline']),
   );
 
   final EstimateScope scope;
@@ -1156,6 +1184,10 @@ final class Estimate {
   /// 这是哪条定时任务开的对话（D-48）。运行时不知道定时任务，由服务端按运行记录填上；不是时协议里不带。
   final String? scheduleId;
 
+  /// 用到的历史出自哪一层（F-25）：`same_model`、`same_kind` 是借来的，界面标“粗估”。
+  /// 没估出来、或完全按员工自报的计划和这件事自己的速度算的，为空。
+  final BaselineSource? baseline;
+
   Map<String, Object?> toJson() => {
     'scope': scope.toJson(),
     'thread_id': threadId,
@@ -1172,6 +1204,7 @@ final class Estimate {
     'basis': basis,
     'plan': plan == null ? null : [for (final x in plan!) x.toJson()],
     'schedule_id': ?scheduleId,
+    'baseline': baseline?.toJson(),
   };
 }
 

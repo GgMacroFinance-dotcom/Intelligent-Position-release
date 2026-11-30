@@ -308,7 +308,7 @@ pub(crate) struct Shared {
     /// 谁在跑哪一轮、谁的收件箱里排着哪些对话（估进度用，`docs/ip/progress-design.md`）。
     pub live: progress::Live,
     /// 各岗位的历史基线和算好的时刻，[`progress::BASELINE_TTL_MS`] 内复用。
-    pub baselines: std::sync::Mutex<HashMap<RoleId, (i64, Arc<progress::Baseline>)>>,
+    pub baselines: std::sync::Mutex<HashMap<RoleId, (i64, Arc<progress::RoleHistory>)>>,
     /// 人在星图上调的重要度（D-47）。
     pub importance: Arc<gate::Importance>,
     /// 各模型端点满了时的队伍（D-47）。
