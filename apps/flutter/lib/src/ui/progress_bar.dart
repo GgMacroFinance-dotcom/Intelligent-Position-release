@@ -22,17 +22,18 @@ Color progressColor(ProgressPhase phase) => switch (phase) {
 /// 头顶要不要画：有一项估算，且不是空闲。
 bool showsHeadBar(AgentProgress? p) => p != null && p.headline != null && p.phase != ProgressPhase.idle;
 
-/// 进度条旁边的一行字：“60% · 约 3 分钟”“在等你 · 60%”“在做 · 还估不出”。
+/// 进度条旁边的一行字：“60% · 约 3 分钟”“在等你 · 60%”“在做 · 还估不出”；借同类岗位估的后面加“粗估”（F-25）。
 String progressCaption(AgentProgress p, ProgressBoard board, int deviceNowMs) {
   final e = p.headline;
   if (e == null) return p.phase.label;
   final f = fractionAt(e, board, deviceNowMs);
   final pct = f == null ? null : '${(f * 100).round()}%';
+  final rough = e.rough ? tr('粗估') : null;
   if (p.phase.moving) {
     final eta = etaText(e, board, deviceNowMs);
-    return [pct ?? tr('还估不出'), ?eta].join(' · ');
+    return [pct ?? tr('还估不出'), ?eta, ?rough].join(' · ');
   }
-  return [p.phase.label, ?pct].join(' · ');
+  return [p.phase.label, ?pct, ?rough].join(' · ');
 }
 
 /// 一根细进度条。[t] 是动画时钟（秒），只用来画估不出时来回走的那一小段。
@@ -64,7 +65,8 @@ class HeadProgressBar extends StatelessWidget {
         size: Size(width, height),
         painter: _BarPainter(
           fraction: fraction,
-          color: progressColor(progress.phase),
+          // 借同类岗位估的（粗估）：已走的那一段用 55% 不透明度画，和本岗位的实色分开（F-25）。
+          color: e.rough ? progressColor(progress.phase).withValues(alpha: 0.55) : progressColor(progress.phase),
           moving: progress.phase.moving,
           t: t,
         ),
@@ -172,7 +174,13 @@ class _EstimateRow extends StatelessWidget {
         : e.stepsExpected == null
         ? tr('第 {stepsDone} 步', {'stepsDone': e.stepsDone})
         : tr('{stepsDone}/{stepsExpected} 步', {'stepsDone': e.stepsDone, 'stepsExpected': e.stepsExpected});
-    final facts = [e.phase.label, if (f != null) '${(f * 100).round()}%', steps, ?eta].join(' · ');
+    final facts = [
+      e.phase.label,
+      if (f != null) '${(f * 100).round()}%',
+      steps,
+      ?eta,
+      if (e.rough) tr('粗估'),
+    ].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
