@@ -871,10 +871,12 @@ final class ContentionEntry {
   };
 }
 
-/// 争的是什么。限流、共享预算、共享工具以后再加。
+/// 争的是什么。共享预算、共享工具以后再加。
 enum ContentionKind {
   concurrencyCap('concurrency_cap'),
   roleBudgetCap('role_budget_cap'),
+  rateLimited('rate_limited'),
+  budgetDowngrade('budget_downgrade'),
 
   /// 这个版本还不认识的值（主机比 App 新）。
   unknown('');
@@ -1769,6 +1771,8 @@ enum QueueDisposition {
   prioritized('prioritized'),
   queued('queued'),
   paused('paused'),
+  retrying('retrying'),
+  downgraded('downgraded'),
 
   /// 这个版本还不认识的值（主机比 App 新）。
   unknown('');
@@ -3050,7 +3054,8 @@ final class ResourceContention {
   /// 各最多 [`MAX_LISTED`] 位；岗位预算用满时是这个岗位停下的员工（`paused`）。空的表示这份资源不挤了。
   final List<ContentionEntry> queue;
 
-  /// 岗位预算用满时（`role_budget_cap`，D-55）的账：哪个岗位、用了多少、上限多少。别的种类不带。
+  /// 岗位预算用满（`role_budget_cap`，D-55）、预算紧张退回默认模型（`budget_downgrade`，D-62）时的账：
+  /// 哪个岗位、用了多少、上限多少。别的种类不带。
   final RoleBudget? budget;
 
   Map<String, Object?> toJson() => {

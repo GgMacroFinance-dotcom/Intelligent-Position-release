@@ -120,6 +120,9 @@ pub enum StreamEvent {
     ToolCall(ToolCall),
     /// 本次生成结束。
     Done { finish: FinishReason, usage: Option<Usage> },
+    /// 端点限流了（HTTP 429），等 `wait_ms` 毫秒后第 `attempt` 次重试（`docs/ip/m2-spec.md` D-62）。
+    /// 只在还没收到任何输出时出现；调用方拿它给人看，不用做什么，重试由客户端自己做。
+    RateLimited { wait_ms: u64, attempt: u32 },
 }
 
 /// OpenAI 线上格式把工具调用包在 `{"type":"function","function":{...}}` 里。

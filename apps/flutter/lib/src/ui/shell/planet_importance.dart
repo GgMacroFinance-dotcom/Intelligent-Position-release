@@ -24,8 +24,13 @@
 //    - 岗位预算用满时主机推 `role_budget_cap`，这个岗位的员工都是 [ResourceQueueDisposition.paused]，
 //      天穹顶上的提示条写“停着：…”，员工三栏窗口的重要度卡片写停下的原因；预算又够用时主机推空队伍收起。
 //
-// 4. 还没做：模型限流（429）、共享预算见底、共享工具争用这几种冲突的反馈（[ResourceContentionKind]
-//    里已经留了名字），以及 [ResourceQueueDisposition.downgraded]（退回默认模型时主机不推反馈）。
+// 4. 第三步（主机已做，m2-spec D-62）：
+//    - 模型端点限流（429）时主机推 `rate_limited`（这里叫 [ResourceContentionKind.modelRateLimit]），等着重试的
+//      员工是 [ResourceQueueDisposition.retrying]；拿到回复就收起。
+//    - 预算紧张、这一轮退回默认模型时推 `budget_downgrade`，被退回的员工是 [ResourceQueueDisposition.downgraded]，
+//      这一轮结束就收起。
+//
+// 5. 还没做：共享预算见底、共享工具争用的反馈（[ResourceContentionKind] 里已经留了名字）。
 // =============================================================================
 
 import 'dart:async';
@@ -287,7 +292,8 @@ class NoopImportanceSyncPort implements ImportanceSyncPort {
 // 反馈接口 2：资源争用时的先后顺序（主机 `resource_contention` 推送，m2-spec D-47）
 // =============================================================================
 
-/// 触发资源先后顺序调度的冲突类型。主机现在只推 [concurrencyCap]，其余的名字先留着。
+/// 触发资源先后顺序调度的冲突类型。主机推 [concurrencyCap]、[roleBudgetCap]、[modelRateLimit]、[budgetDowngrade]，
+/// 其余的名字先留着。
 enum ResourceContentionKind {
   /// 全局并发执行槽位已满。
   concurrencyCap,
@@ -303,6 +309,9 @@ enum ResourceContentionKind {
 
   /// 共享工具（如浏览器/MCP 会话）并发争用。
   sharedToolSlot,
+
+  /// 岗位预算紧张，要升级的这一轮退回默认模型（m2-spec D-62）。
+  budgetDowngrade,
 }
 
 /// 资源冲突发生时，队列中单颗星球的裁决结果。
@@ -318,6 +327,9 @@ enum ResourceQueueDisposition {
 
   /// 暂停：预算见底或显式让行。
   paused,
+
+  /// 等着重试：模型端点限流了（m2-spec D-62）。
+  retrying,
 }
 
 /// 冲突队列中的单条员工记录（解释“排第几位、让给了谁、为什么”）。
@@ -402,10 +414,20 @@ class LiveContentionFeed implements ContentionFeedbackPort {
   }
 
   /// 这位员工因为哪个来源停着（岗位预算用满，D-55），找不到时为 null。
-  ({ResourceContentionSnapshot snapshot, ResourceQueueEntry entry})? pausedFor(String agentId) {
+  ({ResourceContentionSnapshot snapshot, ResourceQueueEntry entry})? pausedFor(String agentId) =>
+      _find(agentId, {ResourceQueueDisposition.paused});
+
+  /// 这位员工这一轮受了什么影响：端点限流在等重试，或者预算紧张退回默认模型（D-62）；没有时为 null。
+  ({ResourceContentionSnapshot snapshot, ResourceQueueEntry entry})? affectedFor(String agentId) =>
+      _find(agentId, {ResourceQueueDisposition.retrying, ResourceQueueDisposition.downgraded});
+
+  ({ResourceContentionSnapshot snapshot, ResourceQueueEntry entry})? _find(
+    String agentId,
+    Set<ResourceQueueDisposition> wanted,
+  ) {
     for (final s in active) {
       for (final e in s.queue) {
-        if (e.agentId == agentId && e.disposition == ResourceQueueDisposition.paused) {
+        if (e.agentId == agentId && wanted.contains(e.disposition)) {
           return (snapshot: s, entry: e);
         }
       }

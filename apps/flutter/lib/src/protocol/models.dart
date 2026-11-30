@@ -212,16 +212,18 @@ class Contention {
           effectiveImportance: e.effectiveImportance.toDouble(),
           running: e.disposition == w.QueueDisposition.prioritized,
           paused: e.disposition == w.QueueDisposition.paused,
+          disposition: e.disposition.wire,
           waitingBehindAgentId: e.waitingBehindAgentId,
           reason: e.reason,
         ),
     ],
   );
 
-  /// 争的是什么：`concurrency_cap`（模型端点的并发上限，D-47）或 `role_budget_cap`（岗位今天的预算用满了，D-55）。
+  /// 争的是什么：`concurrency_cap`（模型端点的并发上限，D-47）、`role_budget_cap`（岗位今天的预算用满了，D-55）、
+  /// `rate_limited`（模型端点限流了，D-62）或 `budget_downgrade`（岗位预算紧张、这一轮退回默认模型，D-62）。
   final String kind;
 
-  /// 争的是哪一份资源：`concurrency_cap` 时是模型端点名，`role_budget_cap` 时是岗位 id。
+  /// 争的是哪一份资源：`concurrency_cap`、`rate_limited` 时是模型端点名，`role_budget_cap`、`budget_downgrade` 时是岗位 id。
   final String endpoint;
   final int capacity;
   final int occurredAtMs;
@@ -239,6 +241,7 @@ class ContentionSlot {
     required this.effectiveImportance,
     required this.running,
     this.paused = false,
+    this.disposition = '',
     this.waitingBehindAgentId,
     required this.reason,
   });
@@ -254,6 +257,10 @@ class ContentionSlot {
 
   /// 停着：岗位预算用满了（D-55）。
   final bool paused;
+
+  /// 主机给的处境：`prioritized`、`queued`、`paused`、`retrying`（等着重试，D-62）、`downgraded`（这一轮退回默认模型，
+  /// D-62）；这个版本不认识的是空字符串。
+  final String disposition;
   final String? waitingBehindAgentId;
   final String reason;
 }

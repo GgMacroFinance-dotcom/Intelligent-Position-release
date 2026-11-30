@@ -67,6 +67,8 @@ const Map<String, String> en = {
   '改状态失败：{e}': 'Could not change status: {e}',
   '改任务失败：{e}': 'Could not update the task: {e}',
   '编辑任务': 'Edit task',
+  '用默认模型：{names}': 'Using the default model: {names}',
+  '等着重试：{names}': 'Waiting to retry: {names}',
   '删除附件': 'Delete attachment',
   '删掉「{name}」？主机上的内容和转出来的文字都会清掉，放进员工工作目录的副本也删掉；消息里只留文件名。删了找不回来。': 'Delete “{name}”? Its content and extracted text are removed from the host, and copies in agents\' workspaces are deleted too; the message keeps only the file name. This cannot be undone.',
   '删除': 'Delete',

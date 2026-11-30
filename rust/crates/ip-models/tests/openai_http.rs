@@ -110,6 +110,31 @@ async fn retries_rate_limits_then_succeeds() {
     let events = collect(&client(serve(mock.clone()).await), request()).await;
     assert!(events.iter().all(Result::is_ok));
     assert_eq!(mock.calls.load(Ordering::SeqCst), 3);
+    // 每次因为 429 重试前，先告诉调用方（D-62）。
+    let events: Vec<_> = events.into_iter().map(Result::unwrap).collect();
+    assert_eq!(
+        events[..2],
+        [
+            StreamEvent::RateLimited { wait_ms: 0, attempt: 1 },
+            StreamEvent::RateLimited { wait_ms: 0, attempt: 2 },
+        ]
+    );
+    assert_eq!(events[2], StreamEvent::TextDelta("你好".into()));
+}
+
+#[tokio::test]
+async fn server_errors_retry_without_a_rate_limit_notice() {
+    let mock = Mock {
+        fail_first: 1,
+        status: 503,
+        ..Mock::default()
+    };
+    let events = collect(&client(serve(mock.clone()).await), request()).await;
+    assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
+    assert!(
+        events.iter().all(|e| !matches!(e, Ok(StreamEvent::RateLimited { .. }))),
+        "只有 429 算限流"
+    );
 }
 
 #[tokio::test]

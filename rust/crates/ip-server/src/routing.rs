@@ -48,7 +48,7 @@ async fn guess(app: &App, spec: &SemanticSpec, text: &str) -> Result<Guess, Stri
                     usage = u;
                     break;
                 }
-                StreamEvent::ToolCall(_) => {}
+                StreamEvent::ToolCall(_) | StreamEvent::RateLimited { .. } => {}
             }
         }
         Ok::<_, String>((reply, usage))

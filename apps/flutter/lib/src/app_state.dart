@@ -275,6 +275,8 @@ class AppState extends ChangeNotifier {
   static ResourceContentionSnapshot? _contentionSnapshot(Contention c) {
     final kind = switch (c.kind) {
       'concurrency_cap' => ResourceContentionKind.concurrencyCap,
+      'rate_limited' => ResourceContentionKind.modelRateLimit,
+      'budget_downgrade' => ResourceContentionKind.budgetDowngrade,
       'model_rate_limit' => ResourceContentionKind.modelRateLimit,
       'shared_budget_pool' => ResourceContentionKind.sharedBudgetPool,
       'role_budget_cap' => ResourceContentionKind.roleBudgetCap,
@@ -294,11 +296,18 @@ class AppState extends ChangeNotifier {
             agentId: e.agentId,
             rank: e.rank,
             effectiveImportance: e.effectiveImportance,
-            disposition: e.running
-                ? ResourceQueueDisposition.prioritized
-                : e.paused
-                ? ResourceQueueDisposition.paused
-                : ResourceQueueDisposition.queued,
+            disposition: switch (e.disposition) {
+              'prioritized' => ResourceQueueDisposition.prioritized,
+              'paused' => ResourceQueueDisposition.paused,
+              'retrying' => ResourceQueueDisposition.retrying,
+              'downgraded' => ResourceQueueDisposition.downgraded,
+              _ =>
+                e.running
+                    ? ResourceQueueDisposition.prioritized
+                    : e.paused
+                    ? ResourceQueueDisposition.paused
+                    : ResourceQueueDisposition.queued,
+            },
             waitingBehindAgentId: e.waitingBehindAgentId,
             reason: e.reason,
           ),

@@ -252,6 +252,72 @@ void main() {
     await h.stop(tester);
   });
 
+  testWidgets('限流在等重试、预算紧张退回默认模型（D-62）：右上角列出受影响的员工，卡片写原因，清掉就收起', (tester) async {
+    Map<String, Object?> limited({bool cleared = false}) => {
+      'kind': 'rate_limited',
+      'endpoint': 'deepseek',
+      'capacity': 4,
+      'occurred_at_ms': 9000,
+      'summary': cleared ? '' : '模型端点「deepseek」限流了（返回 429），1 位员工等一会儿自动重试',
+      'queue': [
+        if (!cleared)
+          {
+            'agent_id': 'beta',
+            'rank': 1,
+            'effective_importance': 0.5,
+            'disposition': 'retrying',
+            'reason': '端点限流了，4 秒后第 2 次重试',
+          },
+      ],
+    };
+    Map<String, Object?> downgraded({bool cleared = false}) => {
+      'kind': 'budget_downgrade',
+      'endpoint': 'research',
+      'capacity': 0,
+      'occurred_at_ms': 9500,
+      'summary': cleared ? '' : '岗位「研究」今天的预算用到了 85%（\$3.4000 / \$4.00），要升级的轮次只给协调员和重要度高的员工；1 位员工这一轮用默认模型',
+      'queue': [
+        if (!cleared)
+          {
+            'agent_id': 'alpha',
+            'rank': 1,
+            'effective_importance': 0.5,
+            'disposition': 'downgraded',
+            'reason': '这一轮要升级，但岗位预算紧张、重要度 50% 不到 70%，用默认模型',
+          },
+      ],
+      if (!cleared) 'budget': {'role_id': 'research', 'spent_usd': 3.4, 'limit_usd': 4.0},
+    };
+    final h = _host(contention: [limited()]);
+    await h.savePaired();
+    await h.start(tester, size: const Size(1280, 800));
+    final strip = find.byKey(const ValueKey('contention-strip'));
+    expect(find.descendant(of: strip, matching: find.textContaining('限流了')), findsOneWidget);
+    expect(find.descendant(of: strip, matching: find.text('等着重试：小运')), findsOneWidget);
+    expect(h.state.contentionFeed.affectedFor('beta')?.entry.disposition, ResourceQueueDisposition.retrying);
+    expect(h.state.contentionFeed.queuedFor('beta'), isNull, reason: '等重试不算排队');
+
+    // 预算紧张退回默认模型：更新的那份显示在提示条上。
+    h.host.event({'type': 'resource_contention', 'contention': downgraded()});
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.descendant(of: strip, matching: find.text('用默认模型：小研')), findsOneWidget);
+    expect(h.state.contentionFeed.active.first.kind, ResourceContentionKind.budgetDowngrade);
+
+    // 员工的三栏窗口里写原因。
+    await tester.tap(find.byKey(const ValueKey('planet-alpha')));
+    await tester.pumpAndSettle();
+    final line = find.byKey(const ValueKey('agent-importance-affected-alpha'));
+    expect(tester.widget<Text>(line).data, '这一轮要升级，但岗位预算紧张、重要度 50% 不到 70%，用默认模型');
+
+    // 都清掉：提示条收起。
+    h.host.event({'type': 'resource_contention', 'contention': downgraded(cleared: true)});
+    h.host.event({'type': 'resource_contention', 'contention': limited(cleared: true)});
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(h.state.contentionFeed.active, isEmpty);
+    expect(find.byKey(const ValueKey('agent-importance-affected-alpha')), findsNothing);
+    await h.stop(tester);
+  });
+
   test('排队反馈按来源记：新快照换掉同一来源的旧快照，空队伍拿掉这个来源', () async {
     final feed = LiveContentionFeed();
     final seen = <ResourceContentionSnapshot?>[];

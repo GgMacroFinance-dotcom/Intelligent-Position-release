@@ -116,6 +116,19 @@ fn last_model(model: &ScriptedModel) -> String {
     model.requests().last().unwrap().model.clone()
 }
 
+/// 已经推出来的“退回默认模型”提示（D-62）。
+fn downgrade_events(rx: &mut broadcast::Receiver<RuntimeEvent>) -> Vec<ResourceContention> {
+    let mut out = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        if let RuntimeEvent::ResourceContention { contention } = e
+            && contention.kind == ContentionKind::BudgetDowngrade
+        {
+            out.push(contention);
+        }
+    }
+    out
+}
+
 async fn until_budget_event(rx: &mut broadcast::Receiver<RuntimeEvent>) -> ResourceContention {
     loop {
         let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
@@ -151,11 +164,36 @@ async fn tight_budget_keeps_the_escalated_model_for_important_agents_only() {
         assert_eq!(last_model(&model), "big");
     }
     // 第 9 轮开始时用了 $0.0008，过了紧张线：没调过重要度的 lo 退回默认模型。
+    let mut events = rt.subscribe();
     assert!(escalated_turn(&rt, &mut rx, "lo").await);
     assert_eq!(last_model(&model), "m", "lo 退回默认模型");
-    // hi 重要度 90%：还用升级模型。
+    // 退回默认模型时推一条提示（D-62），这一轮结束清掉。
+    let notes = downgrade_events(&mut events);
+    assert_eq!(notes.len(), 2, "列上一次、清掉一次");
+    let shown = &notes[0];
+    assert_eq!(shown.endpoint, "researcher");
+    assert_eq!(shown.queue.len(), 1);
+    assert_eq!(shown.queue[0].agent_id.as_str(), "lo");
+    assert_eq!(shown.queue[0].disposition, QueueDisposition::Downgraded);
+    assert!(
+        shown.queue[0].reason.contains("重要度 50% 不到 70%"),
+        "{}",
+        shown.queue[0].reason
+    );
+    assert!(
+        shown.summary.contains("研究员") && shown.summary.contains("用默认模型"),
+        "{}",
+        shown.summary
+    );
+    assert_eq!(shown.budget.as_ref().unwrap().limit_usd, LIMIT);
+    let json = serde_json::to_value(shown).unwrap();
+    assert_eq!(json["kind"], "budget_downgrade");
+    assert_eq!(json["queue"][0]["disposition"], "downgraded");
+    assert!(notes[1].queue.is_empty(), "这一轮结束清掉");
+    // hi 重要度 90%：还用升级模型，不推提示。
     assert!(escalated_turn(&rt, &mut rx, "hi").await);
     assert_eq!(last_model(&model), "big", "hi 保留升级模型");
+    assert!(downgrade_events(&mut events).is_empty());
     // 用了 $0.0010，刚过上限，还没有哪一轮被拒：不推用满的反馈。
     assert!(rt.contention().is_empty(), "还没有人被拒");
 }
