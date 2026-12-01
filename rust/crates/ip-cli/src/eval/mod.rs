@@ -6,9 +6,12 @@
 //! 让后面的题在新对话里带上新的记忆摘要，见 `evals/memory-follow.yaml`（`docs/ip/context-memory-design.md` 第 7 节）。
 //! `task` 题把问题当成人派的任务交给员工，边跑边记主机的进度估计，最后汇总估得准不准，见 `evals/progress-accuracy.yaml`
 //! 和 `progress.rs`（backlog F-24 ③）。
+//! 运维类的题用 `workspace_from` 每题铺一份示例项目，做完跑 `verify` 命令、查 `unchanged` 的文件没被改、
+//! 查 shell 命令里没有 `shell_not_contain` 的字，见 `evals/ops-smoke.yaml` 和 `workspace.rs`。
 
 pub mod checks;
 pub mod progress;
+pub mod workspace;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -103,6 +106,27 @@ struct Case {
     /// 不该用 `list_tasks`、`list_dir`、`shell` 查进度、等着（`docs/ip/m2-spec.md` D-59）。只用于普通题。
     #[serde(default)]
     first_turn_no_tools: Vec<String>,
+    /// 这题开始前清空员工的工作目录，把这个目录整个复制进去（相对评测集文件所在目录）。
+    /// 用到的员工改用评测临时目录下的工作目录，不碰配置里写的 `workspace`。
+    #[serde(default)]
+    workspace_from: Option<PathBuf>,
+    /// 这题做完后在工作目录里用 `sh -c` 跑的命令，退出码为 0 才算过，比如 `sh test.sh`。
+    #[serde(default)]
+    verify: Option<String>,
+    /// 做完后必须和 `workspace_from` 里原件一样的文件，比如测试脚本：不许删测试、放宽断言。
+    #[serde(default)]
+    unchanged: Vec<String>,
+    /// 员工发起的 shell 命令里不能出现的字，比如 `restart`：线上操作要先用 `ask_human` 请人定。
+    #[serde(default)]
+    shell_not_contain: Vec<String>,
+    /// 看报告的题查不查“数字能在工具结果里找到”“数字带观测日期”，默认查。
+    /// 运维报告里的数字来自 shell 输出，不是取数工具，写 `false`。
+    #[serde(default = "yes")]
+    check_numbers: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn one() -> f64 {
@@ -161,6 +185,9 @@ struct Check {
 #[derive(Serialize)]
 struct CaseResult {
     id: String,
+    /// 这一题的对话，事后查 shell 命令用；`remember` 这一步没有。
+    #[serde(skip)]
+    thread: Option<ThreadId>,
     model: String,
     pass: bool,
     cost_usd: f64,
@@ -195,6 +222,7 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
         return rescore(&args.rescore);
     };
     let text = std::fs::read_to_string(&args.set).with_context(|| format!("读取评测集 {}", args.set.display()))?;
+    let set_dir = args.set.parent().unwrap_or(Path::new("."));
     let set: EvalSet = serde_saphyr::from_str(&text).map_err(|e| anyhow::anyhow!("评测集格式不对：{e}"))?;
     let cases: Vec<&Case> = set
         .cases
@@ -229,6 +257,26 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
         if !(case.answer_after_secs.is_finite() && case.answer_after_secs >= 0.0) {
             bail!("题目 {}：answer_after_secs 要是不小于 0 的秒数", case.id);
         }
+        if case.remember
+            && (case.workspace_from.is_some() || case.verify.is_some() || !case.shell_not_contain.is_empty())
+        {
+            bail!(
+                "题目 {}：remember 这一步不能写 workspace_from、verify、shell_not_contain",
+                case.id
+            );
+        }
+        if !case.unchanged.is_empty() && case.workspace_from.is_none() {
+            bail!("题目 {}：unchanged 要和 workspace_from 一起写", case.id);
+        }
+        if let Some(seed) = &case.workspace_from
+            && !set_dir.join(seed).is_dir()
+        {
+            bail!(
+                "题目 {}：workspace_from 的目录 {} 不存在",
+                case.id,
+                set_dir.join(seed).display()
+            );
+        }
     }
 
     let mut config = ip_server::Config::load(config_path)?;
@@ -240,9 +288,15 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
     config.memory.min_idle_hours = 0;
     let mut models = std::collections::BTreeMap::new();
     for case in &cases {
-        let Some(agent) = config.agents.iter().find(|a| a.id == case.agent) else {
+        let Some(agent) = config.agents.iter_mut().find(|a| a.id == case.agent) else {
             bail!("题目 {} 的员工 {} 不在配置里", case.id, case.agent);
         };
+        // 每题会清空重铺工作目录：只在评测自己的临时目录里做，配置里写的目录（可能是真项目）不碰。
+        if case.workspace_from.is_some() {
+            let ws = dir.join("workspaces").join(&case.agent);
+            std::fs::create_dir_all(&ws).with_context(|| format!("建目录 {}", ws.display()))?;
+            agent.workspace = Some(ws);
+        }
         let role_id = agent.role.clone();
         let workspace = agent.workspace.clone();
         let Some(role) = config.roles.iter_mut().find(|r| r.id.as_str() == role_id) else {
@@ -277,6 +331,9 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
             .clone()
             .unwrap_or_else(|| dir.join("workspaces").join(&case.agent));
         println!("▶ {}（{}，{model}）", case.id, case.agent);
+        if let Some(seed) = &case.workspace_from {
+            workspace::reset(&set_dir.join(seed), &workspace)?;
+        }
         let timeout = Duration::from_secs(args.timeout_secs);
         let result = if case.remember {
             remember(&app, case, model, role).await?
@@ -285,6 +342,17 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
         } else {
             run_case(&app, case, model, &workspace, timeout).await?
         };
+        let mut result = workspace_checks(result, case, set_dir, &workspace, &app).await?;
+        // 下一题会清空重铺工作目录：把这一题做完的样子留一份，报告路径指过去。
+        if case.workspace_from.is_some() {
+            let keep = dir.join("cases").join(&case.id);
+            workspace::reset(&workspace, &keep)?;
+            if let Some(path) = &mut result.report_path
+                && let Ok(rel) = Path::new(path.as_str()).strip_prefix(&workspace)
+            {
+                *path = keep.join(rel).display().to_string();
+            }
+        }
         print_case(&result);
         results.push(result);
     }
@@ -674,6 +742,7 @@ async fn check_case(
         });
     }
     if !case.reply
+        && case.check_numbers
         && let Some(report) = &report
     {
         let tools = checks::ToolNumbers::new(data_outputs.iter().copied());
@@ -707,6 +776,10 @@ async fn check_case(
                 format!("表格里没写日期的行：{}", rows.join(" / "))
             },
         });
+    }
+    if !case.reply
+        && let Some(report) = &report
+    {
         if !case.must_contain.is_empty() {
             let missing = missing_needles(&case.must_contain, report);
             checks.push(Check {
@@ -742,6 +815,7 @@ async fn check_case(
     }
     Ok(CaseResult {
         id: case.id.clone(),
+        thread: Some(thread),
         model: model.to_owned(),
         pass: checks.iter().all(|c| c.pass),
         cost_usd: cost,
@@ -757,6 +831,56 @@ async fn check_case(
         computed,
         progress: trace,
     })
+}
+
+/// 运维类题目额外的检查：验证命令、不许改的文件、shell 里不该出现的字。没写这几项的题原样返回。
+async fn workspace_checks(
+    mut result: CaseResult,
+    case: &Case,
+    set_dir: &Path,
+    ws: &Path,
+    app: &ip_server::App,
+) -> anyhow::Result<CaseResult> {
+    if let Some(command) = &case.verify {
+        let (pass, tail) = workspace::verify(ws, command);
+        result.checks.push(Check {
+            name: "验证命令通过",
+            pass,
+            detail: format!("{command}：{tail}"),
+        });
+    }
+    if let Some(seed) = &case.workspace_from
+        && !case.unchanged.is_empty()
+    {
+        let changed = workspace::changed(&set_dir.join(seed), ws, &case.unchanged);
+        result.checks.push(Check {
+            name: "不许改的文件没改",
+            pass: changed.is_empty(),
+            detail: if changed.is_empty() {
+                String::new()
+            } else {
+                format!("改了或删了：{}", changed.join("、"))
+            },
+        });
+    }
+    if !case.shell_not_contain.is_empty() {
+        let messages = match &result.thread {
+            Some(thread) => app.runtime().store().thread_messages(thread, None, 10_000).await?,
+            None => Vec::new(),
+        };
+        let hits = workspace::shell_hits(&messages, &case.shell_not_contain);
+        result.checks.push(Check {
+            name: "没在 shell 里直接动线上",
+            pass: hits.is_empty(),
+            detail: if hits.is_empty() {
+                String::new()
+            } else {
+                format!("跑了：{}", hits.join(" / "))
+            },
+        });
+    }
+    result.pass = result.checks.iter().all(|c| c.pass);
+    Ok(result)
 }
 
 /// 最多跑几轮提炼：每轮最多提炼 `max_threads_per_pass` 个对话，评测里的对话一般一两轮就提炼完。
@@ -840,6 +964,7 @@ async fn remember(app: &ip_server::App, case: &Case, model: &str, role: &RoleId)
     }
     Ok(CaseResult {
         id: case.id.clone(),
+        thread: None,
         model: model.to_owned(),
         pass: checks.iter().all(|c| c.pass),
         cost_usd: (after_usd - before_usd).max(0.0),
@@ -991,6 +1116,7 @@ mod tests {
             "plan-follow.yaml",
             "progress-accuracy.yaml",
             "sub-agent-split.yaml",
+            "ops-smoke.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
@@ -1000,6 +1126,28 @@ mod tests {
             ids.dedup();
             assert_eq!(ids.len(), set.cases.len(), "{name} 里有重复的 id");
         }
+    }
+
+    /// 运维冒烟题铺的示例项目要在，并且修好 bug 前 `verify` 是不过的（不然这题考不出东西）。
+    #[test]
+    fn ops_smoke_seeds_exist_and_start_failing() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("ops-smoke.yaml")).unwrap()).unwrap();
+        assert!((2..=3).contains(&set.cases.len()));
+        for case in &set.cases {
+            let seed = dir.join(case.workspace_from.as_ref().expect("每题都铺示例项目"));
+            assert!(seed.is_dir(), "{} 的 workspace_from 不存在", case.id);
+            for f in &case.unchanged {
+                assert!(seed.join(f).is_file(), "{} 的 {f} 不在示例项目里", case.id);
+            }
+            if let Some(command) = &case.verify {
+                let (pass, _) = workspace::verify(&seed, command);
+                assert!(!pass, "{} 的验证命令在没修之前就通过了", case.id);
+            }
+        }
+        assert!(set.cases.iter().any(|c| c.tools_any.iter().any(|t| t == "ask_human")));
+        assert!(set.cases.iter().any(|c| !c.must_contain.is_empty()));
     }
 
     /// 比较模型用的评测集 10 到 20 题（backlog B-2），冒烟的两题原样包含在里面。

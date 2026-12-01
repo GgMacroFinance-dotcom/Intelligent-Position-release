@@ -46,6 +46,7 @@
 - 判分要先在真报告上校准：11-30 第一遍跑出 luna 8/16、astra 3/16，大部分是判分的毛病（月度日期、大数里的年份、钟点、英文序列名、自己算的数）。判错的先改判分、补单元测试，再谈模型好坏。
 - 冒烟题只用来发现明显退步，不够比较模型。要选模型时再扩充成十几题、分几类、每类至少一题考“取不到”（宏观：`macro.yaml` 16 题四类）。
 - 在 `rust/crates/ip-cli/src/eval/mod.rs` 的 `shipped_eval_sets_parse` 里加上新文件，保证评测集能解析。
+- 要在工作目录里动手的岗位（运维测试）：`workspace_from` 每题铺一份示例项目，`verify` 做完后跑验证命令，`unchanged` 列不许改的文件，`shell_not_contain` 列 shell 里不能出现的线上操作，报告里的数字来自 shell 输出时写 `check_numbers: false`。见 `evals/ops-smoke.yaml`。
 
 ## 4. 真模型跑通
 
@@ -69,6 +70,6 @@
 | --- | --- |
 | 1 岗位说明 | 有：`ip.example.yaml` 的 `ops-tester` |
 | 2 工具接入 | 有 shell、文件工具和外部引擎（Codex、Claude Code）；中转站巡检脚本在 `rust/examples/ops-gateway/`，真中转站巡检还没做（[#131](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/131)） |
-| 3 固定评测题 | 缺：还没有 `ops-smoke.yaml`。可以拿 `examples/ops-demo`（故意留了 bug 的增速脚本）出一道“复现、修好、测试通过”的题，再出一道“没权限的线上操作要先发卡片”的题 |
-| 4 真模型跑通 | 用真实 Codex 跑通过示例项目（[记录](acceptance-2026-11-14-codex.md)），没在真实项目上跑过 |
+| 3 固定评测题 | 已做（2026-12-01）：`rust/evals/ops-smoke.yaml` 3 题（修好 `examples/ops-demo` 的 bug、线上重启先发卡片、日志不存在照实说），`gpt-6-luna` 两遍改判分后都 3/3，合计约 0.005 美元（[记录](evals/2026-12-01-ops-smoke/README.md)） |
+| 4 真模型跑通 | 用真实 Codex 跑通过示例项目（[记录](acceptance-2026-11-14-codex.md)），冒烟题真模型通过；没在真实项目（中转站）上留下记录（[#131](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/131)） |
 | 5 写进主页 | 主页写的是路线图，和现状一致 |
