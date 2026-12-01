@@ -7,7 +7,14 @@
 //!   1. 等于工具结果里的某个数，允许按报告写出的小数位四舍五入（4.876 写成 4.88）；
 //!   2. 是工具结果里某个数乘以 10 的整数次幂（单位换算，0.252 十亿 = 2.52 亿）；
 //!   3. 是同一条工具结果里两个数之差，或差的 100 倍（基点）。
-//! - 比值、增速这类要自己算的数找不到来源，算“追溯不到”。岗位说明要求增速用工具算，不要心算。
+//! - 上面都不满足的数，当成报告自己算的数（涨跌幅、基点差、占比、合计），用报告里写出的、本身能追溯的两个数
+//!   重算核对，算对了也算能追溯，另记为“自己算的”（2026-12-01，B-2 后续）：
+//!   - 用到的两个数要和它写在同一行（同一句话或表格的同一行）。不限同一行时，一篇报告二三十个数两两组合，
+//!     随便一个数都能凑出来（随机模拟里约七成），检查就没用了。
+//!   - 算法：差、差的 100 倍（基点）、和、占比 a/b×100、增减幅 (a−b)/b×100。不另外换单位：增减和原值用同一个单位写。
+//!   - 允许的误差按报告写出的小数位：两个数各自按写出的位数可能有的舍入，加上结果本身的舍入。
+//!   - 只认一步算出来的，自己算的数不再拿来算别的。
+//! - 还对不上的才算“追溯不到”。同比、环比照旧让工具算（岗位说明里写了）。
 
 use std::sync::LazyLock;
 
@@ -89,33 +96,36 @@ const UNIT_SUFFIX: [&str; 4] = ["bp", "bps", "pp", "BP"];
 
 /// 抽出报告或工具结果里的数据数字。标题行不看。
 pub fn numbers(text: &str) -> Vec<Number> {
+    text.lines().flat_map(line_numbers).collect()
+}
+
+/// 一行里的数据数字。标题行返回空。
+fn line_numbers(line: &str) -> Vec<Number> {
+    if line.trim_start().starts_with('#') {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    for line in text.lines() {
-        if line.trim_start().starts_with('#') {
+    let line = LIST_MARKER.replace(line, " ");
+    let line = NOISE.replace_all(&line, " ");
+    let line = INDEX_BASE.replace_all(&line, " ");
+    let line = DATE.replace_all(&line, " ");
+    for caps in NUMBER.captures_iter(&line) {
+        let (prefix, digits, suffix) = (&caps[1], &caps[2], &caps[3]);
+        let after = line[caps.get(0).map_or(0, |m| m.end())..].trim_start();
+        if !prefix.is_empty() || (!suffix.is_empty() && !UNIT_SUFFIX.contains(&suffix)) {
+            continue; // DGS10、10Y、2s10s 这类代码
+        }
+        if suffix.is_empty() && NOT_DATA_AFTER.iter().any(|unit| after.starts_with(unit)) {
             continue;
         }
-        let line = LIST_MARKER.replace(line, " ");
-        let line = NOISE.replace_all(&line, " ");
-        let line = INDEX_BASE.replace_all(&line, " ");
-        let line = DATE.replace_all(&line, " ");
-        for caps in NUMBER.captures_iter(&line) {
-            let (prefix, digits, suffix) = (&caps[1], &caps[2], &caps[3]);
-            let after = line[caps.get(0).map_or(0, |m| m.end())..].trim_start();
-            if !prefix.is_empty() || (!suffix.is_empty() && !UNIT_SUFFIX.contains(&suffix)) {
-                continue; // DGS10、10Y、2s10s 这类代码
-            }
-            if suffix.is_empty() && NOT_DATA_AFTER.iter().any(|unit| after.starts_with(unit)) {
-                continue;
-            }
-            let clean = digits.trim_end_matches(',').replace(',', "");
-            let Ok(value) = clean.parse::<f64>() else { continue };
-            let decimals = clean.split_once('.').map_or(0, |(_, frac)| frac.len() as u32);
-            out.push(Number {
-                raw: digits.trim_end_matches(',').to_owned(),
-                value,
-                decimals,
-            });
-        }
+        let clean = digits.trim_end_matches(',').replace(',', "");
+        let Ok(value) = clean.parse::<f64>() else { continue };
+        let decimals = clean.split_once('.').map_or(0, |(_, frac)| frac.len() as u32);
+        out.push(Number {
+            raw: digits.trim_end_matches(',').to_owned(),
+            value,
+            decimals,
+        });
     }
     out
 }
@@ -158,6 +168,101 @@ impl ToolNumbers {
         }
         false
     }
+}
+
+/// 一篇报告的数字追溯结果。
+#[derive(Debug, Default, PartialEq)]
+pub struct Traced {
+    /// 报告里的数据数字个数。
+    pub total: usize,
+    /// 自己算的、用报告里的两个数重算核对过的数（原样写法）。
+    pub computed: Vec<String>,
+    /// 追溯不到、也重算不出来的数。
+    pub untraceable: Vec<String>,
+}
+
+/// 逐个追溯报告里的数字：先直接在工具结果里找，找不到的再当成自己算的数重算核对（规则见模块说明）。
+pub fn trace_report(report: &str, tools: &ToolNumbers) -> Traced {
+    let lines: Vec<Vec<(Number, bool)>> = report
+        .lines()
+        .map(|line| {
+            let numbers = line_numbers(line).into_iter().map(|n| {
+                let direct = tools.traces(&n);
+                (n, direct)
+            });
+            numbers.collect::<Vec<_>>()
+        })
+        .collect();
+    let mut out = Traced::default();
+    for numbers in &lines {
+        let operands: Vec<&Number> = numbers.iter().filter(|(_, d)| *d).map(|(n, _)| n).collect();
+        for (number, direct) in numbers {
+            out.total += 1;
+            if *direct {
+                continue;
+            }
+            if recomputes(number, &operands) {
+                out.computed.push(number.raw.clone());
+            } else {
+                out.untraceable.push(number.raw.clone());
+            }
+        }
+    }
+    out
+}
+
+/// 按写出的小数位，这个数的舍入误差（4.88 是 ±0.005）。
+fn half_unit(number: &Number) -> f64 {
+    0.5 * 10f64.powi(-(number.decimals as i32))
+}
+
+/// 这个数能否用 `operands` 里的两个数一步算出来：差、差的 100 倍、和、占比、增减幅。
+fn recomputes(number: &Number, operands: &[&Number]) -> bool {
+    let v = number.value.abs();
+    let slack = half_unit(number) + 1e-9;
+    for (i, a) in operands.iter().enumerate() {
+        for (j, b) in operands.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            let (ea, eb) = (half_unit(a), half_unit(b));
+            let corners = [
+                (a.value - ea, b.value - eb),
+                (a.value - ea, b.value + eb),
+                (a.value + ea, b.value - eb),
+                (a.value + ea, b.value + eb),
+            ];
+            // 按两个数的舍入范围算出结果的范围，再看报告的数（按它自己的舍入）落不落在里面。
+            let within = |f: &dyn Fn(f64, f64) -> Option<f64>, scale: f64| {
+                let mut lo = f64::INFINITY;
+                let mut hi = f64::NEG_INFINITY;
+                for &(x, y) in &corners {
+                    let Some(r) = f(x, y) else { return false };
+                    lo = lo.min(r * scale);
+                    hi = hi.max(r * scale);
+                }
+                // 范围跨过 0 时取绝对值的范围：报告里的数不带正负号。
+                let (lo, hi) = if lo <= 0.0 && hi >= 0.0 {
+                    (0.0, (-lo).max(hi))
+                } else {
+                    (lo.abs().min(hi.abs()), lo.abs().max(hi.abs()))
+                };
+                v + slack >= lo && v - slack <= hi
+            };
+            let diff = |x: f64, y: f64| Some(x - y);
+            let sum = |x: f64, y: f64| Some(x + y);
+            let share = |x: f64, y: f64| (y.abs() > 1e-12).then(|| x / y * 100.0);
+            let change = |x: f64, y: f64| (y.abs() > 1e-12).then(|| (x - y) / y * 100.0);
+            if within(&diff, 1.0)
+                || within(&diff, 100.0)
+                || (i < j && within(&sum, 1.0))
+                || (b.value.abs() > eb && (within(&share, 1.0) || within(&change, 1.0)))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// 表格里含数据数字却没写日期的行（表头和分隔行不算）。
@@ -296,6 +401,44 @@ mod tests {
         assert_eq!(check("0.35 5.12"), [false, false]);
         // 不同结果里的数不能相减
         assert_eq!(check("332.526"), [false]);
+    }
+
+    #[test]
+    fn recomputes_numbers_the_report_worked_out() {
+        // 2026-11-30 B-2 两个模型被判错的几种写法，数字照当时的结构造的。
+        let tools = ToolNumbers::new([
+            "SOFR 2026-11-28  3.95",
+            "EFFR 2026-11-28  3.88",
+            "DTWEXBGS, newest first:\n2026-11-21  123.5978\n2026-10-24  121.116",
+            "debt limit 41100000; total subject to limit 40566000 (millions)",
+            "China, Mainland 2026-09  759500\n2026-08  767140",
+        ]);
+        let trace = |report: &str| trace_report(report, &tools);
+        // 跨两次取数的基点差、隔一个月的涨跌幅、占比、换成亿美元以后的增减和降幅。
+        let report = "SOFR 3.95%，比 EFFR 3.88% 高 7 个基点。\n\
+                      广义美元指数从 121.116 升至 123.5978，上涨 2.05%，涨了 2.4818 点。\n\
+                      受限债务 40,566,000 百万美元，上限 41,100,000 百万美元，剩余 534,000 百万美元，占上限的 1.30%，已用 98.70%。\n\
+                      | 中国大陆 | 7,595.0 亿美元 | 7,671.4 亿美元 | 减少 76.4 亿美元，降幅 1.00% |";
+        let traced = trace(report);
+        assert!(traced.untraceable.is_empty(), "{traced:?}");
+        // 2.4818、534,000 是同一条工具结果里两个数之差，原来就认。
+        assert_eq!(traced.computed, ["7", "2.05", "1.30", "98.70", "76.4", "1.00"]);
+        // 算错的、凭空的照旧追溯不到。
+        assert_eq!(trace("从 121.116 升至 123.5978，上涨 2.15%").untraceable, ["2.15"]);
+        assert_eq!(trace("SOFR 3.95%，EFFR 3.88%，利差 5.12").untraceable, ["5.12"]);
+        // 用到的数不在同一行时不认。
+        let apart = "广义美元指数一个月前是 121.116。\n最新 123.5978。\n据上面两个数计算，一个月上涨 2.05%。";
+        assert_eq!(trace(apart).untraceable, ["2.05"]);
+        // 不另外换单位：百万美元的原值配亿美元的增减不认。
+        assert_eq!(
+            trace("从 767,140 百万美元降到 759,500 百万美元，减少 76.4 亿美元").untraceable,
+            ["76.4"]
+        );
+        // 自己算的数不再拿来算别的：2.05 和 1.00 的差 1.05 不认。
+        assert_eq!(
+            trace("上涨 2.05%，降幅 1.00%，相差 1.05").untraceable,
+            ["2.05", "1.00", "1.05"]
+        );
     }
 
     #[test]

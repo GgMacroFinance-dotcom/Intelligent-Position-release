@@ -49,7 +49,7 @@ WebSocket 接口在 `/ws`。发一条消息：
 启动前可以先检查配置：`ip check --config ip.yaml` 逐项检查模型端点的 key、工具沙箱、数据源、MCP 服务器、外部引擎（Codex、Claude Code）、Slack 令牌和团队上下文能不能用，有失败时退出码为 1。它不发消息、不调模型。用真实账号验收的步骤见[《M2 真实验收手册》](../docs/ip/m2-acceptance.md)。
 
 质量评测：`ip eval --config ip.yaml --set evals/macro-smoke.yaml` 用真实模型跑评测集里的固定问题，每次用一个新的临时数据目录。
-检查项都用程序判定：本轮正常结束、调了取数工具、写了报告、报告里的数字能在工具结果里找到（允许四舍五入、单位换算和两数之差）、
+检查项都用程序判定：本轮正常结束、调了取数工具、写了报告、报告里的数字能在工具结果里找到（允许四舍五入、单位换算和两数之差；报告自己算的涨跌幅、基点差、占比，用同一行写出的两个原值重算对上也算）、
 表格里的数字带观测日期、取不到的写明“未取得”、报告小节齐全。打印每题的结果、花费、token 用量和提示词缓存命中率，`--out` 写 JSON，`--model` 换掉被测岗位的模型。
 全部通过时退出码为 0。宏观评测的第二题要用 FRED，跑之前要设 `WHICHAPI_API_KEY`（见 `../macro-mcp/README.md`）。`evals/macro-smoke.yaml` 只有两个宏观问题，用来发现明显退步，不足以比较模型。比较模型用 `evals/macro.yaml`（16 题，含冒烟的两题；backlog B-2），加 `--model openai/gpt-6-astra` 换研究员的模型；其中一题要 `SEC_USER_AGENT`，中国四题用国家统计局网站，开发容器（境外）连不上，改用托管的 Finance Macro Data API 跑过。2026-11-30 两个模型各跑了一遍（[记录](../docs/ip/evals/2026-11-30-macro-models/README.md)）：判分 luna 10/16、astra 9/16，没通过的大多是报告里自己算的数，astra 每题约 0.23 美元、是 luna 的约 100 倍。结果存在 `docs/ip/evals/`。`evals/memory-follow.yaml` 看员工照不照岗位记忆摘要做：其中 `remember: true` 一步不发问题，马上提炼、合并岗位记忆，再查摘要；这套题要用空的数据库 schema。`evals/progress-accuracy.yaml` 看进度估计准不准：`task: true` 的题当成人派的任务交给员工，员工发卡片时过 `answer_after_secs` 秒按推荐项替人回答，每 0.5 秒记一次主机的进度估计，跑完在实际干活时间的 10%–90% 处对答案，打印汇总表；`--rescore 结果.json`（可以给好几份）用存下的结果重新打分，不调模型。这套题也要用空的 schema。`evals/sub-agent-split.yaml` 看组长会不会派临时小兵（D-59）：`settle: true` 的题在员工这一轮做完后接着等派出去的任务都结项、员工都闲下来、临时小兵都收起，再查最后的回复，花费里算上小兵花的；`first_turn_no_tools` 列出人发问题引起的那一轮里不该成功调用的工具（派完小兵就该结束这一轮，不该查进度）。
 
