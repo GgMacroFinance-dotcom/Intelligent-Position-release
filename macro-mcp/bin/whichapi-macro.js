@@ -21,8 +21,9 @@ Usage:
 Environment:
   MACRO_API_KEY     Bearer key required by the HTTP server (mandatory when binding a non-loopback host)
   SEC_USER_AGENT    "Name contact@example.com", required by get_company_concept
-  WHICHAPI_API_KEY  WhichAPI key. FRED series (get_fred_series, the dollar and USD/CNY snapshot panels)
-                    are read through the WhichAPI hosted service and need it
+  FRED_API_KEY      Your own FRED API key (free at https://fred.stlouisfed.org/docs/api/api_key.html).
+                    FRED series (get_fred_series, the dollar and USD/CNY snapshot panels) need it
+  WHICHAPI_API_KEY  Optional. Without FRED_API_KEY, read FRED through the WhichAPI hosted service instead
   WHICHAPI_URL      WhichAPI service to use (default ${WHICHAPI_DEFAULT_URL})
 `;
 

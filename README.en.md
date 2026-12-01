@@ -64,7 +64,7 @@ Check, then start:
 
 Open `http://127.0.0.1:7878/` and send the macro analyst a message, for example "comment on this month's CPI". The console UI is in Chinese.
 
-Without a WhichAPI key, FRED series cannot be fetched and the analyst writes "not obtained"; the other US sources work. To use a non-OpenAI provider, add an OpenAI-compatible endpoint under `endpoints` in `ip.yaml`.
+FRED series need your own FRED API key ([free](https://fred.stlouisfed.org/docs/api/api_key.html)): `export FRED_API_KEY=...` before starting. Without it the analyst writes "not obtained" for FRED; the other sources work. The WhichAPI hosted service is an optional alternative: `export WHICHAPI_API_KEY=...`. To use a non-OpenAI provider, add an OpenAI-compatible endpoint under `endpoints` in `ip.yaml`.
 
 ## Architecture
 

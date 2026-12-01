@@ -1,6 +1,6 @@
 # Finance Macro Data API（开源版，MCP 服务 + HTTP API + 命令行）
 
-宏观研报岗位取宏观数据用的只读工具包，13 个工具。美国数据来自纽约联储、美国财政部（收益率曲线、TIC、每日国库报表）、Federal Register、SEC，以及经 WhichAPI 托管服务取的 FRED；中国数据来自国家统计局。
+宏观研报岗位取宏观数据用的只读工具包，13 个工具。美国数据来自纽约联储、美国财政部（收益率曲线、TIC、每日国库报表）、Federal Register、SEC，以及 FRED（用你自己的 FRED key 直连官方 API）；中国数据来自国家统计局。
 
 - **零运行时依赖**：只要 Node.js 18.17 或更高版本，不用 `npm install`。
 - **三种用法**：MCP（stdio 或 HTTP）、REST 接口、命令行。
@@ -11,7 +11,7 @@
 | | 托管版（WhichAPI） | 开源版（本目录） |
 | --- | --- | --- |
 | 能力目录 `discover_apis`、`get_api`、`call_api` | 有，187 个免 key API | 没有。它是 WhichAPI 网关代码的打包产物，不随这个包公开 |
-| FRED | 托管服务自己取 | 不直接连 FRED，转发到 WhichAPI 托管服务，要 WhichAPI 的 key |
+| FRED | 托管服务自己取 | 用你自己的 FRED key 直连 FRED 官方 API；没有 FRED key 时可以选择经 WhichAPI 托管服务取 |
 | 中国数据 | 有（同一套统计局工具，which-api PR #14） | 国家统计局 4 个工具：按中文名搜指标、按目录浏览、按指标取数（月度、季度、年度），以及 CPI、PPI、PMI、M2 的快捷入口 |
 | ICE BofA 序列（`BAML` 开头，如投资级、高收益 OAS） | 快照里有三个面板 | 快照里没有这三个面板；序列用 `get_fred_series` 按 id 取，如 `BAMLH0A0HYM2`（高收益 OAS）、`BAMLC0A0CM`（投资级 OAS） |
 
@@ -31,18 +31,19 @@ node macro-mcp/bin/whichapi-macro.js tools
 node macro-mcp/bin/whichapi-macro.js call get_treasury_curve '{"limit":3}'
 ```
 
-没有 WhichAPI 的 key 时，快照里“广义美元指数”和“美元兑人民币”两个面板会报 `requires_configuration`，其余面板照常；快照整体状态是 `partial`。
+没有 FRED key（也没配 WhichAPI key）时，快照里“广义美元指数”和“美元兑人民币”两个面板会报 `requires_configuration`，其余面板照常；快照整体状态是 `partial`。
 
 ## 环境变量
 
 | 变量 | 作用 |
 | --- | --- |
-| `WHICHAPI_API_KEY` | WhichAPI 的 key。`get_fred_series` 和快照里的两个 FRED 面板要它 |
+| `FRED_API_KEY` | 你自己的 FRED API key，在 <https://fred.stlouisfed.org/docs/api/api_key.html> 登录后免费申请（32 位小写字母和数字）。`get_fred_series` 和快照里的两个 FRED 面板要它 |
+| `WHICHAPI_API_KEY` | 可选。没设 `FRED_API_KEY` 时，改经 WhichAPI 托管服务取 FRED。两个都设了时用 `FRED_API_KEY` |
 | `WHICHAPI_URL` | 用哪个 WhichAPI 服务，默认 `https://whichapi-macro.onrender.com`。必须是 https |
 | `SEC_USER_AGENT` | `get_company_concept` 要它，格式 `名字 邮箱`，SEC 要求自动请求带联系方式 |
 | `MACRO_API_KEY` | 用 `serve` 起 HTTP 服务时，客户端要带的 Bearer key（见下文） |
 
-FRED 为什么要经 WhichAPI：FRED 的条款要求用注册 key 的官方 API，不要抓取网页数据。WhichAPI 托管服务持有 FRED 的 key，这个包只把请求转发过去（`GET <WHICHAPI_URL>/v1/tools/get_fred_series`，带 `Authorization: Bearer <WHICHAPI_API_KEY>`）。托管服务冷启动要等 1 分钟左右，转发的超时是 90 秒。
+FRED 的条款要求用官方 API、每个用户用自己注册的 key，不要抓取网页数据，所以这个包默认用你的 `FRED_API_KEY` 直连 `api.stlouisfed.org`。key 只出现在发给 FRED 的请求里，不会进结果和报错。WhichAPI 是可选的另一条路：没设 `FRED_API_KEY`、设了 `WHICHAPI_API_KEY` 时，请求转发到 WhichAPI 托管服务（`GET <WHICHAPI_URL>/v1/tools/get_fred_series`，带 `Authorization: Bearer <WHICHAPI_API_KEY>`），由它用自己的 FRED key 去取。托管服务冷启动要等 1 分钟左右，转发的超时是 90 秒。
 
 ## 工具
 
@@ -51,7 +52,7 @@ FRED 为什么要经 WhichAPI：FRED 的条款要求用注册 key 的官方 API�
 | `macro_snapshot` | 9 个面板：SOFR、EFFR（含目标区间）、广义美元指数、USD/CNY、10 年期美债（含整条曲线和 2s10s）、中国大陆和日本持有美债、债务上限余量、最新 232 公告。每个面板有最新值、观测日期、较前值变化、短序列；失败的面板单独报错 | 下列各来源 |
 | `list_macro_panels` | 面板清单、单位与口径说明（不联网） | — |
 | `get_reference_rates` | SOFR、TGCR、BGCR、EFFR、OBFR 日度，含分位数和成交量 | 纽约联储 |
-| `get_fred_series` | FRED 序列（如 `DGS10`、`T10Y2Y`、`CPIAUCSL`、`UNRATE`），缺失日为 null；ICE BofA 的信用利差序列（`BAML` 开头）也从这里取。`units` 让 FRED 做变换，如 `pc1` 是同比 %，算通胀率用它 | FRED 官方 API，经 WhichAPI |
+| `get_fred_series` | FRED 序列（如 `DGS10`、`T10Y2Y`、`CPIAUCSL`、`UNRATE`），缺失日为 null；ICE BofA 的信用利差序列（`BAML` 开头）也从这里取。`units` 让 FRED 做变换，如 `pc1` 是同比 %，算通胀率用它 | FRED 官方 API（或可选经 WhichAPI） |
 | `get_treasury_curve` | 1 个月到 30 年期面值收益率曲线（2025 年起） | 美国财政部 |
 | `get_tic_holdings` | 某国持有美债、机构债、公司债、股票，月度，单位百万美元 | 财政部 TIC |
 | `get_debt_limit` | 法定上限、受限债务、余量（由每日国库报表推算） | Fiscal Data |
@@ -73,12 +74,11 @@ mcp_servers:
   macro:
     command: node
     args: [../macro-mcp/bin/whichapi-macro.js, mcp]
-    env_inherit: [SEC_USER_AGENT, WHICHAPI_URL]
-    # env_from: { WHICHAPI_API_KEY: WHICHAPI_API_KEY }
+    env_inherit: [SEC_USER_AGENT, FRED_API_KEY, WHICHAPI_API_KEY, WHICHAPI_URL]
     roles: [macro-researcher]
 ```
 
-有 WhichAPI 的 key 时，取消 `env_from` 那一行的注释，并在启动 `ip serve` 前设置 `WHICHAPI_API_KEY`。
+要 FRED 数据时，在启动 `ip serve` 前设置 `FRED_API_KEY`（或者可选的 `WHICHAPI_API_KEY`）。没设也能启动，FRED 的工具报 `requires_configuration`，研究员写“未取得”。
 
 I.P. 启动这个包时不把自己的环境变量交给它，只带 `PATH`、`HOME` 等几个基本变量。上表里的变量要经 `env_inherit`（设了就带过去）或 `env_from`（必须设置）写明才会传进来。
 
@@ -87,10 +87,10 @@ I.P. 启动这个包时不把自己的环境变量交给它，只带 `PATH`、`H
 Claude Code：
 
 ```bash
-claude mcp add whichapi-macro -e WHICHAPI_API_KEY=你的key -- node /path/to/intelligent-position/macro-mcp/bin/whichapi-macro.js mcp
+claude mcp add whichapi-macro -e FRED_API_KEY=你的FRED_key -- node /path/to/intelligent-position/macro-mcp/bin/whichapi-macro.js mcp
 ```
 
-Claude Desktop、Cursor 等支持 stdio MCP 的客户端，配置方式相同：命令 `node`，参数是脚本路径和 `mcp`，环境变量里放 `WHICHAPI_API_KEY`。
+Claude Desktop、Cursor 等支持 stdio MCP 的客户端，配置方式相同：命令 `node`，参数是脚本路径和 `mcp`，环境变量里放 `FRED_API_KEY`。
 
 ## HTTP 服务
 
@@ -112,7 +112,7 @@ node macro-mcp/bin/whichapi-macro.js serve --port 3220
 - 默认只监听 `127.0.0.1`；本机监听时只接受 Host 为 localhost、127.0.0.1 或 [::1] 的请求，并拒绝非本机 Origin（防 DNS 重绑定）。格式错误的请求返回 400，不会让进程退出。
 - 设置 `MACRO_API_KEY` 后，除 `/health` 外都要带 `Authorization: Bearer <key>`。
 - 监听非本机地址（如 `--host 0.0.0.0`）时必须设置 `MACRO_API_KEY`，否则拒绝启动；确实要匿名开放时加 `--allow-anonymous`。
-- 每个 IP 每分钟最多 120 次请求；上游只允许访问上表列出的官方域名，外加 `WHICHAPI_URL` 指向的那一个。
+- 每个 IP 每分钟最多 120 次请求；上游只允许访问上表列出的官方域名，外加设了 key 时的 `api.stlouisfed.org` 或 `WHICHAPI_URL` 指向的那一个。
 
 ## 在代码里直接用
 
@@ -156,4 +156,4 @@ cd macro-mcp && node --test test/*.test.js
 cd macro-mcp && node test/live.js
 ```
 
-设了 `WHICHAPI_API_KEY` 才会测 FRED，设了 `SEC_USER_AGENT` 才会测 SEC。
+设了 `FRED_API_KEY`（或 `WHICHAPI_API_KEY`）才会测 FRED，设了 `SEC_USER_AGENT` 才会测 SEC。

@@ -83,7 +83,7 @@ I.P. 这边实际用到了什么：真实验收和两遍评测里，研究员调
 还没做的（which-api 那边，等人）：
 
 1. ~~**托管服务取 FRED 改走官方 API。**~~ 完成（2026-11-14，which-api PR #13）：托管服务改调 `api.stlouisfed.org`，FRED 的 key 配在 Render 的 `FRED_API_KEY`（`render.yaml` 里 `sync: false`），还加了 `units` 参数；本仓库的开源包随后也把 `units` 转发过去。用维护者的 key 在本机跑过真实调用；Render 上部署后的调用 2026-11-15 直接请求过一次，`get_fred_series` 取到了数（见[发布前清单](release-checklist.md)）。
-2. **给用户发 WhichAPI key。** 托管服务现在只有一个共用的 `MACRO_API_KEY`，没有按用户发 key 的办法。
+2. ~~**给用户发 WhichAPI key。**~~ 不做了（维护者 2026-12-01 定）：托管服务只有一个共用的 `MACRO_API_KEY`，没法按用户发。改成 WhichAPI 只作可选项，0.3.0 起 `get_fred_series` 优先用用户自己的 `FRED_API_KEY` 直连 `api.stlouisfed.org`，没有时才走 WhichAPI。直连这条路只用模拟的 FRED 回复测过。
 
 经 WhichAPI 取 FRED 这条路，写这份核对时只用模拟测过。之后真实跑过：2026-11-14 的评测用本机 `macro-mcp` 经 WhichAPI 取 FRED，配的是真实模型（[记录](evals/2026-11-14-e8/README.md)）。
 

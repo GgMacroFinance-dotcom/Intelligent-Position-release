@@ -49,6 +49,13 @@ export function defaultRoutes(url) {
     const units = u.searchParams.get('units') || undefined;
     return json(whichapiFred(id, [['2026-11-04', v[1]], ['2026-11-03', null], ['2026-10-31', v[0]]], units));
   }
+  if (u.host === 'api.stlouisfed.org' && u.pathname === '/fred/series/observations') {
+    const id = u.searchParams.get('series_id');
+    if (id === 'NOSUCH') return json({ error_code: 400, error_message: 'Bad Request.  The series does not exist.' }, 400);
+    if (u.searchParams.get('api_key') === 'b'.repeat(32)) return json({ error_code: 400, error_message: 'Bad Request.  The value for variable api_key is not registered.  Read https://fred.stlouisfed.org/docs/api/api_key.html' }, 400);
+    const v = { DTWEXBGS: [121.5, 121.67], DEXCHUS: [7.12, 7.1032], DGS10: [4.10, 4.15] }[id] || [1, 1];
+    return json({ units: u.searchParams.get('units') || 'lin', observations: [['2026-11-04', v[1]], ['2026-11-03', '.'], ['2026-10-31', v[0]]].map(([date, value]) => ({ realtime_start: date, realtime_end: date, date, value: String(value) })) });
+  }
   if (u.host === 'home.treasury.gov') return text(treasuryCsv([['11/04/2026', 4.80, 3.62], ['11/05/2026', 4.84, 3.60]]));
   if (u.host === 'ticdata.treasury.gov') return text(ticTxt([['China, Mainland', '41408', '2026-07', 560100, -4100], ['China, Mainland', '41408', '2026-08', 555800, -3200], ['Japan', '42609', '2026-08', 1150000, 2500], ['Japan', '42609', '2026-07', 1148000, 900]]), 'text/plain');
   if (u.host === 'api.fiscaldata.treasury.gov') return json(dts([...dtsDay('2026-11-04'), ...dtsDay('2026-11-03', 0.99)]));
