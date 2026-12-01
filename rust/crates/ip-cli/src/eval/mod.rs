@@ -176,6 +176,8 @@ struct CaseResult {
     tools_used: Vec<String>,
     checks: Vec<Check>,
     untraceable: Vec<String>,
+    /// 报告自己算的数（涨跌幅、基点差、占比……），用报告里写出的两个数重算核对过，算能追溯（`checks::trace_report`）。
+    computed: Vec<String>,
     /// `task` 题：任务的全过程和一路记下的进度估计。
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<progress::Trace>,
@@ -636,6 +638,7 @@ async fn check_case(
         });
     }
     let mut untraceable = Vec::new();
+    let mut computed = Vec::new();
     if case.reply {
         let text = reply.clone().unwrap_or_default();
         checks.push(Check {
@@ -673,28 +676,26 @@ async fn check_case(
     if !case.reply
         && let Some(report) = &report
     {
-        let numbers = checks::numbers(report);
         let tools = checks::ToolNumbers::new(data_outputs.iter().copied());
-        untraceable = numbers
-            .iter()
-            .filter(|n| !tools.traces(n))
-            .map(|n| n.raw.clone())
-            .collect();
-        let ratio = if numbers.is_empty() {
+        let traced = checks::trace_report(report, &tools);
+        let ratio = if traced.total == 0 {
             0.0
         } else {
-            1.0 - untraceable.len() as f64 / numbers.len() as f64
+            1.0 - traced.untraceable.len() as f64 / traced.total as f64
         };
         checks.push(Check {
             name: "数字能在工具结果里找到",
-            pass: !numbers.is_empty() && ratio + 1e-9 >= case.min_traceable,
+            pass: traced.total > 0 && ratio + 1e-9 >= case.min_traceable,
             detail: format!(
-                "{}/{} 个能追溯（要求 ≥{:.0}%）",
-                numbers.len() - untraceable.len(),
-                numbers.len(),
+                "{}/{} 个能追溯，其中 {} 个是自己算的、重算核对过（要求 ≥{:.0}%）",
+                traced.total - traced.untraceable.len(),
+                traced.total,
+                traced.computed.len(),
                 case.min_traceable * 100.0
             ),
         });
+        untraceable = traced.untraceable;
+        computed = traced.computed;
         let rows = checks::table_rows_without_date(report);
         let dates = checks::shared_dates(report, data_outputs.iter().copied());
         checks.push(Check {
@@ -753,6 +754,7 @@ async fn check_case(
         tools_used: unique(&ok_tools),
         checks,
         untraceable,
+        computed,
         progress: trace,
     })
 }
@@ -850,6 +852,7 @@ async fn remember(app: &ip_server::App, case: &Case, model: &str, role: &RoleId)
         tools_used: Vec::new(),
         checks,
         untraceable: Vec::new(),
+        computed: Vec::new(),
         progress: None,
     })
 }
@@ -881,6 +884,9 @@ fn print_case(result: &CaseResult) {
     }
     if !result.untraceable.is_empty() {
         println!("  追溯不到的数字：{}", result.untraceable.join("、"));
+    }
+    if !result.computed.is_empty() {
+        println!("  自己算的、重算对上的数字：{}", result.computed.join("、"));
     }
     if let Some(path) = &result.report_path {
         println!("  报告：{path}");
