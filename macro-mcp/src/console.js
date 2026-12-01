@@ -33,7 +33,7 @@ header{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-
 <body>
 <main>
 <header>
-  <div><h1>WhichAPI Macro</h1><p>美国宏观数据（纽约联储、FRED、财政部、TIC、Federal Register、SEC）的 MCP 服务与 HTTP API 测试页。FRED 序列经 WhichAPI 托管服务取，要在服务端设 WHICHAPI_API_KEY。</p></div>
+  <div><h1>WhichAPI Macro</h1><p>美国宏观数据（纽约联储、FRED、财政部、TIC、Federal Register、SEC）的 MCP 服务与 HTTP API 测试页。FRED 序列用服务端的 FRED_API_KEY 直连 FRED 官方接口；没有的话，可选设 WHICHAPI_API_KEY 经 WhichAPI 托管服务取。</p></div>
   <span class="mono" id="status">检查服务…</span>
 </header>
 

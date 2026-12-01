@@ -102,7 +102,7 @@ export IP_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
 | 情况 | 怎么改 |
 | --- | --- |
 | 没装 bubblewrap | 装上：`sudo apt-get install -y bubblewrap`，或者用上面的 Docker 部署（镜像里带）。不要为了省事把 `sandbox.mode` 改成 `none`，见下面的“无隔离模式” |
-| 没有 WhichAPI 的 key | 不用改。FRED 数据经 WhichAPI 托管服务取，没有 key 时取不到，研究员会写“未取得”；纽约联储、财政部、TIC、Federal Register、SEC 的数据照常。有 key 时取消 `mcp_servers.macro.env_from` 的注释，并 `export WHICHAPI_API_KEY=...` |
+| 没有 FRED 的 key | 不用改。FRED 数据要你自己的 FRED key（[免费申请](https://fred.stlouisfed.org/docs/api/api_key.html)），有了就 `export FRED_API_KEY=...` 再启动；没有时研究员会写“未取得”，纽约联储、财政部、TIC、Federal Register、SEC、国家统计局的数据照常。WhichAPI 托管服务是可选的另一条路：有 WhichAPI 的 key 时 `export WHICHAPI_API_KEY=...` |
 | 不用 OpenAI | 照 `endpoints` 里注释掉的 `deepseek` 写一个 OpenAI 兼容端点，再把各岗位的 `model` 改成 `<端点>/<模型>` |
 
 密钥只放环境变量：

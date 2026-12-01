@@ -33,9 +33,11 @@ export async function referenceRates(p = {}, o = {}) {
   return { source: 'Federal Reserve Bank of New York', url: 'https://www.newyorkfed.org/markets/reference-rates', unit: 'percent', order: 'newest first', cached, records };
 }
 
-// ---------- FRED, through the WhichAPI hosted service ----------
-// This package does not call FRED itself. FRED's terms ask for its registered API instead of scraping, so FRED
-// series are read through the WhichAPI hosted service, which holds the FRED key. Users need a WhichAPI key.
+// ---------- FRED: the user's own FRED key, or optionally the WhichAPI hosted service ----------
+// FRED's terms ask every user of an application to use their own registered API key. With FRED_API_KEY set,
+// this package calls the official FRED API directly. Without it, WHICHAPI_API_KEY is an optional fallback that
+// reads FRED through the WhichAPI hosted service, which holds its own FRED key.
+export const FRED_API_ORIGIN = 'https://api.stlouisfed.org';
 export const WHICHAPI_DEFAULT_URL = 'https://whichapi-macro.onrender.com';
 // FRED-side transformations the WhichAPI service passes to the FRED API (which-api PR #13, 2026-11-14).
 export const FRED_UNITS = {
@@ -62,26 +64,50 @@ export async function fredSeries(p, o = {}) {
   const limit = int(p.limit, 'limit', 1, 5000, 100);
   const units = p.units ?? 'lin';
   if (!Object.hasOwn(FRED_UNITS, units)) throw invalid(`units must be one of ${Object.keys(FRED_UNITS).join(', ')}.`);
-  const svc = whichapiConfig(o.env);
-  if (!svc.key) throw new SourceError('requires_configuration', `FRED series are read through the WhichAPI hosted service. Set WHICHAPI_API_KEY to a WhichAPI key (service: ${svc.base}).`);
+  const env = o.env ?? process.env;
+  const q = { id, start, end: p.end_date, limit, units };
+  if (env.FRED_API_KEY) return fredDirect(q, env.FRED_API_KEY, o);
+  const svc = whichapiConfig(env);
+  if (!svc.key) throw new SourceError('requires_configuration', 'FRED series need a FRED API key. Set FRED_API_KEY (free at https://fred.stlouisfed.org/docs/api/api_key.html), or optionally WHICHAPI_API_KEY to read FRED through the WhichAPI hosted service.');
+  return fredViaWhichapi(q, svc, o);
+}
+
+const fredResult = (q, records, cached, via) => ({
+  source: 'Federal Reserve Bank of St. Louis (FRED)', url: `https://fred.stlouisfed.org/series/${q.id}`, via, series_id: q.id, order: 'newest first',
+  ...(q.units !== 'lin' ? { units: q.units, transformation: FRED_UNITS[q.units] } : {}),
+  note: `Values are in the series units${q.units !== 'lin' ? `, transformed by FRED (${FRED_UNITS[q.units]})` : ''}; null means FRED marks the day as missing.${via === FRED_API_ORIGIN ? '' : ' Read through the WhichAPI service.'} ${FRED_NOTICE}`,
+  cached, records,
+});
+
+/** The official FRED API with the user's own key. The key only goes into the request to FRED, never into results or errors. */
+async function fredDirect(q, key, o) {
+  // FRED keys are 32 lower-case letters and digits; anything else would only be refused by FRED.
+  if (!/^[a-z0-9]{32}$/.test(key)) throw new SourceError('requires_configuration', 'FRED_API_KEY is not a FRED API key (32 lower-case letters and digits).');
+  const url = new URL(`${FRED_API_ORIGIN}/fred/series/observations`);
+  url.searchParams.set('series_id', q.id); url.searchParams.set('api_key', key); url.searchParams.set('file_type', 'json');
+  url.searchParams.set('observation_start', q.start); url.searchParams.set('sort_order', 'desc'); url.searchParams.set('limit', String(q.limit));
+  if (q.end) url.searchParams.set('observation_end', q.end);
+  if (q.units !== 'lin') url.searchParams.set('units', q.units);
+  const { data, cached } = await getJson(url.href, { ttlSeconds: 3600, ...o, allowOrigin: FRED_API_ORIGIN, fredErrors: true });
+  if (!Array.isArray(data?.observations)) throw new SourceError('mapping_failed', 'Unexpected FRED API response.');
+  const records = data.observations.filter((r) => r && DATE.test(r.date)).slice(0, q.limit).map((r) => ({ observation_date: r.date, value: num(r.value) }));
+  return fredResult(q, records, cached, FRED_API_ORIGIN);
+}
+
+async function fredViaWhichapi(q, svc, o) {
   const url = new URL(`${svc.base}/v1/tools/get_fred_series`);
-  url.searchParams.set('series_id', id); url.searchParams.set('start_date', start); url.searchParams.set('limit', String(limit));
-  if (p.end_date) url.searchParams.set('end_date', p.end_date);
+  url.searchParams.set('series_id', q.id); url.searchParams.set('start_date', q.start); url.searchParams.set('limit', String(q.limit));
+  if (q.end) url.searchParams.set('end_date', q.end);
   // Only sent when asked for, so default calls also work against a WhichAPI service older than PR #13.
-  if (units !== 'lin') url.searchParams.set('units', units);
+  if (q.units !== 'lin') url.searchParams.set('units', q.units);
   if (o.maxAgeSeconds !== undefined) url.searchParams.set('max_age_seconds', String(o.maxAgeSeconds));
   // The free hosting tier sleeps when idle and takes about a minute to wake up.
   const { data, cached } = await getJson(url.href, { ttlSeconds: 3600, timeoutMs: 90000, ...o, allowOrigin: svc.origin, relayErrors: true, headers: { Authorization: `Bearer ${svc.key}` } });
-  if (data?.series_id !== id || !Array.isArray(data.records)) throw new SourceError('mapping_failed', 'Unexpected reply from the WhichAPI service for this FRED series.');
+  if (data?.series_id !== q.id || !Array.isArray(data.records)) throw new SourceError('mapping_failed', 'Unexpected reply from the WhichAPI service for this FRED series.');
   // A service that ignored units would hand back levels labelled as a transformation; refuse instead.
-  if (units !== 'lin' && data.units !== units) throw new SourceError('mapping_failed', `The WhichAPI service did not apply units=${units}; it may be older than this package.`);
-  const records = data.records.filter((r) => r && DATE.test(r.observation_date)).slice(0, limit).map((r) => ({ observation_date: r.observation_date, value: num(r.value) }));
-  return {
-    source: 'Federal Reserve Bank of St. Louis (FRED)', url: `https://fred.stlouisfed.org/series/${id}`, via: svc.base, series_id: id, order: 'newest first',
-    ...(units !== 'lin' ? { units, transformation: FRED_UNITS[units] } : {}),
-    note: `Values are in the series units${units !== 'lin' ? `, transformed by FRED (${FRED_UNITS[units]})` : ''}; null means FRED marks the day as missing. Read through the WhichAPI service. ${FRED_NOTICE}`,
-    cached: cached || Boolean(data.cached), records,
-  };
+  if (q.units !== 'lin' && data.units !== q.units) throw new SourceError('mapping_failed', `The WhichAPI service did not apply units=${q.units}; it may be older than this package.`);
+  const records = data.records.filter((r) => r && DATE.test(r.observation_date)).slice(0, q.limit).map((r) => ({ observation_date: r.observation_date, value: num(r.value) }));
+  return fredResult(q, records, cached || Boolean(data.cached), svc.base);
 }
 
 // ---------- US Treasury daily par yield curve ----------

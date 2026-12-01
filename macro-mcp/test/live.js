@@ -1,12 +1,12 @@
 // Live acceptance: calls every tool once against the real upstreams (no mocks, cache bypassed).
 // Usage: node test/live.js
-//   set WHICHAPI_API_KEY to include FRED (get_fred_series and the dollar and USD/CNY snapshot panels),
+//   set FRED_API_KEY (or WHICHAPI_API_KEY) to include FRED (get_fred_series and the dollar and USD/CNY snapshot panels),
 //   set SEC_USER_AGENT to include get_company_concept.
 import { callTool } from '../src/tools.js';
 
-const hasKey = Boolean(process.env.WHICHAPI_API_KEY);
+const hasKey = Boolean(process.env.FRED_API_KEY || process.env.WHICHAPI_API_KEY);
 const cases = [
-  // Without a WhichAPI key the two FRED panels fail and the snapshot is partial.
+  // Without a FRED or WhichAPI key the two FRED panels fail and the snapshot is partial.
   ['macro_snapshot', { max_age_seconds: 0 }, (d) => d.status === (hasKey ? 'ok' : 'partial')],
   ['get_reference_rates', { rate: 'SOFR', observations: 3 }, (d) => d.records.length === 3 && typeof d.records[0].rate_percent === 'number'],
   ['get_treasury_curve', { limit: 2 }, (d) => d.records.length > 0 && typeof d.records[0].yields['10Y'] === 'number'],
@@ -30,7 +30,7 @@ for (const [name, args, check] of cases) {
   if (!ok) failed++;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${Date.now() - started}ms\n${r.content[0].text.split('\n').slice(0, 14).map((l) => '  ' + l).join('\n')}`);
 }
-if (!hasKey) console.log('SKIP get_fred_series (set WHICHAPI_API_KEY)');
+if (!hasKey) console.log('SKIP get_fred_series (set FRED_API_KEY or WHICHAPI_API_KEY)');
 if (!process.env.SEC_USER_AGENT) console.log('SKIP get_company_concept (set SEC_USER_AGENT)');
 console.log(`${cases.length - failed}/${cases.length} passed`);
 process.exitCode = failed ? 1 : 0;

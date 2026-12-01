@@ -26,6 +26,34 @@ test('New York Fed rates map percentiles and the EFFR target range', async () =>
 const keyed = { env: { WHICHAPI_API_KEY: 'k-test' } };
 const replyJson = (body, status) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+const fredKey = 'a'.repeat(32);
+
+test('FRED with the user\'s own key calls the official API directly, and the key stays out of the result', async () => {
+  const m = mockFetch();
+  try {
+    const r = await src.fredSeries({ series_id: 'dgs10', start_date: '2026-10-01', limit: 3, units: 'pc1' }, { env: { FRED_API_KEY: fredKey, WHICHAPI_API_KEY: 'k-test' } });
+    assert.equal(m.calls.length, 1);
+    const u = new URL(m.calls[0].href);
+    assert.equal(u.origin + u.pathname, 'https://api.stlouisfed.org/fred/series/observations');
+    assert.deepEqual(['series_id', 'api_key', 'file_type', 'observation_start', 'sort_order', 'limit', 'units'].map((k) => u.searchParams.get(k)), ['DGS10', fredKey, 'json', '2026-10-01', 'desc', '3', 'pc1']);
+    assert.deepEqual(r.records, [{ observation_date: '2026-11-04', value: 4.15 }, { observation_date: '2026-11-03', value: null }, { observation_date: '2026-10-31', value: 4.1 }]);
+    assert.deepEqual([r.via, r.units, r.series_id], ['https://api.stlouisfed.org', 'pc1', 'DGS10']);
+    assert.doesNotMatch(JSON.stringify(r), new RegExp(fredKey));
+    assert.doesNotMatch(r.note, /WhichAPI/);
+  } finally { m.restore(); }
+});
+
+test('FRED direct: bad key format is refused locally, FRED errors are mapped without echoing the key', async () => {
+  const m = mockFetch();
+  try {
+    await rejectsWith(src.fredSeries({ series_id: 'DGS10' }, { env: { FRED_API_KEY: 'not-a-key' } }), 'requires_configuration');
+    assert.equal(m.calls.length, 0);
+    await assert.rejects(src.fredSeries({ series_id: 'NOSUCH' }, { env: { FRED_API_KEY: fredKey } }), (e) => e.code === 'invalid_request' && /series does not exist/.test(e.message));
+    const bad = 'b'.repeat(32);
+    await assert.rejects(src.fredSeries({ series_id: 'DGS10' }, { env: { FRED_API_KEY: bad } }), (e) => e.code === 'requires_configuration' && !e.message.includes(bad));
+  } finally { m.restore(); }
+});
+
 test('FRED goes through the WhichAPI service with the key, newest first, nulls kept', async () => {
   const m = mockFetch();
   try {
@@ -70,7 +98,7 @@ test('FRED units are forwarded only when asked for, and a service that ignores t
   try { await rejectsWith(src.fredSeries({ series_id: 'CPIAUCSL', units: 'pc1' }, keyed), 'mapping_failed'); } finally { old.restore(); }
 });
 
-test('FRED refuses without a key and bad input, and never calls FRED directly', async () => {
+test('FRED refuses without any key and bad input, and only calls FRED with the user\'s own key', async () => {
   const m = mockFetch();
   try {
     await rejectsWith(src.fredSeries({ series_id: 'DGS10' }, { env: {} }), 'requires_configuration');

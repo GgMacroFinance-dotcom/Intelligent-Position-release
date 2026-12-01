@@ -7,15 +7,15 @@ import { SourceError } from './upstream.js';
 export const GROUPS = { funding: 'Funding rates', dollar: 'Dollar and FX', curve: 'Treasury curve', holdings: 'Foreign holdings', fiscal: 'Debt limit', policy: 'Trade and export notices' };
 
 const daysBefore = (now, days) => new Date(now.getTime() - days * 86400000).toISOString().slice(0, 10);
-const fredPanel = (id, label, series, group, unit, note) => ({ id, group, label, unit, note, source: 'FRED (via WhichAPI)', run: (now, o) => src.fredSeries({ series_id: series, start_date: daysBefore(now, 120), limit: 60 }, o), points: (r) => r.records.map((x) => [x.observation_date, x.value]) });
+const fredPanel = (id, label, series, group, unit, note) => ({ id, group, label, unit, note, source: 'FRED', run: (now, o) => src.fredSeries({ series_id: series, start_date: daysBefore(now, 120), limit: 60 }, o), points: (r) => r.records.map((x) => [x.observation_date, x.value]) });
 const rates = (rate) => (now, o) => src.referenceRates({ rate, observations: 30 }, o);
 
 export const PANELS = [
   { id: 'sofr', group: 'funding', label: 'SOFR', unit: '%', source: 'New York Fed', note: 'Secured Overnight Financing Rate, published about 08:00 ET for the previous business day.', run: rates('SOFR'), points: (r) => r.records.map((x) => [x.effective_date, x.rate_percent]) },
   { id: 'effr', group: 'funding', label: 'Effective fed funds rate', unit: '%', source: 'New York Fed', note: 'Includes the FOMC target range in extras.', run: rates('EFFR'), points: (r) => r.records.map((x) => [x.effective_date, x.rate_percent]),
     extras: (r) => { const x = r.records[0]; return x && x.target_rate_from !== null ? { target_range: [x.target_rate_from, x.target_rate_to] } : {}; } },
-  fredPanel('broad_dollar', 'Nominal broad US dollar index', 'DTWEXBGS', 'dollar', 'index', 'Federal Reserve trade-weighted index (Jan 2006 = 100). Not ICE DXY. Needs WHICHAPI_API_KEY.'),
-  fredPanel('usd_cny', 'USD/CNY', 'DEXCHUS', 'dollar', 'CNY per USD', 'Federal Reserve H.10 noon buying rate in New York. Needs WHICHAPI_API_KEY.'),
+  fredPanel('broad_dollar', 'Nominal broad US dollar index', 'DTWEXBGS', 'dollar', 'index', 'Federal Reserve trade-weighted index (Jan 2006 = 100). Not ICE DXY. Needs FRED_API_KEY (or WHICHAPI_API_KEY).'),
+  fredPanel('usd_cny', 'USD/CNY', 'DEXCHUS', 'dollar', 'CNY per USD', 'Federal Reserve H.10 noon buying rate in New York. Needs FRED_API_KEY (or WHICHAPI_API_KEY).'),
   { id: 'ust_10y', group: 'curve', label: 'US Treasury 10-year par yield', unit: '%', source: 'US Treasury', note: 'The full latest curve and the 2s10s slope are in extras.',
     run: (now, o) => curveWithPriorYear(now, o), points: (r) => r.records.map((x) => [x.date, x.yields['10Y']]),
     extras: (r) => { const y = r.records[0]?.yields; if (!y) return {}; return { curve_date: r.records[0].date, curve: Object.fromEntries(Object.entries(y).filter(([, v]) => v !== null)), ...(y['2Y'] !== null && y['10Y'] !== null ? { slope_2s10s_pct_pts: round(y['10Y'] - y['2Y']) } : {}) }; } },

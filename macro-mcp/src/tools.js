@@ -14,7 +14,7 @@ const lines = (r, pick, n = 5) => r.records.slice(0, n).map(pick).join('\n');
 export const TOOLS = [
   {
     name: 'macro_snapshot', title: 'Macro snapshot',
-    description: `Latest US macro dashboard in one call: SOFR, EFFR (with target range), broad dollar index and USD/CNY (these two need WHICHAPI_API_KEY), 10-year Treasury (with full curve and 2s10s), mainland China and Japan Treasury holdings, debt-limit room, latest Section 232 notices. Each panel has value, as_of (source date), change vs previous observation and a short series. Failed panels are reported individually. Panel ids: ${PANEL_IDS.join(', ')}.`,
+    description: `Latest US macro dashboard in one call: SOFR, EFFR (with target range), broad dollar index and USD/CNY (these two need FRED_API_KEY, or optionally WHICHAPI_API_KEY), 10-year Treasury (with full curve and 2s10s), mainland China and Japan Treasury holdings, debt-limit room, latest Section 232 notices. Each panel has value, as_of (source date), change vs previous observation and a short series. Failed panels are reported individually. Panel ids: ${PANEL_IDS.join(', ')}.`,
     inputSchema: obj({ panels: { type: 'array', items: { type: 'string', enum: PANEL_IDS }, minItems: 1, description: 'Subset of panels; default all.' } }),
     run: async (a) => { const s = await snapshot({ panels: a.panels, maxAgeSeconds: a.max_age_seconds }); return { text: formatSnapshot(s), data: s, isError: s.status === 'error' }; },
   },
@@ -32,7 +32,7 @@ export const TOOLS = [
   },
   {
     name: 'get_fred_series', title: 'FRED series',
-    description: 'Observations of a public FRED series, newest first, read through the WhichAPI hosted service (needs WHICHAPI_API_KEY). units transforms on FRED\'s side, e.g. pc1 = percent change from a year ago: use it for inflation rates instead of computing them. Examples: DGS10, T10Y2Y, SOFR, CPIAUCSL, UNRATE, DTWEXBGS (broad dollar, not DXY), DEXCHUS (CNY per USD). ICE BofA credit series work too, e.g. BAMLH0A0HYM2 (high yield OAS), BAMLC0A0CM (investment grade OAS). Missing days are null.',
+    description: 'Observations of a public FRED series, newest first, from the official FRED API with the user\'s own FRED_API_KEY (or, optionally, through the WhichAPI hosted service with WHICHAPI_API_KEY). units transforms on FRED\'s side, e.g. pc1 = percent change from a year ago: use it for inflation rates instead of computing them. Examples: DGS10, T10Y2Y, SOFR, CPIAUCSL, UNRATE, DTWEXBGS (broad dollar, not DXY), DEXCHUS (CNY per USD). ICE BofA credit series work too, e.g. BAMLH0A0HYM2 (high yield OAS), BAMLC0A0CM (investment grade OAS). Missing days are null.',
     inputSchema: obj({ series_id: { type: 'string', pattern: '^[A-Za-z0-9_]{1,40}$' }, start_date: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'Default: one year ago.' }, end_date: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, limit: { type: 'integer', minimum: 1, maximum: 5000, default: 100 }, units: { type: 'string', enum: Object.keys(src.FRED_UNITS), default: 'lin', description: 'FRED transformation: lin levels, chg change, ch1 change from a year ago, pch percent change, pc1 percent change from a year ago, pca compounded annual rate, cch/cca continuously compounded, log natural log.' } }, ['series_id']),
     run: async (a) => { const r = await src.fredSeries(a, { maxAgeSeconds: a.max_age_seconds }); return { text: `${r.series_id}, newest first (${r.records.length} observations):\n` + lines(r, (x) => `${x.observation_date}  ${x.value ?? 'missing'}`, 10), data: r }; },
   },

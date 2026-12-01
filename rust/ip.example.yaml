@@ -108,7 +108,7 @@ roles:
          通胀率等同比、环比数据用 get_fred_series 的 units 让 FRED 算（如 CPIAUCSL 加 units=pc1 是同比 %），不要自己算。
          利差用现成的序列（如 T10Y2Y 是 10 年减 2 年），不要拿两个序列自己相减；算区间变化时，首尾两个值要来自同一个序列，
          比如 FRED 的 DGS10 和财政部曲线口径不同，不能混着减。
-         get_fred_series 报 requires_configuration 时，说明没配 WhichAPI 的 key，FRED 数据写“未取得”。
+         get_fred_series 报 requires_configuration 时，说明没配 FRED 的 key，FRED 数据写“未取得”。
          中国数据用国家统计局的工具：CPI、PPI 同比，制造业 PMI，M2 用 get_china_series；其他指标先用
          search_china_indicators 按中文名找（搜不到就用 browse_china_catalog 一层层找），再用 get_china_indicator 取数。
          get_china_indicator 的值是统计局原样，“上年同月=100”的指数要减 100 才是同比 %，引用时写明口径。
@@ -293,16 +293,16 @@ mcp_servers:
   # Finance Macro Data API：10 个宏观数据工具（美国：纽约联储、美国财政部、TIC、Federal Register、SEC、FRED；中国：国家统计局），
   # 代码在仓库根目录的 macro-mcp/（MIT），本机启动，要 Node.js 18.17 以上。见 macro-mcp/README.md。
   # 路径相对于启动 ip serve 时所在的目录，按快速开始在 rust/ 下启动时就是下面这样。
-  # FRED 序列经 WhichAPI 托管服务取，要 WhichAPI 的 key：有 key 时取消 env_from 的注释，并 export WHICHAPI_API_KEY=...。
-  # 没有 key 也能启动，其余 8 个工具照常可用。get_company_concept 要 SEC_USER_AGENT（“名字 邮箱”），设了就带过去。
+  # FRED 序列用你自己的 FRED key 直连官方接口：到 https://fred.stlouisfed.org/docs/api/api_key.html 免费申请，export FRED_API_KEY=...。
+  # WhichAPI 托管服务是可选的另一条路：没有 FRED key、有 WhichAPI 的 key 时 export WHICHAPI_API_KEY=...。两个都设时用 FRED key。
+  # 两个 key 都没有也能启动，其余工具照常可用。get_company_concept 要 SEC_USER_AGENT（“名字 邮箱”），设了就带过去。
   macro:
     command: node
     args: [../macro-mcp/bin/whichapi-macro.js, mcp]
-    env_inherit: [SEC_USER_AGENT, WHICHAPI_URL]
-    # env_from: { WHICHAPI_API_KEY: WHICHAPI_API_KEY }
+    env_inherit: [SEC_USER_AGENT, FRED_API_KEY, WHICHAPI_API_KEY, WHICHAPI_URL]
     roles: [macro-researcher]         # 省略表示所有岗位都能用
-    timeout_secs: 120                 # 单次调用和启动握手的超时；FRED 经 WhichAPI 冷启动要等 1 分钟左右
-  # 也可以直接连 WhichAPI 托管服务（要 WhichAPI 的 key；托管版另有 API 目录工具）：
+    timeout_secs: 120                 # 单次调用和启动握手的超时；经 WhichAPI 取 FRED 时托管服务冷启动要等 1 分钟左右
+  # 可选：也可以直接连 WhichAPI 托管服务（要 WhichAPI 的 key；托管版另有 API 目录工具）：
   # macro:
   #   url: https://whichapi-macro.onrender.com/mcp
   #   bearer_token_env: WHICHAPI_API_KEY

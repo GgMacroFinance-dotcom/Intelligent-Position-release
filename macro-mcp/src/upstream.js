@@ -1,7 +1,7 @@
 // Read-only HTTPS requests with a timeout, a size cap, an origin allowlist and a small in-memory cache.
 // Requests are GETs, except a source whose query endpoint only takes POST with a JSON body (the NBS database):
 // that POST only reads, and its body is part of the cache key.
-// FRED is not on the list: FRED series are read through the WhichAPI hosted service (see fredSeries in sources.js).
+// FRED is not on the list: fredSeries in sources.js adds it (or the WhichAPI service) for its own calls only.
 
 export const USER_AGENT = 'WhichAPI-Macro/0.1 (read-only public data)';
 const MAX_BYTES = 16 * 1024 * 1024;
@@ -32,9 +32,10 @@ export function clearCache() { cache.clear(); }
  * Fetch text from an allowlisted origin.
  * `allowOrigin` adds one more https origin for this call (the configured WhichAPI service). With `relayErrors`,
  * a failed response whose JSON body is `{"error":{"code","message"}}` is rethrown with that code and message.
+ * With `fredErrors`, a failed FRED API response is mapped from FRED's `{"error_code","error_message"}`.
  * @param {string} href
  * With `jsonBody`, the request is a POST carrying that value as JSON.
- * @param {{accept?:string,ttlSeconds?:number,headers?:Record<string,string>,timeoutMs?:number,maxAgeSeconds?:number,allowOrigin?:string,relayErrors?:boolean,jsonBody?:unknown}} [options]
+ * @param {{accept?:string,ttlSeconds?:number,headers?:Record<string,string>,timeoutMs?:number,maxAgeSeconds?:number,allowOrigin?:string,relayErrors?:boolean,fredErrors?:boolean,jsonBody?:unknown}} [options]
  * @returns {Promise<{text:string,contentType:string,cached:boolean}>}
  */
 export async function getText(href, options = {}) {
@@ -64,6 +65,7 @@ export async function getText(href, options = {}) {
     throw new SourceError('upstream_error', `Could not reach ${url.host}.`, true);
   }
   if (!response.ok && options.relayErrors) await relayError(url, response);
+  if (!response.ok && options.fredErrors) await fredError(url, response);
   if (response.status === 404) throw new SourceError('not_found', `${url.host} returned 404 for this request.`);
   if (response.status === 429) throw new SourceError('rate_limited', `${url.host} is rate limiting requests. Try again later.`, true);
   if (!response.ok) throw new SourceError('upstream_error', `${url.host} returned HTTP ${response.status}.`, response.status >= 500);
@@ -103,6 +105,23 @@ async function relayError(url, response) {
   if (e && typeof e.code === 'string' && typeof e.message === 'string') {
     throw new SourceError(e.code, `${url.host}: ${e.message}`, Boolean(e.retryable));
   }
+}
+
+/**
+ * Map a FRED API error. FRED answers 400 with `{"error_code":400,"error_message":"Bad Request. ..."}` for an unknown
+ * series or a bad key. The message names the variable, not its value; lower-case 32-character runs are still masked
+ * so a key could never be echoed back.
+ * @param {URL} url @param {Response} response
+ */
+async function fredError(url, response) {
+  if (response.status === 429 || response.status >= 500) return;
+  let message = '';
+  try { message = String(JSON.parse((await response.text()).slice(0, 65536))?.error_message ?? ''); } catch { /* fall through */ }
+  message = message.replace(/[a-z0-9]{32}/g, '…').slice(0, 300);
+  if (/api_key/i.test(message) || response.status === 401 || response.status === 403) {
+    throw new SourceError('requires_configuration', `FRED rejected FRED_API_KEY (HTTP ${response.status}). Check the key.`);
+  }
+  if (response.status >= 400 && response.status < 500) throw new SourceError('invalid_request', `FRED: ${message || `HTTP ${response.status}`}`);
 }
 
 /** @param {string} href @param {Parameters<typeof getText>[1]} [options] */
