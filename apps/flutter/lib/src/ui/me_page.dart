@@ -1,4 +1,5 @@
-// “我”页：连的哪台主机、这台设备叫什么、什么权限，这台设备的通知设置，断开并忘掉主机。
+// 这台设备的通知设置和锁屏推送开关，放在设置的“通知”一页（shell/settings.dart）。
+// 原来手机上的“我”页 2026-12-01 随旧导航删掉了（F-28），主机、设备、权限、断开在设置“通用”。
 
 import 'package:flutter/material.dart';
 
@@ -7,78 +8,7 @@ import '../l10n/l10n.dart';
 import '../push/lock_push.dart';
 import '../protocol/client.dart';
 import '../protocol/models.dart';
-import 'admin/devices_page.dart';
-import 'admin/memory_page.dart';
-import 'admin/rules_page.dart';
-import 'admin/schedules_page.dart';
 import 'common.dart';
-
-class MePage extends StatelessWidget {
-  const MePage({super.key});
-
-  Future<void> _forget(BuildContext context) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tr('断开并忘掉这台主机？')),
-        content: Text(tr('这台设备的令牌会从本机删掉，要再连得重新配对。主机那边的设备记录还在，要在控制台“设备”页吊销。')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('断开并忘掉'))),
-        ],
-      ),
-    );
-    if (ok == true && context.mounted) await AppScope.read(context).forgetHost();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    final host = state.host;
-    final me = state.me;
-    final status = switch (state.status) {
-      ConnStatus.open => tr('已连接'),
-      ConnStatus.connecting => tr('正在连接…'),
-      ConnStatus.closed => state.rejected != null ? tr('被主机拒绝') : tr('断开了，正在重连'),
-    };
-    return ListView(
-      children: [
-        ListTile(title: Text(tr('主机')), subtitle: SelectableText(host?.address.text ?? '—')),
-        ListTile(title: Text(tr('连接')), subtitle: Text(status)),
-        ListTile(title: Text(tr('设备名')), subtitle: Text(me?.device?.name ?? host?.deviceName ?? '—')),
-        ListTile(
-          title: Text(tr('权限')),
-          subtitle: Text(
-            me == null
-                ? '—'
-                : tr('{scope}。路由规则、定时任务、记忆和设备管理要“管理”权限，在控制台“设备”页给', {
-                    'scope': '${me.scope.label}${me.device == null ? tr('（共用令牌）') : ''}',
-                  }),
-          ),
-        ),
-        ListTile(
-          title: Text(tr('协议版本')),
-          subtitle: Text(
-            tr('App {app}，主机 {host}', {'app': kProtocol, 'host': state.serverProtocol ?? '—'}) +
-                (state.outdated ? tr('（不一致，请升级）') : ''),
-          ),
-        ),
-        if (state.isAdmin) ...[const Divider(), const AdminSection()],
-        const Divider(),
-        const NotifySection(),
-        const Divider(),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: OutlinedButton.icon(
-            onPressed: host == null ? null : () => _forget(context),
-            icon: const Icon(Icons.link_off),
-            label: Text(tr('断开并忘掉这台主机')),
-          ),
-        ),
-      ],
-    );
-  }
-}
 
 /// 明早 8 点（本地时间）。
 int nextMorning(DateTime now) {
@@ -222,60 +152,4 @@ class LockPushTile extends StatelessWidget {
       );
     },
   );
-}
-
-/// “管理”权限才有的几页（F-18），从“我”页进去。日常权限的设备看不到这一节，主机那边也会拒绝这些请求。
-class AdminSection extends StatelessWidget {
-  const AdminSection({super.key});
-
-  void _push(BuildContext context, String title, Widget page) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: page,
-      ),
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Text(tr('管理'), style: theme.textTheme.titleMedium),
-        ),
-        ListTile(
-          leading: const Icon(Icons.devices_outlined),
-          title: Text(tr('设备')),
-          subtitle: Text(tr('添加设备、改权限、吊销')),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _push(context, tr('设备'), const DevicesPage()),
-        ),
-        ListTile(
-          leading: const Icon(Icons.schedule_outlined),
-          title: Text(tr('定时任务')),
-          subtitle: Text(tr('看下次和上次运行，立即运行一次')),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _push(context, tr('定时任务'), const SchedulesPage()),
-        ),
-        ListTile(
-          leading: const Icon(Icons.psychology_outlined),
-          title: Text(tr('记忆')),
-          subtitle: Text(tr('决策者笔记、岗位记忆摘要、更正、各对话的记忆')),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _push(context, tr('记忆'), const MemoryPage()),
-        ),
-        ListTile(
-          leading: const Icon(Icons.alt_route),
-          title: Text(tr('路由规则')),
-          subtitle: Text(tr('试一试、规则草案、编辑规则')),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _push(context, tr('路由规则'), const RulesPage()),
-        ),
-      ],
-    );
-  }
 }

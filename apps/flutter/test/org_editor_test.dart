@@ -39,8 +39,7 @@ Harness _admin() {
 Future<void> _openRoles(Harness h, WidgetTester tester) async {
   await h.savePaired();
   await h.start(tester);
-  await tester.tap(find.text('岗位'));
-  await tester.pumpAndSettle();
+  await h.openPanel(tester, '岗位');
 }
 
 void main() {

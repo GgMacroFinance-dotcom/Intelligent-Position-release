@@ -12,7 +12,6 @@ import 'package:ip_app/src/protocol/models.dart';
 import 'package:ip_app/src/push/lock_push.dart';
 import 'package:ip_app/src/qr/scanner.dart';
 import 'package:ip_app/src/storage.dart';
-import 'package:ip_app/src/ui/me_page.dart';
 import 'package:ip_app/src/ui/shell/cosmos.dart';
 
 import 'fake_host.dart';
@@ -66,14 +65,48 @@ class Harness {
       HostStore(secrets)
           .save(HostEntry(address: HostAddress.parse('https://ip.example.com'), deviceName: '张三的手机'), 'ipd_abc');
 
-  /// 在“我”页里往下滚到 `finder`（后面的主界面里也有能滚的列表，要指定“我”页的）。
-  /// 宽窗口里“我”是设置弹窗，不用滚。
+  /// 打开设置（底栏左下角的“我”）。手机上设置先是一张目录，传 [page]（“通用”“通知”“设备”……）点进那一页；
+  /// 宽窗口里目录在左边，同样点一下。
+  Future<void> openSettings(WidgetTester tester, {String? page}) async {
+    await tester.tap(find.byTooltip('我').first);
+    await tester.pumpAndSettle();
+    if (page == null) return;
+    final compact = find.byKey(const ValueKey('settings-compact'));
+    final item = compact.evaluate().isNotEmpty
+        ? find.descendant(of: compact, matching: find.text(page)).first
+        : find.text(page).hitTestable().first;
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+  }
+
+  /// 打开天穹右下角的“面板”，切到 [section]（“待办”“对话”“任务”“岗位”）。手机上左栏是抽屉，先打开。
+  Future<void> openPanel(WidgetTester tester, String section) async {
+    await tester.tap(find.byKey(const ValueKey('panel-bubble')));
+    await tester.pumpAndSettle();
+    final menu = find.byKey(const ValueKey('sheet-menu'));
+    if (menu.evaluate().isNotEmpty) {
+      await tester.tap(menu.first);
+      await tester.pumpAndSettle();
+    }
+    final key = switch (section) {
+      '待办' => 'inbox',
+      '对话' => 'chat',
+      '任务' => 'tasks',
+      '岗位' => 'roles',
+      _ => throw ArgumentError(section),
+    };
+    await tester.tap(find.byKey(ValueKey('panel-section-$key')));
+    await tester.pumpAndSettle();
+  }
+
+  /// 在设置里往下滚到 `finder`（手机上设置整屏，内容可能在屏幕外）。宽窗口不用滚。
   Future<void> scrollMe(WidgetTester tester, Finder finder) async {
-    if (find.byType(MePage).evaluate().isEmpty) return;
+    final compact = find.byKey(const ValueKey('settings-compact'));
+    if (compact.evaluate().isEmpty) return;
     await tester.scrollUntilVisible(
       finder,
       200,
-      scrollable: find.descendant(of: find.byType(MePage), matching: find.byType(Scrollable)).first,
+      scrollable: find.descendant(of: compact, matching: find.byType(Scrollable)).first,
     );
     // 列表提前建好了屏幕外的一截，找得到不等于看得见：再滚到它整个露出来。
     await tester.ensureVisible(finder);

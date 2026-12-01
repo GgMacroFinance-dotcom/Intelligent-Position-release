@@ -794,9 +794,13 @@ class _CelestialPickerRows extends StatelessWidget {
       ],
     );
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [buildRow(row1, 0), const SizedBox(height: 8), buildRow(row2, row1.length)],
+    // 手机上弹窗比 440 窄，一排五颗放不下时整体等比缩小，不换行、不溢出。
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [buildRow(row1, 0), const SizedBox(height: 8), buildRow(row2, row1.length)],
+      ),
     );
   }
 }

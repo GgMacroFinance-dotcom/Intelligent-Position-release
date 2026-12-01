@@ -1,5 +1,5 @@
 // 对话：对话列表、消息（员工回复按 Markdown，流式显示）、输入框。
-// 宽屏上列表和对话左右并排，窄屏上点开对话推进新的一屏。
+// 列表和对话在天穹外壳的面板、员工大窗里用（shell/agent_sheet.dart、agent_panel.dart）。
 
 import 'dart:convert';
 
@@ -14,84 +14,6 @@ import '../protocol/models.dart';
 import 'common.dart';
 import 'inbox_page.dart' show ApprovalCard;
 import 'shell/tokens.dart';
-
-/// 列表和对话并排的最小宽度。
-const double kWideChat = 840;
-
-class ChatPage extends StatefulWidget {
-  const ChatPage({
-    super.key,
-    required this.active,
-    required this.threadOpen,
-    required this.onOpenThread,
-    required this.onNewChat,
-    required this.onShowDetail,
-    required this.onBack,
-  });
-
-  final bool active;
-  final bool threadOpen;
-  final void Function(String threadId) onOpenThread;
-  final VoidCallback onNewChat;
-  final VoidCallback onShowDetail;
-  final VoidCallback onBack;
-
-  @override
-  State<ChatPage> createState() => _ChatPageState();
-}
-
-class _ChatPageState extends State<ChatPage> {
-  final _navigator = GlobalKey<NavigatorState>();
-  static const _detail = ValueKey('thread-detail');
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, box) {
-        final split = box.maxWidth >= kWideChat;
-        final list = ThreadList(onOpen: widget.onOpenThread, onNew: widget.onNewChat);
-        return Row(
-          children: [
-            if (split) ...[SizedBox(width: 320, child: list), const VerticalDivider(width: 1)],
-            Expanded(
-              child: NavigatorPopHandler<void>(
-                enabled: widget.active,
-                onPopWithResult: (_) {
-                  if (widget.active) _navigator.currentState!.maybePop();
-                },
-                child: Navigator(
-                  key: _navigator,
-                  requestFocus: widget.active,
-                  onDidRemovePage: (page) {
-                    if (page.key == _detail && !split && widget.threadOpen) widget.onBack();
-                  },
-                  pages: [
-                    if (!split)
-                      MaterialPage<void>(
-                        key: const ValueKey('thread-list'),
-                        child: Material(child: list),
-                      ),
-                    if (split || widget.threadOpen)
-                      MaterialPage<void>(
-                        key: _detail,
-                        child: Focus(
-                          canRequestFocus: false,
-                          onFocusChange: (focused) {
-                            if (focused && widget.active && !widget.threadOpen) widget.onShowDetail();
-                          },
-                          child: Material(child: ThreadScreen(compact: !split)),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
 
 class ThreadList extends StatelessWidget {
   const ThreadList({super.key, required this.onOpen, required this.onNew});
@@ -125,30 +47,6 @@ class ThreadList extends StatelessWidget {
           onTap: () => onOpen(t.threadId),
         );
       },
-    );
-  }
-}
-
-/// 分栏只改变标题和列表，同一条详情路由保留滚动位置、输入法和草稿。
-class ThreadScreen extends StatelessWidget {
-  const ThreadScreen({super.key, required this.compact});
-
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    final id = state.threadId;
-    final agent = id == null ? null : state.threadAgent[id];
-    return Column(
-      children: [
-        if (compact)
-          AppBar(
-            primary: false,
-            title: Text(id == null ? tr('新对话') : (agent == null ? tr('对话') : state.agentName(agent))),
-          ),
-        const Expanded(child: ThreadView()),
-      ],
     );
   }
 }

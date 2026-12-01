@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/push/lock_push.dart';
 import 'package:ip_app/src/storage.dart';
-import 'package:ip_app/src/ui/me_page.dart';
 
 import 'harness.dart';
 
@@ -181,8 +180,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(push.state, LockPushState.on);
 
-    await tester.tap(find.byTooltip('我'));
-    await tester.pumpAndSettle();
+    await h.openSettings(tester, page: '通知');
     await h.scrollMe(tester, find.text('锁屏推送'));
     expect(find.textContaining('锁屏以后也能收到'), findsOneWidget);
     await tester.tap(find.text('锁屏推送'));
@@ -206,8 +204,7 @@ void main() {
     await h.savePaired();
     await h.start(tester);
     expect(push.state, LockPushState.failed);
-    await tester.tap(find.byTooltip('我'));
-    await tester.pumpAndSettle();
+    await h.openSettings(tester, page: '通知');
     await h.scrollMe(tester, find.text('锁屏推送'));
     expect(find.textContaining('登记失败'), findsOneWidget);
     await h.stop(tester);
@@ -218,8 +215,7 @@ void main() {
     await other.h.start(tester);
     expect(other.push.state, LockPushState.unavailable);
     expect(other.relay.registered, isEmpty);
-    await tester.tap(find.byTooltip('我'));
-    await tester.pumpAndSettle();
+    await h.openSettings(tester, page: '通知');
     await other.h.scrollMe(tester, find.text('锁屏推送'));
     expect(find.text('这个版本没有配系统推送'), findsOneWidget);
     final tile = tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, '锁屏推送'));
@@ -232,14 +228,13 @@ void main() {
     channel.tapped = '';
     await h.savePaired();
     await h.start(tester);
-    // 被点通知打开、没有对话：去“待办”（takePendingOpen 已被主界面取走，这里看结果）。
-    expect(find.text('等你决定（1）'), findsOneWidget);
+    // 被点通知打开、没有对话：展开左上角的待办（takePendingOpen 已被主界面取走，这里看结果）。
+    expect(find.byKey(const ValueKey('inbox-widget-expanded')), findsOneWidget);
 
-    await tester.tap(find.byTooltip('我'));
-    await tester.pumpAndSettle();
+    await h.openSettings(tester);
     channel.tapsCtl.add('t1');
     await tester.pumpAndSettle();
-    expect(find.byType(MePage), findsNothing);
+    expect(find.byKey(const ValueKey('settings-compact')), findsNothing);
     expect(h.state.threadId, 't1');
     await h.stop(tester);
   });

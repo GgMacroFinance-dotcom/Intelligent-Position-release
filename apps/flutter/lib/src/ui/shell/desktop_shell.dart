@@ -52,10 +52,7 @@ import 'tokens.dart';
 import '../rework_note.dart';
 
 class DesktopShell extends StatefulWidget {
-  const DesktopShell({super.key, required this.onOpenThread});
-
-  /// 打开一个对话（会顺带记下来：窗口变窄退回原来的导航时直接打开它）。
-  final void Function(String threadId) onOpenThread;
+  const DesktopShell({super.key});
 
   @override
   State<DesktopShell> createState() => _DesktopShellState();
@@ -288,7 +285,7 @@ class _DesktopShellState extends State<DesktopShell> {
     if (!agentId.startsWith(_demoPrefix) && !state.isLocalBot(agentId)) {
       final tid = pendingApproval?.threadId;
       if (tid != null) {
-        widget.onOpenThread(tid);
+        _openThreadInState(tid);
       } else {
         openAgentThread(state, _map(state), agentId);
       }
@@ -343,6 +340,63 @@ class _DesktopShellState extends State<DesktopShell> {
     });
   }
 
+  /// 触屏双指捏合调重要度（手机上没有滚轮）：两指按下时取离两指中点最近的在轨星球（120 像素内），
+  /// 张开变大、捏拢变小；读数和停手后的同步和滚轮一样。
+  String? _pinchAgentId;
+  double _pinchBase = 0;
+
+  void _onSkyScaleStart(ScaleStartDetails d) {
+    _pinchAgentId = null;
+    if (_open || _createBotOpen || d.pointerCount < 2) return;
+    final orbit = _lastOrbit;
+    final layout = _lastLayout;
+    final focal = _globalToStage(d.focalPoint);
+    if (orbit == null || layout == null || focal == null) return;
+    String? best;
+    var bestD = 120.0;
+    double importance = 0;
+    for (final b in _lastBodies) {
+      final slot = layout.slots[b.agent.id];
+      if (slot == null) continue;
+      final pose = OrbitPose.onTrack(orbit: orbit, track: slot.track, phase: slot.phase, t: _clock.value - 40.0);
+      final dist = (pose.position - focal).distance;
+      if (dist < bestD) {
+        bestD = dist;
+        best = b.agent.id;
+        importance = b.importance;
+      }
+    }
+    _pinchAgentId = best;
+    _pinchBase = importance;
+  }
+
+  void _onSkyScaleUpdate(ScaleUpdateDetails d) {
+    final id = _pinchAgentId;
+    if (id == null && d.pointerCount >= 2) {
+      // 第二根手指晚落下：这时再找一次。
+      _onSkyScaleStart(ScaleStartDetails(focalPoint: d.focalPoint, pointerCount: d.pointerCount));
+      return;
+    }
+    if (id == null || d.pointerCount < 2) return;
+    final state = AppScope.read(context);
+    // 张开到 2 倍约加 50%，捏到一半约减 35%。
+    final next = (_pinchBase + math.log(d.scale) * 0.72).clamp(0.0, 1.0);
+    state.setManualImportance(id, next, notifySync: false);
+    _zoomHudTimer?.cancel();
+    if (_zoomHudAgentId != id) setState(() => _zoomHudAgentId = id);
+  }
+
+  void _onSkyScaleEnd(ScaleEndDetails d) {
+    final id = _pinchAgentId;
+    _pinchAgentId = null;
+    if (id == null) return;
+    _zoomHudTimer?.cancel();
+    _zoomHudTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted && _zoomHudAgentId == id) setState(() => _zoomHudAgentId = null);
+    });
+    AppScope.read(context).syncManualImportance(id);
+  }
+
   /// 从左中下待审批停泊区、上方展开浮层或左上角待办卡片点开对应员工的三栏工作大窗（3B）。
   void _openAgentFromApproval(String agentId) {
     final state = AppScope.read(context);
@@ -364,12 +418,15 @@ class _DesktopShellState extends State<DesktopShell> {
     if (!agentId.startsWith(_demoPrefix) && !state.isLocalBot(agentId)) {
       final tid = pendingApproval?.threadId;
       if (tid != null) {
-        widget.onOpenThread(tid);
+        _openThreadInState(tid);
       } else {
         openAgentThread(state, _map(state), agentId);
       }
     }
   }
+
+  /// 手机上面板的“对话”一次只看一边：去某个对话、开新对话时直接看对话（加一次），自己点进来先看列表。
+  int _chatIntent = 0;
 
   void _openPanel() => setState(() {
     _open = true;
@@ -581,7 +638,7 @@ class _DesktopShellState extends State<DesktopShell> {
   void _openThreadFromInbox(String threadId, {String? agentId}) {
     final state = AppScope.read(context);
     final who = agentId ?? state.threadAgent[threadId];
-    widget.onOpenThread(threadId);
+    _openThreadInState(threadId);
     setState(() {
       _inboxExpanded = false;
       _progressPanelOpen = false;
@@ -621,7 +678,7 @@ class _DesktopShellState extends State<DesktopShell> {
   /// 待办、任务里点了某个对话（或者点了通知）：在“面板”的对话页打开它。
   void _openThread(String threadId) {
     final state = AppScope.read(context);
-    widget.onOpenThread(threadId);
+    _openThreadInState(threadId);
     setState(() {
       _open = true;
       _progressPanelOpen = false;
@@ -630,11 +687,15 @@ class _DesktopShellState extends State<DesktopShell> {
       _section = PanelSection.chat;
       _agent = state.threadAgent[threadId] ?? _agent;
       _subAgentId = null;
+      _chatIntent++;
     });
   }
 
   /// 员工界面里点了某个对话：就在员工界面里打开。
-  void _openAgentThread(String threadId) => widget.onOpenThread(threadId);
+  void _openAgentThread(String threadId) => _openThreadInState(threadId);
+
+  /// 记下现在打开的是哪个对话（面板、员工大窗里的对话都看它）。
+  void _openThreadInState(String threadId) => AppScope.read(context).openThread(threadId);
 
   /// 员工界面左栏的“新对话”：开一个发给这位员工的新对话。
   void _newChatWith(String agentId) {
@@ -645,7 +706,10 @@ class _DesktopShellState extends State<DesktopShell> {
 
   void _newChat() {
     AppScope.read(context).startNewChat();
-    setState(() => _section = PanelSection.chat);
+    setState(() {
+      _section = PanelSection.chat;
+      _chatIntent++;
+    });
   }
 
   /// 岗位页点“和 X 对话”：开一个发给这位员工的新对话。
@@ -656,6 +720,7 @@ class _DesktopShellState extends State<DesktopShell> {
     setState(() {
       _section = PanelSection.chat;
       _agent = agentId;
+      _chatIntent++;
     });
   }
 
@@ -820,7 +885,11 @@ class _DesktopShellState extends State<DesktopShell> {
               final sunHomeScale = compact ? 0.46 : 1.0;
               final planetScale = compact ? 0.70 : 1.0;
 
-              final strip = FrostedSheet.topFor(box.maxHeight, expanded: _sheetExpanded);
+              final strip = FrostedSheet.topFor(
+                box.maxHeight,
+                expanded: _sheetExpanded,
+                compactSafe: compact ? safe : null,
+              );
               final centerX = box.maxWidth / 2;
               // 手机：上面是进度条和待办小组件（约 190），下面是两行胶囊（约 100），轨道放在中间这一段的正中。
               final compactTop = safe.top + 190.0;
@@ -952,9 +1021,13 @@ class _DesktopShellState extends State<DesktopShell> {
               final topPlanetRBase = strip >= 120
                   ? ((strip - 56) * 0.30).clamp(16.0, 23.5)
                   : math.min(((strip - 26) * 0.30).clamp(12.0, 20.0), sunTopVisualR * 0.72);
-              final availTopSpan = math.max(120.0, box.maxWidth - 156.0);
+              // 手机：顶上一排星球左右只留 12，间距最小 40（桌面 56），七八位员工也排得下。
+              final availTopSpan = compact ? box.maxWidth - 64.0 : math.max(120.0, box.maxWidth - 156.0);
+              final minTopPitch = compact ? 36.0 : 56.0;
               final roughSunGap = planetCount > 0 ? (sunTopVisualR - topPlanetRBase + 6.0).clamp(8.0, 26.0) : 0.0;
-              final topPitch = planetCount == 0 ? 0.0 : ((availTopSpan - roughSunGap) / planetCount).clamp(56.0, 112.0);
+              final topPitch = planetCount == 0
+                  ? 0.0
+                  : ((availTopSpan - roughSunGap) / planetCount).clamp(minTopPitch, 112.0);
               final topPlanetRadius = math.min(topPlanetRBase, (topPitch * 0.28).clamp(14.0, 23.5));
               final sunExtraGap = planetCount > 0 ? (sunTopVisualR - topPlanetRadius + 6.0).clamp(8.0, 26.0) : 0.0;
               final totalTopSpan = planetCount == 0 ? 0.0 : sunExtraGap + planetCount * topPitch;
@@ -998,6 +1071,10 @@ class _DesktopShellState extends State<DesktopShell> {
                           : _inboxExpanded
                           ? () => setState(() => _inboxExpanded = false)
                           : null,
+                      // 手机上双指捏合星球附近的天空调重要度（桌面是悬停滚轮）。
+                      onScaleStart: compact ? _onSkyScaleStart : null,
+                      onScaleUpdate: compact ? _onSkyScaleUpdate : null,
+                      onScaleEnd: compact ? _onSkyScaleEnd : null,
                       child: TickerMode(
                         enabled: !freezeSky && !_createBotOpen,
                         child: CosmosBackdrop(clock: _clock),
@@ -1088,6 +1165,7 @@ class _DesktopShellState extends State<DesktopShell> {
                                 frozen: freezeSky || _createBotOpen,
                                 orbit: orbit,
                                 homeScale: planetScale,
+                                selectedLabelOnly: compact,
                                 stripHeight: strip,
                                 topX: topPlanetXForRank(topRankByAgent[id] ?? idx),
                                 topY: topCenterY,
@@ -1171,7 +1249,8 @@ class _DesktopShellState extends State<DesktopShell> {
                           ),
                         ),
                         // 太阳的轻量名字标签（窗口合起时在球下方，窗口打开且高度充足时悬在窗顶小球下沿）。
-                        if (!_open || strip >= 120)
+                        // 手机上顶上一排挤，名字只给选中的那颗。
+                        if (!_open || (strip >= 120 && (!compact || sunSelected)))
                           AnimatedPositioned(
                             key: const ValueKey('sun-label-slot'),
                             duration: const Duration(milliseconds: 300),
@@ -1512,6 +1591,7 @@ class _DesktopShellState extends State<DesktopShell> {
                               onOpenThread: _openThread,
                               onNewChat: _newChat,
                               onChatWith: _chatWith,
+                              chatIntent: _chatIntent,
                               onToggleDetail: _toggleDetail,
                               onClose: _close,
                               footer: _Footer(onSettings: _settings, frosted: false),
@@ -1650,6 +1730,7 @@ class _OrbitingPlanetItem extends StatefulWidget {
     required this.frozen,
     required this.orbit,
     this.homeScale = 1.0,
+    this.selectedLabelOnly = false,
     required this.stripHeight,
     required this.topX,
     required this.topY,
@@ -1700,6 +1781,9 @@ class _OrbitingPlanetItem extends StatefulWidget {
 
   /// 在轨时的整体缩放：桌面 1，手机竖屏收小一些。
   final double homeScale;
+
+  /// 开窗后顶上一排只给选中的星球写名字（手机上挤不下）。
+  final bool selectedLabelOnly;
   final double stripHeight;
   final double topX;
   final double topY;
@@ -2005,6 +2089,7 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
       clock: w.clock,
       onHoverChanged: w.onHoverChanged,
       onScrollZoom: w.onScrollZoom,
+      longPressHover: w.selectedLabelOnly,
       onDragStart: w.onDragStart,
       onDragUpdate: w.onDragUpdate,
       onDragEnd: w.onDragEnd,
@@ -2077,7 +2162,8 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
         _hazeValue = orbitHaze * (1.0 - d);
         final dockBlendLabel = ui.lerpDouble(orbitLabelFade, 1.0, d)!;
         final labelOpacity = ((1.0 - 0.45 * _hazeValue) * dockBlendLabel).clamp(0.0, 1.0);
-        final showLabel = (!w.sheetOpen || w.stripHeight >= 120) && labelOpacity > 0.01;
+        final showLabel =
+            (!w.sheetOpen || (w.stripHeight >= 120 && (!w.selectedLabelOnly || w.selected))) && labelOpacity > 0.01;
         final orbitLabelY =
             orbitPos.dy +
             radius * orbitScale +
@@ -2088,6 +2174,19 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
             };
         // 窗顶统一名字水平基线：太阳与所有行星的名字严格对齐在同一条水平线上，不再参差不齐。
         final labelY = ui.lerpDouble(orbitLabelY, w.topLabelY, d)!;
+        // 手机上贴着屏幕边的星球：名字不居中，改成贴着屏幕边，免得被切掉一半。
+        var labelLeft = cx - 88;
+        var labelAlign = Alignment.topCenter;
+        if (w.selectedLabelOnly) {
+          final screenW = MediaQuery.sizeOf(context).width;
+          if (cx + 88 > screenW - 8) {
+            labelLeft = screenW - 8 - 176;
+            labelAlign = Alignment.topRight;
+          } else if (cx - 88 < 8) {
+            labelLeft = 8;
+            labelAlign = Alignment.topLeft;
+          }
+        }
         final board = w.board;
         final progress = w.progress;
         final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -2315,19 +2414,22 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
             if (showLabel)
               Positioned(
                 key: ValueKey('planet-label-pos-${body.agent.id}'),
-                left: cx - 88,
+                left: labelLeft,
                 top: labelY,
                 width: 176,
                 child: IgnorePointer(
-                  child: _PlanetLabel(
-                    agentId: body.agent.id,
-                    name: body.agent.name,
-                    subtitle: labelSubtitle,
-                    zoomPillText: w.zoomPillText,
-                    emphasized: w.selected || w.hovered || isDragging || evictTrack != null || w.zoomPillText != null,
-                    compact: w.sheetOpen,
-                    dotColor: evictTrack != null ? const Color(0xFFFFC75F) : dotColor,
-                    opacity: labelOpacity,
+                  child: Align(
+                    alignment: labelAlign,
+                    child: _PlanetLabel(
+                      agentId: body.agent.id,
+                      name: body.agent.name,
+                      subtitle: labelSubtitle,
+                      zoomPillText: w.zoomPillText,
+                      emphasized: w.selected || w.hovered || isDragging || evictTrack != null || w.zoomPillText != null,
+                      compact: w.sheetOpen,
+                      dotColor: evictTrack != null ? const Color(0xFFFFC75F) : dotColor,
+                      opacity: labelOpacity,
+                    ),
                   ),
                 ),
               ),

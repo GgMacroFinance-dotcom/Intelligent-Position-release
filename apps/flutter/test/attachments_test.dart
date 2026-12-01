@@ -62,9 +62,8 @@ Harness _host() {
 Future<void> _openNewChat(Harness h, WidgetTester tester) async {
   await h.savePaired();
   await h.start(tester);
-  await tester.tap(find.text('对话'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.byTooltip('新对话'));
+  await h.openPanel(tester, '对话');
+  await tester.tap(find.text('新对话').first);
   await tester.pumpAndSettle();
 }
 

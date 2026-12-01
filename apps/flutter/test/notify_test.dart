@@ -3,7 +3,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/notifications.dart';
-import 'package:ip_app/src/ui/me_page.dart';
 
 import 'fake_host.dart';
 import 'harness.dart';
@@ -71,22 +70,17 @@ void main() {
     final h = Harness();
     await h.savePaired();
     await h.start(tester);
-    // 在任务页打开“我”页时点一条没有对话的通知：“我”页关掉，回到待办。
-    await tester.tap(find.text('任务'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('我'));
-    await tester.pumpAndSettle();
+    // 开着设置时点一条没有对话的通知：设置关掉，展开左上角的待办。
+    await h.openSettings(tester);
     h.notifier.tap(null);
     await tester.pumpAndSettle();
-    expect(find.byType(MePage), findsNothing);
-    expect(find.text('等你决定（1）'), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-compact')), findsNothing);
+    expect(find.byKey(const ValueKey('inbox-widget-expanded')), findsOneWidget);
 
     h.notifier.tap('t1');
     await tester.pumpAndSettle();
     expect(h.state.threadId, 't1');
     expect(find.text('最近 CPI 怎么样'), findsWidgets);
-    // 手机上对话推成整屏，底部导航收起来。
-    expect(find.byType(NavigationBar), findsNothing);
     await h.stop(tester);
   });
 
@@ -94,8 +88,7 @@ void main() {
     final h = Harness();
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.byTooltip('我'));
-    await tester.pumpAndSettle();
+    await h.openSettings(tester, page: '通知');
     expect(find.text('这台设备的通知'), findsOneWidget);
 
     Map<String, dynamic> lastSaved() =>
@@ -135,8 +128,7 @@ void main() {
     h.notifier.allow = false;
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.byTooltip('我'));
-    await tester.pumpAndSettle();
+    await h.openSettings(tester, page: '通知');
     expect(find.text('系统没允许这个 App 发通知'), findsOneWidget);
     h.notifier.allow = true;
     await tester.tap(find.text('再问一次'));
@@ -151,8 +143,7 @@ void main() {
     h.host.handlers.remove('get_notify_settings');
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.byTooltip('我'));
-    await tester.pumpAndSettle();
+    await h.openSettings(tester, page: '通知');
     expect(find.text('主机没有通知设置（版本太旧），请升级主机。'), findsOneWidget);
     await h.stop(tester);
   });

@@ -43,8 +43,7 @@ void main() {
     expect(h.state.modelSlots.first.maxConcurrency, 4);
     expect(h.state.modelSlots.first.models.last.priced, isTrue);
 
-    await tester.tap(find.text('岗位'));
-    await tester.pumpAndSettle();
+    await h.openPanel(tester, '岗位');
     await tester.tap(find.byKey(const ValueKey('edit-role-macro')));
     await tester.pumpAndSettle();
     // 默认模型和升级模型各有一个。
@@ -121,8 +120,7 @@ void main() {
     await old.start(tester);
     expect(_count(old, 'list_model_slots'), 1, reason: '问过，假主机不认');
     expect(old.state.modelSlots, isEmpty);
-    await tester.tap(find.text('岗位'));
-    await tester.pumpAndSettle();
+    await old.openPanel(tester, '岗位');
     await tester.tap(find.byKey(const ValueKey('edit-role-macro')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('role-model')), findsOneWidget);

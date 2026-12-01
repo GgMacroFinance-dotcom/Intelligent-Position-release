@@ -160,6 +160,7 @@ class CelestialBody extends StatefulWidget {
     this.onDragCancel,
     this.onSecondaryTap,
     this.onScrollZoom,
+    this.longPressHover = false,
     this.dragging = false,
     this.haze,
     this.repaint,
@@ -197,6 +198,9 @@ class CelestialBody extends StatefulWidget {
 
   /// 可选滚轮缩放回调（方案 A：悬停在轨道星球上滚动滚轮/双指上下滑时传出纵向 `scrollDelta.dy`；太阳与泊位星球不传）。
   final ValueChanged<double>? onScrollZoom;
+
+  /// 手机上长按当悬停用（桌面不开：按住不动再拖会被长按吃掉）。
+  final bool longPressHover;
 
   /// 当前是否正被用户拖拽（用于切换抓手光标并保持高亮）。
   final bool dragging;
@@ -428,6 +432,19 @@ class _CelestialBodyState extends State<CelestialBody> with WidgetsBindingObserv
                     onPanUpdate: w.onDragUpdate,
                     onPanEnd: w.onDragEnd,
                     onPanCancel: w.onDragCancel,
+                    // 触屏没有悬停：长按当作悬停（亮起、显示进度浮卡和小兵名字），松手收起。
+                    onLongPressStart: !w.longPressHover || w.onHoverChanged == null
+                        ? null
+                        : (_) {
+                            _hoverLift.value = 0.45;
+                            w.onHoverChanged?.call(true);
+                          },
+                    onLongPressEnd: !w.longPressHover || w.onHoverChanged == null
+                        ? null
+                        : (_) {
+                            _hoverLift.value = 0.0;
+                            w.onHoverChanged?.call(false);
+                          },
                     child: SizedBox.square(dimension: hitDiameter, child: const _RoundHit()),
                   ),
                 ),

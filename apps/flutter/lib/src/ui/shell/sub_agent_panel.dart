@@ -22,6 +22,7 @@ import 'agent_panel.dart' show SidebarConnectionFoot;
 import 'agent_sheet.dart';
 import 'stone_charm.dart';
 import 'sub_agent.dart';
+import 'sheet_columns.dart';
 import 'tokens.dart';
 
 Color _subStatusColor(SubAgentStatus status, Shell s) => switch (status) {
@@ -873,416 +874,322 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
         if (st.kind != SubAgentStepKind.tool) st,
     ];
 
-    return Row(
+    return SheetColumns(
       key: ValueKey('subagent-panel-${sub.id}'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 左栏（232px）：红绿灯 + 返回组长 + 同组小兵快切 + 单兵启停/解散 + 底部连接
-        SizedBox(
-          width: 232,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SheetDragRegion(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, FrostedSheet.innerInset, 10, 0),
-                  child: SizedBox(
-                    height: 42,
+      sidebarWidth: 232,
+      detailWidth: 296,
+      detailOpen: widget.detailOpen,
+      onToggleDetail: widget.onToggleDetail,
+      // 左栏（232px）：红绿灯 + 返回组长 + 同组小兵快切 + 单兵启停/解散 + 底部连接
+      sidebar: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetDragRegion(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, FrostedSheet.innerInset, 10, 0),
+              child: SizedBox(
+                height: 42,
+                child: Row(
+                  children: [
+                    MacTrafficLights(
+                      onClose: widget.onClose,
+                      onToggleExpand: widget.onToggleExpand,
+                      expanded: widget.expanded,
+                    ),
+                    const Spacer(),
+                    GlassIconButton(
+                      key: const ValueKey('subagent-sidebar-add'),
+                      icon: Icons.add_rounded,
+                      tooltip: tr('再添一名小兵'),
+                      iconSize: 16,
+                      onPressed: _addSibling,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // 面包屑返回组长入口
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+            child: ClipRSuperellipse(
+              borderRadius: BorderRadius.circular(11),
+              child: Material(
+                color: s.raised.withValues(alpha: 0.72),
+                child: InkWell(
+                  key: const ValueKey('subagent-back-to-lead'),
+                  onTap: widget.onBackToLead,
+                  hoverColor: s.raisedHover,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     child: Row(
                       children: [
-                        MacTrafficLights(
-                          onClose: widget.onClose,
-                          onToggleExpand: widget.onToggleExpand,
-                          expanded: widget.expanded,
-                        ),
-                        const Spacer(),
-                        GlassIconButton(
-                          key: const ValueKey('subagent-sidebar-add'),
-                          icon: Icons.add_rounded,
-                          tooltip: tr('再添一名小兵'),
-                          iconSize: 16,
-                          onPressed: _addSibling,
+                        Icon(Icons.arrow_back_ios_new_rounded, size: 12.5, color: s.accent),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            tr('返回组长 · {agentName}', {'agentName': parent.agent.name}),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: s.accent),
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
-              // 面包屑返回组长入口
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
-                child: ClipRSuperellipse(
-                  borderRadius: BorderRadius.circular(11),
-                  child: Material(
-                    color: s.raised.withValues(alpha: 0.72),
-                    child: InkWell(
-                      key: const ValueKey('subagent-back-to-lead'),
-                      onTap: widget.onBackToLead,
-                      hoverColor: s.raisedHover,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        child: Row(
-                          children: [
-                            Icon(Icons.arrow_back_ios_new_rounded, size: 12.5, color: s.accent),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                tr('返回组长 · {agentName}', {'agentName': parent.agent.name}),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: s.accent),
-                              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 12, 6),
+            child: Text(
+              tr('同组小兵（{siblingsCount}）', {'siblingsCount': siblings.length}),
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: s.inkTertiary, letterSpacing: 0.3),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 8),
+              children: [
+                for (final sib in siblings)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1.5),
+                    child: DecoratedBox(
+                      decoration: ShapeDecoration(
+                        color: sib.id == sub.id ? s.raised : Colors.transparent,
+                        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(11)),
+                        shadows: sib.id == sub.id
+                            ? const [BoxShadow(color: Color(0x120E183A), offset: Offset(0, 1), blurRadius: 4)]
+                            : null,
+                      ),
+                      child: ClipRSuperellipse(
+                        borderRadius: BorderRadius.circular(11),
+                        child: InkWell(
+                          key: ValueKey('subagent-sibling-${sib.id}'),
+                          hoverColor: s.raisedHover,
+                          onTap: () => widget.onSelectSubAgent(sib.id),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7.5),
+                            child: Row(
+                              children: [
+                                StoneCharm(
+                                  style: sib.charm,
+                                  tone: sib.tone,
+                                  size: 22,
+                                  status: sib.status,
+                                  ephemeral: sib.lifecycle == SubAgentLifecycle.ephemeral,
+                                  highlighted: sib.id == sub.id,
+                                  seed: _seedForId(sib.id),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        sib.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: sib.id == sub.id ? FontWeight.w600 : FontWeight.w500,
+                                          color: s.ink,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 1),
+                                      Text(
+                                        '${sib.lifecycle.label} · ${sib.status.label}',
+                                        style: TextStyle(fontSize: 10.5, color: s.inkTertiary),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: _subStatusColor(sib.status, s),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 12, 6),
-                child: Text(
-                  tr('同组小兵（{siblingsCount}）', {'siblingsCount': siblings.length}),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: s.inkTertiary,
-                    letterSpacing: 0.3,
+              ],
+            ),
+          ),
+          // 单兵隔离启停与解散快捷条
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: ValueKey('subagent-toggle-pause-${sub.id}'),
+                    onPressed: () => state.toggleSubAgentPause(sub.id),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: Icon(state.canPauseSubAgent(sub) ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 14),
+                    label: Text(
+                      state.canPauseSubAgent(sub) ? tr('暂停') : tr('恢复'),
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ),
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  children: [
-                    for (final sib in siblings)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1.5),
-                        child: DecoratedBox(
-                          decoration: ShapeDecoration(
-                            color: sib.id == sub.id ? s.raised : Colors.transparent,
-                            shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(11)),
-                            shadows: sib.id == sub.id
-                                ? const [BoxShadow(color: Color(0x120E183A), offset: Offset(0, 1), blurRadius: 4)]
-                                : null,
-                          ),
-                          child: ClipRSuperellipse(
-                            borderRadius: BorderRadius.circular(11),
-                            child: InkWell(
-                              key: ValueKey('subagent-sibling-${sib.id}'),
-                              hoverColor: s.raisedHover,
-                              onTap: () => widget.onSelectSubAgent(sib.id),
+                const SizedBox(width: 6),
+                OutlinedButton.icon(
+                  key: ValueKey('subagent-remove-${sub.id}'),
+                  onPressed: () {
+                    final messenger = ScaffoldMessenger.maybeOf(context);
+                    state.removeSubAgent(sub.id);
+                    _reportSyncError(state, messenger);
+                    widget.onBackToLead();
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: s.danger,
+                    side: BorderSide(color: s.danger.withValues(alpha: 0.35)),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 14),
+                  label: Text(
+                    isEphemeral ? tr('收起') : tr('解散'),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SidebarConnectionFoot(),
+        ],
+      ),
+      // 中间栏：同心圆角内嵌面（面包屑顶栏 + 折叠工具动作摘要 + 隔离执行流 + 人类插话纠偏框）
+      center: GlassSurface(
+        margin: EdgeInsets.fromLTRB(
+          0,
+          FrostedSheet.innerInset,
+          widget.detailOpen ? 0 : FrostedSheet.innerInset,
+          FrostedSheet.innerInset,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetDragRegion(
+              child: SizedBox(
+                height: 42,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
+                  child: Row(
+                    children: [
+                      const SheetMenuButton(),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            InkWell(
+                              key: const ValueKey('subagent-header-back'),
+                              onTap: widget.onBackToLead,
+                              borderRadius: BorderRadius.circular(8),
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7.5),
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                 child: Row(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    StoneCharm(
-                                      style: sib.charm,
-                                      tone: sib.tone,
-                                      size: 22,
-                                      status: sib.status,
-                                      ephemeral: sib.lifecycle == SubAgentLifecycle.ephemeral,
-                                      highlighted: sib.id == sub.id,
-                                      seed: _seedForId(sib.id),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            sib.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: sib.id == sub.id ? FontWeight.w600 : FontWeight.w500,
-                                              color: s.ink,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 1),
-                                          Text(
-                                            '${sib.lifecycle.label} · ${sib.status.label}',
-                                            style: TextStyle(fontSize: 10.5, color: s.inkTertiary),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    Container(
-                                      width: 6,
-                                      height: 6,
-                                      decoration: BoxDecoration(
-                                        color: _subStatusColor(sib.status, s),
-                                        shape: BoxShape.circle,
+                                    Icon(Icons.arrow_back_ios_new_rounded, size: 12, color: s.inkSecondary),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      parent.agent.name,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: s.inkSecondary,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              // 单兵隔离启停与解散快捷条
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        key: ValueKey('subagent-toggle-pause-${sub.id}'),
-                        onPressed: () => state.toggleSubAgentPause(sub.id),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        icon: Icon(
-                          state.canPauseSubAgent(sub) ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                          size: 14,
-                        ),
-                        label: Text(
-                          state.canPauseSubAgent(sub) ? tr('暂停') : tr('恢复'),
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    OutlinedButton.icon(
-                      key: ValueKey('subagent-remove-${sub.id}'),
-                      onPressed: () {
-                        final messenger = ScaffoldMessenger.maybeOf(context);
-                        state.removeSubAgent(sub.id);
-                        _reportSyncError(state, messenger);
-                        widget.onBackToLead();
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: s.danger,
-                        side: BorderSide(color: s.danger.withValues(alpha: 0.35)),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      icon: const Icon(Icons.delete_outline_rounded, size: 14),
-                      label: Text(
-                        isEphemeral ? tr('收起') : tr('解散'),
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SidebarConnectionFoot(),
-            ],
-          ),
-        ),
-
-        // 中间栏：同心圆角内嵌面（面包屑顶栏 + 折叠工具动作摘要 + 隔离执行流 + 人类插话纠偏框）
-        Expanded(
-          child: GlassSurface(
-            margin: EdgeInsets.fromLTRB(
-              0,
-              FrostedSheet.innerInset,
-              widget.detailOpen ? 0 : FrostedSheet.innerInset,
-              FrostedSheet.innerInset,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SheetDragRegion(
-                  child: SizedBox(
-                    height: 42,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                InkWell(
-                                  key: const ValueKey('subagent-header-back'),
-                                  onTap: widget.onBackToLead,
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(Icons.arrow_back_ios_new_rounded, size: 12, color: s.inkSecondary),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          parent.agent.name,
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w500,
-                                            color: s.inkSecondary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 2),
-                                  child: Text('/', style: TextStyle(fontSize: 12.5, color: s.inkTertiary)),
-                                ),
-                                const SizedBox(width: 4),
-                                StoneCharm(
-                                  style: sub.charm,
-                                  tone: sub.tone,
-                                  size: 20,
-                                  status: sub.status,
-                                  ephemeral: isEphemeral,
-                                  seed: _seedForId(sub.id),
-                                ),
-                                const SizedBox(width: 7),
-                                Flexible(
-                                  child: Text(
-                                    sub.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: s.ink,
-                                      letterSpacing: -0.1,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 7),
-                                Tooltip(
-                                  message: tr('查看或切换石雕形态与配色'),
-                                  child: InkWell(
-                                    key: const ValueKey('subagent-header-charm-pill'),
-                                    borderRadius: BorderRadius.circular(999),
-                                    onTap: () {
-                                      setState(() => _tab = _SubDetailTab.overview);
-                                      if (!widget.detailOpen) widget.onToggleDetail();
-                                    },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: isEphemeral
-                                            ? const Color(0x1A1F63C6)
-                                            : s.inkTertiary.withValues(alpha: 0.10),
-                                        borderRadius: BorderRadius.circular(999),
-                                      ),
-                                      child: Text(
-                                        '${sub.lifecycle.label} · ${sub.charm.label}',
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: isEphemeral ? const Color(0xFF1F63C6) : s.inkSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: statusColor.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 5.5,
-                                        height: 5.5,
-                                        decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        sub.status.label,
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: statusColor,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 2),
+                              child: Text('/', style: TextStyle(fontSize: 12.5, color: s.inkTertiary)),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          GlassIconButton(
-                            icon: widget.detailOpen ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-                            tooltip: widget.detailOpen ? tr('收起小兵详情') : tr('展开小兵详情'),
-                            active: widget.detailOpen,
-                            onPressed: widget.onToggleDetail,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Container(height: 0.5, color: s.edge),
-                // 上下文隔离轻提示条
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6.5),
-                  color: s.notice,
-                  child: Row(
-                    children: [
-                      Icon(Icons.shield_outlined, size: 13.5, color: s.inkSecondary),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          tr('隔离执行上下文 · 在此插话纠偏仅作用于「{subName}」，不会污染组长「{agentName}」的主对话', {
-                            'subName': sub.name,
-                            'agentName': parent.agent.name,
-                          }),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: s.inkSecondary),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
-                    children: [
-                      // 职责简报卡
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
-                        decoration: ShapeDecoration(
-                          color: const Color(0xCCEFF3FA),
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            side: BorderSide(color: s.edge),
-                          ),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
+                            const SizedBox(width: 4),
                             StoneCharm(
                               style: sub.charm,
                               tone: sub.tone,
-                              size: 28,
+                              size: 20,
                               status: sub.status,
                               ephemeral: isEphemeral,
                               seed: _seedForId(sub.id),
                             ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    tr('当前动作：{currentAction}', {'currentAction': sub.currentAction}),
-                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: s.ink),
+                            const SizedBox(width: 7),
+                            Flexible(
+                              child: Text(
+                                sub.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: s.ink,
+                                  letterSpacing: -0.1,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                            Tooltip(
+                              message: tr('查看或切换石雕形态与配色'),
+                              child: InkWell(
+                                key: const ValueKey('subagent-header-charm-pill'),
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () {
+                                  setState(() => _tab = _SubDetailTab.overview);
+                                  if (!widget.detailOpen) widget.onToggleDetail();
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: isEphemeral
+                                        ? const Color(0x1A1F63C6)
+                                        : s.inkTertiary.withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(999),
                                   ),
-                                  const SizedBox(height: 3),
+                                  child: Text(
+                                    '${sub.lifecycle.label} · ${sub.charm.label}',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: isEphemeral ? const Color(0xFF1F63C6) : s.inkSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 5.5,
+                                    height: 5.5,
+                                    decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+                                  ),
+                                  const SizedBox(width: 4),
                                   Text(
-                                    sub.specialty,
-                                    style: TextStyle(fontSize: 12, color: s.inkSecondary, height: 1.45),
+                                    sub.status.label,
+                                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: statusColor),
                                   ),
                                 ],
                               ),
@@ -1290,130 +1197,200 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 12),
-
-                      // duskbot ActivityRun 风格：平时收起为安静摘要行，点开看全部工具调用细节
-                      if (toolSteps.isNotEmpty) ...[
-                        _ActivityAccordion(
-                          toggleKey: ValueKey('subagent-activity-toggle-${sub.id}'),
-                          steps: toolSteps,
-                          expanded: _activityExpanded,
-                          onToggle: () => setState(() => _activityExpanded = !_activityExpanded),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-
-                      // 阶段汇报 & 人类隔离插话记录
-                      for (final step in streamSteps)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: step.kind == SubAgentStepKind.humanSteer
-                              ? _HumanSteerBubble(step: step)
-                              : _WorkerReportCard(sub: sub, step: step),
-                        ),
+                      const SizedBox(width: 8),
+                      GlassIconButton(
+                        icon: widget.detailOpen ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+                        tooltip: widget.detailOpen ? tr('收起小兵详情') : tr('展开小兵详情'),
+                        active: widget.detailOpen,
+                        onPressed: widget.onToggleDetail,
+                      ),
                     ],
                   ),
                 ),
-
-                // 底部人类隔离插话纠偏输入框
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+              ),
+            ),
+            Container(height: 0.5, color: s.edge),
+            // 上下文隔离轻提示条
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6.5),
+              color: s.notice,
+              child: Row(
+                children: [
+                  Icon(Icons.shield_outlined, size: 13.5, color: s.inkSecondary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      tr('隔离执行上下文 · 在此插话纠偏仅作用于「{subName}」，不会污染组长「{agentName}」的主对话', {
+                        'subName': sub.name,
+                        'agentName': parent.agent.name,
+                      }),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: s.inkSecondary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+                children: [
+                  // 职责简报卡
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
                     decoration: ShapeDecoration(
-                      color: s.composer,
+                      color: const Color(0xCCEFF3FA),
                       shape: RoundedSuperellipseBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: BorderSide(color: s.composerRing),
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: s.edge),
                       ),
                     ),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: TextField(
-                            key: const ValueKey('subagent-steer-input'),
-                            controller: _steerCtrl,
-                            onSubmitted: (_) => _sendSteer(),
-                            style: TextStyle(fontSize: 13, color: s.ink),
-                            decoration: InputDecoration(
-                              hintText: tr('直接向「{subName}」插话纠偏或补充约束…', {'subName': sub.name}),
-                              hintStyle: TextStyle(fontSize: 13, color: s.inkTertiary),
-                              filled: false,
-                              isDense: true,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                            ),
-                          ),
+                        StoneCharm(
+                          style: sub.charm,
+                          tone: sub.tone,
+                          size: 28,
+                          status: sub.status,
+                          ephemeral: isEphemeral,
+                          seed: _seedForId(sub.id),
                         ),
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: tr('发送隔离纠偏指令'),
-                          child: Material(
-                            color: s.bubbleUser,
-                            shape: const CircleBorder(),
-                            child: InkWell(
-                              key: const ValueKey('subagent-steer-send'),
-                              customBorder: const CircleBorder(),
-                              onTap: _sendSteer,
-                              child: SizedBox.square(
-                                dimension: 28,
-                                child: Icon(Icons.arrow_upward_rounded, size: 16, color: s.bubbleUserInk),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                tr('当前动作：{currentAction}', {'currentAction': sub.currentAction}),
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: s.ink),
                               ),
-                            ),
+                              const SizedBox(height: 3),
+                              Text(sub.specialty, style: TextStyle(fontSize: 12, color: s.inkSecondary, height: 1.45)),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-        ),
+                  const SizedBox(height: 12),
 
-        // 右栏（296px）：三页 Inspector（概况 / 在做什么 / 高级）
-        if (widget.detailOpen)
-          SizedBox(
-            width: 296,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SheetDragRegion(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(10, FrostedSheet.innerInset, 12, 0),
-                    child: SizedBox(
-                      height: 42,
-                      child: Center(
-                        child: GlassSegmentedControl<_SubDetailTab>(
-                          value: _tab,
-                          onChanged: (t) => setState(() => _tab = t),
-                          items: [
-                            for (final t in _SubDetailTab.values)
-                              (value: t, label: t.label, key: ValueKey('subagent-tab-${t.name}')),
-                          ],
+                  // duskbot ActivityRun 风格：平时收起为安静摘要行，点开看全部工具调用细节
+                  if (toolSteps.isNotEmpty) ...[
+                    _ActivityAccordion(
+                      toggleKey: ValueKey('subagent-activity-toggle-${sub.id}'),
+                      steps: toolSteps,
+                      expanded: _activityExpanded,
+                      onToggle: () => setState(() => _activityExpanded = !_activityExpanded),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // 阶段汇报 & 人类隔离插话记录
+                  for (final step in streamSteps)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: step.kind == SubAgentStepKind.humanSteer
+                          ? _HumanSteerBubble(step: step)
+                          : _WorkerReportCard(sub: sub, step: step),
+                    ),
+                ],
+              ),
+            ),
+
+            // 底部人类隔离插话纠偏输入框
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                decoration: ShapeDecoration(
+                  color: s.composer,
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(color: s.composerRing),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('subagent-steer-input'),
+                        controller: _steerCtrl,
+                        onSubmitted: (_) => _sendSteer(),
+                        style: TextStyle(fontSize: 13, color: s.ink),
+                        decoration: InputDecoration(
+                          hintText: tr('直接向「{subName}」插话纠偏或补充约束…', {'subName': sub.name}),
+                          hintStyle: TextStyle(fontSize: 13, color: s.inkTertiary),
+                          filled: false,
+                          isDense: true,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 6),
                         ),
                       ),
                     ),
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: tr('发送隔离纠偏指令'),
+                      child: Material(
+                        color: s.bubbleUser,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          key: const ValueKey('subagent-steer-send'),
+                          customBorder: const CircleBorder(),
+                          onTap: _sendSteer,
+                          child: SizedBox.square(
+                            dimension: 28,
+                            child: Icon(Icons.arrow_upward_rounded, size: 16, color: s.bubbleUserInk),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      // 右栏（296px）：三页 Inspector（概况 / 在做什么 / 高级）
+      detail: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetDragRegion(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, FrostedSheet.innerInset, 12, 0),
+              child: SizedBox(
+                height: 42,
+                child: Center(
+                  child: GlassSegmentedControl<_SubDetailTab>(
+                    value: _tab,
+                    onChanged: (t) => setState(() => _tab = t),
+                    items: [
+                      for (final t in _SubDetailTab.values)
+                        (value: t, label: t.label, key: ValueKey('subagent-tab-${t.name}')),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 2),
-                Expanded(
-                  child: switch (_tab) {
-                    _SubDetailTab.overview => _SubOverviewTab(
-                      sub: sub,
-                      parentBody: parent,
-                      onBackToLead: widget.onBackToLead,
-                    ),
-                    _SubDetailTab.doing => _SubDoingTab(sub: sub),
-                    _SubDetailTab.advanced => _SubAdvancedTab(sub: sub, parentBody: parent),
-                  },
-                ),
-              ],
+              ),
             ),
           ),
-      ],
+          const SizedBox(height: 2),
+          Expanded(
+            child: switch (_tab) {
+              _SubDetailTab.overview => _SubOverviewTab(
+                sub: sub,
+                parentBody: parent,
+                onBackToLead: widget.onBackToLead,
+              ),
+              _SubDetailTab.doing => _SubDoingTab(sub: sub),
+              _SubDetailTab.advanced => _SubAdvancedTab(sub: sub, parentBody: parent),
+            },
+          ),
+        ],
+      ),
     );
   }
 }

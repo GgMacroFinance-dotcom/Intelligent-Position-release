@@ -524,7 +524,6 @@ const Map<String, String> en = {
   '对准控制台或 App“设备”页上的配对二维码。扫到后先请你确认主机地址，再连接。': 'Point at the pairing QR code on the Devices page of the console or app. You will confirm the host address before connecting.',
 
   // ── 手机导航 ──
-  '星图': 'Star map',
   '主机的协议版本是 {serverProtocol}，这个 App 说的是 {kProtocol}：请把 App 和主机升到同一版':
       'The host speaks protocol {serverProtocol} and this app speaks {kProtocol}. Update both to the same version.',
   '正在连接 {host}…': 'Connecting to {host}…',
@@ -548,9 +547,6 @@ const Map<String, String> en = {
   '发起于 {time}': 'Raised at {time}',
 
   // ── “我”和通知 ──
-  '{scope}。路由规则、定时任务、记忆和设备管理要“管理”权限，在控制台“设备”页给': '{scope}. Routing rules, schedules, memory and device management need "Admin" permission, granted on the console\'s Devices page',
-  'App {app}，主机 {host}': 'App {app}, host {host}',
-  '（不一致，请升级）': ' (mismatch, please update)',
   '保存通知设置失败：{e}': 'Could not save notification settings: {e}',
   '这台设备的通知': 'Notifications on this device',
   '主机没有通知设置（版本太旧），请升级主机。': 'The host has no notification settings (too old). Please update the host.',
@@ -578,10 +574,6 @@ const Map<String, String> en = {
   'App 被系统关掉、锁屏以后也能收到。内容经推送中转加密送达，中转看不到': 'Arrives even when the system closes the app or the screen is locked. Content is end-to-end encrypted through the push relay, which cannot read it',
   '登记失败：{error}': 'Registration failed: {error}',
   '锁屏推送': 'Lock-screen push',
-  '添加设备、改权限、吊销': 'Add devices, change permissions, revoke',
-  '看下次和上次运行，立即运行一次': 'See next and last runs, run now',
-  '决策者笔记、岗位记忆摘要、更正、各对话的记忆': "Decision-maker notes, role memory summary, corrections, each chat's memory",
-  '试一试、规则草案、编辑规则': 'Try it, draft rules, edit rules',
 
   // ── 改岗位和员工 ──
   '删掉岗位「{displayName}」？': 'Delete role "{displayName}"?',
@@ -654,34 +646,6 @@ const Map<String, String> en = {
   '展开': 'Expand',
 
   // ── 星图页（窄窗口）──
-  '{agentName} · 幕僚长': '{agentName} · Chief of Staff',
-  '没配协调员岗位': 'No coordinator role',
-  '智能岗位 · Bot 星图': 'Roles · bot star map',
-  '离太阳越近越紧急 · 图标越大越重要 · 点天体打开对话': 'Closer to the Sun is more urgent · bigger is more important · click a body to chat',
-  '搜索 Bot、岗位或天体（如：宏观、木星）': 'Search bots, roles or bodies (e.g. macro, Jupiter)',
-  '清除搜索': 'Clear search',
-  '全部 ({agentsCount})': 'All ({agentsCount})',
-  '星图参数': 'Star map settings',
-  '星图显示设置': 'Star map display',
-  '重新排布': 'Rearrange',
-  '轨道间距': 'Orbit spacing',
-  '公转动画': 'Orbit animation',
-  '显示紧急度轨道': 'Show urgency orbits',
-  '显示数据流光点': 'Show data pulses',
-  '常驻显示 Bot 名字': 'Always show bot names',
-  '星图实时运行中': 'Star map live',
-  '没连上主机': 'Not connected to a host',
-  ' · {agentsCount} 个 Bot / {urgent} 个要你处理': ' · {agentsCount} bots / {urgent} need you',
-  ' / {n} 条等分派': ' / {n} waiting to be routed',
-  ' · 距离 = 紧急度 · 大小 = 重要度': ' · distance = urgency · size = importance',
-  '放大': 'Zoom in',
-  '缩小': 'Zoom out',
-  '居中视图': 'Center view',
-  '按住顶栏可拖动气泡 · 背景实时透视星图': 'Drag the title bar to move · the star map shows through live',
-  '在对话页打开': 'Open in Chat',
-  '对话页': 'Chat',
-  '关闭气泡（Esc）': 'Close (Esc)',
-  '[[关联]]：': '[[Related]]:',
 
   // ── 任务 ──
   '已取消': 'Cancelled',
@@ -795,7 +759,6 @@ const Map<String, String> en = {
   '{celestialName}：{agentName}': '{celestialName}: {agentName}',
   '{rate}%（{cached} / {prompt}）': '{rate}% ({cached} / {prompt})',
   '{summary}（{percent}%）': '{summary} ({percent}%)',
-  '{name}，{tag}，{body}': '{name}, {tag}, {body}',
   '，用升级模型': ', escalation model',
   '读不到路由规则：{error}': 'Cannot load routing rules: {error}',
   '路由失败：{e}': 'Routing failed: {e}',
@@ -1155,4 +1118,9 @@ const Map<String, String> en = {
   // 岗位预算用满的反馈（m2-spec D-55）
   '停着：{names}': 'Paused: {names}',
   '停着：{reason}': 'Paused: {reason}',
+  // ── 手机竖屏（F-28） ──
+  '对话列表': 'Chats',
+  '返回': 'Back',
+  '设置': 'Settings',
+  '打开左栏': 'Open sidebar',
 };
