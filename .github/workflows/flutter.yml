@@ -2,7 +2,8 @@ name: flutter
 
 # 各平台 App（apps/flutter，backlog F-13，docs/ip/apps-plan.md 第 9 节）。改了它、或者 Rust 导出的协议类型
 # （rust/web/src/types，App 的 wire.dart 从它生成，F-20）才跑检查，只用 Linux。
-# 五个平台的安装包只在手动触发或打 app-v* 标签时打：macOS、Windows 的 Actions 分钟数贵。
+# Linux、Android、Windows 的安装包只在手动触发或打 app-v* 标签时打（Windows 的 Actions 分钟数贵）；
+# 签名的 macOS 和 iPhone 包见 app-release.yml。
 on:
   pull_request:
     paths: ["apps/flutter/**", "rust/web/src/types/**", ".github/workflows/flutter.yml"]
@@ -73,13 +74,7 @@ jobs:
           - os: ubuntu-24.04
             target: apk
             out: build/app/outputs/flutter-apk/
-          - os: macos-latest
-            target: macos
-            out: build/macos/Build/Products/Release/
-          # 没有签名证书，只能编出来看能不能编过；装到 iPhone 上要开发者账号签名（apps-plan Q-12）。
-          - os: macos-latest
-            target: ios --no-codesign
-            out: build/ios/iphoneos/
+          # macOS 和 iPhone 的签名包在 app-release.yml 里打（Developer ID 公证、TestFlight）。
           - os: windows-latest
             target: windows
             out: build/windows/x64/runner/Release/
@@ -100,7 +95,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.target == 'linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev ninja-build
       - run: flutter pub get --enforce-lockfile
-      # 没有签名证书：Android 用调试签名，macOS 第一次打开要右键“打开”，Windows 会弹 SmartScreen 提示。
+      # 没有签名证书：Android 用调试签名，Windows 会弹 SmartScreen 提示。
       - run: flutter build ${{ matrix.target }} --release
       - uses: actions/upload-artifact@v4
         with:
