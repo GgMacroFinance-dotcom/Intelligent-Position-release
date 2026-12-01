@@ -873,14 +873,15 @@ class _DesktopShellState extends State<DesktopShell> {
               //   - 宽屏展开待办时整条保持原长丝滑右移 80px，极窄屏则边右移边柔和收短，绝不溢出右边界。
               //   - 手机竖屏（compact）：进度条单独占顶上一行（让开刘海），待办小组件挪到它下面，卷帘从顶上整宽落下。
               final compact = box.maxWidth < Sizes.compactMax;
-              final safe = compact ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
+              // iPad 全屏也用宽屏排布，顶部仍须避开系统状态栏。
+              final safe = MediaQuery.paddingOf(context);
               final hudGap = (((box.maxWidth - 760.0) / 390.0) * 36.0 + 28.0).clamp(28.0, 64.0).toDouble();
               final hudLeft = compact ? 16.0 : 16.0 + inboxWidth + hudGap;
-              final hudTop = compact ? safe.top + 12.0 : 25.0;
+              final hudTop = safe.top + (compact ? 12.0 : 25.0);
               final hudAvailWidth = compact ? box.maxWidth - 32.0 - 120.0 : box.maxWidth - hudLeft - 156.0;
               final targetRailWidth = (box.maxWidth * 0.44).clamp(220.0, 720.0).toDouble();
               final hudRailWidth = compact ? hudAvailWidth : math.min(targetRailWidth, hudAvailWidth);
-              final inboxTop = compact ? safe.top + 48.0 : 16.0;
+              final inboxTop = safe.top + (compact ? 48.0 : 16.0);
               // 手机上太阳和行星都收小一些，竖屏放得下三条轨道。
               final sunHomeScale = compact ? 0.46 : 1.0;
               final planetScale = compact ? 0.70 : 1.0;
@@ -1473,15 +1474,15 @@ class _DesktopShellState extends State<DesktopShell> {
                     ),
                   ],
 
-                  // 6.5 顶部进度条原地替换下拉卷帘：收起态是清透白细长进度轨，点击或下拉原地替换为等宽、顶缘齐平「待办」（top: 16）
-                  //     的「小组进程」清透白玻璃卷帘；左缘严格锁定在 hudLeft，绝不越界压到「待办」，点空白天空/顶栏/上推拉手/Esc 卷回。
+                  // 6.5 点击或下拉顶部进度条，原地展开「小组进程」卷帘，宽屏时顶缘与「待办」齐平。
+                  //     左缘锁定在 hudLeft，点空白天空、顶栏或上推拉手可收起，Esc 也可收起。
                   if (!_open && !_createBotOpen && hudAvailWidth >= 140.0)
                     AnimatedPositioned(
                       key: ValueKey(_progressPanelOpen ? 'squad-progress-panel-slot' : 'top-task-hud-slot'),
                       duration: _hudAnimateSlide ? const Duration(milliseconds: 260) : Duration.zero,
                       curve: Motion.curve,
                       left: hudLeft,
-                      top: _progressPanelOpen ? (compact ? safe.top + 8.0 : 16.0) : hudTop,
+                      top: _progressPanelOpen ? (compact ? safe.top + 8.0 : inboxTop) : hudTop,
                       child: _progressPanelOpen
                           ? () {
                               final squads = progressSnapshot.squadGroups(
@@ -1497,7 +1498,7 @@ class _DesktopShellState extends State<DesktopShell> {
                                   : targetW.clamp(300.0, availCurtainW).toDouble();
                               final curtainMaxH = compact
                                   ? (box.maxHeight - safe.top - safe.bottom - 80.0).clamp(240.0, 640.0).toDouble()
-                                  : (box.maxHeight - 16.0 - 76.0).clamp(240.0, 560.0).toDouble();
+                                  : (box.maxHeight - inboxTop - 76.0).clamp(240.0, 560.0).toDouble();
                               return SquadProgressPanel(
                                 snapshot: progressSnapshot,
                                 activeSquads: squads.active,
