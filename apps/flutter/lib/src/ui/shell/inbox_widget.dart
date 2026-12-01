@@ -11,6 +11,7 @@
 
 import '../../l10n/l10n.dart';
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -145,6 +146,7 @@ class TopLeftInboxWidget extends StatefulWidget {
     required this.onExpandedChanged,
     required this.onOpenThread,
     this.onOpenAgent,
+    this.expandedWidthLimit,
   });
 
   /// 有待办时紧凑卡片固定宽度（供右侧并发进度条精确贴齐与平滑右让）。
@@ -162,6 +164,9 @@ class TopLeftInboxWidget extends StatefulWidget {
 
   /// 点“完成待审批”卡片里的“打开工作窗”时回调，直接滑出对应员工的三栏面板（3B）。
   final ValueChanged<String>? onOpenAgent;
+
+  /// 手机窄屏上展开态最宽多少（屏宽减两边留白）；为空时用 [expandedWidth]。
+  final double? expandedWidthLimit;
 
   @override
   State<TopLeftInboxWidget> createState() => _TopLeftInboxWidgetState();
@@ -186,6 +191,7 @@ class _TopLeftInboxWidgetState extends State<TopLeftInboxWidget> {
 
     if (widget.expanded) {
       return _ExpandedInboxCard(
+        width: math.min(TopLeftInboxWidget.expandedWidth, widget.expandedWidthLimit ?? double.infinity),
         buckets: buckets,
         tab: _tab,
         maxHeight: widget.maxHeight,
@@ -611,6 +617,7 @@ class _CompactInboxWidget extends StatelessWidget {
 /// 原地展开后的完整待办浮层：外圆角 28、内边距 12、内卡片严格同心圆角 16。
 class _ExpandedInboxCard extends StatelessWidget {
   const _ExpandedInboxCard({
+    required this.width,
     required this.buckets,
     required this.tab,
     required this.maxHeight,
@@ -620,6 +627,7 @@ class _ExpandedInboxCard extends StatelessWidget {
     this.onOpenAgent,
   });
 
+  final double width;
   final InboxBuckets buckets;
   final InboxLight tab;
   final double maxHeight;
@@ -710,7 +718,7 @@ class _ExpandedInboxCard extends StatelessWidget {
 
     return _LiquidGlass(
       key: const ValueKey('inbox-widget-expanded'),
-      width: TopLeftInboxWidget.expandedWidth,
+      width: width,
       maxHeight: maxHeight,
       radius: 20,
       expanded: true,

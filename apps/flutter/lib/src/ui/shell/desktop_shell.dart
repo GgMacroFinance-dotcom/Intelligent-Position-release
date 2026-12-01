@@ -806,26 +806,57 @@ class _DesktopShellState extends State<DesktopShell> {
               //   - 条长目标：窗口宽度的 44%（下限 220px，大屏封顶 720px），再与右边界可用净空取小；
               //   - 主行高 22px（中线 +11px）齐平待办红绿灯标题行中线（16 + 8 + 12 = 36 => top = 25）；
               //   - 宽屏展开待办时整条保持原长丝滑右移 80px，极窄屏则边右移边柔和收短，绝不溢出右边界。
+              //   - 手机竖屏（compact）：进度条单独占顶上一行（让开刘海），待办小组件挪到它下面，卷帘从顶上整宽落下。
+              final compact = box.maxWidth < Sizes.compactMax;
+              final safe = compact ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
               final hudGap = (((box.maxWidth - 760.0) / 390.0) * 36.0 + 28.0).clamp(28.0, 64.0).toDouble();
-              final hudLeft = 16.0 + inboxWidth + hudGap;
-              const hudTop = 25.0;
-              final hudAvailWidth = box.maxWidth - hudLeft - 156.0;
+              final hudLeft = compact ? 16.0 : 16.0 + inboxWidth + hudGap;
+              final hudTop = compact ? safe.top + 12.0 : 25.0;
+              final hudAvailWidth = compact ? box.maxWidth - 32.0 - 120.0 : box.maxWidth - hudLeft - 156.0;
               final targetRailWidth = (box.maxWidth * 0.44).clamp(220.0, 720.0).toDouble();
-              final hudRailWidth = math.min(targetRailWidth, hudAvailWidth);
+              final hudRailWidth = compact ? hudAvailWidth : math.min(targetRailWidth, hudAvailWidth);
+              final inboxTop = compact ? safe.top + 48.0 : 16.0;
+              // 手机上太阳和行星都收小一些，竖屏放得下三条轨道。
+              final sunHomeScale = compact ? 0.46 : 1.0;
+              final planetScale = compact ? 0.70 : 1.0;
 
               final strip = FrostedSheet.topFor(box.maxHeight, expanded: _sheetExpanded);
               final centerX = box.maxWidth / 2;
-              final centerY = box.maxHeight * 0.48;
+              // 手机：上面是进度条和待办小组件（约 190），下面是两行胶囊（约 100），轨道放在中间这一段的正中。
+              final compactTop = safe.top + 190.0;
+              final compactBottom = safe.bottom + 104.0;
+              final centerY = compact
+                  ? compactTop + (box.maxHeight - compactTop - compactBottom) * 0.5
+                  : box.maxHeight * 0.48;
 
               // 三条固定通用轨道的几何：太阳居中，外圈留足左右/上下安全边距（不贴窗边、不压待办和底部胶囊），
               // 内圈最小半宽保底避开太阳本体；三条轨道按 [0.52, 0.76, 1.00] 分布并各自微倾。
-              final maxRx = OrbitPose.fitOuterRx(
-                width: box.maxWidth,
-                topRoom: centerY - 96,
-                bottomRoom: box.maxHeight - centerY - 118,
+              // 手机竖屏把轨道竖向拉开（lift），像从更高处往下看，三条轨道占满中间那段竖向空间。
+              final orbitLift = compact ? 3.6 : 1.0;
+              final maxRx = compact
+                  ? OrbitPose.fitOuterRx(
+                      width: box.maxWidth,
+                      topRoom: centerY - compactTop + 20,
+                      bottomRoom: box.maxHeight - centerY - compactBottom - 10,
+                      lift: orbitLift,
+                      widthFrac: 0.42,
+                      minOuter: 110.0,
+                    )
+                  : OrbitPose.fitOuterRx(
+                      width: box.maxWidth,
+                      topRoom: centerY - 96,
+                      bottomRoom: box.maxHeight - centerY - 118,
+                    );
+              final minRx = math.min(
+                math.max(_sunRadius * sunHomeScale + (compact ? 34 : 130), maxRx * OrbitTrack.all.first.frac),
+                maxRx * 0.72,
               );
-              final minRx = math.min(math.max(_sunRadius + 130, maxRx * OrbitTrack.all.first.frac), maxRx * 0.72);
-              final orbit = OrbitGeometry(center: Offset(centerX, centerY), minRx: minRx, maxRx: maxRx);
+              final orbit = OrbitGeometry(
+                center: Offset(centerX, centerY),
+                minRx: minRx,
+                maxRx: maxRx,
+                lift: orbitLift,
+              );
 
               // 按手动拖放覆盖 + 实时状态 + 3/4/7 容量上限，只为在轨员工分配轨道槽位（待审批星球已离轨释放槽位）。
               final layout = OrbitTrack.assign(orbitBodies, manualPins: manualOrbitPins);
@@ -846,10 +877,11 @@ class _DesktopShellState extends State<DesktopShell> {
               // 1C（位置 1）：页面左中下底栏单一孪生胶囊——紧邻左下角“已连接”胶囊右侧 8px，
               // 与“已连接”严格等宽（222px）、等高（38px）、同圆角（20）与同款冷白 Liquid Glass；
               // 胶囊内只显示固定“完成 · 待审批”与计数，永不因长员工名溢出；悬停或点击后在正上方展开 308px 清爽浮层展示完整长名与极轻快捷审批。
+              //   手机上底栏一行放不下，待审批胶囊挪到底栏上面一行的左边。
               const footerWidth = Sizes.sidebar - 20;
               const dockWidth = footerWidth - 38.0 - 8.0;
-              const dockLeft = 16.0 + footerWidth + 8.0;
-              const dockBottom = 16.0;
+              final dockLeft = compact ? 16.0 : 16.0 + footerWidth + 8.0;
+              final dockBottom = compact ? safe.bottom + 16.0 + 38.0 + 8.0 : 16.0;
               const dockHeight = 38.0;
               final visibleDocked = dockedEntries.take(3).toList();
               final dockCenterY = box.maxHeight - dockBottom - dockHeight / 2;
@@ -909,7 +941,7 @@ class _DesktopShellState extends State<DesktopShell> {
 
               // 太阳坐标与缩放（窗顶保持主角体量且绝不撞上浮空窗顶边）。
               final sunExtent = CelestialBody.extentFor(_sunRadius, CelestialStyle.sun);
-              final sunScale = _open ? ((strip - 16) / sunExtent).clamp(0.18, 0.48) : 1.0;
+              final sunScale = _open ? ((strip - 16) / sunExtent).clamp(0.18, 0.48) : sunHomeScale;
               final sunTopVisualR = _sunRadius * sunScale;
               final topCenterY = strip >= 120 ? strip * 0.43 : strip * 0.50;
 
@@ -1055,6 +1087,7 @@ class _DesktopShellState extends State<DesktopShell> {
                                 hoveredSubAgentId: _hoveredSystemId == id ? _hoveredSubAgentId : null,
                                 frozen: freezeSky || _createBotOpen,
                                 orbit: orbit,
+                                homeScale: planetScale,
                                 stripHeight: strip,
                                 topX: topPlanetXForRank(topRankByAgent[id] ?? idx),
                                 topY: topCenterY,
@@ -1144,7 +1177,7 @@ class _DesktopShellState extends State<DesktopShell> {
                             duration: const Duration(milliseconds: 300),
                             curve: Motion.curve,
                             left: sunCx - 76,
-                            top: _open ? topLabelBaselineY : sunCy + _sunRadius + 16,
+                            top: _open ? topLabelBaselineY : sunCy + _sunRadius * sunHomeScale + 16,
                             width: 152,
                             child: IgnorePointer(
                               child: _PlanetLabel(
@@ -1268,7 +1301,8 @@ class _DesktopShellState extends State<DesktopShell> {
                   if (!_open && !_progressPanelOpen && state.contentionFeed.current != null)
                     Positioned(
                       right: 16,
-                      top: 72,
+                      top: compact ? null : 72,
+                      bottom: compact ? dockBottom + dockHeight + 8 : null,
                       child: _ContentionStrip(
                         snapshot: state.contentionFeed.current!,
                         onOpenAgent: _openAgentFromApproval,
@@ -1279,7 +1313,7 @@ class _DesktopShellState extends State<DesktopShell> {
                   if (!_open)
                     Positioned(
                       left: 16,
-                      top: 16,
+                      top: inboxTop,
                       child: _MeasureWidth(
                         onWidthChanged: (w) {
                           if (!_inboxExpanded &&
@@ -1294,7 +1328,8 @@ class _DesktopShellState extends State<DesktopShell> {
                         },
                         child: TopLeftInboxWidget(
                           expanded: _inboxExpanded,
-                          maxHeight: (box.maxHeight - 86).clamp(240.0, 900.0),
+                          maxHeight: (box.maxHeight - inboxTop - (compact ? safe.bottom + 70 : 70)).clamp(240.0, 900.0),
+                          expandedWidthLimit: compact ? box.maxWidth - 32 : null,
                           onExpandedChanged: (v) => setState(() {
                             _hudAnimateSlide = true;
                             _inboxExpanded = v;
@@ -1306,7 +1341,27 @@ class _DesktopShellState extends State<DesktopShell> {
                     ),
 
                   // 6. 平时天穹底部的 Liquid Glass 胶囊：左下“我”与连接状态，右下「+ 新建 Bot」（合并原星球形态预览）与暂留“面板”。
-                  if (!_open) ...[
+                  if (!_open && compact)
+                    // 手机：一行放下“我”、连接状态、新建（只留图标）和面板。
+                    Positioned(
+                      key: const ValueKey('compact-footer'),
+                      left: 16,
+                      right: 16,
+                      bottom: safe.bottom + 16,
+                      child: BackdropGroup(
+                        backdropKey: _leftGlassKey,
+                        child: Row(
+                          children: [
+                            Expanded(child: _Footer(onSettings: _settings, frosted: true)),
+                            const SizedBox(width: 8),
+                            _CreateBotBubble(active: _createBotOpen, onTap: _toggleCreateBot, iconOnly: true),
+                            const SizedBox(width: 8),
+                            _PanelBubble(onTap: _openPanel),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (!_open && !compact) ...[
                     Align(
                       alignment: Alignment.bottomLeft,
                       child: Padding(
@@ -1347,7 +1402,7 @@ class _DesktopShellState extends State<DesktopShell> {
                       duration: _hudAnimateSlide ? const Duration(milliseconds: 260) : Duration.zero,
                       curve: Motion.curve,
                       left: hudLeft,
-                      top: _progressPanelOpen ? 16.0 : hudTop,
+                      top: _progressPanelOpen ? (compact ? safe.top + 8.0 : 16.0) : hudTop,
                       child: _progressPanelOpen
                           ? () {
                               final squads = progressSnapshot.squadGroups(
@@ -1358,8 +1413,12 @@ class _DesktopShellState extends State<DesktopShell> {
                               );
                               final availCurtainW = math.max(300.0, box.maxWidth - hudLeft - 16.0);
                               final targetW = hudRailWidth + (_measuredHudStatusExtra ?? 116.0);
-                              final curtainW = targetW.clamp(300.0, availCurtainW).toDouble();
-                              final curtainMaxH = (box.maxHeight - 16.0 - 76.0).clamp(240.0, 560.0).toDouble();
+                              final curtainW = compact
+                                  ? box.maxWidth - 32.0
+                                  : targetW.clamp(300.0, availCurtainW).toDouble();
+                              final curtainMaxH = compact
+                                  ? (box.maxHeight - safe.top - safe.bottom - 80.0).clamp(240.0, 640.0).toDouble()
+                                  : (box.maxHeight - 16.0 - 76.0).clamp(240.0, 560.0).toDouble();
                               return SquadProgressPanel(
                                 snapshot: progressSnapshot,
                                 activeSquads: squads.active,
@@ -1590,6 +1649,7 @@ class _OrbitingPlanetItem extends StatefulWidget {
     this.hoveredSubAgentId,
     required this.frozen,
     required this.orbit,
+    this.homeScale = 1.0,
     required this.stripHeight,
     required this.topX,
     required this.topY,
@@ -1637,6 +1697,9 @@ class _OrbitingPlanetItem extends StatefulWidget {
   final String? hoveredSubAgentId;
   final bool frozen;
   final OrbitGeometry orbit;
+
+  /// 在轨时的整体缩放：桌面 1，手机竖屏收小一些。
+  final double homeScale;
   final double stripHeight;
   final double topX;
   final double topY;
@@ -1967,7 +2030,7 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
         final k = _lane.value;
         final a = _approvalDock.value;
         final t = w.clock.value;
-        final sizeFactor = _currentSizeFactor;
+        final sizeFactor = _currentSizeFactor * w.homeScale;
 
         final Offset orbitPos;
         final double orbitScale;
@@ -3473,37 +3536,50 @@ class _ContentionStrip extends StatelessWidget {
 
 /// 右下角：Liquid Glass「+ 新建 Bot」入口（由原“星球形态”胶囊升级合并，支持实时预览全部 9 种可选星球并直接创建）。
 class _CreateBotBubble extends StatelessWidget {
-  const _CreateBotBubble({required this.active, required this.onTap});
+  const _CreateBotBubble({required this.active, required this.onTap, this.iconOnly = false});
 
   final bool active;
   final VoidCallback onTap;
+
+  /// 手机底栏放不下字，只留圆形图标（字在 Tooltip 和读屏里）。
+  final bool iconOnly;
 
   @override
   Widget build(BuildContext context) {
     const ink = Color(0xFF14171F);
     return Tooltip(
       message: active ? tr('关闭新建 Bot 弹窗') : tr('选择星球形态并新建 Bot'),
-      child: _SkyGlassCapsule(
-        key: const ValueKey('create-bot-bubble'),
-        onTap: onTap,
-        child: SizedBox(
-          height: 38,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(active ? Icons.close_rounded : Icons.add_rounded, size: 16.5, color: ink),
-                const SizedBox(width: 5.5),
-                Text(
-                  active ? tr('取消新建') : tr('新建 Bot'),
-                  style: const TextStyle(color: ink, fontSize: 13, fontWeight: FontWeight.w600),
+      child: iconOnly
+          ? _SkyGlassCapsule(
+              key: const ValueKey('create-bot-bubble'),
+              circle: true,
+              onTap: onTap,
+              child: SizedBox.square(
+                dimension: 38,
+                child: Icon(active ? Icons.close_rounded : Icons.add_rounded, size: 18, color: ink),
+              ),
+            )
+          : _SkyGlassCapsule(
+              key: const ValueKey('create-bot-bubble'),
+              onTap: onTap,
+              child: SizedBox(
+                height: 38,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 13),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(active ? Icons.close_rounded : Icons.add_rounded, size: 16.5, color: ink),
+                      const SizedBox(width: 5.5),
+                      Text(
+                        active ? tr('取消新建') : tr('新建 Bot'),
+                        style: const TextStyle(color: ink, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
-      ),
     );
   }
 }

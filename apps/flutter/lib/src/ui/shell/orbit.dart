@@ -439,7 +439,7 @@ class OrbitTrack {
 /// 三轨道的几何基准（中心在太阳，[minRx] 保证窄窗下内圈不压太阳，[maxRx] 留出窗边安全距）。
 @immutable
 class OrbitGeometry {
-  const OrbitGeometry({required this.center, required this.minRx, required this.maxRx});
+  const OrbitGeometry({required this.center, required this.minRx, required this.maxRx, this.lift = 1.0});
 
   /// 太阳（轨道焦点）在屏幕上的位置。
   final Offset center;
@@ -447,6 +447,9 @@ class OrbitGeometry {
   /// 内圈最小半宽 / 外圈左右半宽（逻辑像素）。
   final double minRx;
   final double maxRx;
+
+  /// 竖向拉伸：1 是桌面的平视角度；手机竖屏上调大，像从更高处往下看，轨道变圆、占满竖向空间。
+  final double lift;
 
   /// 把轨道比例 [frac]（0.52..1.00）映射为实际左右半宽，窄窗下自动保底到 [minRx]。
   double radiusFor(double frac) {
@@ -457,10 +460,14 @@ class OrbitGeometry {
 
   @override
   bool operator ==(Object other) =>
-      other is OrbitGeometry && other.center == center && other.minRx == minRx && other.maxRx == maxRx;
+      other is OrbitGeometry &&
+      other.center == center &&
+      other.minRx == minRx &&
+      other.maxRx == maxRx &&
+      other.lift == lift;
 
   @override
-  int get hashCode => Object.hash(center, minRx, maxRx);
+  int get hashCode => Object.hash(center, minRx, maxRx, lift);
 }
 
 /// 一颗星球在纵深微倾轨道上的位置与远近。
@@ -540,7 +547,7 @@ class OrbitPose {
     final depth = z / aOuter;
     final scale = viewDistance / (viewDistance - depth);
     final xp = x * math.cos(rollRad);
-    final yp = z * flatten + x * math.sin(rollRad);
+    final yp = (z * flatten + x * math.sin(rollRad)) * orbit.lift;
     final haze = (-depth).clamp(0.0, 1.0);
     return OrbitPose(orbit.center + Offset(xp * scale, yp * scale), depth, scale, haze);
   }
@@ -549,14 +556,23 @@ class OrbitPose {
       project(orbit, orbit.radiusFor(track.frac), track.rollRad, track.flatten, ecc);
 
   /// 外圈左右半宽：收进 43% 窗宽留出星球与土星环的安全边距，同时保证上下最远/最近点不碰顶底 UI。
-  static double fitOuterRx({required double width, required double topRoom, required double bottomRoom}) {
+  ///
+  /// 手机竖屏（[lift] > 1）：左右只留 [widthFrac] 的窗宽，下限放到 [minOuter]，免得外圈出屏。
+  static double fitOuterRx({
+    required double width,
+    required double topRoom,
+    required double bottomRoom,
+    double lift = 1.0,
+    double widthFrac = 0.43,
+    double minOuter = 220.0,
+  }) {
     const e = eccentricity;
     final outer = OrbitTrack.all.last;
     final sq = math.sqrt(1 - e * e);
-    final far = (1 + e) * outer.flatten * viewDistance / (viewDistance + 1 + e);
-    final near = (1 - e) * outer.flatten * viewDistance / (viewDistance - 1 + e);
+    final far = (1 + e) * outer.flatten * lift * viewDistance / (viewDistance + 1 + e);
+    final near = (1 - e) * outer.flatten * lift * viewDistance / (viewDistance - 1 + e);
     final aMax = math.min(topRoom / far, bottomRoom / near);
-    return math.min(width * 0.43, aMax * sq).clamp(220.0, 760.0);
+    return math.min(width * widthFrac, aMax * sq).clamp(minOuter, 760.0);
   }
 
   /// 每条轨道边缘容量徽章（如 `2/3`、`3/4`、`4/7`）的锚点：取在每条环的右侧外缘，

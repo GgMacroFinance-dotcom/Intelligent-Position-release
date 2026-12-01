@@ -224,6 +224,9 @@ abstract final class Motion {
 abstract final class Sizes {
   /// 宽窗口换成新外壳的最小宽度。测试里可以调大，好在宽窗口里测原来的页面。
   static double shellMin = 980.0;
+
+  /// 比这窄算手机竖屏：天穹外壳换成手机排布（轨道竖向拉开、顶栏和底栏收紧、留出刘海和底部横条）。
+  static const compactMax = 600.0;
   static const sidebar = 288.0;
   static const sidebarMin = 240.0;
   static const sidebarMax = 420.0;
