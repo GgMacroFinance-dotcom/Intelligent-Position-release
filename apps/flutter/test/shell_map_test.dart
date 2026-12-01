@@ -63,6 +63,33 @@ Future<void> settle(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('iPad 全屏横竖屏的待办卡片和进度条避开状态栏', (tester) async {
+    final h = staffed();
+    await h.savePaired();
+    const statusBarHeight = 24.0;
+    tester.view.padding = const FakeViewPadding(top: statusBarHeight);
+    await h.start(tester, size: const Size(1024, 1366));
+
+    final inbox = find.byKey(const ValueKey('inbox-widget-compact'));
+    final hud = find.byKey(const ValueKey('top-task-hud-trigger'));
+    final progressPanel = find.byKey(const ValueKey('squad-progress-panel-slot'));
+    for (final size in [const Size(1024, 1366), const Size(1366, 1024)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      final inboxTop = tester.getTopLeft(inbox).dy;
+      expect(inboxTop, statusBarHeight + 16);
+      expect(tester.getTopLeft(hud).dy, statusBarHeight + 25);
+
+      await tester.tap(hud);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(progressPanel).dy, inboxTop);
+      await tester.tap(find.byKey(const ValueKey('progress-panel-close')));
+      await tester.pumpAndSettle();
+    }
+
+    await h.stop(tester);
+  });
+
   testWidgets('主机记了最后回复的员工：没挂任务、审批的历史闲聊重启后也归到这位员工左栏', (tester) async {
     final h = staffed();
     h.host.handlers['list_threads'] = (_) => [
