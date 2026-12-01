@@ -1,0 +1,198 @@
+name: app-release
+
+# 签名的 macOS 安装包和 iPhone 的 TestFlight 包（发布前清单 U-3、apps-plan Q-12）。
+# 只在手动触发或打 app-v* 标签时跑：要用仓库的 Actions secrets，macOS 的分钟数也贵。
+# 要的 secrets（维护者 2026-12-01 放好）：
+#   APPLE_TEAM_ID                          10 位 Team ID
+#   MACOS_DEVID_P12_B64 / _PASSWORD        Developer ID Application 证书（.p12 的 base64 和导出密码）
+#   ASC_API_KEY_P8 / _ID、ASC_ISSUER_ID    App Store Connect API key（公证、自动签名、上传 TestFlight 共用）
+# APNs 推送密钥不在这里，只放在推送中转主机上（m2-spec D-35）。
+on:
+  push:
+    tags: ["app-v*"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 打哪个
+        type: choice
+        default: both
+        options: [both, macos, ios]
+
+concurrency:
+  group: app-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # 和 flutter.yml 的 FLUTTER_VERSION 一起改。
+  FLUTTER_VERSION: 3.47.9
+
+defaults:
+  run:
+    working-directory: apps/flutter
+
+jobs:
+  macos-signed:
+    if: github.event_name == 'push' || inputs.target != 'ios'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # 打标签时把安装包挂到 Release 上
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Import Developer ID certificate
+        env:
+          P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          printf '%s' "$P12_B64" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/devid.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/devid.p12"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')"
+          test -n "$identity" || { echo "钥匙串里没有 Developer ID Application 证书"; exit 1; }
+          echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Write App Store Connect API key
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: |
+          printf '%s\n' "$ASC_API_KEY_P8" > "$RUNNER_TEMP/asc.p8"
+          chmod 600 "$RUNNER_TEMP/asc.p8"
+      - run: flutter pub get --enforce-lockfile
+      - name: Build macOS release
+        run: flutter build macos --release --no-pub --build-number=${{ github.run_number }}
+      # 先签里面的框架和动态库，再签 App；打开 hardened runtime（公证要求），权限照 Release.entitlements。
+      - name: Sign with Developer ID
+        run: |
+          app="build/macos/Build/Products/Release/intelligent-position.app"
+          find "$app/Contents/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 |
+            xargs -0 -I{} codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" {}
+          codesign --force --timestamp --options runtime \
+            --entitlements macos/Runner/Release.entitlements --sign "$SIGN_IDENTITY" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+      - name: Create disk image
+        run: |
+          app="build/macos/Build/Products/Release/intelligent-position.app"
+          stage="$(mktemp -d)"
+          ditto "$app" "$stage/intelligent-position.app"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p build/release
+          name="Intelligent-Position-${GITHUB_REF_NAME#app-v}-macOS.dmg"
+          [[ "$GITHUB_REF" == refs/tags/app-v* ]] || name="Intelligent-Position-${GITHUB_SHA:0:8}-macOS.dmg"
+          hdiutil create -volname "Intelligent Position" -srcfolder "$stage" -format UDZO "build/release/$name"
+          codesign --force --timestamp --sign "$SIGN_IDENTITY" "build/release/$name"
+          echo "DMG=build/release/$name" >> "$GITHUB_ENV"
+      - name: Notarize and staple
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_API_KEY_ID" \
+            --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
+          id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/notary.json")"
+          status="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$RUNNER_TEMP/notary.json")"
+          if [ "$status" != "Accepted" ]; then
+            xcrun notarytool log "$id" --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_API_KEY_ID" --issuer "$ASC_ISSUER_ID"
+            exit 1
+          fi
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+          (cd build/release && shasum -a 256 *.dmg > SHA256SUMS-macOS)
+          cat build/release/SHA256SUMS-macOS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Intelligent-Position-macOS-signed-${{ github.run_number }}
+          path: apps/flutter/build/release/
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+      # 打标签时挂到同名 Release 上；Release 还没有就建一个草稿，发布说明由维护者定稿后再公开。
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/app-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "草稿，发布说明待补。"
+          gh release upload "$GITHUB_REF_NAME" build/release/* --clobber
+      - name: Clean up signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP/asc.p8"
+
+  ios-testflight:
+    if: github.event_name == 'push' || inputs.target != 'macos'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Write App Store Connect API key
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: |
+          printf '%s\n' "$ASC_API_KEY_P8" > "$RUNNER_TEMP/asc.p8"
+          chmod 600 "$RUNNER_TEMP/asc.p8"
+      - run: flutter pub get --enforce-lockfile
+      # 先让 Flutter 生成 iOS 的构建配置（版本号取 pubspec，构建号每次递增，TestFlight 不收重复的构建号），
+      # 再用 xcodebuild 自动签名：-allowProvisioningUpdates 加 API key，证书和描述文件由苹果那边按需建。
+      - name: Prepare iOS build
+        run: flutter build ios --release --no-codesign --no-pub --build-number=${{ github.run_number }}
+      - name: Archive
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          xcodebuild archive -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
+            -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc.p8" -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic
+      # destination=upload：导出时直接传到 App Store Connect，处理完出现在 TestFlight 里。
+      - name: Export and upload to TestFlight
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc.p8" -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Clean up signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc.p8"
