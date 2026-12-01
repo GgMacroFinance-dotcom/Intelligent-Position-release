@@ -28,13 +28,16 @@ env:
 
 defaults:
   run:
+    # 写明 bash：GitHub 这样会带上 -o pipefail，管道里前面的命令失败也算失败。
+    shell: bash
     working-directory: apps/flutter
 
 jobs:
   macos-signed:
     if: github.event_name == 'push' || inputs.target != 'ios'
     runs-on: macos-latest
-    timeout-minutes: 60
+    # 公证排队的时间不定：新账号第一次提交苹果常要做深度检查，2026-12-01 第一次试跑等满 30 分钟还没处理完。
+    timeout-minutes: 150
     permissions:
       contents: write # 打标签时把安装包挂到 Release 上
     steps:
@@ -92,27 +95,52 @@ jobs:
           hdiutil create -volname "Intelligent Position" -srcfolder "$stage" -format UDZO "build/release/$name"
           codesign --force --timestamp --sign "$SIGN_IDENTITY" "build/release/$name"
           echo "DMG=build/release/$name" >> "$GITHUB_ENV"
-      - name: Notarize and staple
+      # 先提交拿到编号，再单独等结果：等不到时也知道编号，dmg 照样作为 artifact 留下，
+      # 苹果处理完后可以在任意一台 Mac 上对这个 dmg 跑 stapler staple，不用重新打包、重新提交。
+      - name: Notarize
         env:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
-          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_API_KEY_ID" \
-            --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
-          id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/notary.json")"
-          status="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$RUNNER_TEMP/notary.json")"
-          if [ "$status" != "Accepted" ]; then
-            xcrun notarytool log "$id" --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_API_KEY_ID" --issuer "$ASC_ISSUER_ID"
-            exit 1
-          fi
+          auth=(--key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_API_KEY_ID" --issuer "$ASC_ISSUER_ID")
+          field() { python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1], ""))' "$1"; }
+          id="$(xcrun notarytool submit "$DMG" "${auth[@]}" --no-wait --output-format json | field id)"
+          test -n "$id" || { echo "提交公证没拿到编号"; exit 1; }
+          echo "NOTARY_ID=$id" >> "$GITHUB_ENV"
+          echo "公证提交编号：$id"
+          # wait 超时或网络断了会返回非零，结果以 info 查到的状态为准。
+          xcrun notarytool wait "$id" "${auth[@]}" --timeout 110m || true
+          status="$(xcrun notarytool info "$id" "${auth[@]}" --output-format json | field status)"
+          echo "公证状态：$status"
+          case "$status" in
+            Accepted) ;;
+            "In Progress")
+              echo "::error::苹果 110 分钟内没处理完公证（编号 $id）。dmg 已作为 artifact 上传；处理完后在 Mac 上 xcrun stapler staple 这个 dmg，或者重跑本工作流。"
+              exit 1 ;;
+            *)
+              xcrun notarytool log "$id" "${auth[@]}" || true
+              exit 1 ;;
+          esac
+      - name: Staple and verify
+        run: |
           xcrun stapler staple "$DMG"
           xcrun stapler validate "$DMG"
           spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+      # 公证没过或没等到也上传：artifact 名字里写明，免得当成能发的包。
+      - name: Checksums
+        if: always() && env.DMG != ''
+        run: |
           (cd build/release && shasum -a 256 *.dmg > SHA256SUMS-macOS)
           cat build/release/SHA256SUMS-macOS
+          if [ "${{ job.status }}" = success ]; then
+            echo "ARTIFACT_NAME=Intelligent-Position-macOS-signed-${{ github.run_number }}" >> "$GITHUB_ENV"
+          else
+            echo "ARTIFACT_NAME=Intelligent-Position-macOS-NOT-NOTARIZED-${{ github.run_number }}" >> "$GITHUB_ENV"
+          fi
       - uses: actions/upload-artifact@v4
+        if: always() && env.ARTIFACT_NAME != ''
         with:
-          name: Intelligent-Position-macOS-signed-${{ github.run_number }}
+          name: ${{ env.ARTIFACT_NAME }}
           path: apps/flutter/build/release/
           compression-level: 0
           retention-days: 30
