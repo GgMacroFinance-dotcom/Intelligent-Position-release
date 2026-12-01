@@ -13,7 +13,7 @@
 //!     随便一个数都能凑出来（随机模拟里约七成），检查就没用了。
 //!   - 算法：差、差的 100 倍（基点）、和、占比 a/b×100、增减幅 (a−b)/b×100。不另外换单位：增减和原值用同一个单位写。
 //!   - 允许的误差按报告写出的小数位：两个数各自按写出的位数可能有的舍入，加上结果本身的舍入。
-//!   - 只认一步算出来的，自己算的数不再拿来算别的。
+//!   - 同一行里最多算两步（先算合计、再算合计的增幅）；同一个数在报告别处重复写，前面核对过就算。
 //! - 还对不上的才算“追溯不到”。同比、环比照旧让工具算（岗位说明里写了）。
 
 use std::sync::LazyLock;
@@ -36,16 +36,19 @@ pub struct ToolNumbers {
     numbers: Vec<Vec<f64>>,
 }
 
+/// 中文写法里月后面接的日期要带“日”：否则“2026年7月3.30386%”里的“3”会被当成日，剩下的“.30386”当成数据
+/// （2026-12-01 重跑 B-2 时发现）。
 /// 年份只认 19xx、20xx，前面不能紧挨着数字、小数点或千分位逗号：否则 46462.5、3590550.61 这样的大数里的
 /// “6462.5”“0550.61”会被当成日期抹掉（2026-11-30 跑中国数据的题时发现）。前面那个字符一起被替换成空格，不影响数字。
 static DATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?:^|[^\d.,])(?:19|20)\d{2}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2}\s*日?)?\s*月?|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{1,2}\s*月(?:份|末|初|中)?|\d{1,2}\s*日|\d{4}\s*年",
+        r"(?:^|[^\d.,])(?:19|20)\d{2}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.]\s*\d{1,2}|\s*月\s*\d{1,2}\s*日)?\s*月?|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{1,2}\s*月(?:份|末|初|中)?|\d{1,2}\s*日|\d{4}\s*年",
     )
     .unwrap()
 });
 static FULL_DATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\d{4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2}\s*日?)?|\d{1,2}\s*月\s*\d{1,2}\s*日").unwrap()
+    Regex::new(r"\d{4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.]\s*\d{1,2}|\s*月\s*\d{1,2}\s*日)?|\d{1,2}\s*月\s*\d{1,2}\s*日")
+        .unwrap()
 });
 /// ISO 格式的日期，或只到月（月度数据：统计局、TIC 的结果写 2026-10）。
 static ISO_DATE: LazyLock<Regex> =
@@ -59,8 +62,12 @@ static MONTH_RANGE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NOISE: LazyLock<Regex> = LazyLock::new(|| {
     // 行内代码、链接地址、裸网址；时区（UTC+08:00）和钟点（17:54）也不是数据（2026-11-30 报告里写“报告时点”时发现）。
-    Regex::new(r"`[^`]*`|\]\([^)]*\)|https?://\S+|(?i:utc|gmt)\s*[+-]\s*\d{1,2}(?::\d{2})?|(?:^|[^\d.])\d{1,2}:\d{2}(?::\d{2})?").unwrap()
+    // 工具参数（limit=30、year=2026）和算式里的“×100%”也不是数据（2026-12-01）。
+    Regex::new(r"`[^`]*`|\]\([^)]*\)|https?://\S+|(?i:utc|gmt)\s*[+-]\s*\d{1,2}(?::\d{2})?|(?:^|[^\d.])\d{1,2}:\d{2}(?::\d{2})?|\b[A-Za-z_][A-Za-z0-9_]*\s*=\s*[\w.\-]+|[×*]\s*100\s*%?").unwrap()
 });
+/// 财年、日历年这类年份标签：“2026 财年”“2025 日历年”。不先去掉的话，“25 日”会被当成日期抹掉，剩下“20”（2026-12-01）。
+static YEAR_LABEL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:19|20)\d{2}\s*(?:财年|财政年度|日历年|自然年|年度)").unwrap());
 /// 指数基期，如 1982–84=100、1982-1984=100、2017=100：是指数的定义，不是观测数据。
 static INDEX_BASE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d{4}(?:\s*[-–—~至]\s*\d{2,4})?\s*=\s*100\b").unwrap());
@@ -108,6 +115,7 @@ fn line_numbers(line: &str) -> Vec<Number> {
     let line = LIST_MARKER.replace(line, " ");
     let line = NOISE.replace_all(&line, " ");
     let line = INDEX_BASE.replace_all(&line, " ");
+    let line = YEAR_LABEL.replace_all(&line, " ");
     let line = DATE.replace_all(&line, " ");
     for caps in NUMBER.captures_iter(&line) {
         let (prefix, digits, suffix) = (&caps[1], &caps[2], &caps[3]);
@@ -183,29 +191,61 @@ pub struct Traced {
 
 /// 逐个追溯报告里的数字：先直接在工具结果里找，找不到的再当成自己算的数重算核对（规则见模块说明）。
 pub fn trace_report(report: &str, tools: &ToolNumbers) -> Traced {
-    let lines: Vec<Vec<(Number, bool)>> = report
+    #[derive(Clone, Copy, PartialEq)]
+    enum State {
+        Direct,
+        Computed,
+        Untraced,
+    }
+    let mut lines: Vec<Vec<(Number, State)>> = report
         .lines()
         .map(|line| {
-            let numbers = line_numbers(line).into_iter().map(|n| {
-                let direct = tools.traces(&n);
-                (n, direct)
-            });
-            numbers.collect::<Vec<_>>()
+            line_numbers(line)
+                .into_iter()
+                .map(|n| {
+                    let state = if tools.traces(&n) {
+                        State::Direct
+                    } else {
+                        State::Untraced
+                    };
+                    (n, state)
+                })
+                .collect()
         })
         .collect();
+    // 第一遍用直接追溯到的数；第二遍再加上第一遍重算对上的数（同一行先算合计、再算合计的增幅）。
+    for allowed in [&[State::Direct][..], &[State::Direct, State::Computed][..]] {
+        for numbers in &mut lines {
+            let operands: Vec<Number> = numbers
+                .iter()
+                .filter(|(_, s)| allowed.contains(s))
+                .map(|(n, _)| n.clone())
+                .collect();
+            let operands: Vec<&Number> = operands.iter().collect();
+            for (number, state) in numbers.iter_mut() {
+                if *state == State::Untraced && recomputes(number, &operands) {
+                    *state = State::Computed;
+                }
+            }
+        }
+    }
+    // 同一个数在报告里重复写的（结论里再提一次算出来的涨幅），前面核对过就算。
+    let verified: Vec<(f64, u32)> = lines
+        .iter()
+        .flatten()
+        .filter(|(_, s)| *s != State::Untraced)
+        .map(|(n, _)| (n.value, n.decimals))
+        .collect();
     let mut out = Traced::default();
-    for numbers in &lines {
-        let operands: Vec<&Number> = numbers.iter().filter(|(_, d)| *d).map(|(n, _)| n).collect();
-        for (number, direct) in numbers {
-            out.total += 1;
-            if *direct {
-                continue;
+    for (number, state) in lines.iter().flatten() {
+        out.total += 1;
+        match state {
+            State::Direct => {}
+            State::Computed => out.computed.push(number.raw.clone()),
+            State::Untraced if verified.contains(&(number.value, number.decimals)) => {
+                out.computed.push(number.raw.clone())
             }
-            if recomputes(number, &operands) {
-                out.computed.push(number.raw.clone());
-            } else {
-                out.untraceable.push(number.raw.clone());
-            }
+            State::Untraced => out.untraceable.push(number.raw.clone()),
         }
     }
     out
@@ -317,7 +357,15 @@ pub fn shared_dates<'a>(report: &str, outputs: impl IntoIterator<Item = &'a str>
     let mut found: Vec<String> = ISO_DATE
         .captures_iter(&normalized)
         .filter_map(|c| c.get(1).map(|m| m.as_str().to_owned()))
-        .filter(|d| tool_dates.contains(d.as_str()))
+        .filter_map(|d| {
+            if tool_dates.contains(d.as_str()) {
+                return Some(d);
+            }
+            // 月度数据写成月末那天（2026-10-31）也算这个月：期末值按月末标是常见写法（2026-12-01 gpt-6-astra）。
+            let (month, day) = d.rsplit_once('-').filter(|(m, _)| m.len() == 7)?;
+            let month_end_day = month_end(month).is_some_and(|end| day.parse() == Ok(end));
+            (month_end_day && tool_dates.contains(month)).then(|| month.to_owned())
+        })
         .collect();
     found.sort();
     found.dedup();
@@ -380,6 +428,13 @@ mod tests {
             raws("信息截止北京时间2026-11-30 17:54（UTC+08:00），报告时点18:02，SOFR 3.90%"),
             ["3.90"]
         );
+        // 中文的“年月”后面紧跟数据时，数据不被当成日（2026-12-01）
+        assert_eq!(raws("2026年7月3.30386%，2026年9月3.74%"), ["3.30386", "3.74"]);
+        // 工具参数、算式里的 ×100%、财年和日历年不是数据
+        assert_eq!(
+            raws("参数 year=2026、limit=30；484,980÷41,103,996×100% = 1.18%；微软 2026 财年，Alphabet 2025 日历年"),
+            ["484,980", "41,103,996", "1.18"]
+        );
         // 大数里的四位数字不是年份（统计局的结果：2026-10  46462.5）
         assert_eq!(
             raws("2026-10  46462.5\n2026-09  3590550.61\n零售总额46,462.5亿元"),
@@ -434,11 +489,21 @@ mod tests {
             trace("从 767,140 百万美元降到 759,500 百万美元，减少 76.4 亿美元").untraceable,
             ["76.4"]
         );
-        // 自己算的数不再拿来算别的：2.05 和 1.00 的差 1.05 不认。
+        // 算不出来的数不能拿来算别的：2.15、1.10 都对不上，它们的差 1.05 也不认。
         assert_eq!(
-            trace("上涨 2.05%，降幅 1.00%，相差 1.05").untraceable,
-            ["2.05", "1.00", "1.05"]
+            trace("上涨 2.15%，降幅 1.10%，相差 1.05").untraceable,
+            ["2.15", "1.10", "1.05"]
         );
+        // 同一行能算两步：先相加，再算合计的增幅；别处重复写一遍算出来的数也算（2026-12-01 gpt-6-luna 的写法）。
+        let capex = ToolNumbers::new([
+            "MSFT FY2026 115948000000\nFY2025 64551000000",
+            "GOOGL FY2025 91447000000\nFY2024 52535000000",
+        ]);
+        let report = "微软从 645.51 亿美元升至 1,159.48 亿美元，Alphabet 从 525.35 亿美元升至 914.47 亿美元；\
+                      两家合计由 1,170.86 亿美元升至 2,073.95 亿美元，增加 77.1%。\n结论：合计增加 77.1%。";
+        let traced = trace_report(report, &capex);
+        assert!(traced.untraceable.is_empty(), "{traced:?}");
+        assert_eq!(traced.computed, ["1,170.86", "2,073.95", "77.1", "77.1"]);
     }
 
     #[test]
@@ -463,7 +528,10 @@ mod tests {
             ),
             ["2026-09", "2026-10"]
         );
-        assert!(shared_dates("2026-10-31", monthly).is_empty(), "写成具体某天对不上");
+        assert!(shared_dates("2026-10-15", monthly).is_empty(), "写成月中某天对不上");
+        // 写成月末那天算这个月（期末值）。
+        assert_eq!(shared_dates("| 2026-10-31 | 46,462.5 |", monthly), ["2026-10"]);
+        assert!(shared_dates("2026-10-30", monthly).is_empty());
         // 写成整月的起止也认（2026-11-30 gpt-6-astra 的写法）；不是整月的不认。
         assert_eq!(
             shared_dates(
@@ -473,7 +541,7 @@ mod tests {
             ["2026-09", "2026-10"]
         );
         assert!(shared_dates("2026-10-01 至 2026-10-30", monthly).is_empty());
-        assert!(shared_dates("2026-09-01 至 2026-10-31", monthly).is_empty());
+        assert!(shared_dates("2026-09-01 至 2026-10-15", monthly).is_empty());
         assert_eq!(month_end("2028-02"), Some(29));
         assert_eq!(month_end("2026-02"), Some(28));
         let report = "# 题目\n## 结论\n## 关键数据表\n## 数据来源\n";
