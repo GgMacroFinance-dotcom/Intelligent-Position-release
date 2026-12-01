@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/ui/shell/orbit.dart';
-import 'package:ip_app/src/ui/shell/tokens.dart';
 
 import 'harness.dart';
 
@@ -67,9 +66,6 @@ void main() {
   });
 
   group('手机竖屏', () {
-    setUp(() => Sizes.shellMin = 0);
-    tearDown(() => Sizes.shellMin = 980);
-
     testWidgets('排布：底栏一行、待办在刘海和进度条下面、星球都在屏幕里、没有溢出', (tester) async {
       final h = _twoAgents();
       await h.savePaired();

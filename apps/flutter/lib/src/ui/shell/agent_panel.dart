@@ -30,6 +30,7 @@ import 'orbit.dart';
 import 'planet_importance.dart';
 import 'settings.dart';
 import 'sub_agent_panel.dart';
+import 'sheet_columns.dart';
 import 'tokens.dart';
 import '../rework_note.dart';
 import '../org_editor.dart';
@@ -144,74 +145,66 @@ class AgentPanel extends StatelessWidget {
     final pendingCompletion = b == null ? null : state.completionApprovalForAgent(b.agent.id);
 
     // 不管有没有连上主机、有没有配幕僚长，始终保留左/中/右三栏原生窗口骨架。
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          width: 232,
-          child: _AgentThreads(
-            map: map,
-            body: b,
-            expanded: expanded,
-            onClose: onClose,
-            onToggleExpand: onToggleExpand,
-            onOpenThread: onOpenThread,
-            onNewChat: onNewChat,
-            onSelectSubAgent: onSelectSubAgent,
-          ),
+    return SheetColumns(
+      sidebarWidth: 232,
+      detailWidth: 296,
+      detailOpen: detailOpen,
+      onToggleDetail: onToggleDetail,
+      sidebar: _AgentThreads(
+        map: map,
+        body: b,
+        expanded: expanded,
+        onClose: onClose,
+        onToggleExpand: onToggleExpand,
+        onOpenThread: onOpenThread,
+        onNewChat: onNewChat,
+        onSelectSubAgent: onSelectSubAgent,
+      ),
+      center: GlassSurface(
+        margin: EdgeInsets.fromLTRB(
+          0,
+          FrostedSheet.innerInset,
+          detailOpen ? 0 : FrostedSheet.innerInset,
+          FrostedSheet.innerInset,
         ),
-        Expanded(
-          child: GlassSurface(
-            margin: EdgeInsets.fromLTRB(
-              0,
-              FrostedSheet.innerInset,
-              detailOpen ? 0 : FrostedSheet.innerInset,
-              FrostedSheet.innerInset,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetDragRegion(
+              child: _CenterHeader(
+                map: map,
+                body: b,
+                pendingCompletion: pendingCompletion,
+                detailOpen: detailOpen,
+                onToggleDetail: onToggleDetail,
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SheetDragRegion(
-                  child: _CenterHeader(
-                    map: map,
-                    body: b,
-                    pendingCompletion: pendingCompletion,
-                    detailOpen: detailOpen,
-                    onToggleDetail: onToggleDetail,
-                  ),
-                ),
-                Container(height: 0.5, color: s.edge),
-                if (pendingCompletion != null) _CompletionApprovalBanner(item: pendingCompletion),
-                Expanded(
-                  child: b != null
-                      ? (b.agent.role == 'demo'
-                            ? _DemoApprovalBody(body: b, hasPending: pendingCompletion != null)
-                            : state.localBotById(b.agent.id) != null
-                            ? _LocalBotBody(
-                                body: b,
-                                record: state.localBotById(b.agent.id)!,
-                                hasPending: pendingCompletion != null,
-                                onRemoved: onClose,
-                              )
-                            : ThreadView(fixedAgentId: b.agent.id, onOpenThread: onOpenThread))
-                      : _EmptyChatArea(map: map),
-                ),
-              ],
+            Container(height: 0.5, color: s.edge),
+            if (pendingCompletion != null) _CompletionApprovalBanner(item: pendingCompletion),
+            Expanded(
+              child: b != null
+                  ? (b.agent.role == 'demo'
+                        ? _DemoApprovalBody(body: b, hasPending: pendingCompletion != null)
+                        : state.localBotById(b.agent.id) != null
+                        ? _LocalBotBody(
+                            body: b,
+                            record: state.localBotById(b.agent.id)!,
+                            hasPending: pendingCompletion != null,
+                            onRemoved: onClose,
+                          )
+                        : ThreadView(fixedAgentId: b.agent.id, onOpenThread: onOpenThread))
+                  : _EmptyChatArea(map: map),
             ),
-          ),
+          ],
         ),
-        if (detailOpen)
-          SizedBox(
-            width: 296,
-            child: _AgentDetail(
-              key: ValueKey('agent-detail-${b?.agent.id ?? 'empty'}'),
-              map: map,
-              body: b,
-              onSelectAgent: onSelectAgent,
-              onOpenThread: onOpenThread,
-            ),
-          ),
-      ],
+      ),
+      detail: _AgentDetail(
+        key: ValueKey('agent-detail-${b?.agent.id ?? 'empty'}'),
+        map: map,
+        body: b,
+        onSelectAgent: onSelectAgent,
+        onOpenThread: onOpenThread,
+      ),
     );
   }
 }
@@ -298,6 +291,7 @@ class _CenterHeader extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
         child: Row(
           children: [
+            const SheetMenuButton(),
             _bodyDot(state, map, b, 15),
             const SizedBox(width: 9),
             Expanded(
@@ -311,7 +305,14 @@ class _CenterHeader extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(subtitle, style: TextStyle(fontSize: 12, color: s.inkTertiary)),
+                  Flexible(
+                    child: Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: s.inkTertiary),
+                    ),
+                  ),
                   if (statusBadge case (final label, final color)) ...[
                     const SizedBox(width: 8),
                     Container(
@@ -924,7 +925,10 @@ class _AgentThreads extends StatelessWidget {
                   ],
                 ),
         ),
-        if (b != null && b != map.chief) _SidebarImportanceControl(body: b, map: map),
+        if (b != null && b != map.chief)
+          KeepDrawerOpen(
+            child: _SidebarImportanceControl(body: b, map: map),
+          ),
         const SidebarConnectionFoot(),
       ],
     );

@@ -51,8 +51,7 @@ void main() {
     final h = withTasks();
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.text('任务'));
-    await tester.pumpAndSettle();
+    await h.openPanel(tester, '任务');
     expect(find.text('未完成（2）'), findsOneWidget);
     expect(find.text('9 月经营日报'), findsOneWidget);
     expect(find.textContaining('已过期'), findsOneWidget);
@@ -68,8 +67,7 @@ void main() {
     final h = withTasks();
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.text('任务'));
-    await tester.pumpAndSettle();
+    await h.openPanel(tester, '任务');
     await tester.tap(find.text('新建任务'));
     await tester.pumpAndSettle();
     // 没写标题不能建。
@@ -103,8 +101,7 @@ void main() {
     final h = withTasks();
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.text('任务'));
-    await tester.pumpAndSettle();
+    await h.openPanel(tester, '任务');
     await tester.tap(find.text('新建任务'));
     await tester.pumpAndSettle();
     expect(find.text('做完要我验收'), findsNothing);
@@ -128,8 +125,7 @@ void main() {
     h.host.handlers['update_task'] = (req) => task('k5', 'CPI 点评', status: req['status'] as String, result: '初稿');
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.text('任务'));
-    await tester.pumpAndSettle();
+    await h.openPanel(tester, '任务');
     expect(find.text('待验收'), findsOneWidget);
     await tester.tap(find.text('待验收'));
     await tester.pumpAndSettle();
@@ -147,8 +143,7 @@ void main() {
         task('k1', (req['title'] as String?) ?? '9 月经营日报', due: req['clear_due'] == true ? null : now - 3600 * 1000);
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.text('任务'));
-    await tester.pumpAndSettle();
+    await h.openPanel(tester, '任务');
     // 第一张卡片是过期的“9 月经营日报”；等验收、已结束的任务没有编辑按钮。
     await tester.tap(find.widgetWithText(TextButton, '编辑').first);
     await tester.pumpAndSettle();
@@ -186,8 +181,7 @@ void main() {
     final h = withTasks();
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.text('岗位'));
-    await tester.pumpAndSettle();
+    await h.openPanel(tester, '岗位');
     // 假主机：宏观 0.0123 + 自动分派 0.0004；缓存 8000 / (10000 + 500)。
     // 和控制台一样，一分钱以上显示两位小数，不到一分钱显示四位。
     expect(find.textContaining(r'模型费用合计 $0.01，其中自动分派 $0.0004'), findsOneWidget);
@@ -199,7 +193,8 @@ void main() {
 
     await tester.tap(find.text('和 宏观研究员 对话'));
     await tester.pumpAndSettle();
-    expect(find.byType(ThreadScreen), findsOneWidget);
+    // 换到对话：发给这位员工的新对话。
+    expect(find.byType(ThreadView), findsOneWidget);
     expect(h.state.threadId, isNull);
     expect(h.state.currentAgent, 'macro-1');
     await h.stop(tester);
@@ -225,15 +220,14 @@ void main() {
     await h.stop(tester);
   });
 
-  testWidgets('“我”在顶栏；忘掉主机后推进去的页面一起关掉，回到连接主机', (tester) async {
+  testWidgets('手机上设置在左下角“我”里；忘掉主机后设置一起关掉，回到连接主机', (tester) async {
     final h = withTasks();
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.byTooltip('我'));
-    await tester.pumpAndSettle();
+    await h.openSettings(tester, page: '通用');
     await h.scrollMe(tester, find.text('断开并忘掉这台主机'));
     expect(find.text('断开并忘掉这台主机'), findsOneWidget);
-    await tester.tap(find.text('断开并忘掉这台主机'));
+    await tester.tap(find.widgetWithText(OutlinedButton, '断开'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '断开并忘掉'));
     await tester.pumpAndSettle();

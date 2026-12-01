@@ -20,6 +20,7 @@ import '../common.dart';
 import '../inbox_page.dart' show ApprovalCard, InboxPage;
 import '../roles_page.dart' show RolesPage;
 import '../tasks_page.dart' show TasksPage;
+import 'sheet_columns.dart';
 import 'tokens.dart';
 
 /// 面板里的几页。
@@ -135,12 +136,27 @@ class FrostedSheet extends StatefulWidget {
   static const innerInset = 6.0;
   static const innerRadius = outerRadius - innerInset;
 
-  static double heightFor(double windowHeight, {bool expanded = false}) =>
-      windowHeight * (expanded ? expandedHeightFactor : heightFactor);
+  /// 手机竖屏：左右只留 8，底下让开横条；标准高度留出顶上一排星球（约 150），大视野只让开刘海。
+  static const compactHorizontalMargin = 8.0;
+  static const compactStrip = 150.0;
 
-  /// 浮空窗顶边离窗口顶多远。
-  static double topFor(double windowHeight, {bool expanded = false}) =>
-      windowHeight - bottomMargin - heightFor(windowHeight, expanded: expanded);
+  static double heightFor(double windowHeight, {bool expanded = false, EdgeInsets? compactSafe}) {
+    if (compactSafe != null) {
+      final usable = windowHeight - compactSafe.bottom - bottomMargin * 0.5;
+      return expanded ? usable - compactSafe.top - 8 : usable - compactSafe.top - compactStrip;
+    }
+    return windowHeight * (expanded ? expandedHeightFactor : heightFactor);
+  }
+
+  /// 浮空窗底边离窗口底多远。
+  static double bottomFor({EdgeInsets? compactSafe}) =>
+      compactSafe == null ? bottomMargin : compactSafe.bottom + bottomMargin * 0.5;
+
+  /// 浮空窗顶边离窗口顶多远。手机竖屏传 [compactSafe]（刘海和底部横条）。
+  static double topFor(double windowHeight, {bool expanded = false, EdgeInsets? compactSafe}) =>
+      windowHeight -
+      bottomFor(compactSafe: compactSafe) -
+      heightFor(windowHeight, expanded: expanded, compactSafe: compactSafe);
 
   @override
   State<FrostedSheet> createState() => _FrostedSheetState();
@@ -195,16 +211,20 @@ class _FrostedSheetState extends State<FrostedSheet> with TickerProviderStateMix
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, box) {
-        final width = (box.maxWidth - FrostedSheet.horizontalMargin * 2).clamp(0.0, 1420.0);
-        final normalH = FrostedSheet.heightFor(box.maxHeight, expanded: false);
-        final expandedH = FrostedSheet.heightFor(box.maxHeight, expanded: true);
+        final compact = box.maxWidth < Sizes.compactMax;
+        final safe = compact ? MediaQuery.paddingOf(context) : null;
+        final margin = compact ? FrostedSheet.compactHorizontalMargin : FrostedSheet.horizontalMargin;
+        final width = (box.maxWidth - margin * 2).clamp(0.0, 1420.0);
+        final normalH = FrostedSheet.heightFor(box.maxHeight, expanded: false, compactSafe: safe);
+        final expandedH = FrostedSheet.heightFor(box.maxHeight, expanded: true, compactSafe: safe);
+        final restBottom = FrostedSheet.bottomFor(compactSafe: safe);
         return AnimatedBuilder(
           animation: Listenable.merge([_c, _expand]),
           builder: (context, child) {
             if (_c.value == 0) return const SizedBox.shrink();
             final height = ui.lerpDouble(normalH, expandedH, _expand.value)!;
             // 用位置（不用变换）做滑动：背景模糊放在变换图层里时，有的渲染后端会把整块丢掉（star_map_page.dart 里记过）。
-            final bottom = ui.lerpDouble(-(height + 32), FrostedSheet.bottomMargin, _c.value)! - _drag;
+            final bottom = ui.lerpDouble(-(height + 32), restBottom, _c.value)! - _drag;
             return _SheetDragScope(
               onUpdate: _dragUpdate,
               onEnd: (d) => _dragEnd(d, height),
@@ -656,10 +676,14 @@ class ShellPanel extends StatelessWidget {
     required this.footer,
     this.expanded = false,
     this.onToggleExpand,
+    this.chatIntent = 0,
   });
 
   final StarMap map;
   final PanelSection section;
+
+  /// 外壳每次要直接打开某个对话（通知、“和 X 对话”、新对话）就加一：手机上对话页换成看对话，不先看列表。
+  final int chatIntent;
 
   /// 右栏看的是哪位员工；为空是幕僚长（或空位）。
   final String? agentId;
@@ -682,67 +706,64 @@ class ShellPanel extends StatelessWidget {
     final s = Shell.of(context);
     final middle = switch (section) {
       PanelSection.inbox => InboxPage(onOpenThread: onOpenThread),
-      PanelSection.chat => _ChatSection(onOpenThread: onOpenThread, onNewChat: onNewChat),
+      PanelSection.chat => _ChatSection(
+        key: ValueKey('chat-section-$chatIntent'),
+        startInThread: chatIntent > 0,
+        onOpenThread: onOpenThread,
+        onNewChat: onNewChat,
+      ),
       PanelSection.tasks => TasksPage(onOpenThread: onOpenThread),
       PanelSection.roles => RolesPage(onChat: onChatWith),
     };
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          width: 240,
-          child: _Sidebar(
-            map: map,
-            section: section,
-            agentId: agentId,
-            expanded: expanded,
-            onClose: onClose,
-            onToggleExpand: onToggleExpand,
-            onSection: onSection,
-            onSelectAgent: onSelectAgent,
-            footer: footer,
-          ),
+    return SheetColumns(
+      sidebarWidth: 240,
+      detailWidth: 304,
+      detailOpen: detailOpen,
+      onToggleDetail: onToggleDetail,
+      sidebar: _Sidebar(
+        map: map,
+        section: section,
+        agentId: agentId,
+        expanded: expanded,
+        onClose: onClose,
+        onToggleExpand: onToggleExpand,
+        onSection: onSection,
+        onSelectAgent: onSelectAgent,
+        footer: footer,
+      ),
+      center: GlassSurface(
+        margin: EdgeInsets.fromLTRB(
+          0,
+          FrostedSheet.innerInset,
+          detailOpen ? 0 : FrostedSheet.innerInset,
+          FrostedSheet.innerInset,
         ),
-        Expanded(
-          child: GlassSurface(
-            margin: EdgeInsets.fromLTRB(
-              0,
-              FrostedSheet.innerInset,
-              detailOpen ? 0 : FrostedSheet.innerInset,
-              FrostedSheet.innerInset,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetDragRegion(
+              child: _TopBar(title: section.label, detailOpen: detailOpen, onToggleDetail: onToggleDetail),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SheetDragRegion(
-                  child: _TopBar(title: section.label, detailOpen: detailOpen, onToggleDetail: onToggleDetail),
-                ),
-                Container(height: 0.5, color: s.edge),
-                Expanded(child: middle),
-              ],
-            ),
-          ),
+            Container(height: 0.5, color: s.edge),
+            Expanded(child: middle),
+          ],
         ),
-        if (detailOpen)
-          SizedBox(
-            width: 304,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SheetDragRegion(child: SizedBox(height: 12)),
-                Expanded(
-                  child: AgentSheetContent(
-                    key: ValueKey('detail-$agentId'),
-                    map: map,
-                    agentId: agentId,
-                    onSelectAgent: onSelectAgent,
-                    onOpenThread: onOpenThread,
-                  ),
-                ),
-              ],
+      ),
+      detail: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SheetDragRegion(child: SizedBox(height: 12)),
+          Expanded(
+            child: AgentSheetContent(
+              key: ValueKey('detail-$agentId'),
+              map: map,
+              agentId: agentId,
+              onSelectAgent: onSelectAgent,
+              onOpenThread: onOpenThread,
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -764,6 +785,7 @@ class _TopBar extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
         child: Row(
           children: [
+            const SheetMenuButton(),
             Expanded(
               child: Text(
                 title,
@@ -966,12 +988,21 @@ class _Sidebar extends StatelessWidget {
   }
 }
 
-/// 对话页：左边对话列表，右边对话（能直接发消息）。
-class _ChatSection extends StatelessWidget {
-  const _ChatSection({required this.onOpenThread, required this.onNewChat});
+/// 对话页：左边对话列表，右边对话（能直接发消息）。手机上一次只看一边：先看列表，点开对话或新对话后看对话，顶上有返回。
+class _ChatSection extends StatefulWidget {
+  const _ChatSection({super.key, required this.onOpenThread, required this.onNewChat, this.startInThread = false});
 
   final void Function(String threadId) onOpenThread;
   final VoidCallback onNewChat;
+  final bool startInThread;
+
+  @override
+  State<_ChatSection> createState() => _ChatSectionState();
+}
+
+class _ChatSectionState extends State<_ChatSection> {
+  /// 手机上是否在看对话（不是列表）。
+  late bool _thread = widget.startInThread;
 
   @override
   Widget build(BuildContext context) {
@@ -979,32 +1010,54 @@ class _ChatSection extends StatelessWidget {
     final state = AppScope.of(context);
     final id = state.threadId;
     final agent = state.currentAgent;
+    final compact = SheetColumns.isCompact(context);
+    final list = ThreadList(
+      onOpen: (t) {
+        setState(() => _thread = true);
+        widget.onOpenThread(t);
+      },
+      onNew: () {
+        setState(() => _thread = true);
+        widget.onNewChat();
+      },
+    );
+    final title = Text(
+      id == null ? tr('新对话') : (agent == null ? tr('对话') : tr('和 {name} 的对话', {'name': state.agentName(agent)})),
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 12.5, color: s.inkSecondary, fontWeight: FontWeight.w600),
+    );
+    if (compact && !_thread) return list;
+    final view = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(compact ? 6 : 16, compact ? 4 : 9, 16, compact ? 4 : 9),
+          child: compact
+              ? Row(
+                  children: [
+                    IconButton(
+                      key: const ValueKey('chat-back-to-list'),
+                      tooltip: tr('对话列表'),
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.chevron_left_rounded),
+                      onPressed: () => setState(() => _thread = false),
+                    ),
+                    Expanded(child: title),
+                  ],
+                )
+              : title,
+        ),
+        Container(height: 0.5, color: s.edge),
+        const Expanded(child: ThreadView()),
+      ],
+    );
+    if (compact) return view;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          width: 236,
-          child: ThreadList(onOpen: onOpenThread, onNew: onNewChat),
-        ),
+        SizedBox(width: 236, child: list),
         Container(width: 0.5, color: s.edge),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
-                child: Text(
-                  id == null
-                      ? tr('新对话')
-                      : (agent == null ? tr('对话') : tr('和 {name} 的对话', {'name': state.agentName(agent)})),
-                  style: TextStyle(fontSize: 12.5, color: s.inkSecondary, fontWeight: FontWeight.w600),
-                ),
-              ),
-              Container(height: 0.5, color: s.edge),
-              const Expanded(child: ThreadView()),
-            ],
-          ),
-        ),
+        Expanded(child: view),
       ],
     );
   }

@@ -57,6 +57,9 @@ class _SettingsDialog extends StatefulWidget {
 class _SettingsDialogState extends State<_SettingsDialog> {
   late SettingsTab _tab = widget.initial;
 
+  /// 手机上一次只看一层：先看左边那张目录，点进去看那一页，顶上有返回。直接点开某一页的（比如通知）直接进那一页。
+  late bool _compactBody = widget.initial != SettingsTab.general;
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -69,8 +72,88 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         const {SettingsTab.devices, SettingsTab.schedules, SettingsTab.memory, SettingsTab.rules}.contains(tab)) {
       tab = SettingsTab.general;
     }
-    Widget item(SettingsTab t, IconData icon, String label) =>
-        _NavItem(icon: icon, label: label, selected: tab == t, onTap: () => setState(() => _tab = t));
+    final compact = size.width < Sizes.compactMax;
+    Widget item(SettingsTab t, IconData icon, String label) => _NavItem(
+      icon: icon,
+      label: label,
+      selected: !compact && tab == t,
+      onTap: () => setState(() {
+        _tab = t;
+        _compactBody = true;
+      }),
+    );
+    final nav = ListView(
+      padding: const EdgeInsets.fromLTRB(10, 18, 10, 18),
+      children: [
+        item(SettingsTab.general, Icons.tune, tr('通用')),
+        item(SettingsTab.notify, Icons.notifications_none, tr('通知')),
+        item(SettingsTab.appearance, Icons.palette_outlined, tr('外观')),
+        if (admin) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 16, 10, 6),
+            child: Text(tr('管理'), style: TextStyle(color: s.inkTertiary, fontSize: 12.5)),
+          ),
+          item(SettingsTab.devices, Icons.devices_outlined, tr('设备')),
+          item(SettingsTab.schedules, Icons.schedule_outlined, tr('定时任务')),
+          item(SettingsTab.memory, Icons.psychology_outlined, tr('记忆')),
+          item(SettingsTab.rules, Icons.alt_route, tr('路由规则')),
+        ],
+        const SizedBox(height: 16),
+        item(SettingsTab.about, Icons.info_outline, tr('关于')),
+      ],
+    );
+    if (compact) {
+      final inBody = _compactBody;
+      // 整屏盖住天穹：自带一个 ScaffoldMessenger，页面里弹的提示条（“已发出 · 打开对话”）显示在设置上面，不藏在后面。
+      return ScaffoldMessenger(
+        child: Scaffold(
+          key: const ValueKey('settings-compact'),
+          backgroundColor: s.menu,
+          body: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 8, 4),
+                  child: Row(
+                    children: [
+                      if (inBody)
+                        IconButton(
+                          key: const ValueKey('settings-back'),
+                          tooltip: tr('返回'),
+                          onPressed: () => setState(() => _compactBody = false),
+                          icon: Icon(Icons.chevron_left_rounded, color: s.inkSecondary),
+                        )
+                      else
+                        const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          inBody ? _title(tab) : tr('设置'),
+                          style: TextStyle(color: s.ink, fontSize: 17, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: tr('关闭'),
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: Icon(Icons.close, size: 18, color: s.inkSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: Motion.fast,
+                    child: inBody
+                        ? KeyedSubtree(key: ValueKey(tab), child: _body(tab))
+                        : KeyedSubtree(key: const ValueKey('settings-nav'), child: nav),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -85,29 +168,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
               children: [
                 SizedBox(
                   width: 220,
-                  child: Material(
-                    color: s.panel,
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(10, 18, 10, 18),
-                      children: [
-                        item(SettingsTab.general, Icons.tune, tr('通用')),
-                        item(SettingsTab.notify, Icons.notifications_none, tr('通知')),
-                        item(SettingsTab.appearance, Icons.palette_outlined, tr('外观')),
-                        if (admin) ...[
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 16, 10, 6),
-                            child: Text(tr('管理'), style: TextStyle(color: s.inkTertiary, fontSize: 12.5)),
-                          ),
-                          item(SettingsTab.devices, Icons.devices_outlined, tr('设备')),
-                          item(SettingsTab.schedules, Icons.schedule_outlined, tr('定时任务')),
-                          item(SettingsTab.memory, Icons.psychology_outlined, tr('记忆')),
-                          item(SettingsTab.rules, Icons.alt_route, tr('路由规则')),
-                        ],
-                        const SizedBox(height: 16),
-                        item(SettingsTab.about, Icons.info_outline, tr('关于')),
-                      ],
-                    ),
-                  ),
+                  child: Material(color: s.panel, child: nav),
                 ),
                 Expanded(
                   child: Column(
@@ -231,8 +292,10 @@ class SettingsGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Shell.of(context);
+    // 手机上两边只留 16。
+    final side = MediaQuery.sizeOf(context).width < Sizes.compactMax ? 16.0 : 28.0;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(28, 14, 28, 8),
+      padding: EdgeInsets.fromLTRB(side, 14, side, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -275,7 +338,13 @@ class SettingsRow extends StatelessWidget {
               ],
             ),
           ),
-          if (trailing != null) ...[const SizedBox(width: 16), trailing!],
+          // 右边的值最多占一半宽，手机上长的值（主机地址）换行，不挤掉左边的名字。
+          if (trailing != null) ...[
+            const SizedBox(width: 12),
+            Flexible(
+              child: Align(alignment: Alignment.centerRight, child: trailing!),
+            ),
+          ],
         ],
       ),
     );

@@ -6,11 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/progress.dart';
 import 'package:ip_app/src/protocol/wire.dart' as w2;
 import 'package:ip_app/src/ui/progress_bar.dart';
-import 'package:ip_app/src/ui/shell/tokens.dart';
 
 import 'fake_host.dart';
 import 'harness.dart';
-import 'star_map_page_test.dart' show settle, staffed;
+import 'shell_map_test.dart' show staffed;
 
 Map<String, Object?> estimate({
   String scope = 'task',
@@ -233,51 +232,54 @@ void main() {
   });
 
   group('手机', () {
-    setUp(() => Sizes.shellMin = 100000);
-    tearDown(() => Sizes.shellMin = 980);
+    /// 点开员工的大窗，打开详情、切到“在做什么”（手机上详情从底下升起）。
+    Future<void> openDoing(WidgetTester tester, String agentId) async {
+      await tester.tap(find.byKey(ValueKey('planet-$agentId')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('展开员工详情'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('agent-tab-doing')));
+      await tester.pumpAndSettle();
+    }
 
-    testWidgets('星图头顶的进度条、气泡里的依据；待办里的时间轴，点了去对话', (tester) async {
+    testWidgets('天穹上星球头顶的进度条、大窗里的依据；待办里的时间轴，点了去对话', (tester) async {
       final h = withProgress();
       await h.savePaired();
       await h.start(tester, size: const Size(390, 844));
+      expect(find.byKey(const ValueKey('planet-progress-macro-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('planet-progress-ops-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('planet-progress-coord-1')), findsNothing, reason: '空闲的不画');
 
-      // 待办：时间轴列在等你处理的事后面，员工提问不重复。
-      expect(find.text('接下来要你看的（4）'), findsOneWidget);
+      // 待办：时间轴在展开的待办里，员工提问不重复。
+      await tester.tap(find.byKey(const ValueKey('inbox-widget-compact')));
+      await tester.pumpAndSettle();
+      expect(find.text('接下来要你看的'), findsOneWidget);
       expect(find.text('小宏 交回结果：整理本周的 CPI'), findsOneWidget);
-      expect(find.text('可能 67%'), findsOneWidget);
-      expect(find.text('按速度估'), findsOneWidget);
-      expect(find.text('现在'), findsOneWidget, reason: '停着的任务已经要看了');
       expect(find.text('小维 在问你：要不要重启？'), findsNothing);
+      await tester.tapAt(const Offset(195, 700));
+      await tester.pumpAndSettle();
 
-      await tester.tap(find.text('星图'));
-      await settle(tester);
-      expect(find.byKey(const ValueKey('star-progress-macro-1')), findsOneWidget);
-      expect(find.byKey(const ValueKey('star-progress-ops-1')), findsOneWidget);
-      expect(find.byKey(const ValueKey('star-progress-coord-1')), findsNothing, reason: '空闲的不画');
-
-      await tester.tap(find.byKey(const ValueKey('star-macro-1')));
-      await settle(tester);
+      await openDoing(tester, 'macro-1');
       expect(find.byKey(const ValueKey('progress-details-macro-1')), findsOneWidget);
-      expect(find.text('手上的事 · 在做'), findsOneWidget);
       expect(find.text('按宏观研究员最近 5 个做完的任务：中位数 8 步，每步约 1 秒'), findsOneWidget);
       expect(find.textContaining('6/10 步'), findsOneWidget);
       await h.stop(tester);
     });
 
-    testWidgets('列了计划：气泡里列出步骤和要你拍板的那一步，时间轴标“员工自己说的”', (tester) async {
+    testWidgets('列了计划：大窗里列出步骤和要你拍板的那一步，时间轴标“员工自己说的”', (tester) async {
       final h = withPlan();
       await h.savePaired();
       await h.start(tester, size: const Size(390, 844));
+      await tester.tap(find.byKey(const ValueKey('inbox-widget-compact')));
+      await tester.pumpAndSettle();
       expect(find.text('小宏 计划在第 3 步“选口径”要你拍板：整理本周的 CPI'), findsOneWidget);
       expect(find.text('员工自己说的'), findsOneWidget);
-      await tester.tap(find.text('星图'));
-      await settle(tester);
-      await tester.tap(find.byKey(const ValueKey('star-macro-1')));
-      await settle(tester);
+      await tester.tapAt(const Offset(195, 700));
+      await tester.pumpAndSettle();
+      await openDoing(tester, 'macro-1');
       expect(find.byKey(const ValueKey('plan-step-0')), findsOneWidget);
       expect(find.byKey(const ValueKey('plan-step-2')), findsOneWidget);
       expect(find.textContaining('计划做完 1/3 步'), findsOneWidget);
-      expect(find.textContaining('要你拍板', findRichText: true), findsWidgets);
       await h.stop(tester);
     });
 
@@ -285,6 +287,8 @@ void main() {
       final h = withProgress();
       await h.savePaired();
       await h.start(tester, size: const Size(390, 844));
+      await tester.tap(find.byKey(const ValueKey('inbox-widget-compact')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('小宏 交回结果：整理本周的 CPI'));
       await tester.pumpAndSettle();
       expect(h.state.threadId, 'tcpi');
@@ -485,23 +489,25 @@ void roughTests() {
     expect(attentionTagText(own), isNull);
   });
 
-  setUp(() => Sizes.shellMin = 100000);
-  tearDown(() => Sizes.shellMin = 980);
-
   testWidgets('手机：时间轴标“粗估”，气泡里每一行的说明后面加“粗估”', (tester) async {
     final h = staffed();
     h.host.handlers['list_progress'] = (_) => roughBoard(_now());
     await h.savePaired();
     await h.start(tester, size: const Size(390, 844));
+    final bar = tester.widget<HeadProgressBar>(find.byKey(const ValueKey('planet-progress-macro-1')));
+    expect(bar.progress.headline!.rough, isTrue);
+    await tester.tap(find.byKey(const ValueKey('inbox-widget-compact')));
+    await tester.pumpAndSettle();
     expect(find.text('粗估'), findsOneWidget);
     expect(find.text('可能 40% · 粗估'), findsOneWidget);
-
-    await tester.tap(find.text('星图'));
-    await settle(tester);
-    final bar = tester.widget<HeadProgressBar>(find.byKey(const ValueKey('star-progress-macro-1')));
-    expect(bar.progress.headline!.rough, isTrue);
-    await tester.tap(find.byKey(const ValueKey('star-macro-1')));
-    await settle(tester);
+    await tester.tapAt(const Offset(195, 700));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('planet-macro-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('展开员工详情'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('agent-tab-doing')));
+    await tester.pumpAndSettle();
     expect(find.textContaining('6/10 步 · 约 4 分钟 · 粗估'), findsOneWidget);
     expect(find.text(roughBasis), findsOneWidget, reason: '依据照主机写的原样显示');
     await h.stop(tester);

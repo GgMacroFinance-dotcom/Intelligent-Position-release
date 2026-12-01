@@ -41,10 +41,11 @@ void main() {
     expect(h.paired.single.$2, '123456');
     expect(h.secrets.values['token:https://ip.example.com'], 'ipd_abc');
     expect(h.host.connects.single.$2['Authorization'], 'Bearer ipd_abc');
-    expect(find.text('等你决定（1）'), findsOneWidget);
+    // 进了天穹：底栏“面板”上的角标，左上角待办里有这张卡。
+    expect(find.descendant(of: find.byKey(const ValueKey('panel-bubble')), matching: find.text('1')), findsOneWidget);
     expect(find.text('这条消息该交给谁？'), findsOneWidget);
-    // 导航上的角标。
-    expect(find.descendant(of: find.byType(Badge), matching: find.text('1')), findsWidgets);
+    await h.openPanel(tester, '待办');
+    expect(find.text('等你决定（1）'), findsOneWidget);
 
     await tester.tap(find.text('宏观研究员（推荐）'));
     await tester.pumpAndSettle();
@@ -97,11 +98,10 @@ void main() {
     };
     await h.savePaired();
     await h.start(tester);
-    await tester.tap(find.text('对话'));
-    await tester.pumpAndSettle();
+    await h.openPanel(tester, '对话');
     expect(find.text('最近 CPI 怎么样'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('新对话'));
+    await tester.tap(find.text('新对话').first);
     await tester.pumpAndSettle();
     expect(find.text('新对话'), findsWidgets);
     await tester.tap(find.byType(DropdownButton<String?>));
@@ -399,79 +399,50 @@ void main() {
     await h.stop(tester);
   });
 
-  testWidgets('宽屏上导航在左边，对话列表和对话并排', (tester) async {
+  testWidgets('手机上面板的“对话”一次看一边：先看列表，点开看对话，返回回到列表；宽窗口里并排', (tester) async {
     final h = Harness();
     await h.savePaired();
-    await h.start(tester, size: const Size(960, 800));
-    expect(find.byType(NavigationRail), findsOneWidget);
-    await tester.tap(find.text('对话'));
-    await tester.pumpAndSettle();
+    await h.start(tester);
+    await h.openPanel(tester, '对话');
+    expect(find.text('最近 CPI 怎么样'), findsOneWidget);
+    expect(find.byTooltip('发送'), findsNothing);
     await tester.tap(find.text('最近 CPI 怎么样'));
     await tester.pumpAndSettle();
-    // 列表里一条，对话里一条（人写的消息）。
+    expect(h.state.threadId, 't1');
+    expect(find.byTooltip('发送'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('chat-back-to-list')));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('发送'), findsNothing);
+    expect(find.text('最近 CPI 怎么样'), findsOneWidget);
+
+    // 拉宽：列表和对话并排。
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sheet-menu')), findsNothing);
     expect(find.text('最近 CPI 怎么样'), findsNWidgets(2));
     expect(find.byTooltip('发送'), findsOneWidget);
     await h.stop(tester);
   });
 
-  testWidgets('扣除侧栏后进入单栏，跨断点保留会话、草稿与返回操作', (tester) async {
+  testWidgets('待办里“查看对话”在面板里直接打开那个对话；写了一半的草稿换屏宽后还在', (tester) async {
     final h = Harness();
     await h.savePaired();
-    await h.start(tester, size: const Size(880, 760));
-    await tester.tap(find.text('对话'));
-    await tester.pumpAndSettle();
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.byTooltip('发送'), findsNothing);
-    await tester.tap(find.text('最近 CPI 怎么样'));
-    await tester.pumpAndSettle();
-    final thread = h.state.threadId;
-    expect(thread, isNotNull);
-    expect(find.byType(BackButton), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '未发出的草稿');
-    final editor = tester.widget<TextField>(find.byType(TextField)).controller;
-
-    // 960 是对话列表和对话并排；外壳（>= 980）里暂时没有对话，不在这里切。
-    for (final width in [960.0, 880.0, 390.0, 800.0]) {
-      tester.view.physicalSize = Size(width, 760);
-      await tester.pumpAndSettle();
-      expect(h.state.threadId, thread);
-      expect(tester.widget<TextField>(find.byType(TextField)).controller, same(editor));
-      expect(editor!.text, '未发出的草稿');
-      expect(find.byType(BackButton), width == 960 ? findsNothing : findsOneWidget);
-    }
-
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('最近 CPI 怎么样'), findsOneWidget);
-    expect(find.byTooltip('发送'), findsNothing);
-
-    await tester.tap(find.text('待办'));
-    await tester.pumpAndSettle();
+    await h.start(tester);
+    await h.openPanel(tester, '待办');
     await tester.tap(find.text('查看对话'));
     await tester.pumpAndSettle();
     expect(h.state.threadId, 't1');
     expect(find.byTooltip('发送'), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('新对话'));
-    await tester.pumpAndSettle();
-    expect(h.state.threadId, isNull);
-    expect(find.byTooltip('发送'), findsOneWidget);
-    await h.stop(tester);
-  });
-
-  testWidgets('宽屏默认输入框中的草稿在收窄后仍可编辑', (tester) async {
-    final h = Harness();
-    await h.savePaired();
-    await h.start(tester, size: const Size(960, 800));
-    await tester.tap(find.text('对话'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '尚未创建对话');
+    await tester.enterText(find.byType(TextField), '未发出的草稿');
     await tester.pump();
-    tester.view.physicalSize = const Size(390, 800);
-    await tester.pumpAndSettle();
-    expect(find.byType(BackButton), findsOneWidget);
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '尚未创建对话');
+
+    // 手机横过来再竖回去。
+    for (final size in [const Size(844, 390), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(h.state.threadId, 't1');
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '未发出的草稿');
+    }
     await h.stop(tester);
   });
 

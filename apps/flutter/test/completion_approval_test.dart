@@ -63,6 +63,7 @@ void main() {
     expect(items.single.summary, '初稿');
 
     // 待办里点“打回修改”：先问要改什么，取消就不打回。
+    await h.openPanel(tester, '待办');
     await tester.tap(find.widgetWithText(OutlinedButton, '打回修改'));
     await tester.pumpAndSettle();
     expect(find.text('打回「验收 宏观研究员 交回的任务「写 CPI 点评」」'), findsOneWidget);
@@ -376,7 +377,7 @@ void main() {
     await h.stop(tester);
   });
 
-  testWidgets('跨 980px 宽窄屏缩放重建外壳后不复活已清空演示气泡，竖向缩放时缩小星球紧跟胶囊底边', (tester) async {
+  testWidgets('宽屏和手机竖屏来回缩放重建外壳后不复活已清空演示气泡，竖向缩放时缩小星球紧跟胶囊底边', (tester) async {
     final h = Harness();
     h.host.handlers['list_agents'] = (_) => [
       {'id': 'chief', 'role': 'coordinator', 'name': '小协'},
@@ -400,10 +401,11 @@ void main() {
     final planetCenter = tester.getCenter(find.byKey(const ValueKey('planet-macro')));
     expect(planetCenter.dy, closeTo(dockRect.center.dy, 1.0));
 
-    // 缩窄跨过 980px 切换窄屏导航，再拉宽回 1280px：待审批仍保持、demoSeed 标记保持 true 不重复注入。
-    tester.view.physicalSize = const Size(820, 800);
+    // 缩窄到手机竖屏（外壳换成手机排布），再拉宽回 1280px：待审批仍保持、demoSeed 标记保持 true 不重复注入。
+    tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
-    expect(find.byType(DesktopShell), findsNothing);
+    expect(find.byType(DesktopShell), findsOneWidget);
+    expect(find.byKey(const ValueKey('compact-footer')), findsOneWidget);
     expect(h.state.demoCompletionApprovalsSeeded, isTrue);
 
     tester.view.physicalSize = const Size(1280, 800);
@@ -412,13 +414,14 @@ void main() {
     expect(h.state.demoCompletionApprovalsSeeded, isTrue);
     expect(find.byKey(const ValueKey('completion-approval-dock')), findsOneWidget);
 
-    // 审批清空后再跨 980px 来回缩放：气泡保持隐藏，不会重新复活。
+    // 审批清空后再在宽屏和手机竖屏之间来回缩放：气泡保持隐藏，不会重新复活。
     await h.state.decideCompletionApproval(h.state.pendingCompletionApprovals.first, CompletionDecision.approve);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('completion-approval-dock')), findsNothing);
 
-    tester.view.physicalSize = const Size(820, 800);
+    tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('completion-approval-dock')), findsNothing);
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('completion-approval-dock')), findsNothing);

@@ -77,12 +77,14 @@ void main() {
     final h = withWork();
     await h.savePaired();
     await h.start(tester);
+    // 底栏“面板”上的角标。
+    expect(find.descendant(of: find.byKey(const ValueKey('panel-bubble')), matching: find.text('1')), findsOneWidget);
+    await h.openPanel(tester, '待办');
     expect(find.text('受阻的任务（1）'), findsOneWidget);
     expect(find.text('数据管道升级'), findsOneWidget);
     expect(find.text('受阻原因'), findsOneWidget);
     expect(find.text('缺少只读数据库账号'), findsOneWidget);
     expect(find.text('执行对话'), findsOneWidget);
-    expect(find.descendant(of: find.byType(Badge), matching: find.text('1')), findsWidgets);
 
     await tester.tap(find.byType(DropdownButton<String>));
     await tester.pumpAndSettle();
@@ -101,6 +103,7 @@ void main() {
     final h = withWork();
     await h.savePaired();
     await h.start(tester);
+    await h.openPanel(tester, '待办');
     expect(find.text('最近 7 天'), findsOneWidget);
     expect(find.text('9 月 CPI 点评'), findsOneWidget);
     expect(find.text('去年的旧任务'), findsNothing);
@@ -133,8 +136,7 @@ void main() {
     ];
     await h.savePaired();
     await h.start(tester, size: const Size(960, 800));
-    await tester.tap(find.text('对话'));
-    await tester.pumpAndSettle();
+    await h.openPanel(tester, '对话');
     await tester.tap(find.text('最近 CPI 怎么样'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('reports/2026-11-21-cpi.md'));
