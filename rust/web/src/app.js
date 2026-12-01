@@ -173,7 +173,8 @@ function renderHeader(current) {
     h(
       'header.top',
       null,
-      h('div.brand', null, 'intelligent-position'),
+      // 名字包一层：窗口不够宽时只留图标，导航不用换行（style.css）。
+      h('div.brand', null, h('span', null, 'intelligent-position')),
       h(
         'nav',
         null,
@@ -497,14 +498,14 @@ function scheduleTable() {
           h('td', null, h('div', null, spec.description || spec.id), h('div.muted', null, spec.text)),
           h(
             'td',
-            null,
+            { 'data-label': '时间' },
             h('div.mono', null, `${spec.cron}（UTC${spec.utc_offset}）`),
             h('div.muted', null, spec.enabled ? (next_run_ms ? `下次 ${formatTime(next_run_ms)}` : '不会再运行') : '已停用'),
           ),
-          h('td', null, to),
+          h('td', { 'data-label': '发给' }, to),
           h(
             'td',
-            null,
+            { 'data-label': '上次运行' },
             last
               ? h(
                   last.ok ? 'div' : 'div.error',
@@ -568,11 +569,12 @@ function taskTable(tasks) {
               ? h('div.task-result', null, h('span.muted', null, '结果'), renderMarkdown(t.result, { onReport: (p) => openReport(p, t.assignee) }))
               : null,
           ),
-          h('td', null, t.assignee ? agentName(t.assignee) : t.role ?? '—'),
-          h('td', null, t.due_ms ? formatTime(t.due_ms) : '—'),
+          // data-label：手机上表格竖排、没有表头时，格子前面标上这是什么（style.css）。
+          h('td', { 'data-label': '负责人' }, t.assignee ? agentName(t.assignee) : t.role ?? '—'),
+          h('td', { 'data-label': '截止' }, t.due_ms ? formatTime(t.due_ms) : '—'),
           h(
             'td',
-            null,
+            { 'data-label': '状态' },
             h(
               'select',
               {
@@ -656,7 +658,8 @@ function approvalCard(a) {
         return h(
           'button' + (a.recommended === i ? '.recommended' : '') + (chosen ? '.chosen' : ''),
           { onclick: st.state === 'pending' ? () => choose(i) : undefined, disabled: st.state !== 'pending', title: o.consequence },
-          h('strong', null, o.label),
+          // 推荐的那一项除了描边再标两个字，不只靠颜色区分。
+          h('strong', null, o.label, a.recommended === i ? h('span.tag', null, '推荐') : null),
           h('span.muted', null, o.consequence),
         );
       }),
@@ -1844,9 +1847,9 @@ function deviceTable() {
           'tr',
           null,
           h('td', null, d.name, d.id === state.whoami?.device?.id ? h('span.muted', null, '（这台）') : null),
-          h('td', null, scopeSelect(d)),
-          h('td', null, d.online ? h('span.online', null, '在线') : h('span.muted', null, `最后在线 ${formatTime(Number(d.last_seen_ms))}`)),
-          h('td', null, formatTime(Number(d.paired_at_ms))),
+          h('td', { 'data-label': '权限' }, scopeSelect(d)),
+          h('td', { 'data-label': '状态' }, d.online ? h('span.online', null, '在线') : h('span.muted', null, `最后在线 ${formatTime(Number(d.last_seen_ms))}`)),
+          h('td', { 'data-label': '配对时间' }, formatTime(Number(d.paired_at_ms))),
           h(
             'td.actions',
             null,
