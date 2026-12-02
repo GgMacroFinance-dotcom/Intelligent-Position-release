@@ -205,7 +205,7 @@ App 连非本机地址时只接受 `https://` 和 `*.ts.net`，局域网 IP 的�
 
 | 编号 | 问题 | 建议 |
 | --- | --- | --- |
-| ~~Q-10~~ | Tauri 版什么时候删 | F-17 做完、在 macOS、Windows 上各装过一次之后。2026-12-02 维护者在 Mac 和 Windows 上真装过 Flutter 版并连上主机，当天删了 `apps/desktop` 和控制台里给壳的代码；`origin.rs` 的放行另开 PR（敏感路径） |
+| ~~Q-10~~ | Tauri 版什么时候删 | F-17 做完、在 macOS、Windows 上各装过一次之后。2026-12-02 维护者在 Mac 和 Windows 上真装过 Flutter 版并连上主机，当天删了 `apps/desktop` 和控制台里给壳的代码；`origin.rs` 里放行 Tauri 来源的那条随后也删了（敏感路径） |
 | ~~Q-11~~ | 手机锁屏推送的中转谁来运营 | 已定（2026-11-21）：项目运营，代码在本仓库（`ip-relay`，D-35）。部署在哪、用哪个域名还没定 |
 | Q-12 | 上不上应用商店、用哪个开发者账号签名 | 维护者定。Android 可以直接装 APK；iPhone 不上商店也要开发者账号签名（TestFlight 或者开发者自己装）。2026-12-01：维护者有了苹果开发者账号，secrets 放进了仓库；`.github/workflows/app-release.yml` 打 Developer ID 签名并公证的 macOS 安装包、传 iPhone 的 TestFlight 包（手动触发或打 `app-v*` 标签）。上不上 App Store 正式版还没定 |
 
