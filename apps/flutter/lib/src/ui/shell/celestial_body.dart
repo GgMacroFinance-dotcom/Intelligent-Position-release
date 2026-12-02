@@ -20,6 +20,8 @@ import 'package:flutter/rendering.dart';
 import '../../star_map.dart' show Celestial, CelestialKind;
 import 'cosmos.dart' show CosmosBackdrop, glyphAtlas, glyphCell;
 import 'tokens.dart';
+import '../skin/skin.dart';
+import '../skin/skin_art.dart';
 
 /// 10 种文艺复兴字符画天体形态（顺序与 shaders/body.frag、body_surface.frag 的 uStyle 严格一一对应）。
 enum CelestialStyle {
@@ -379,22 +381,41 @@ class _CelestialBodyState extends State<CelestialBody> with WidgetsBindingObserv
             Positioned.fill(
               child: IgnorePointer(
                 child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: _BodyPainter(
-                      time: _activeTime,
-                      selection: _sel,
-                      hoverLift: _hoverLift,
-                      haze: w.haze,
-                      repaint: w.repaint,
-                      shader: _shader,
-                      surfaceShader: _surfaceShader,
-                      atlas: _atlas,
-                      surface: _surface,
-                      radius: w.radius,
-                      rayLength: w.rayLength,
-                      style: w.style,
-                      seed: w.seed,
-                      dpr: MediaQuery.devicePixelRatioOf(context),
+                  // 换了主题皮肤（lib/src/ui/skin/）时，星球换成皮肤里的形象，手势和排布不变。
+                  child: ValueListenableBuilder<AppSkin>(
+                    valueListenable: appSkin,
+                    builder: (context, skin, child) => skin == AppSkin.cosmos
+                        ? child!
+                        : CustomPaint(
+                            painter: SkinFigurePainter(
+                              skin: skin,
+                              variant: w.style.index,
+                              radius: w.radius,
+                              seed: w.seed,
+                              time: _activeTime,
+                              selection: _sel,
+                              hoverLift: _hoverLift,
+                              haze: w.haze,
+                              repaint: w.repaint,
+                            ),
+                          ),
+                    child: CustomPaint(
+                      painter: _BodyPainter(
+                        time: _activeTime,
+                        selection: _sel,
+                        hoverLift: _hoverLift,
+                        haze: w.haze,
+                        repaint: w.repaint,
+                        shader: _shader,
+                        surfaceShader: _surfaceShader,
+                        atlas: _atlas,
+                        surface: _surface,
+                        radius: w.radius,
+                        rayLength: w.rayLength,
+                        style: w.style,
+                        seed: w.seed,
+                        dpr: MediaQuery.devicePixelRatioOf(context),
+                      ),
                     ),
                   ),
                 ),

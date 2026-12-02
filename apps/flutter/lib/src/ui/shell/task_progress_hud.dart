@@ -1181,7 +1181,7 @@ class _GlassCardBox extends StatelessWidget {
   }
 }
 
-final _hudGlassTheme = glassTheme();
+ThemeData get _hudGlassTheme => glassTheme();
 
 /// 点击或下拉顶部进度条后原地替换展开的「小组进程」清透白 Apple Liquid Glass 下拉卷帘（Swiss Grid 严谨排版）：
 ///   - 与左侧「待办」共用同一套 `26px` 同心超椭圆玻璃壳、顶缘齐平（`top: 16`）、标题中线齐平（`Y = 36`）；
