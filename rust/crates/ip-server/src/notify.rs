@@ -171,6 +171,8 @@ impl NotifySettings {
 /// 从运行时事件里挑出要通知的（`apps-plan.md` 5.1）。只在转发任务里用，不加锁。
 #[derive(Default)]
 pub struct Rules {
+    /// 这些对话的失败先不通知：定时任务还会重试（`schedule.rs`），都失败了由它自己发通知。
+    quiet: Quiet,
     /// 正在进行的一轮里员工最后说的话。
     replies: HashMap<ThreadId, String>,
     /// 人派的任务上次看到的状态，免得任务每改一次就通知一次。
@@ -230,6 +232,9 @@ impl Rules {
                 error,
             } => {
                 self.replies.remove(thread_id);
+                if self.quiet.contains(thread_id) {
+                    return None;
+                }
                 let who = agent(agent_id);
                 Some(Outgoing::Alert(Alert {
                     kind: AlertKind::Failed,
@@ -458,8 +463,25 @@ fn strip_inline(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// 失败先不通知的对话，[`Notifier`] 和 [`Rules`] 共用一份。
+#[derive(Clone, Default)]
+pub struct Quiet(Arc<std::sync::Mutex<std::collections::HashSet<ThreadId>>>);
+
+impl Quiet {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<ThreadId>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn contains(&self, thread: &ThreadId) -> bool {
+        // 大多数时候是空的，热路径上只多一次加锁。
+        let set = self.lock();
+        !set.is_empty() && set.contains(thread)
+    }
+}
+
 /// 通知规则的转发任务和各设备的设置。
 pub struct Notifier {
+    quiet: Quiet,
     store: Store,
     settings: RwLock<HashMap<String, NotifySettings>>,
     /// 串行化设置的读改写。
@@ -471,6 +493,7 @@ pub struct Notifier {
 impl Notifier {
     pub fn new(store: Store) -> Self {
         Self {
+            quiet: Quiet::default(),
             store,
             settings: RwLock::new(HashMap::new()),
             write: tokio::sync::Mutex::new(()),
@@ -530,15 +553,33 @@ impl Notifier {
         self.tx.subscribe()
     }
 
+    /// 这段对话的失败先不通知（定时任务要重试）。
+    pub fn quiet(&self, thread: &ThreadId) {
+        self.quiet.lock().insert(thread.clone());
+    }
+
+    pub fn unquiet(&self, thread: &ThreadId) {
+        self.quiet.lock().remove(thread);
+    }
+
+    /// 直接发一条通知（规则之外的，比如定时任务重试后仍失败）。没有连接时丢掉。
+    pub fn alert(&self, alert: Alert) {
+        let _ = self.tx.send(Arc::new(Outgoing::Alert(alert)));
+    }
+
     /// 第一次调用时启动转发任务：从运行时收事件，按 [`Rules`] 挑出通知广播出去。之后再调用什么都不做。
     pub fn start(&self, runtime: ip_runtime::Runtime) {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
         let tx = self.tx.clone();
+        let quiet = self.quiet.clone();
         let mut events = runtime.subscribe();
         tokio::spawn(async move {
-            let mut rules = Rules::default();
+            let mut rules = Rules {
+                quiet,
+                ..Rules::default()
+            };
             loop {
                 match events.recv().await {
                     Ok(event) => {

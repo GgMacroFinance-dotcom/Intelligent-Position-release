@@ -37,16 +37,31 @@ async fn start_with_schedules(
     schedules: Option<&str>,
     turns: Vec<ScriptedTurn>,
 ) -> Server {
-    let dir = tempfile::tempdir().unwrap();
-    let store = ip_store::testing::store_at(dir.path().join("ip.db")).await;
-    let mut models = ModelRegistry::new();
     let usage = Usage {
         prompt_tokens: 1000,
         completion_tokens: 0,
         cached_tokens: 0,
         cache_write_tokens: 0,
     };
-    models.insert("fake", Arc::new(ScriptedModel::new(turns).with_usage(usage)));
+    start_with_model(
+        token,
+        rules,
+        schedules,
+        Arc::new(ScriptedModel::new(turns).with_usage(usage)),
+    )
+    .await
+}
+
+async fn start_with_model(
+    token: Option<&str>,
+    rules: Option<&str>,
+    schedules: Option<&str>,
+    model: Arc<dyn ip_models::ModelClient>,
+) -> Server {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ip_store::testing::store_at(dir.path().join("ip.db")).await;
+    let mut models = ModelRegistry::new();
+    models.insert("fake", model);
     // 只给语义分派用的模型标价：每次调用 1000 输入 token，$0.001。
     models.set_price(
         "fake/judge",
@@ -1885,6 +1900,173 @@ async fn schedules_list_and_run_now() {
 
     let (r, _) = request(&mut ws, 5, json!({"type": "run_schedule", "schedule_id": "nope"})).await;
     assert_eq!(r["ok"], false);
+}
+
+/// 前几次调用返回 529（过载），之后照脚本回复。
+struct Flaky {
+    fail_first: std::sync::atomic::AtomicUsize,
+    inner: ScriptedModel,
+}
+
+impl ip_models::ModelClient for Flaky {
+    fn stream(&self, request: ip_models::ChatRequest) -> ip_models::EventStream {
+        let left = self.fail_first.load(std::sync::atomic::Ordering::SeqCst);
+        if left > 0 {
+            self.fail_first.store(left - 1, std::sync::atomic::Ordering::SeqCst);
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            tokio::spawn(async move {
+                let _ = tx
+                    .send(Err(ip_models::ModelError::Status {
+                        status: 529,
+                        body: "overloaded".into(),
+                    }))
+                    .await;
+            });
+            return rx;
+        }
+        self.inner.stream(request)
+    }
+}
+
+/// 定时任务这一轮失败时重试（维护者 2026-12-02 定）：重试期间不通知；重试成功就算成功；
+/// 重试次数用完还失败，把这次运行记成失败，只发一条“重试 N 次仍失败”的通知。
+#[tokio::test]
+async fn schedule_retries_then_notifies() {
+    let schedules = r#"
+- id: check
+  cron: "0 8 * * *"
+  to: { role: macro }
+  text: 巡检
+  retries: 2
+"#;
+    // 失败两次、第三次成功：重试 2 次正好救回来，不通知。
+    let model = Arc::new(Flaky {
+        fail_first: 2.into(),
+        inner: ScriptedModel::new(vec![ScriptedTurn::Text("巡检正常".into())]),
+    });
+    let s = start_with_model(None, None, Some(schedules), model).await;
+    s.app.notifier.start(s.app.runtime().clone());
+    let mut alerts = s.app.notifier.subscribe();
+    let spec = s.app.schedules().get("check").cloned().unwrap();
+    assert_eq!(spec.retries, 2);
+    let thread = ip_core::ThreadId::new();
+    s.app.notifier.quiet(&thread);
+    let events = s.app.runtime().subscribe();
+    super::schedule::send_for_test(&s.app, &spec, thread.clone())
+        .await
+        .unwrap();
+    super::schedule::watch_retries(
+        s.app.clone(),
+        "check".into(),
+        "macro-1".into(),
+        thread.clone(),
+        2,
+        false,
+        Duration::from_millis(10),
+        events,
+    )
+    .await;
+    let messages = s
+        .app
+        .runtime()
+        .store()
+        .thread_messages(&thread, None, 100)
+        .await
+        .unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|m| matches!(&m.body, ip_core::Body::Text { text, .. } if text == "巡检正常")),
+        "{messages:?}"
+    );
+    let failed_alert = |out: &crate::notify::Outgoing| matches!(out, crate::notify::Outgoing::Alert(a) if a.kind == crate::notify::AlertKind::Failed);
+    while let Ok(out) = alerts.try_recv() {
+        assert!(!failed_alert(&out), "重试期间和救回来以后都不该发失败通知：{out:?}");
+    }
+
+    // 一直失败：重试 2 次后通知一次，运行记录改成失败。
+    let model = Arc::new(Flaky {
+        fail_first: 100.into(),
+        inner: ScriptedModel::new(vec![]),
+    });
+    let s = start_with_model(None, None, Some(schedules), model).await;
+    s.app.notifier.start(s.app.runtime().clone());
+    let mut alerts = s.app.notifier.subscribe();
+    let thread = ip_core::ThreadId::new();
+    s.app.notifier.quiet(&thread);
+    let events = s.app.runtime().subscribe();
+    let spec = s.app.schedules().get("check").cloned().unwrap();
+    super::schedule::send_for_test(&s.app, &spec, thread.clone())
+        .await
+        .unwrap();
+    super::schedule::record_for_test(&s.app, "check", &thread);
+    super::schedule::watch_retries(
+        s.app.clone(),
+        "check".into(),
+        "macro-1".into(),
+        thread.clone(),
+        2,
+        false,
+        Duration::from_millis(10),
+        events,
+    )
+    .await;
+    let mut got = Vec::new();
+    while let Ok(out) = alerts.try_recv() {
+        if failed_alert(&out) {
+            got.push(out);
+        }
+    }
+    assert_eq!(got.len(), 1, "只通知一次：{got:?}");
+    let crate::notify::Outgoing::Alert(alert) = &*got[0] else {
+        panic!("{got:?}")
+    };
+    assert_eq!(alert.title, "定时任务·check 重试 2 次仍失败");
+    assert_eq!(alert.thread_id.as_ref(), Some(&thread));
+    let runs = s
+        .app
+        .runtime()
+        .store()
+        .setting("schedule.runs.check")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(runs[0]["ok"], false, "{runs}");
+    assert!(
+        runs[0]["detail"].as_str().unwrap().starts_with("重试 2 次仍失败"),
+        "{runs}"
+    );
+    // 三轮失败（第一次加两次重试）。
+    let failed = s
+        .app
+        .runtime()
+        .store()
+        .thread_messages(&thread, None, 100)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|m| m.notice == Some(ip_core::Notice::TurnFailed))
+        .count();
+    assert_eq!(failed, 3);
+}
+
+/// 不写 retries 默认重试 3 次，协议里不带；写了别的数照写；超过 10 拒绝。
+#[test]
+fn schedule_retries_default_and_limit() {
+    let spec: crate::schedule::ScheduleSpec =
+        serde_saphyr::from_str("{ id: a, cron: \"0 8 * * *\", text: x }").unwrap();
+    assert_eq!(spec.retries, 3);
+    assert!(serde_json::to_value(&spec).unwrap().get("retries").is_none());
+    let spec: crate::schedule::ScheduleSpec =
+        serde_saphyr::from_str("{ id: a, cron: \"0 8 * * *\", text: x, retries: 0 }").unwrap();
+    assert_eq!(serde_json::to_value(&spec).unwrap()["retries"], 0);
+    let org = OrgSpec { roles: vec![] };
+    let mut bad = spec.clone();
+    bad.retries = 11;
+    assert!(matches!(
+        crate::schedule::Schedules::new(vec![bad], &org, &[]),
+        Err(crate::schedule::ScheduleError::Retries(..))
+    ));
 }
 
 #[test]

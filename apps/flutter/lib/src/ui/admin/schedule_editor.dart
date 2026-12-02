@@ -82,6 +82,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
           : ScheduleTarget(role: _role, agent: _agent.isEmpty ? null : _agent, escalate: _escalate),
       text: _text.text.trim(),
       enabled: _enabled,
+      // 编辑器不改重试次数：原样带回，免得保存一次就把 ip.yaml 里写的次数改回默认。
+      retries: widget.existing?.retries,
     );
     final client = AppScope.read(context).client;
     await _run(() => client.saveSchedule(schedule));

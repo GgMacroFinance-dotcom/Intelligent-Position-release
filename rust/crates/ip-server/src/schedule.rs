@@ -8,6 +8,10 @@
 //! 一次运行花了多久（D-48）不另记：按这段对话里记下的轮次（`turns` 表）算，从触发到最后一轮做完；
 //! 对话还有轮次在跑或排队时算“运行中”。员工后来又被叫回这段对话（比如委派的任务回报了），时长跟着变长。
 //!
+//! 员工这一轮失败（比如模型端点过载）时自动重试，默认 3 次，间隔 1、2、4 分钟；重试期间不通知人，
+//! 都失败了才发一条“要人处理”的通知，并把这次运行记成失败。只对写了 `to` 的定时任务生效（按路由分派的
+//! 事先不知道交给谁）。维护者 2026-12-02 定。
+//!
 //! 控制台和 App 能在线新建、改、停用、删除定时任务（`docs/ip/m2-spec.md` D-46），改动和在线改组织一样
 //! 存在数据库里叠在 ip.yaml 上（`org_admin.rs`）；改完整张表替换，调度循环马上按新表重算下次运行时间。
 
@@ -45,6 +49,26 @@ pub struct ScheduleSpec {
     pub text: String,
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// 员工这一轮失败时最多重试几次（间隔 1、2、4… 分钟），都失败才通知人。默认 3，写 0 不重试。
+    /// 只对写了 `to` 的生效。等于默认值时协议里不带。
+    #[serde(default = "default_retries", skip_serializing_if = "is_default_retries")]
+    #[ts(as = "Option<u32>", optional)]
+    pub retries: u32,
+}
+
+/// 默认重试几次（维护者 2026-12-02 定：重试三次，还失败就通知）。
+pub const DEFAULT_RETRIES: u32 = 3;
+/// 重试最多几次，免得写错成很大的数一直重试。
+const MAX_RETRIES: u32 = 10;
+/// 第一次重试前等多久，之后每次翻倍。
+const RETRY_BASE: Duration = Duration::from_secs(60);
+
+fn default_retries() -> u32 {
+    DEFAULT_RETRIES
+}
+
+fn is_default_retries(value: &u32) -> bool {
+    *value == DEFAULT_RETRIES
 }
 
 fn utc() -> String {
@@ -122,6 +146,8 @@ pub enum ScheduleError {
     UnknownRole(String, String),
     #[error("定时任务 `{0}` 指定的员工 `{1}` 不在岗位 `{2}` 里")]
     UnknownAgent(String, String, String),
+    #[error("定时任务 `{0}` 的 retries 是 {1}，最多 10")]
+    Retries(String, u32),
 }
 
 /// 编译好的定时任务表，挂在 [`App`] 上。
@@ -151,6 +177,9 @@ impl Schedules {
             if spec.text.trim().is_empty() {
                 return Err(ScheduleError::EmptyText(id));
             }
+            if spec.retries > MAX_RETRIES {
+                return Err(ScheduleError::Retries(id, spec.retries));
+            }
             if let Some(to) = &spec.to {
                 if org.role(&to.role).is_none() {
                     return Err(ScheduleError::UnknownRole(id, to.role.to_string()));
@@ -173,7 +202,7 @@ impl Schedules {
         self.items.is_empty()
     }
 
-    fn get(&self, id: &str) -> Option<&ScheduleSpec> {
+    pub(crate) fn get(&self, id: &str) -> Option<&ScheduleSpec> {
         self.items.iter().map(|(s, ..)| s).find(|s| s.id == id)
     }
 
@@ -199,6 +228,16 @@ impl Schedules {
         list.push_front(run);
         list.truncate(KEEP_RUNS);
         list.clone()
+    }
+
+    /// 把开了 `thread` 的那次运行改记成失败（重试也没救回来），返回要存的整份记录；找不到时不改。
+    fn mark_failed(&self, id: &str, thread: &ThreadId, detail: String) -> Option<VecDeque<LastRun>> {
+        let mut runs = self.runs();
+        let list = runs.get_mut(id)?;
+        let run = list.iter_mut().find(|r| r.thread_id.as_ref() == Some(thread))?;
+        run.ok = false;
+        run.detail = detail;
+        Some(list.clone())
     }
 
     /// 定时任务开的对话 → 定时任务 id。
@@ -385,7 +424,35 @@ pub async fn run(app: &App, id: &str) -> Result<SendResult, String> {
         .get(id)
         .cloned()
         .ok_or_else(|| format!("没有定时任务 {id}"))?;
-    let result = send(app, &spec).await;
+    // 先订阅事件、先让通知安静下来，再发消息：员工可能马上就开始、马上就失败。
+    let thread = ThreadId::new();
+    let retry = (spec.to.is_some() && spec.retries > 0).then(|| {
+        app.notifier.quiet(&thread);
+        app.runtime.subscribe()
+    });
+    let result = send(app, &spec, thread.clone()).await;
+    match (&result, retry) {
+        (
+            Ok(SendResult {
+                agent_id: Some(agent), ..
+            }),
+            Some(events),
+        ) => {
+            let escalate = spec.to.as_ref().is_some_and(|t| t.escalate);
+            tokio::spawn(watch_retries(
+                app.clone(),
+                spec.id.clone(),
+                agent.clone(),
+                thread,
+                spec.retries,
+                escalate,
+                RETRY_BASE,
+                events,
+            ));
+        }
+        (_, Some(_)) => app.notifier.unquiet(&thread),
+        _ => {}
+    }
     let run = LastRun {
         at_ms: now_ms(),
         ok: result.is_ok(),
@@ -405,17 +472,118 @@ pub async fn run(app: &App, id: &str) -> Result<SendResult, String> {
         Err(e) => tracing::warn!(schedule = id, error = %e, "定时任务运行失败"),
     }
     let list = app.schedules().record(id, run);
-    if let Ok(v) = serde_json::to_value(&list)
+    save_runs(app, id, &list).await;
+    result
+}
+
+/// 存下一条定时任务的运行记录，叫各端重拉定时任务表（D-52）。
+async fn save_runs(app: &App, id: &str, list: &VecDeque<LastRun>) {
+    if let Ok(v) = serde_json::to_value(list)
         && let Err(e) = app.runtime.store().put_setting(runs_key(id), v).await
     {
         tracing::warn!(schedule = id, error = %e, "定时任务的运行记录没存上");
     }
-    // 上次运行变了：各端重拉定时任务表（D-52）。
     app.runtime.publish(ip_runtime::RuntimeEvent::SchedulesChanged);
-    result
 }
 
-async fn send(app: &App, spec: &ScheduleSpec) -> Result<SendResult, String> {
+/// 看着定时任务开的这段对话的第一轮：做完或被人叫停就不管了；失败了等一会儿再叫员工接着做，
+/// 最多 `retries` 次，第 n 次前等 `base × 2^(n-1)`。都失败了把这次运行改记成失败、发一条要人处理的通知。
+/// 重试期间这段对话的失败不通知（[`crate::notify::Notifier::quiet`]），结束时撤掉。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn watch_retries(
+    app: App,
+    id: String,
+    agent: AgentId,
+    thread: ThreadId,
+    retries: u32,
+    escalate: bool,
+    base: Duration,
+    mut events: tokio::sync::broadcast::Receiver<ip_runtime::RuntimeEvent>,
+) {
+    use ip_runtime::RuntimeEvent;
+    use tokio::sync::broadcast::error::RecvError;
+    let mut closing = app.closing.subscribe();
+    let mut failures = 0u32;
+    let failed: Option<String> = loop {
+        let event = tokio::select! {
+            e = events.recv() => e,
+            _ = closing.wait_for(|c| *c) => break None,
+        };
+        match event {
+            Ok(
+                RuntimeEvent::TurnFinished {
+                    agent_id, thread_id, ..
+                }
+                | RuntimeEvent::TurnCancelled {
+                    agent_id, thread_id, ..
+                },
+            ) if agent_id == agent && thread_id == thread => break None,
+            Ok(RuntimeEvent::TurnFailed {
+                agent_id,
+                thread_id,
+                error,
+            }) if agent_id == agent && thread_id == thread => {
+                if failures >= retries {
+                    break Some(error);
+                }
+                failures += 1;
+                let wait = base.saturating_mul(1 << (failures - 1).min(16));
+                tracing::warn!(schedule = %id, attempt = failures, error = %error, wait_secs = wait.as_secs(), "定时任务这一轮失败，稍后重试");
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => {}
+                    _ = closing.wait_for(|c| *c) => break None,
+                }
+                if let Err(e) = app.runtime.dispatch(&agent, thread.clone(), escalate).await {
+                    break Some(e.to_string());
+                }
+            }
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => break None,
+        }
+    };
+    app.notifier.unquiet(&thread);
+    let Some(error) = failed else { return };
+    let first_line = error.lines().next().unwrap_or_default().to_string();
+    let detail = format!("重试 {retries} 次仍失败：{first_line}");
+    tracing::warn!(schedule = %id, error = %error, "定时任务重试后仍失败，通知人");
+    if let Some(list) = app.schedules().mark_failed(&id, &thread, detail.clone()) {
+        save_runs(&app, &id, &list).await;
+    }
+    let role = app.runtime.agents().into_iter().find(|a| a.id == agent).map(|a| a.role);
+    app.notifier.alert(crate::notify::Alert {
+        kind: crate::notify::AlertKind::Failed,
+        level: crate::notify::AlertLevel::NeedsMe,
+        title: format!("定时任务·{id} 重试 {retries} 次仍失败"),
+        body: crate::notify::preview(&first_line),
+        tag: format!("thread:{thread}"),
+        thread_id: Some(thread),
+        role_id: role,
+        at_ms: now_ms(),
+    });
+}
+
+#[cfg(test)]
+pub(crate) async fn send_for_test(app: &App, spec: &ScheduleSpec, thread: ThreadId) -> Result<SendResult, String> {
+    send(app, spec, thread).await
+}
+
+/// 测试里记一次开了 `thread` 的运行，好让重试失败时有记录可改。
+#[cfg(test)]
+pub(crate) fn record_for_test(app: &App, id: &str, thread: &ThreadId) {
+    app.schedules().record(
+        id,
+        LastRun {
+            at_ms: now_ms(),
+            ok: true,
+            detail: String::new(),
+            thread_id: Some(thread.clone()),
+            duration_ms: None,
+            running: false,
+        },
+    );
+}
+
+async fn send(app: &App, spec: &ScheduleSpec, thread: ThreadId) -> Result<SendResult, String> {
     let author = format!("定时任务·{}", spec.id);
     let Some(to) = &spec.to else {
         return crate::work::send(app, None, None, spec.text.clone(), author).await;
@@ -428,13 +596,7 @@ async fn send(app: &App, spec: &ScheduleSpec) -> Result<SendResult, String> {
             .ok_or_else(|| format!("岗位 {} 没有员工", to.role))?,
     };
     let message = rt
-        .send_with(
-            &agent,
-            ThreadId::new(),
-            Author::human(author),
-            spec.text.clone(),
-            to.escalate,
-        )
+        .send_with(&agent, thread, Author::human(author), spec.text.clone(), to.escalate)
         .await
         .map_err(|e| e.to_string())?;
     Ok(SendResult {
@@ -705,6 +867,7 @@ mod table_tests {
             to: None,
             text: "x".into(),
             enabled,
+            retries: DEFAULT_RETRIES,
         }
     }
 

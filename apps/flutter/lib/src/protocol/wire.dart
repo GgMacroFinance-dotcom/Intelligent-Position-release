@@ -3661,6 +3661,7 @@ final class ScheduleSpec {
     this.to,
     required this.text,
     required this.enabled,
+    this.retries,
   });
 
   factory ScheduleSpec.fromJson(Map<String, Object?> j) => ScheduleSpec(
@@ -3671,6 +3672,7 @@ final class ScheduleSpec {
     to: j['to'] == null ? null : Target.fromJson(j['to'] as Map<String, Object?>),
     text: j['text'] as String,
     enabled: j['enabled'] as bool,
+    retries: j['retries'] == null ? null : j['retries'] as num,
   );
 
   final String id;
@@ -3692,6 +3694,10 @@ final class ScheduleSpec {
 
   final bool enabled;
 
+  /// 员工这一轮失败时最多重试几次（间隔 1、2、4… 分钟），都失败才通知人。默认 3，写 0 不重试。
+  /// 只对写了 `to` 的生效。等于默认值时协议里不带。
+  final num? retries;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'description': description,
@@ -3700,6 +3706,7 @@ final class ScheduleSpec {
     'to': ?to?.toJson(),
     'text': text,
     'enabled': enabled,
+    'retries': ?retries,
   };
 }
 
