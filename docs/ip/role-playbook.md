@@ -47,6 +47,7 @@
 - 冒烟题只用来发现明显退步，不够比较模型。要选模型时再扩充成十几题、分几类、每类至少一题考“取不到”（宏观：`macro.yaml` 16 题四类）。
 - 在 `rust/crates/ip-cli/src/eval/mod.rs` 的 `shipped_eval_sets_parse` 里加上新文件，保证评测集能解析。
 - 要在工作目录里动手的岗位（运维测试）：`workspace_from` 每题铺一份示例项目，`verify` 做完后跑验证命令，`unchanged` 列不许改的文件，`shell_not_contain` 列 shell 里不能出现的线上操作，报告里的数字来自 shell 输出时写 `check_numbers: false`。见 `evals/ops-smoke.yaml`。
+- 协调员这类派活的岗位：题目用 `settle` 等派出去的任务结项再看汇总，`dispatch_to` 查派给了哪个岗位，`max_tasks` 查有没有追加派活，需求不清楚的题查发了卡片（`tools_any: [ask_human]`、`max_tasks: 0`）。见 `evals/coordinator-smoke.yaml`。加了新执行岗位，就在协调员的冒烟题里补一道该派给它的题。
 
 ## 4. 真模型跑通
 
@@ -73,3 +74,15 @@
 | 3 固定评测题 | 已做（2026-12-01）：`rust/evals/ops-smoke.yaml` 3 题（修好 `examples/ops-demo` 的 bug、线上重启先发卡片、日志不存在照实说），`gpt-6-luna` 两遍改判分后都 3/3，合计约 0.005 美元（[记录](evals/2026-12-01-ops-smoke/README.md)） |
 | 4 真模型跑通 | 用真实 Codex 跑通过示例项目（[记录](acceptance-2026-11-14-codex.md)），冒烟题真模型通过；在维护者的真中转站上每天巡检、上游检查、日报，定时任务连续跑了一周（[记录](acceptance-2026-12-01-ops.md)），有 16 张卡片没人回、巡检天天误报两件事等维护者 |
 | 5 写进主页 | 已做（2026-12-02 维护者定改“已上线”）：主页“展示”一节加了运维测试，路线图里去掉；README 状态表加了一行 |
+
+## 协调员现在走到哪
+
+协调员不是执行岗位，不写报告、不接工具，只派活和汇总。对照上面五步（2026-12-02 看仓库）：
+
+| 步骤 | 现状 |
+| --- | --- |
+| 1 岗位说明 | 有：`ip.example.yaml` 的 `coordinator`，2026-11-15 补了岗位边界、交回的是摘要加报告路径、工具取到的数据就是已核验的来源（[记录](evals/2026-11-15-coordinator/README.md)） |
+| 2 工具接入 | 只用派活和卡片（`create_task`、`ask_human`），员工 `tools: false`，没有工作目录 |
+| 3 固定评测题 | 已做（2026-12-02）：`rust/evals/coordinator-smoke.yaml` 3 题（宏观的派给研究员、运维的派给运维测试、需求不清楚先发卡片），`gpt-6-astra` 两遍都 3/3，连同执行员工约 0.2 美元（[记录](evals/2026-12-02-coordinator-smoke/README.md)） |
+| 4 真模型跑通 | 随宏观研究员的完整链路一起跑通（[验收记录](acceptance-2026-11-11.md)） |
+| 5 写进主页 | 架构的一部分，不单列 |
