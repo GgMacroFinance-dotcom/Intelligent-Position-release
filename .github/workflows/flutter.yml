@@ -79,8 +79,10 @@ jobs:
           # macOS 和 iPhone 的签名包在 app-release.yml 里打（Developer ID 公证、TestFlight）。
           - os: windows-latest
             target: windows
-            out: build/windows/x64/runner/Release/
+            out: build/windows/installer/
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # 打标签时把 Windows 安装包挂到 Release 上
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -123,15 +125,50 @@ jobs:
         run: |
           flutter build apk --release --build-number=${{ github.run_number }} --dart-define=IP_PUSH_RELAY="$IP_PUSH_RELAY"
           rm -f "$RUNNER_TEMP/release.jks"
-      # 其余平台没有签名证书：Windows 会弹 SmartScreen 提示。
-      - name: Build
-        if: matrix.target != 'apk'
-        run: flutter build ${{ matrix.target }} --release
+      - name: Build Linux
+        if: matrix.target == 'linux'
+        run: flutter build linux --release
+      # Windows：0.8.0 先发未签名的安装包（维护者 2026-12-02 定），安装时 SmartScreen 会提示。
+      # VC++ 运行库按微软的可再发行条款随 App 放在同一目录（app-local），别人电脑上没装运行库也能打开。
+      - name: Build Windows
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          flutter build windows --release --build-number=${{ github.run_number }}
+          $release = "build/windows/x64/runner/Release"
+          foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            Copy-Item "$env:WINDIR\System32\$dll" $release
+          }
+      - name: Windows installer
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $out = "$PWD\build\windows\installer"
+          & $iscc "/DAppVersion=$version" "/DBuildNumber=${{ github.run_number }}" "/DSourceDir=$PWD\build\windows\x64\runner\Release" "/DOutputDir=$out" windows\installer\ip_app.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem $out -Filter *.exe | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" | Out-File -Encoding ascii "$($_.FullName).sha256"
+          }
+          Get-ChildItem $out
       - uses: actions/upload-artifact@v4
         with:
           name: ip-app-${{ matrix.os }}-${{ strategy.job-index }}
           path: apps/flutter/${{ matrix.out }}
           if-no-files-found: error
+      # 打标签时把 Windows 安装包挂到同名 Release 上；Release 还没有就建草稿（app-release.yml 可能同时在建，建失败就再查一次）。
+      - name: Attach to release
+        if: matrix.target == 'windows' && startsWith(github.ref, 'refs/tags/app-v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "草稿，发布说明待补。" ||
+            gh release view "$GITHUB_REF_NAME" > /dev/null
+          gh release upload "$GITHUB_REF_NAME" build/windows/installer/* --clobber
 
   macos-preview:
     if: github.event_name == 'workflow_dispatch' && inputs.build == 'macos-preview'
