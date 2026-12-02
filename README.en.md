@@ -2,7 +2,7 @@
 
 [中文](README.md) · English
 
-> This is a short English entry point. The Chinese [README](README.md) and the documents under [`docs/ip/`](docs/ip/) are the primary, maintained versions; design documents are in Chinese only. Last checked against `main` on 2026-11-30.
+> This is a short English entry point. The Chinese [README](README.md) and the documents under [`docs/ip/`](docs/ip/) are the primary, maintained versions; design documents are in Chinese only. Last checked against `main` on 2026-12-02.
 
 ## What it is
 
@@ -12,7 +12,7 @@ I.P. is an open-source, self-hosted runtime for an "AI-native organization": rol
 - **Two layers.** A coordinator agent on the strongest cloud model takes requests, delegates tasks and summarizes. Worker agents on cheaper models fetch data, write reports and run tools. Worker models can later be swapped for small role-specific models by changing an endpoint.
 - **Routing proposes, people decide.** Requests are matched by human-written rules first, then by a model; when unsure, a decision card goes to a person.
 - **One config file.** Roles, agents, models, data sources, MCP servers and budgets live in `ip.yaml`. API keys come only from environment variables.
-- **One showcase role so far:** a macro research analyst that pulls macro data and writes reports with sources and observation dates. A second role (ops / testing) runs on Codex.
+- **One showcase role so far:** a macro research analyst that pulls macro data and writes reports with sources and observation dates. A second role, ops / testing, is live and on duty on the maintainer's own model relay.
 
 What it is **not**: there is no hosted service to sign up for, no published crate, and no stable API yet.
 
@@ -23,13 +23,14 @@ What it is **not**: there is no hosted service to sign up for, no published crat
 | Part | Status |
 | --- | --- |
 | Macro research role (coordinator delegates, analyst fetches data and writes a report, coordinator summarizes) | Ran end to end once with real models and US data on 2026-11-11 ([record](docs/ip/acceptance-2026-11-11.md), Chinese) |
-| Evaluation (`ip eval`) | 16 macro questions; on 2026-11-30 two models were compared with real runs: `gpt-6-luna` 10/16, `gpt-6-astra` 9/16 by the automated checks ([record](docs/ip/evals/2026-11-30-macro-models/README.md), Chinese) |
-| China data (National Bureau of Statistics) | Fetched for real on 2026-11-15 from a network inside China, and on 2026-11-21 through the hosted data API from outside China |
+| Evaluation (`ip eval`) | A two-question smoke set has been run with real models repeatedly and catches obvious regressions. Models are compared on a 16-question macro set. First comparison on 2026-11-30: `gpt-6-luna` 10/16, `gpt-6-astra` 9/16 by the automated checks ([record](docs/ip/evals/2026-11-30-macro-models/README.md), Chinese). On 2026-12-01, after the checks were fixed, each model was run once more: luna 13/16, astra 11/16 as scored at run time. The 8 failures were read one by one and were all grader faults, not model errors; after five more grader fixes made against these reports, re-scoring the same reports without calling the models again gives 16/16 for both. astra costs about 110 times more per question, so the analyst stays on luna ([record](docs/ip/evals/2026-12-01-macro-rerun/README.md), Chinese) |
+| China data (National Bureau of Statistics) | Fetched for real on 2026-11-15 from a network inside China, and on 2026-11-21 through the hosted data API from outside China ([record](docs/ip/acceptance-2026-11-21-hosted-nbs.md), Chinese); running the open-source `macro-mcp` locally on a host outside China has not been tested |
 | Sandbox network isolation | Automated tests on machines with bubblewrap; not verified on the acceptance host |
-| Slack channel | One real run in a public channel (2026-11-16); private channels and DMs not tested |
-| Codex engine | One real run on the sample project `examples/ops-demo` (2026-11-14) |
-| Agent memory | Implemented and on by default; one real-model run of the whole flow (2026-11-15) |
-| Flutter apps (`apps/flutter/`) | In development. The Linux build ran end to end against a local `ip serve` with a **fake** model. Android and iOS builds compile; neither has been opened on a real device. macOS and Windows have not been built. Details in [`apps/flutter/README.md`](apps/flutter/README.md) (Chinese) |
+| Slack channel | One real run in a public channel of a real workspace (2026-11-16, [record](docs/ip/acceptance-2026-11-16-slack.md), Chinese). It connected through a local forwarder and the reply contained no real data; private channels and DMs not tested |
+| Ops / testing role | Live (maintainer's decision, 2026-12-02). Since 2026-11-24 it has run on the host of the maintainer's own model relay: a daily check, a daily upstream-model check, a nightly report, a weekly new-release check and a monthly model-price check; verified read-only on 2026-12-01 ([record](docs/ip/acceptance-2026-12-01-ops.md), Chinese). A three-question smoke set scores 3/3 with `gpt-6-luna` in two runs after a grader fix ([record](docs/ip/evals/2026-12-01-ops-smoke/README.md), Chinese). Decision cards sent by the agent have not been answered yet, and scheduled runs are not retried when the model endpoint is overloaded |
+| Codex engine (used by the ops / testing role) | One real run on the sample project `examples/ops-demo` (2026-11-14, [record](docs/ip/acceptance-2026-11-14-codex.md), Chinese); the message was sent from the console, not through Slack |
+| Agent memory | Implemented and on by default; one real-model run of the whole flow (2026-11-15). On 2026-11-24, three real-model runs checked that the analyst follows a rule from the merged role memory; only one rule was tested ([record](docs/ip/evals/2026-11-24-memory-follow/README.md), Chinese) |
+| Flutter apps (`apps/flutter/`) | In development. The Linux build ran end to end against a local `ip serve` with a **fake** model. Android and iOS builds compile. On 2026-12-01 the layout was checked on one physical iPad Pro (full-screen portrait and landscape, and the drawer in a 375 pt window); layout and touch gestures have not been checked on a physical iPhone or Android device. On 2026-12-02 a release-signed Android build on a physical phone, paired with a real host, received a lock-screen push; a TestFlight build has not received one ([`docs/ip/apps-plan.md`](docs/ip/apps-plan.md), F-21, Chinese). macOS and Windows have not been built. Details in [`apps/flutter/README.md`](apps/flutter/README.md) (Chinese) |
 | Role-specific small models | Not started; only the endpoint hook exists |
 
 ## Quick start
