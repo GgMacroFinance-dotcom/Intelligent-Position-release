@@ -990,7 +990,7 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 
 ### D-34 桌面 App 连主机 · 提议（backlog F-11）
 
-> 2026-12-02：Tauri 桌面 App（`apps/desktop`）已删掉，桌面改用 Flutter 版（apps-plan Q-10）。控制台里给壳用的代码一起删了；下面第一条（`origin.rs` 放行三个 Tauri 来源）另开 PR 删，那个 PR 动敏感路径，要工程师读过再合并。本节留作记录。
+> 2026-12-02：Tauri 桌面 App（`apps/desktop`）已删掉，桌面改用 Flutter 版（apps-plan Q-10）。控制台里给壳用的代码一起删了；下面第一条（`origin.rs` 放行三个 Tauri 来源）也删了，这三个来源现在和别的不同源来源一样不认。本节留作记录。
 
 背景：桌面 App（`apps/desktop`，Tauri 2）自带一份控制台，不加载主机上的网页（`apps-plan.md` Q-4）。它的网页来源是 App 自己的，和主机地址不同源，原来的来源检查会把它挡在 `/ws` 外面。
 

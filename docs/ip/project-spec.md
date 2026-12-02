@@ -159,7 +159,7 @@ FRED 数据只留 Finance Macro Data API 这一个来源，`examples/public-data
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-12-02 | 删掉 Tauri 桌面 App（`apps/desktop`、`desktop` 工作流、控制台里给壳的代码）：Flutter 桌面版在 macOS、Windows 上真装过（apps-plan Q-10）。`origin.rs` 里放行 Tauri 来源的那条另开 PR，等工程师读过再合并 |
+| 2026-12-02 | 删掉 Tauri 桌面 App（`apps/desktop`、`desktop` 工作流、控制台里给壳的代码）：Flutter 桌面版在 macOS、Windows 上真装过（apps-plan Q-10）。`origin.rs` 里放行 Tauri 来源的那条随后也删了（敏感路径，工程师读过再合并） |
 | 2026-11-30 | 按 issue #111 第 8 条：写明 App 和验收、评测并行；加“下一次发布还差什么”一张有限的清单 |
 | 2026-11-30 | 按 issue #111 第 6 条更新现状：存储写成已用 PostgreSQL，仓库已公开（门槛打勾），代码规模和 PR 数这类数字带上日期和口径 |
 | 2026-12-02 | 维护者定运维测试岗位改成“已上线”：依据是 2026-11-24 起在维护者的模型中转站上每天值班（[验收记录](acceptance-2026-12-01-ops.md)）和冒烟评测 3 题真模型通过；主页“展示”一节加上它、路线图里去掉，README 状态表加一行 |
