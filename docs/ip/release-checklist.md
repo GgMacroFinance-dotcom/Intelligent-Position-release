@@ -80,7 +80,7 @@
 | R-14 | 定首个版本号，打 tag，写发布说明 | 维护者定，Claude 写 | 版本号已定（维护者 2026-11-16）：`0.8.0`，workspace 版本已改；`macro-mcp` 是 `0.3.0`（2026-12-01 加了 FRED 直连）。tag 和发布说明等公开时做 |
 | R-15 | 发二进制或镜像时：发布工作流、校验和、第三方许可声明 | Claude | 以后做（R-13 定了先只发源码） |
 | ~~R-16~~ | 依赖许可证扫描加进 CI（`cargo-deny`） | — | 完成（2026-11-15）：允许清单在 `rust/deny.toml`，`licenses` 工作流在依赖或清单有变动时跑 `cargo deny check licenses`。本地用 cargo-deny 0.20.2 跑过：现有依赖全部通过；从清单里去掉一个在用的许可证，检查会失败 |
-| R-17 | 定 `macro-mcp` 发不发 npm | 维护者 | 已定（维护者 2026-11-16）：要发。`package.json` 去掉了 `"private": true`，加了 `repository` 和 `publishConfig.access: public`。还没发：要有 npm 上 `@whichapi` 这个 scope 的发布权限，由维护者执行 `npm publish` 或提供令牌 |
+| R-17 | 定 `macro-mcp` 发不发 npm | 维护者 | 已定（维护者 2026-11-16）：要发。`package.json` 去掉了 `"private": true`，加了 `repository` 和 `publishConfig.access: public`。已发（2026-12-02）：维护者在 npm 建了 `whichapi` 组织，手动 `npm publish` 发了 `@whichapi/macro-mcp@0.3.0`（npm 账号开了两步验证）；注册表上的 shasum 和本地打包的一致（`2e2269c4…`）。以后发新版本可改成打 tag 后由 Actions 发 |
 | ~~R-18~~ | 核对模型价格，补缓存价 | — | 完成（2026-11-14，PR #54）：示例配置的价格按 OpenAI 的模型文档核对过，补了 `cached_input` 和 `cache_write`，账本按命中、写入、其余三份计价 |
 | ~~R-19~~ | 一个 MCP 服务器连不上，整个服务就不启动（backlog E-4） | — | 完成（2026-11-14，PR #56、#57）：连不上的只是它的工具暂时用不了，后台重连 5 次。重连只用假服务器测过，没在 Render 休眠的真实情况下跑过 |
 | R-20 | 新仓库上让 `rust`、`macro-mcp` 两个工作流跑通，开分支保护和密钥扫描 | 维护者，Claude 配合 | 三个工作流在新仓库都触发了（2026-11-16，初始提交）：`licenses`、`macro-mcp` 通过，`rust` 的结果见 Actions 页。分支保护和密钥扫描要在仓库设置里开，等维护者 |
