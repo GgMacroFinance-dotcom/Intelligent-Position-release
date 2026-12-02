@@ -25,6 +25,8 @@ concurrency:
 env:
   # 和 flutter.yml 的 FLUTTER_VERSION 一起改。
   FLUTTER_VERSION: 3.47.9
+  # 项目运营的锁屏推送中转（D-35），和 flutter.yml 的一起改。
+  IP_PUSH_RELAY: https://push.openip.tech
 
 defaults:
   run:
@@ -73,7 +75,7 @@ jobs:
           chmod 600 "$RUNNER_TEMP/asc.p8"
       - run: flutter pub get --enforce-lockfile
       - name: Build macOS release
-        run: flutter build macos --release --no-pub --build-number=${{ github.run_number }}
+        run: flutter build macos --release --no-pub --build-number=${{ github.run_number }} --dart-define=IP_PUSH_RELAY="$IP_PUSH_RELAY"
       # 先签里面的框架和动态库，再签 App；打开 hardened runtime（公证要求），权限照 Release.entitlements。
       - name: Sign with Developer ID
         run: |
@@ -183,7 +185,7 @@ jobs:
       # 先让 Flutter 生成 iOS 的构建配置（版本号取 pubspec，构建号每次递增，TestFlight 不收重复的构建号），
       # 再用 xcodebuild 自动签名：-allowProvisioningUpdates 加 API key，证书和描述文件由苹果那边按需建。
       - name: Prepare iOS build
-        run: flutter build ios --release --no-codesign --no-pub --build-number=${{ github.run_number }}
+        run: flutter build ios --release --no-codesign --no-pub --build-number=${{ github.run_number }} --dart-define=IP_PUSH_RELAY="$IP_PUSH_RELAY"
       - name: Archive
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}

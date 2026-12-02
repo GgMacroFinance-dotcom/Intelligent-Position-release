@@ -26,6 +26,8 @@ concurrency:
 env:
   # 升级 Flutter 时改这里，pubspec.yaml 的 sdk 约束跟着看一眼。
   FLUTTER_VERSION: 3.47.9
+  # 项目运营的锁屏推送中转（D-35），打进安装包；没打的包没有锁屏推送。
+  IP_PUSH_RELAY: https://push.openip.tech
 
 defaults:
   run:
@@ -95,8 +97,36 @@ jobs:
         if: runner.os == 'Linux' && matrix.target == 'linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev ninja-build
       - run: flutter pub get --enforce-lockfile
-      # 没有签名证书：Android 用调试签名，Windows 会弹 SmartScreen 提示。
-      - run: flutter build ${{ matrix.target }} --release
+      # Android：发布签名的密钥库从 secrets 解到临时目录（U-5）；没放 secret 时用调试签名，只打警告。
+      - name: Android release keystore
+        if: matrix.target == 'apk'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::没有 ANDROID_KEYSTORE_B64，APK 用调试签名，不能当正式版发"
+          fi
+      # 锁屏推送（F-21）的 Firebase 配置和签名密码只给这一步。构建号每次递增，手机才认得出新版本。
+      - name: Build Android
+        if: matrix.target == 'apk'
+        env:
+          IP_FCM_APP_ID: ${{ secrets.IP_FCM_APP_ID }}
+          IP_FCM_API_KEY: ${{ secrets.IP_FCM_API_KEY }}
+          IP_FCM_PROJECT_ID: ${{ secrets.IP_FCM_PROJECT_ID }}
+          IP_FCM_SENDER_ID: ${{ secrets.IP_FCM_SENDER_ID }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter build apk --release --build-number=${{ github.run_number }} --dart-define=IP_PUSH_RELAY="$IP_PUSH_RELAY"
+          rm -f "$RUNNER_TEMP/release.jks"
+      # 其余平台没有签名证书：Windows 会弹 SmartScreen 提示。
+      - name: Build
+        if: matrix.target != 'apk'
+        run: flutter build ${{ matrix.target }} --release
       - uses: actions/upload-artifact@v4
         with:
           name: ip-app-${{ matrix.os }}-${{ strategy.job-index }}

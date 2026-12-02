@@ -42,11 +42,28 @@ android {
         buildConfig = true
     }
 
+    // 发布签名（发布前清单 U-5）。密钥库不进仓库：构建时用环境变量给文件路径和密码，
+    // CI 从 Actions secrets 解出来（.github/workflows/flutter.yml）。没给时照旧用调试签名，
+    // 本机 `flutter run --release` 不受影响，但这样的包不能当正式版发。
+    val releaseKeystore = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseKeystore != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

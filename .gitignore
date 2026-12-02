@@ -1,0 +1,13 @@
+# 签名和推送用的密钥，任何时候都不进仓库（发布前清单 U-3..U-6）。
+# 苹果：APNs / App Store Connect 的 .p8、Developer ID 导出的 .p12、描述文件。
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+# Android 发布密钥库。
+*.jks
+*.keystore
+# Firebase：服务账号私钥（给推送中转用）和 App 配置。
+*firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist

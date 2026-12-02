@@ -43,10 +43,11 @@ const MAX_IN_FLIGHT: usize = 16;
 /// 每个订阅记着最近推过的几个标签，事情在别处处理过时用同一个标签盖掉。
 const SENT_TAGS: usize = 64;
 
-/// 已知的推送服务：浏览器厂商的四家。手机 App 的推送中转（D-35）写在 `ip.yaml` 的 `push.hosts` 里。
+/// 已知的推送服务：浏览器厂商的四家，加上项目运营的手机 App 推送中转（D-35，2026-12-02 部署在
+/// `push.openip.tech`）。自己搭中转的写在 `ip.yaml` 的 `push.hosts` 里。
 /// 订阅地址只能是这些主机上的 `https://` 地址，免得有人登记一个内网地址，
 /// 让主机替他往内网发请求。
-const PUSH_HOSTS: &[&str] = &["fcm.googleapis.com", "web.push.apple.com"];
+const PUSH_HOSTS: &[&str] = &["fcm.googleapis.com", "web.push.apple.com", "push.openip.tech"];
 const PUSH_HOST_SUFFIXES: &[&str] = &[".push.services.mozilla.com", ".notify.windows.com"];
 
 /// `push_key` 的回复：浏览器订阅时要用的主机公钥（VAPID）。
@@ -764,6 +765,24 @@ pub(crate) mod tests {
         assert_eq!(p.count("dev_1"), 4);
         p.forget("dev_1").await.unwrap();
         assert_eq!(p.count("dev_1"), 0);
+    }
+
+    #[tokio::test]
+    async fn official_relay_is_allowed_by_default() {
+        let (_dir, p) = push().await;
+        let (_ua, key, auth) = browser_keys();
+        p.subscribe("dev_1", "https://push.openip.tech/w/abc", &key, &auth, 0)
+            .await
+            .unwrap();
+        for bad in [
+            "http://push.openip.tech/w/abc",
+            "https://push.openip.tech:8443/w/abc",
+            "https://evil.push.openip.tech/w/abc",
+            "https://push.openip.tech.evil.example/w/abc",
+        ] {
+            assert!(p.subscribe("dev_1", bad, &key, &auth, 0).await.is_err(), "{bad}");
+        }
+        assert_eq!(p.count("dev_1"), 1);
     }
 
     #[tokio::test]
