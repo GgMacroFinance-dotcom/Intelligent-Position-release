@@ -109,7 +109,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
         ],
       );
     }
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: _load,
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -197,7 +197,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Switch(
+                        Switch.adaptive(
                           key: ValueKey('schedule-enabled-${s.id}'),
                           value: s.enabled,
                           onChanged: _toggling.contains(s.id) || !state.connected ? null : (v) => _setEnabled(s, v),

@@ -2,6 +2,9 @@
 // 只参考了 dusk bot 的设计规则和数值（它是 PolyForm Noncommercial，代码、图标、头像都没拷）。
 // 规则：不用边框和投影分层，靠底色深浅；一套圆角；动效只用一条曲线。
 
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// 一套颜色。浅色和深色各一份，挂在 ThemeData.extensions 上，用 `Shell.of(context)` 取。
@@ -248,8 +251,20 @@ ThemeData glassTheme() => _themeFor(Shell.glass, Brightness.light);
 /// 兼容旧名：统一指向 Liquid Glass 主题。
 ThemeData ivoryTheme() => glassTheme();
 
+/// 安卓也用 iOS 的手感（2026-12-02 维护者定，两端一致）：越界回弹、翻页从右边滑进来且能从左边缘右滑返回、
+/// iOS 样式的开关（Switch.adaptive）、文字选择的光标和菜单、下拉刷新。安卓的返回键和返回手势照常能用。
+/// 只看真机系统，不看 defaultTargetPlatform：测试里它是 android，界面测试照旧按 Material 跑。
+@visibleForTesting
+bool iosFeelOnAndroid = !kIsWeb && Platform.isAndroid;
+
+/// 主题里的 platform：安卓手机上换成 iOS，其他平台跟随系统。
+TargetPlatform? get themePlatform => iosFeelOnAndroid ? TargetPlatform.iOS : null;
+
 ThemeData _themeFor(Shell s, Brightness brightness) {
   final base = ThemeData(
+    platform: themePlatform,
+    // 字体不跟着换：iOS 的字体名在安卓上没有，照旧用安卓的排版和系统字体。
+    typography: iosFeelOnAndroid ? Typography.material2021(platform: TargetPlatform.android) : null,
     brightness: brightness,
     useMaterial3: true,
     colorScheme: ColorScheme.fromSeed(
