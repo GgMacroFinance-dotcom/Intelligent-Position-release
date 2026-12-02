@@ -1,4 +1,4 @@
-// 桌面（macOS、Windows、Linux）的托盘和窗口（F-17），和 Tauri 版（apps/desktop）做的一样：
+// 桌面（macOS、Windows、Linux）的托盘和窗口（F-17）：
 // 关窗口只是藏到托盘，连接不断，照样弹通知（F-16）；托盘显示待办数；托盘菜单里开关开机启动、退出。
 // 只开一个：再打开一次时把开着的那个窗口叫出来，这在各平台的 runner 里做（linux/runner、windows/runner；macOS 本来就只开一个）。
 

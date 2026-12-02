@@ -2,7 +2,7 @@ name: ip_app
 description: "intelligent-position 的各平台 App（Android、iOS、macOS、Windows、Linux）"
 publish_to: 'none'
 
-# 和仓库的版本号一致（rust/Cargo.toml、apps/desktop）。+ 后面是安装包的构建号。
+# 和仓库的版本号一致（rust/Cargo.toml）。+ 后面是安装包的构建号。
 version: 0.8.0+1
 
 environment:

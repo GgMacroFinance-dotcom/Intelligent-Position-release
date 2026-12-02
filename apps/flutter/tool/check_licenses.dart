@@ -10,7 +10,7 @@ import 'dart:io';
 /// 允许的许可。
 const allowed = {'Apache-2.0', 'MIT', 'BSD-2-Clause', 'BSD-3-Clause'};
 
-/// 按包放行的例外，和 apps/desktop/src-tauri/deny.toml 的做法一样：
+/// 按包放行的例外：
 /// MPL-2.0 是按文件的弱 copyleft，原样使用、不改它的源码时，可以和 Apache-2.0 的代码一起分发。
 /// - dbus：flutter_local_notifications 在 Linux 上连通知服务用（F-16）。
 const exceptions = {'dbus': 'MPL-2.0'};
