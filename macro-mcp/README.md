@@ -17,7 +17,13 @@
 
 ## 快速开始
 
-在仓库根目录：
+已发到 npm（[`@whichapi/macro-mcp`](https://www.npmjs.com/package/@whichapi/macro-mcp)），不用克隆仓库也能用：
+
+```bash
+npx -y @whichapi/macro-mcp snapshot
+```
+
+或者在仓库根目录：
 
 ```bash
 node macro-mcp/bin/whichapi-macro.js snapshot
