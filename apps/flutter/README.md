@@ -1,6 +1,6 @@
 # 各平台 App（Flutter）
 
-intelligent-position 的 App，一份 Dart 代码出 Android、iOS、macOS、Windows、Linux 五个平台。连用户自己的主机（`ip serve`），在手机和电脑上处理待办、和数字员工对话。为什么用 Flutter、和网页控制台、Tauri 桌面 App 是什么关系，见 [`docs/ip/apps-plan.md`](../../docs/ip/apps-plan.md) 第 9 节；推进清单是 backlog F-13 起。
+intelligent-position 的 App，一份 Dart 代码出 Android、iOS、macOS、Windows、Linux 五个平台。连用户自己的主机（`ip serve`），在手机和电脑上处理待办、和数字员工对话。为什么用 Flutter、和网页控制台是什么关系（原来的 Tauri 桌面 App 2026-12-02 删了），见 [`docs/ip/apps-plan.md`](../../docs/ip/apps-plan.md) 第 9 节；推进清单是 backlog F-13 起。
 
 现在能做的（F-13 到 F-17、F-22、F-28）。桌面和手机是同一套天穹外壳：协调员是中间的太阳，员工是绕着它转的行星，左上角是待办，底栏有连接状态、新建 Bot 和“面板”。点行星或“面板”打开三栏浮空窗：左栏是待办、对话、任务、岗位和员工列表，中间是内容，右栏是员工详情和高级设置。设置在底栏左边的头像按钮里。
 
