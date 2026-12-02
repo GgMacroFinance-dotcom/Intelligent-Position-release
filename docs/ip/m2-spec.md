@@ -1012,7 +1012,7 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
   - 凭据：APNs 用 `.p8` 签名密钥（Team ID、Key ID、App 的 Bundle ID），FCM 用 HTTP v1 接口和服务账号。全部经环境变量给中转（`IP_RELAY_*`，清单在 `crates/ip-relay/src/main.rs` 开头），不进仓库。封条密钥用 `ip-relay keygen` 生成；换了它，旧地址全部失效，App 下次打开时重新登记。
   - 基准 `ip bench relay`：打开封条、读请求头、拼好转给 APNs 的请求体，一条的中位数不超过 0.2 毫秒（不含网络往返）。
 - **主机**：
-  - `webpush.rs` 的白名单多认中转的主机名。官方中转的域名定下来后写进默认名单；自己搭中转的人在 `ip.yaml` 里加 `push: { hosts: [push.example.com] }`。只写主机名，照样只认 `https://`、不带端口和用户名、不跟随跳转；不让 App 登记任意地址，免得把主机当跳板连内网（和 D-33 同一个理由）。
+  - `webpush.rs` 的白名单多认中转的主机名。官方中转的域名定下来后写进默认名单（2026-12-02：`push.openip.tech`，在 mobius 上）；自己搭中转的人在 `ip.yaml` 里加 `push: { hosts: [push.example.com] }`。只写主机名，照样只认 `https://`、不带端口和用户名、不跟随跳转；不让 App 登记任意地址，免得把主机当跳板连内网（和 D-33 同一个理由）。
   - 负载上限从 3000 字节降到 2800：APNs 和 FCM 的消息上限都是 4 KB，密文转成 base64 再加上外层字段要放得下。
 - **App**：
   - 连上主机、要到系统通知权限后，拿设备推送令牌（iOS 向 APNs 要，Android 向 FCM 要），生成 P-256 密钥对和 16 字节的 `auth`，向中转登记，再 `subscribe_push`。私钥放系统安全存储；iOS 的通知扩展要读到它，放在 App 和扩展共用的钥匙串分组里。不上传。
