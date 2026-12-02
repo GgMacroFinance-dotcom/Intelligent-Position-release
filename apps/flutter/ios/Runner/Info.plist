@@ -68,5 +68,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<!-- 出口合规：只用标准加密（HTTPS、推送内容的 AES-GCM 解密），属于豁免。维护者 2026-12-02 在 App Store Connect 这样申报；写在这里，以后上传不再问。 -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>
