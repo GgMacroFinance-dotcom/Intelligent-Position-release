@@ -323,6 +323,17 @@
     <dl class="feat-flow">${F.flow.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
   $("#feat-open").addEventListener("click", (e) => openDrawer(0, e.currentTarget));
 
+  // 已上线的其他岗位：放在主展示下面，比主展示轻
+  const live = D.proof.live || [];
+  $("#live-pos").innerHTML = live
+    .map(
+      (p) => `<article class="live-pos">
+      <div class="pos-top"><div><p class="eyebrow">${esc(p.en)}</p><h3>${esc(p.name)}</h3></div><span class="badge ${esc(p.statusKind || "live")}">● ${esc(p.status)}</span></div>
+      <p>${esc(p.line)}</p>
+    </article>`,
+    )
+    .join("");
+
   // 其他岗位：只作为路线图弱化展示
   grid.innerHTML = `
     <div class="roadmap-head"><span class="sub-h">${esc(D.proof.roadmapTitle)}</span><span class="dim">${esc(D.proof.roadmapNote)}</span></div>

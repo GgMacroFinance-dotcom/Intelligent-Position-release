@@ -349,6 +349,10 @@ h3 { font-size: 20px; font-weight: 600; }
 @media (max-width: 640px) { .dec-form { grid-template-columns: minmax(0, 1fr); } }
 
 /* 路线图（弱化展示） */
+.live-list { display: grid; gap: 16px; margin-bottom: 16px; }
+.live-list:empty { display: none; }
+.live-pos { border: 1px solid var(--line-2); background: var(--panel); padding: 20px 24px; }
+.live-pos p { margin: 8px 0 0; }
 .roadmap-box { border: 1px dashed var(--line-2); padding: 16px 20px; display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; }
 .roadmap-head { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .roadmap-head .sub-h { font: 11px var(--f-mono); color: var(--muted); letter-spacing: .1em; }

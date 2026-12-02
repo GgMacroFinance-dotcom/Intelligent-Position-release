@@ -13,7 +13,7 @@ window.IP_DATA = {
     titleA: "一套全新的",
     titleB: "AI 原生组织架构，",
     titleC: "开源共建。",
-    sub: "I.P. 把公司里的岗位重新设计成 AI 原生的单元：协调 Bot 用云端最顶尖的模型，执行 Bot 现阶段也调用云端模型，并为后训练的专家小模型预留了位置；人类决策者只在关键节点修改方案。整个 harness 用 Rust 重写。宏观研报岗位是第一个展示。",
+    sub: "I.P. 把公司里的岗位重新设计成 AI 原生的单元：协调 Bot 用云端最顶尖的模型，执行 Bot 现阶段也调用云端模型，并为后训练的专家小模型预留了位置；人类决策者只在关键节点修改方案。整个 harness 用 Rust 重写。宏观研报岗位是第一个展示，运维测试岗位已上线。",
     tags: ["AI 原生组织架构", "协调 / 执行两层 Bot", "Rust 重写整个 harness", "70/20/5/5 上下文设计理念"],
     // 和根 README“跑起来”一致：还没发到 crates.io，也没有 ip init，从源码编译。
     install: "git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git && cd Intelligent-Position-release/rust && cargo build --release --locked",
@@ -60,7 +60,7 @@ window.IP_DATA = {
       pending: [],
     },
     {
-      n: "L5", name: "岗位（先从宏观研报开始）", key: "宏观研报 · 其他岗位按路线图铺开",
+      n: "L5", name: "岗位（先从宏观研报开始）", key: "宏观研报 · 运维测试 · 其他岗位按路线图铺开",
       what: "架构是主体，岗位是它的产出。现阶段先把整体架构建好，只用宏观研报智能岗位做展示，其他岗位以后按同一套架构依次铺开。",
       oss: "岗位描述文件与岗位库", biz: "",
       pending: [],
@@ -68,7 +68,7 @@ window.IP_DATA = {
   ],
   proof: {
     title: "展示：宏观研报智能岗位",
-    sub: "现阶段只用一个岗位展示整套架构的真实生产力。",
+    sub: "用宏观研报岗位展示整套架构的真实生产力；第二个岗位运维测试已上线，在维护者自己的模型中转站上值班。",
     featured: {
       // 状态写成有记录可查的范围（issue #111 第 11 条）：不是托管服务，也不代表 App 和可选能力都在生产上验过。
       name: "宏观研报 I.P.", en: "MACRO RESEARCH · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
@@ -80,9 +80,16 @@ window.IP_DATA = {
         ["L4 人", "自动路由给出方案，研究员修改后确认"],
       ],
     },
+    // 已上线的其他岗位（维护者 2026-12-02 定运维测试改“已上线”），状态同样写成有记录可查的范围。
+    live: [
+      {
+        name: "运维测试 I.P.", en: "OPS & TESTING · SELF-HOSTED", status: "已上线", statusKind: "live",
+        line: "2026-11-24 起在维护者自己的模型中转站主机上值班：每天巡检、查上游新模型、写日报，每周查新版本，每月从 OpenRouter 核对模型价格；动线上的事先发卡片请人定。冒烟评测 3 题用真实模型通过。记录见仓库 docs/ip/acceptance-2026-12-01-ops.md 和 docs/ip/evals/2026-12-01-ops-smoke/。",
+      },
+    ],
     roadmapTitle: "后续岗位 · 路线图",
     roadmapNote: "整体架构建好之后，按同一套架构依次铺开。",
-    roadmap: ["运维、测试", "网络安全", "债券承做", "数据分析", "美国税务"],
+    roadmap: ["网络安全", "债券承做", "数据分析", "美国税务"],
   },
 
   // 70/20/5/5 生成器

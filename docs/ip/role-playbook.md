@@ -72,4 +72,4 @@
 | 2 工具接入 | 有 shell、文件工具和外部引擎（Codex、Claude Code）；中转站巡检脚本在 `rust/examples/ops-gateway/`，真中转站巡检还没做（[#131](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/131)） |
 | 3 固定评测题 | 已做（2026-12-01）：`rust/evals/ops-smoke.yaml` 3 题（修好 `examples/ops-demo` 的 bug、线上重启先发卡片、日志不存在照实说），`gpt-6-luna` 两遍改判分后都 3/3，合计约 0.005 美元（[记录](evals/2026-12-01-ops-smoke/README.md)） |
 | 4 真模型跑通 | 用真实 Codex 跑通过示例项目（[记录](acceptance-2026-11-14-codex.md)），冒烟题真模型通过；在维护者的真中转站上每天巡检、上游检查、日报，定时任务连续跑了一周（[记录](acceptance-2026-12-01-ops.md)），有 16 张卡片没人回、巡检天天误报两件事等维护者 |
-| 5 写进主页 | 主页写的是路线图，和现状一致 |
+| 5 写进主页 | 已做（2026-12-02 维护者定改“已上线”）：主页“展示”一节加了运维测试，路线图里去掉；README 状态表加了一行 |
