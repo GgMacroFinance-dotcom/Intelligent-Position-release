@@ -72,17 +72,17 @@ jobs:
         include:
           - os: ubuntu-22.04
             target: linux
-            out: build/linux/x64/release/bundle/
+            out: build/dist/
           - os: ubuntu-24.04
             target: apk
-            out: build/app/outputs/flutter-apk/
+            out: build/dist/
           # macOS 和 iPhone 的签名包在 app-release.yml 里打（Developer ID 公证、TestFlight）。
           - os: windows-latest
             target: windows
             out: build/windows/installer/
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: write # 打标签时把 Windows 安装包挂到 Release 上
+      contents: write # 打标签时把安装包挂到 Release 上
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -127,7 +127,20 @@ jobs:
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Build Linux
         if: matrix.target == 'linux'
-        run: flutter build linux --release
+        run: flutter build linux --release --build-number=${{ github.run_number }}
+      # Linux 打成 tar.gz、APK 改个带版本的名字，都放进 build/dist 并附 sha256，标签时挂到 Release。
+      - name: Package Linux and Android
+        if: matrix.target != 'windows'
+        run: |
+          version=$(sed -n 's/^version:[[:space:]]*\([0-9.]*\).*/\1/p' pubspec.yaml)
+          name="IntelligentPosition-$version-${{ github.run_number }}"
+          mkdir -p build/dist
+          if [ "${{ matrix.target }}" = linux ]; then
+            tar -C build/linux/x64/release/bundle -czf "build/dist/$name-linux-x64.tar.gz" .
+          else
+            cp build/app/outputs/flutter-apk/app-release.apk "build/dist/$name.apk"
+          fi
+          cd build/dist && for f in *; do sha256sum "$f" > "$f.sha256"; done && ls -l
       # Windows：0.8.0 先发未签名的安装包（维护者 2026-12-02 定），安装时 SmartScreen 会提示。
       # VC++ 运行库按微软的可再发行条款随 App 放在同一目录（app-local），别人电脑上没装运行库也能打开。
       - name: Build Windows
@@ -158,9 +171,9 @@ jobs:
           name: ip-app-${{ matrix.os }}-${{ strategy.job-index }}
           path: apps/flutter/${{ matrix.out }}
           if-no-files-found: error
-      # 打标签时把 Windows 安装包挂到同名 Release 上；Release 还没有就建草稿（app-release.yml 可能同时在建，建失败就再查一次）。
+      # 打标签时把安装包挂到同名 Release 上；Release 还没有就建草稿（几个 job 和 app-release.yml 可能同时在建，建失败就再查一次）。
       - name: Attach to release
-        if: matrix.target == 'windows' && startsWith(github.ref, 'refs/tags/app-v')
+        if: startsWith(github.ref, 'refs/tags/app-v')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -168,7 +181,7 @@ jobs:
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "草稿，发布说明待补。" ||
             gh release view "$GITHUB_REF_NAME" > /dev/null
-          gh release upload "$GITHUB_REF_NAME" build/windows/installer/* --clobber
+          gh release upload "$GITHUB_REF_NAME" ${{ matrix.out }}* --clobber
 
   macos-preview:
     if: github.event_name == 'workflow_dispatch' && inputs.build == 'macos-preview'
