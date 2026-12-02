@@ -21,4 +21,9 @@ to?: Target,
 /**
  * 到点发出的消息。
  */
-text: string, enabled: boolean, };
+text: string, enabled: boolean, 
+/**
+ * 员工这一轮失败时最多重试几次（间隔 1、2、4… 分钟），都失败才通知人。默认 3，写 0 不重试。
+ * 只对写了 `to` 的生效。等于默认值时协议里不带。
+ */
+retries?: number, };

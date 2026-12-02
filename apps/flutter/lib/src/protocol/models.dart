@@ -1138,6 +1138,7 @@ class Schedule {
     this.to,
     required this.text,
     required this.enabled,
+    this.retries,
     this.nextRunMs,
     this.lastRun,
     this.avgDurationMs,
@@ -1155,6 +1156,7 @@ class Schedule {
       to: spec.to == null ? null : ScheduleTarget.fromWire(spec.to!),
       text: spec.text,
       enabled: spec.enabled,
+      retries: _intOrNull(spec.retries),
       nextRunMs: _intOrNull(v.nextRunMs),
       lastRun: v.lastRun == null ? null : LastRun.fromWire(v.lastRun!),
       avgDurationMs: _intOrNull(v.avgDurationMs),
@@ -1178,6 +1180,9 @@ class Schedule {
   final String text;
   final bool enabled;
 
+  /// 这一轮失败时最多重试几次；为空是主机的默认（3 次）。App 不改它，保存时原样带回。
+  final int? retries;
+
   /// 下次运行的时间；停用或 cron 永远不会命中时为空。
   final int? nextRunMs;
   final LastRun? lastRun;
@@ -1197,6 +1202,7 @@ class Schedule {
     to: to == null ? null : w.Target(role: to!.role, agent: to!.agent, escalate: to!.escalate),
     text: text,
     enabled: enabled,
+    retries: retries,
   );
 }
 
