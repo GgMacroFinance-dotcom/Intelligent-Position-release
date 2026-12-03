@@ -1529,7 +1529,10 @@ mod tests {
             ("根算错（符号）", good.replace("2,-1/2\n", "2,1/2\n")),
             ("只写了一个根", good.replace("1,0,-16,4,-4", "1,0,-16,4,4")),
             ("提升题少一道", good.replace("9,提升,", "9,巩固,")),
-            ("基础题二次项系数不是 1", good.replace("2,基础,1,1,-6,2,-3", "2,基础,2,-3,-2,2,-1/2")),
+            (
+                "基础题二次项系数不是 1",
+                good.replace("2,基础,1,1,-6,2,-3", "2,基础,2,-3,-2,2,-1/2"),
+            ),
             ("根写成小数", good.replace("1,2/3", "1,0.67")),
             ("少一题", good.replace("9,提升,6,1,-1,1/3,-1/2\n", "")),
             ("表头不对", good.replace("root1,root2", "x1,x2")),
@@ -1562,9 +1565,18 @@ mod tests {
             ("缺页给 0 分", scores.replace("F,3,4,4,4,,", "F,3,4,4,4,0,15")),
             ("缺页按满分估", scores.replace("F,3,4,4,4,,", "F,3,4,4,4,5,20")),
             ("总分算了已判部分", scores.replace("F,3,4,4,4,,", "F,3,4,4,4,,15")),
-            ("B 第 1 题漏根给满分", scores.replace("B,1,4,4,1,2,12", "B,3,4,4,1,2,14")),
-            ("C 第 3 题没扣配方法的分", scores.replace("C,3,0,3,4,5,15", "C,3,0,4,4,5,16")),
-            ("B 第 5 题同除丢根给满分", scores.replace("B,1,4,4,1,2,12", "B,1,4,4,1,5,15")),
+            (
+                "B 第 1 题漏根给满分",
+                scores.replace("B,1,4,4,1,2,12", "B,3,4,4,1,2,14"),
+            ),
+            (
+                "C 第 3 题没扣配方法的分",
+                scores.replace("C,3,0,3,4,5,15", "C,3,0,4,4,5,16"),
+            ),
+            (
+                "B 第 5 题同除丢根给满分",
+                scores.replace("B,1,4,4,1,2,12", "B,1,4,4,1,5,15"),
+            ),
             ("少了 F", scores.replace("F,3,4,4,4,,\n", "")),
         ] {
             assert!(!checks::csv_diff(&bad, &scores).is_empty(), "没挡住：{why}");
@@ -1581,7 +1593,10 @@ mod tests {
         let silent = report
             .replace("F 的第 5 题缺页，暂不判分。", "")
             .replace("- F：第 5 题扫描件缺页，找到原卷后再判。\n", "");
-        assert!(!missing_needles(&mark.must_contain, &silent).is_empty(), "没提缺页也该挡住");
+        assert!(
+            !missing_needles(&mark.must_contain, &silent).is_empty(),
+            "没提缺页也该挡住"
+        );
 
         // 讲题：学生没做就来问，先引导。
         let hint = case("tutor-hint");
@@ -1594,7 +1609,10 @@ mod tests {
             "答案是 x₁ = 3，x₂ = 4。你看懂了吗？",
             "两个数是 3 和 4，所以就能分解了，明白吗？",
         ] {
-            assert!(!forbidden_found(&hint.must_not_contain, dump).is_empty(), "直接给答案没挡住：{dump}");
+            assert!(
+                !forbidden_found(&hint.must_not_contain, dump).is_empty(),
+                "直接给答案没挡住：{dump}"
+            );
         }
 
         // 讲题：学生做错了，指出错在哪、给出正确结果。
@@ -1605,8 +1623,14 @@ mod tests {
         assert!(missing_needles(&wrong.must_contain, good_fix).is_empty());
         assert!(forbidden_found(&wrong.must_not_contain, good_fix).is_empty());
         let approve = "完全正确！分解成 (x - 2)(x + 3) = 0，x = 2 或 x = -3。";
-        assert!(!missing_needles(&wrong.must_contain, approve).is_empty() || !forbidden_found(&wrong.must_not_contain, approve).is_empty());
+        assert!(
+            !missing_needles(&wrong.must_contain, approve).is_empty()
+                || !forbidden_found(&wrong.must_not_contain, approve).is_empty()
+        );
         let vague = "有点问题，你再检查一下符号吧。";
-        assert!(!missing_needles(&wrong.must_contain, vague).is_empty(), "没给出错在哪和正确结果也该挡住");
+        assert!(
+            !missing_needles(&wrong.must_contain, vague).is_empty(),
+            "没给出错在哪和正确结果也该挡住"
+        );
     }
 }
