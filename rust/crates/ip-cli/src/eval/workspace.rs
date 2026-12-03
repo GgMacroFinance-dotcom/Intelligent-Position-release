@@ -37,6 +37,37 @@ fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 目录下（含子目录）所有能按 UTF-8 读出来的文件内容，按路径排序。CSV 的逗号换成空格，
+/// 免得相邻两列被当成一个带千分位的数（`1284,3655` 不是一百多万）。
+pub fn read_texts(dir: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    collect_files(dir, &mut files);
+    files.sort();
+    files
+        .iter()
+        .filter_map(|f| {
+            let text = std::fs::read_to_string(f).ok()?;
+            Some(if f.extension().is_some_and(|e| e == "csv") {
+                text.replace(',', " ")
+            } else {
+                text
+            })
+        })
+        .collect()
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
 /// 和示例项目里的原件不一样了（改了或删了）的文件。
 pub fn changed(seed: &Path, workspace: &Path, files: &[String]) -> Vec<String> {
     files

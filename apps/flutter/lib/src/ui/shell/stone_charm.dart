@@ -13,6 +13,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../skin/skin.dart';
+import '../skin/skin_art.dart';
 import 'sub_agent.dart';
 
 /// 可直接嵌入天穹副轨道、左栏小兵行、右栏大预览与新建弹窗的可爱石雕卫星控件。
@@ -38,6 +40,25 @@ class StoneCharm extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 换了主题皮肤时，小兵换成皮肤里的小形象（状态微光照旧）。
+    final skin = appSkin.value;
+    if (skin != AppSkin.cosmos) {
+      return SizedBox.square(
+        dimension: size,
+        child: Opacity(
+          opacity: ephemeral ? 0.85 : 1,
+          child: CustomPaint(
+            painter: _SkinCharmPainter(
+              skin: skin,
+              variant: _skinVariant,
+              status: status,
+              highlighted: highlighted,
+              gold: tone == StoneCharmTone.gold,
+            ),
+          ),
+        ),
+      );
+    }
     return SizedBox.square(
       dimension: size,
       child: CustomPaint(
@@ -52,6 +73,55 @@ class StoneCharm extends StatelessWidget {
       ),
     );
   }
+
+  /// 小兵在皮肤里用哪个形象：四种卫星形态各对一个（避开太阳那个）。
+  int get _skinVariant => const [3, 5, 9, 6][style.index % 4];
+}
+
+class _SkinCharmPainter extends CustomPainter {
+  const _SkinCharmPainter({
+    required this.skin,
+    required this.variant,
+    required this.status,
+    required this.highlighted,
+    required this.gold,
+  });
+
+  final AppSkin skin;
+  final int variant;
+  final SubAgentStatus status;
+  final bool highlighted;
+  final bool gold;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.shortestSide * 0.36;
+    final aura = switch (status) {
+      SubAgentStatus.running => const Color(0xFF63D99B),
+      SubAgentStatus.waiting => const Color(0xFFFFC95C),
+      SubAgentStatus.failed => const Color(0xFFFF7A72),
+      _ => highlighted || gold ? skin.palette.accent : null,
+    };
+    if (aura != null) {
+      canvas.drawCircle(
+        c,
+        r * 1.25,
+        Paint()
+          ..color = aura.withValues(alpha: highlighted ? 0.5 : 0.35)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * 0.3),
+      );
+    }
+    paintSkinFigure(canvas, c, r, skin, variant);
+  }
+
+  @override
+  bool shouldRepaint(_SkinCharmPainter old) =>
+      old.skin != skin ||
+      old.variant != variant ||
+      old.status != status ||
+      old.highlighted != highlighted ||
+      old.gold != gold;
 }
 
 class _StoneCharmPainter extends CustomPainter {

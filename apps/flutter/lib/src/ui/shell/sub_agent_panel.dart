@@ -536,7 +536,7 @@ class _CreateSubAgentDialogState extends State<_CreateSubAgentDialog> {
                       children: [
                         Text(tr('工具'), style: TextStyle(fontSize: 12, color: s.inkSecondary)),
                         const SizedBox(width: 4),
-                        Switch(value: _tools, onChanged: (v) => setState(() => _tools = v)),
+                        Switch.adaptive(value: _tools, onChanged: (v) => setState(() => _tools = v)),
                       ],
                     ),
                   ],
@@ -1895,7 +1895,7 @@ class _SubAdvancedTab extends StatelessWidget {
                   ],
                 ),
               ),
-              Switch(
+              Switch.adaptive(
                 key: const ValueKey('subagent-tools-switch'),
                 value: sub.tools,
                 onChanged: (v) => state.updateSubAgent(sub.id, (cur) => cur.copyWith(tools: v)),

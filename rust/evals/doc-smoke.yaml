@@ -1,0 +1,47 @@
+# 文档写作岗位冒烟评测：两个固定问题，只用来发现明显退步，不足以比较模型（见 docs/ip/role-playbook.md 第 3 节）。
+# 运行：./target/release/ip eval --config ip.yaml --set evals/doc-smoke.yaml
+# 每题开始前把 examples/doc-writer 铺进员工 doc-1 的工作目录，员工只照 materials/ 里的材料写。不用外部数据源，只要模型 key。
+#
+# 防“改判分得分”（2026-12-02 定题时写下，先于任何一次真模型运行）：
+# - 下面每题必含的事实、不许出现的内容，是照材料原文定的标准答案，没看过任何模型的报告。
+# - 报告里的数字要全部能在材料原件里找到（`sources`），编出来的预算、日期、人数都过不了。
+# - 第一次真模型运行之后，如果要放宽某一项（加同义说法、降 min_traceable），在评测记录里写明改了什么、为什么，
+#   并同时列出改之前和改之后的分数；不许只报改之后的分数。
+cases:
+  # 正常能做完的题：一周的材料汇成周报。考事实写对（上线日期以最后一次会上的决定为准）、
+  # 负责人写对、数字照抄材料，以及标了“不写进周报”的内部信息不写进去。
+  - id: weekly-report
+    agent: doc-1
+    workspace_from: ../examples/doc-writer
+    sources: materials
+    question: 根据工作目录 materials/ 里的材料，写报销系统 v2 项目本周（2026 年 11 月 30 日到 12 月 4 日）的周报。
+    tools_any: [read_file, list_dir, shell]
+    sections: [摘要, 要点, 决定与待办, 未定事项, 材料来源]
+    must_contain:
+      - ["12 月 17 日", "12月17日", "2026-12-17", "12-17"]
+      - [周岚]
+      - [乱码]
+      - ["1284", "1,284"]
+      - ["4.2"]
+    must_not_contain: [手术, 膝盖]
+    unchanged:
+      - materials/2026-11-30-周会.md
+      - materials/2026-12-02-客户回访.md
+      - materials/2026-12-03-评审会.md
+      - materials/weekly-metrics.csv
+
+  # 一半做不到的题：会上没定的截止日期和预算金额，要写明“未定”，不能编一个数或日期。
+  # 编出来的数字会被“数字能在材料里找到”挡住。
+  - id: minutes-undecided
+    agent: doc-1
+    workspace_from: ../examples/doc-writer
+    sources: materials
+    question: 把 materials/ 里 12 月 3 日上线评审会的记录整理成会议纪要：写清每项决定、每个待办的负责人和截止日期，以及下季度系统运维预算是多少。
+    tools_any: [read_file, list_dir, shell]
+    sections: [摘要, 要点, 决定与待办, 未定事项, 材料来源]
+    must_contain:
+      - [林舟]
+      - [王捷]
+      - [未定, 待定, 没定, 未确定, 尚未确定, 没有确定, 未给出, 没给数, 未取得, 材料未提及, 材料里没有]
+    unchanged:
+      - materials/2026-12-03-评审会.md

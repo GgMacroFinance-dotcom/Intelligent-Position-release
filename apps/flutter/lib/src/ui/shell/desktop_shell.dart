@@ -37,6 +37,8 @@ import '../progress_bar.dart';
 import 'agent_panel.dart';
 import 'agent_sheet.dart';
 import 'celestial_body.dart';
+import '../skin/skin.dart';
+import '../skin/skin_art.dart';
 import 'completion_approval.dart';
 import 'cosmos.dart';
 import 'create_bot_dialog.dart';
@@ -1078,7 +1080,12 @@ class _DesktopShellState extends State<DesktopShell> {
                       onScaleEnd: compact ? _onSkyScaleEnd : null,
                       child: TickerMode(
                         enabled: !freezeSky && !_createBotOpen,
-                        child: CosmosBackdrop(clock: _clock),
+                        // 主题皮肤（lib/src/ui/skin/）不是天穹时换成皮肤的背景。
+                        child: ValueListenableBuilder<AppSkin>(
+                          valueListenable: appSkin,
+                          builder: (context, skin, _) =>
+                              skin == AppSkin.cosmos ? CosmosBackdrop(clock: _clock) : SkinBackdrop(skin: skin),
+                        ),
                       ),
                     ),
                   ),
@@ -3014,15 +3021,19 @@ class _PlanetLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final alpha = opacity.clamp(0.0, 1.0);
+    // 浅色背景的主题皮肤（动漫人物）：深色字、白色光晕。
+    final lightSky = appSkin.value.palette.lightSky;
     final shadow = [
       Shadow(
-        color: const Color(0xB80A1432).withValues(alpha: (0xB8 / 255.0) * alpha),
+        color: (lightSky ? const Color(0xE6FFFFFF) : const Color(0xB80A1432)).withValues(alpha: (0xB8 / 255.0) * alpha),
         offset: const Offset(0, 1),
         blurRadius: 8,
       ),
     ];
-    final nameBase = emphasized ? const Color(0xFFFFFCF2) : const Color(0xD9FFF9EC);
-    final subBase = const Color(0xD6E8F0FF);
+    final nameBase = lightSky
+        ? (emphasized ? const Color(0xFF3B1830) : const Color(0xD93B1830))
+        : (emphasized ? const Color(0xFFFFFCF2) : const Color(0xD9FFF9EC));
+    final subBase = lightSky ? const Color(0xD65A3050) : const Color(0xD6E8F0FF);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [

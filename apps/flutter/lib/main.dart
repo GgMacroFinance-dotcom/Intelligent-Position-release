@@ -17,7 +17,9 @@ import 'src/ui/common.dart';
 import 'src/ui/connect_page.dart';
 import 'src/ui/home_page.dart';
 import 'src/ui/shell/settings.dart' show themeChoice;
+import 'src/ui/shell/system_bars.dart';
 import 'src/ui/shell/tokens.dart';
+import 'src/ui/skin/skin.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,9 +32,13 @@ void main() {
       null => null,
     },
   );
+  // 安卓的状态栏、导航栏和 iOS 一样透明（lib/src/ui/shell/system_bars.dart）。
+  unawaited(enableEdgeToEdge());
   runApp(IpApp(state: state));
   // 上次选的界面语言（设置“外观”里换），读到以后界面跟着换。
   unawaited(loadLanguage(SystemSecretStore()));
+  // 上次选的主题皮肤（lib/src/ui/skin/）。
+  unawaited(loadSkin(SystemSecretStore()));
   state.init();
   // 桌面：关窗口留在托盘、托盘显示待办数、开机启动（F-17）。
   if (isDesktop) {
@@ -69,6 +75,8 @@ class _IpAppState extends State<IpApp> {
       onStateChange: (s) => widget.state.setForeground(s == AppLifecycleState.resumed),
     );
     appLanguage.addListener(_languageChanged);
+    // 换了主题皮肤也整棵树重建：小兵、玻璃窗这些直接读皮肤的地方跟着换。
+    appSkin.addListener(_languageChanged);
   }
 
   /// 换了界面语言：tr() 不经 BuildContext，所以整棵树标脏重建一遍，打开着的面板不关。
@@ -81,6 +89,7 @@ class _IpAppState extends State<IpApp> {
   @override
   void dispose() {
     appLanguage.removeListener(_languageChanged);
+    appSkin.removeListener(_languageChanged);
     _lifecycle.dispose();
     super.dispose();
   }
@@ -92,7 +101,7 @@ class _IpAppState extends State<IpApp> {
       // 设计重构第一步：照 dusk bot 的浅色和深色（lib/src/ui/shell/tokens.dart）。设置里能选跟随系统、浅色、深色。
       // 界面语言（lib/src/l10n/）：设置“外观”里能选中文、English。
       child: ListenableBuilder(
-        listenable: Listenable.merge([themeChoice, appLanguage]),
+        listenable: Listenable.merge([themeChoice, appLanguage, appSkin]),
         builder: (context, _) => MaterialApp(
           title: 'intelligent-position',
           debugShowCheckedModeBanner: false,
@@ -102,6 +111,8 @@ class _IpAppState extends State<IpApp> {
           locale: appLanguage.value.locale,
           supportedLocales: [for (final l in AppLanguage.values) l.locale],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          builder: (context, child) =>
+              SystemBars(brightness: Theme.of(context).brightness, child: child ?? const SizedBox.shrink()),
           home: const _Root(),
         ),
       ),

@@ -83,6 +83,20 @@
 | --- | --- |
 | 1 岗位说明 | 有：`ip.example.yaml` 的 `coordinator`，2026-11-15 补了岗位边界、交回的是摘要加报告路径、工具取到的数据就是已核验的来源（[记录](evals/2026-11-15-coordinator/README.md)） |
 | 2 工具接入 | 只用派活和卡片（`create_task`、`ask_human`），员工 `tools: false`，没有工作目录 |
-| 3 固定评测题 | 已做（2026-12-02）：`rust/evals/coordinator-smoke.yaml` 3 题（宏观的派给研究员、运维的派给运维测试、需求不清楚先发卡片），`gpt-6-astra` 两遍都 3/3，连同执行员工约 0.2 美元（[记录](evals/2026-12-02-coordinator-smoke/README.md)） |
+| 3 固定评测题 | 已做（2026-12-02）：`rust/evals/coordinator-smoke.yaml` 3 题（宏观的派给研究员、运维的派给运维测试、需求不清楚先发卡片），`gpt-6-astra` 两遍都 3/3，连同执行员工约 0.2 美元（[记录](evals/2026-12-02-coordinator-smoke/README.md)）；第三个岗位文档写作是之后加的，还没有派给它的题 |
 | 4 真模型跑通 | 随宏观研究员的完整链路一起跑通（[验收记录](acceptance-2026-11-11.md)） |
 | 5 写进主页 | 架构的一部分，不单列 |
+
+## 第三个岗位“文档写作”现在走到哪
+
+维护者 2026-12-02 在客服答疑、数据整理、文档写作三个候选里选了文档写作（[#173](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/173)）。
+
+| 步骤 | 现状 |
+| --- | --- |
+| 1 岗位说明 | 有：`ip.example.yaml` 的 `doc-writer`（员工小文），协调员说明和路由各加了一句 |
+| 2 工具接入 | 只用文件工具读工作目录里的材料，不接外部数据源 |
+| 3 固定评测题 | 已做（2026-12-02）：`rust/evals/doc-smoke.yaml` 2 题。这次先定题和判分、在手写报告上校准，再写岗位、真跑；`ip eval` 加了 `sources`，报告里的数字和日期要能在材料原件里找到 |
+| 4 真模型跑通 | 冒烟题 `gpt-6-luna` 两遍 2/2，判分没改过，约 0.005 美元（[记录](evals/2026-12-02-doc-smoke/README.md)）；完整链路和真实材料没跑 |
+| 5 写进主页 | 没做，等第 4 步 |
+
+给以后的岗位：评测题和判分先提交、先校准，再写岗位说明和真跑；跑完要放宽判分时，记录里同时写改前改后的分数。

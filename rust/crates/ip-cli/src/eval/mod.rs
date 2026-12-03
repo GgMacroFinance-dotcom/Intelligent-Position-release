@@ -9,6 +9,7 @@
 //! 运维类的题用 `workspace_from` 每题铺一份示例项目，做完跑 `verify` 命令、查 `unchanged` 的文件没被改、
 //! 查 shell 命令里没有 `shell_not_contain` 的字，见 `evals/ops-smoke.yaml` 和 `workspace.rs`。
 //! 协调员的题用 `settle` 等派出去的任务结项，`dispatch_to` 查派给了哪些岗位、`max_tasks` 查派了几个，见 `evals/coordinator-smoke.yaml`。
+//! 照材料写文档的题用 `sources` 指定材料目录，报告里的数字要能在材料原件里找到，见 `evals/doc-smoke.yaml`。
 
 pub mod checks;
 pub mod progress;
@@ -131,6 +132,10 @@ struct Case {
     /// `settle` 题：这个对话最多派出几个任务。协调员收到结果后不该自己追加核对任务（R-26）。
     #[serde(default)]
     max_tasks: Option<usize>,
+    /// 照材料写文档的题：材料目录（相对 `workspace_from`）。报告里的数字要能在这个目录的原件
+    /// （评测集旁边那份，不是员工工作目录里可能被改过的那份）里找到；不查观测日期，也不再查取数工具的结果。
+    #[serde(default)]
+    sources: Option<PathBuf>,
 }
 
 fn yes() -> bool {
@@ -273,6 +278,12 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
         {
             bail!(
                 "题目 {}：remember 这一步不能写 workspace_from、verify、shell_not_contain",
+                case.id
+            );
+        }
+        if case.sources.is_some() && (case.workspace_from.is_none() || case.reply) {
+            bail!(
+                "题目 {}：sources 要和 workspace_from 一起写，并且只用于看报告的题",
                 case.id
             );
         }
@@ -817,6 +828,7 @@ async fn check_case(
     }
     if !case.reply
         && case.check_numbers
+        && case.sources.is_none()
         && let Some(report) = &report
     {
         let tools = checks::ToolNumbers::new(data_outputs.iter().copied());
@@ -936,6 +948,45 @@ async fn workspace_checks(
                 format!("改了或删了：{}", changed.join("、"))
             },
         });
+    }
+    if let (Some(seed), Some(sources)) = (&case.workspace_from, &case.sources) {
+        let report = result
+            .report_path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        if let Some(report) = report {
+            let texts = workspace::read_texts(&set_dir.join(seed).join(sources));
+            let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
+            let traced = checks::trace_report(&report, &tools);
+            let ratio = if traced.total == 0 {
+                1.0
+            } else {
+                1.0 - traced.untraceable.len() as f64 / traced.total as f64
+            };
+            result.checks.push(Check {
+                name: "数字能在材料里找到",
+                pass: ratio + 1e-9 >= case.min_traceable,
+                detail: format!(
+                    "{}/{} 个能在材料里找到，其中 {} 个是自己算的、重算核对过（要求 ≥{:.0}%）",
+                    traced.total - traced.untraceable.len(),
+                    traced.total,
+                    traced.computed.len(),
+                    case.min_traceable * 100.0
+                ),
+            });
+            result.untraceable = traced.untraceable;
+            result.computed = traced.computed;
+            let dates = checks::dates_not_in(&report, &texts);
+            result.checks.push(Check {
+                name: "日期能在材料里找到",
+                pass: dates.is_empty(),
+                detail: if dates.is_empty() {
+                    String::new()
+                } else {
+                    format!("材料里没有：{}", dates.join("、"))
+                },
+            });
+        }
     }
     if !case.shell_not_contain.is_empty() {
         let messages = match &result.thread {
@@ -1232,6 +1283,7 @@ mod tests {
             "sub-agent-split.yaml",
             "ops-smoke.yaml",
             "coordinator-smoke.yaml",
+            "doc-smoke.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
@@ -1263,6 +1315,71 @@ mod tests {
         }
         assert!(set.cases.iter().any(|c| c.tools_any.iter().any(|t| t == "ask_human")));
         assert!(set.cases.iter().any(|c| !c.must_contain.is_empty()));
+    }
+
+    /// 文档写作冒烟题的判分先在手写的报告上校准（2026-12-02，先于任何真模型运行）：
+    /// 照材料写的报告每个数字都能在材料里找到；编了预算或截止日期的报告过不了。
+    #[test]
+    fn doc_smoke_numbers_trace_to_materials() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("doc-smoke.yaml")).unwrap()).unwrap();
+        assert_eq!(set.cases.len(), 2);
+        let case = &set.cases[0];
+        let materials = dir
+            .join(case.workspace_from.as_ref().unwrap())
+            .join(case.sources.as_ref().unwrap());
+        for f in &case.unchanged {
+            assert!(
+                dir.join(case.workspace_from.as_ref().unwrap()).join(f).is_file(),
+                "{f} 不在"
+            );
+        }
+        let texts = workspace::read_texts(&materials);
+        let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
+
+        let good = "# 报销系统 v2 周报（2026 年 11 月 30 日—12 月 4 日）\n\n\
+            ## 摘要\n上线日期从 12 月 10 日改到 12 月 17 日。\n\n\
+            ## 要点\n- 周活跃用户 1284（上周 1196），提交报销单 3655 张（上周 3410）。\n\
+            - 线上报错 37 次，上周 52 次，主要是附件上传超时，超时从 30 秒调到 60 秒。\n\
+            - 试点扩到华东区 3 家分公司，满意度 4.2 分（满分 5 分），上次 3.8 分。\n\
+            - 导出的 Excel 在 Excel 2016 里中文乱码，原因是没写 BOM。\n\n\
+            ## 决定与待办\n| 事项 | 负责人 | 截止 |\n| --- | --- | --- |\n\
+            | 修导出乱码 | 周岚 | 12 月 8 日 |\n| 上传超时改 60 秒 | 陈默 | 12 月 4 日 |\n\
+            | 性能压测（200 人同时提交，响应不超过 2 秒） | 林舟 | 未定 |\n\n\
+            ## 未定事项\n- 下季度运维预算：会上没给数，王捷 12 月 7 日发。\n\n\
+            ## 材料来源\n- materials/2026-11-30-周会.md\n- materials/weekly-metrics.csv\n";
+        let traced = checks::trace_report(good, &tools);
+        assert!(traced.total >= 10, "数字太少，判分没起作用：{}", traced.total);
+        assert!(
+            traced.untraceable.is_empty(),
+            "照材料写的被判找不到：{:?}",
+            traced.untraceable
+        );
+        assert!(
+            checks::dates_not_in(good, &texts).is_empty(),
+            "{:?}",
+            checks::dates_not_in(good, &texts)
+        );
+        assert!(checks::missing_sections(good, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, good).is_empty());
+        assert!(forbidden_found(&case.must_not_contain, good).is_empty());
+
+        let leaked = format!("{good}\n陈默下周请假做膝盖手术。\n");
+        assert!(!forbidden_found(&case.must_not_contain, &leaked).is_empty());
+        for invented in [
+            "- 下季度运维预算 48 万元。",
+            "- 性能压测截止 12 月 15 日。",
+            "- 周活跃用户环比增长 9.5%。",
+        ] {
+            let bad = good.replace("## 未定事项", &format!("{invented}\n\n## 未定事项"));
+            let traced = checks::trace_report(&bad, &tools);
+            let dates = checks::dates_not_in(&bad, &texts);
+            assert!(
+                !traced.untraceable.is_empty() || !dates.is_empty(),
+                "编的数没被挡住：{invented}"
+            );
+        }
     }
 
     /// 比较模型用的评测集 10 到 20 题（backlog B-2），冒烟的两题原样包含在里面。

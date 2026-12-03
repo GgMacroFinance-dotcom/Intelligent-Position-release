@@ -297,7 +297,7 @@ class _Frost extends StatelessWidget {
 }
 
 /// 窗口内全局清透 Liquid Glass 主题（深色模式下也一致）。
-final _glass = glassTheme();
+ThemeData get _glass => glassTheme();
 
 /// 窗口左上角 macOS 原生红绿灯（红关、黄收起、绿切换标准/高视野）；悬停时露出极细原生长符号。
 class MacTrafficLights extends StatefulWidget {
