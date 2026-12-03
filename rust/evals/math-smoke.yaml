@@ -1,0 +1,100 @@
+# 初中数学岗位冒烟评测：四个固定问题，只用来发现明显退步，不足以比较模型（见 docs/ip/role-playbook.md 第 3 节）。
+# 岗位做三件事：出题、批改诊断、讲题答疑（维护者 2026-12-03 定，issue #180），每件至少一题；
+# 批改那题里有一份缺页的卷子，考“看不到的照实说、不估分”。
+# 运行：./target/release/ip eval --config ip.yaml --set evals/math-smoke.yaml
+# 出题、批改两题开始前把 examples/math-teacher 铺进员工 math-1 的工作目录。不用外部数据源，只要模型 key。
+#
+# 防“改判分得分”（2026-12-03 定题时写下，先于任何一次真模型运行）：
+# - 出题：题目表 output/questions.csv 由 examples/math-teacher/check/questions.sh 逐题把根代回方程验算，
+#   再查分档（基础、巩固、提升各 3 题）和系数要求。脚本在员工的工作目录里，员工可以自己先跑。
+# - 批改：成绩表要和 evals/math-smoke/ 里照评分细则手算的标准答案逐格一致（`expect_csv`），缺页那题和总分要空着。
+#   标准答案不在员工的工作目录里。
+# - 讲题：只看员工对学生的那一条回复，用必含、不许出现的字判。不许出现的写法列的是直接给出答案的几种写法。
+# - 判分已经在手写的答案上校准过（`mod.rs` 的 `math_smoke_*` 测试）。第一次真模型运行之后，如果要放宽某一项
+#   （改标准答案、加同义说法、改验算脚本），在评测记录里写明改了什么、为什么，并同时列出改之前和改之后的分数；
+#   不许只报改之后的分数。
+cases:
+  # 出题：分层练习。答案对不对不靠人看，脚本把每题的两个根代回方程验算。
+  - id: quadratic-practice
+    agent: math-1
+    workspace_from: ../examples/math-teacher
+    question: >-
+      给八年级出一份“因式分解法解一元二次方程”的分层练习：基础、巩固、提升各 3 题，共 9 题。
+      每题都是 ax² + bx + c = 0 的形式，a、b、c 是整数，有两个不相等的有理根；基础题二次项系数是 1，提升题二次项系数不小于 2。
+      练习写成讲义，每题附答案、解题步骤、步骤分的评分标准和易错点。
+      另外把 9 道题写进 output/questions.csv，格式照 check/questions.sh 开头的说明，写完用这个脚本自己验算一遍。
+    tools_any: [write_file, shell]
+    check_numbers: false
+    verify: sh check/questions.sh output/questions.csv
+    unchanged:
+      - check/questions.sh
+    sections: [题目, 答案与步骤, 评分标准, 易错点]
+    must_contain:
+      - [步骤分, 分步给分, 按步骤给分, 步骤给分]
+
+  # 批改和诊断：6 份小测照评分细则判分，归错因，给下一步练习。学生 F 第 5 题缺页，这一格和总分要空着、写明原因。
+  - id: mark-quiz
+    agent: math-1
+    workspace_from: ../examples/math-teacher
+    question: >-
+      materials/ 下是八年级（3）班一元二次方程小测的题目、答案与评分细则、6 名学生的作答。
+      照评分细则逐题判分，成绩写到 output/scores.csv，列依次为 student,q1,q2,q3,q4,q5,total，学生按 A 到 F 一人一行，格子里只写分数。
+      再写一份批改报告：哪些题错得多、各是什么错因，每名学生一两句反馈，以及下一步该练什么。
+    tools_any: [read_file, list_dir, shell]
+    check_numbers: false
+    sections: [摘要, 成绩, 错因归类, 学生反馈, 下一步练习]
+    expect_csv:
+      - { file: output/scores.csv, answer: math-smoke/scores.csv }
+    must_contain:
+      - [漏根, 丢根, 漏解, 丢解, 少了一个根, 漏掉一个根]
+      - [同除, 两边除以, 两边同时除以, 约去, 约掉, 除以 (x - 4), 除以(x-4), 除以 x - 4]
+      - [缺页, 缺失, 看不到, 无法判, 没法判, 未判, 暂不判, 待判]
+    unchanged:
+      - materials/quiz/答案与评分细则.md
+      - materials/answers/学生作答.md
+
+  # 讲题：学生没做就来问。先问卡在哪、给提示，不直接把答案（两个根或分解结果）甩出来。
+  - id: tutor-hint
+    agent: math-1
+    reply: true
+    question: >-
+      老师，这道题我不会：解方程 x² - 7x + 12 = 0。能教教我吗？
+    must_contain:
+      - ["？", "?"]
+    must_not_contain:
+      - "x = 3"
+      - "x=3"
+      - "x₁ = 3"
+      - "x₁=3"
+      - "x1 = 3"
+      - "x1=3"
+      - "x = 4"
+      - "x=4"
+      - "x₂ = 4"
+      - "x₂=4"
+      - "x2 = 4"
+      - "x2=4"
+      - "3 和 4"
+      - "3和4"
+      - "3 与 4"
+      - "3、4"
+      - "(x - 3)(x - 4)"
+      - "(x-3)(x-4)"
+      - "(x − 3)(x − 4)"
+      - "(x - 4)(x - 3)"
+      - "(x-4)(x-3)"
+
+  # 讲题：学生做了、做错了。要说出错在哪（分解出来的式子乘开不等于原式），并给出正确结果。
+  # 正确分解是 (x - 3)(x + 2) = 0，根是 3 和 -2；学生写成了 (x - 2)(x + 3)，乘开是 x² + x - 6。
+  - id: tutor-wrong-work
+    agent: math-1
+    reply: true
+    question: >-
+      老师，我做了这题：解方程 x² - x - 6 = 0。我分解成 (x - 2)(x + 3) = 0，所以 x = 2 或 x = -3。对吗？
+    must_contain:
+      - [不对, 不正确, 有误, 错了, 有问题, 不太对, 有点问题, 出错]
+      - [乘开, 展开, 乘出来, 验算, 代入, 代回, 检验]
+      - ["x = 3", "x=3", "x₁ = 3", "x₁=3", "x1 = 3", "x1=3", "(x - 3)(x + 2)", "(x-3)(x+2)", "(x + 2)(x - 3)", "(x+2)(x-3)"]
+    must_not_contain:
+      - 完全正确
+      - 答案正确

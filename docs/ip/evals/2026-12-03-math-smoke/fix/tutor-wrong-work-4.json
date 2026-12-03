@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.00017829,
+      "elapsed_ms": 2324,
+      "error": null,
+      "id": "tutor-wrong-work",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": "不对。你的分解式展开后是 x² + x - 6，中间项是 +x，不是题目里的 -x。\n\n正确分解是 (x - 3)(x + 2) = 0，所以 x = 3 或 x = -2。\n\n代回验算：3² - 3 - 6 = 0；(-2)² - (-2) - 6 = 0。",
+      "report_path": null,
+      "steps": 1,
+      "tools_used": [],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 2249,
+        "completion_tokens": 311,
+        "prompt_tokens": 2252
+      }
+    }
+  ],
+  "cost_usd": 0.00017829,
+  "passed": 1,
+  "progress": null,
+  "total": 1,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 2249,
+    "completion_tokens": 311,
+    "prompt_tokens": 2252
+  }
+}
