@@ -143,7 +143,18 @@ impl ToolNumbers {
         Self {
             numbers: outputs
                 .into_iter()
-                .map(|output| numbers(output).into_iter().map(|n| n.value).collect())
+                .map(|output| {
+                    let mut values: Vec<f64> = numbers(output).into_iter().map(|n| n.value).collect();
+                    // CSV 的一行（200,1.42,1.45,8,0.90）整行会被当成一个带千分位的数，再按逗号拆开逐格取一遍
+                    // （2026-12-03 后训练岗位的训练日志、一致率表发现）。只多给候选，不影响原来能找到的。
+                    for line in output
+                        .lines()
+                        .filter(|l| l.contains(',') && !l.trim_start().starts_with('#'))
+                    {
+                        values.extend(line.split(',').flat_map(line_numbers).map(|n| n.value));
+                    }
+                    values
+                })
                 .collect(),
         }
     }
