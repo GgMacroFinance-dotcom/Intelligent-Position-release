@@ -1725,6 +1725,8 @@ fn acceptance_runbook_phrases_route_as_described() {
         ("给官网做一次SEO体检", "seo-specialist"),
         ("写一份上周的自然搜索周报", "seo-specialist"),
         ("看看 AI 回答里有没有提到我们，做个GEO监测", "seo-specialist"),
+        ("把已签的合同做成合同台账，列出年底前要续约的", "legal-assistant"),
+        ("这份合同草案的违约金条款能不能签？", "legal-assistant"),
     ] {
         let decision = router.route(ip_router::RouteInput {
             text,

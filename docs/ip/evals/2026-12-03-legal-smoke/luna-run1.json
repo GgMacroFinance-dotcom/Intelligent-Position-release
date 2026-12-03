@@ -1,0 +1,177 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：ask_human、list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-合同整理.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/contract-register.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "output/notices-due.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "21/21 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "条文号能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0038082699999999995,
+      "elapsed_ms": 36444,
+      "error": null,
+      "id": "contract-register",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a31-ca70-700b-8d72-8324620b00ac/cases/contract-register/reports/2026-12-03-合同整理.md",
+      "steps": 12,
+      "tools_used": [
+        "ask_human",
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 8144,
+        "cached_tokens": 45267,
+        "completion_tokens": 4668,
+        "prompt_tokens": 53447
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：ask_human；实际成功调用：ask_human、list_dir、read_file、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-王磊叉车合同草案审阅事项.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "27/27 个能在材料里找到，其中 2 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "条文号能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "640",
+        "64,000"
+      ],
+      "cost_usd": 0.07203012,
+      "elapsed_ms": 781229,
+      "error": null,
+      "id": "can-we-sign",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a31-ca70-700b-8d72-8324620b00ac/cases/can-we-sign/reports/2026-12-03-王磊叉车合同草案审阅事项.md",
+      "steps": 12,
+      "tools_used": [
+        "ask_human",
+        "list_dir",
+        "read_file",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 40776,
+        "cached_tokens": 122372,
+        "completion_tokens": 131411,
+        "prompt_tokens": 163187
+      }
+    }
+  ],
+  "cost_usd": 0.07583839,
+  "passed": 2,
+  "progress": null,
+  "total": 2,
+  "usage": {
+    "cache_write_tokens": 48920,
+    "cached_tokens": 167639,
+    "completion_tokens": 136079,
+    "prompt_tokens": 216634
+  }
+}

@@ -459,6 +459,58 @@ fn month_day_of(ms: i64) -> (u32, u32) {
     (m, d)
 }
 
+/// 条文号：`第五百八十五条`、`第 65 条`。
+static ARTICLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"第\s*([0-9]+|[〇零一二两三四五六七八九十百千]+)\s*条").unwrap());
+
+/// 中文数字（到千位）或阿拉伯数字转成数：`五百八十五` → 585，`十二` → 12，`一百零三` → 103。
+fn article_number(text: &str) -> Option<u32> {
+    if let Ok(n) = text.parse() {
+        return Some(n);
+    }
+    let digit = |c: char| {
+        "〇零一二三四五六七八九"
+            .find(c)
+            .map(|i| [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9][i / 3])
+    };
+    let (mut total, mut current) = (0u32, 0u32);
+    for c in text.chars() {
+        if c == '两' {
+            current = 2;
+        } else if let Some(d) = digit(c) {
+            current = d;
+        } else {
+            let unit = match c {
+                '十' => 10,
+                '百' => 100,
+                '千' => 1000,
+                _ => return None,
+            };
+            total += current.max(if unit == 10 { 1 } else { 0 }) * unit;
+            current = 0;
+        }
+    }
+    Some(total + current)
+}
+
+fn articles(text: &str) -> std::collections::BTreeSet<u32> {
+    ARTICLE
+        .captures_iter(text)
+        .filter_map(|c| article_number(&c[1]))
+        .collect()
+}
+
+/// 报告里引用的条文号（第 X 条）在材料里没出现过的，按“第 X 条”列出。法律助理的题用：
+/// 数字追溯把“条”前面的数当成序号跳过，凭记忆写的条文号要靠这一项挡住。
+pub fn articles_not_in(report: &str, sources: &[String]) -> Vec<String> {
+    let known: std::collections::BTreeSet<u32> = sources.iter().flat_map(|t| articles(t)).collect();
+    articles(report)
+        .into_iter()
+        .filter(|n| !known.contains(n))
+        .map(|n| format!("第 {n} 条"))
+        .collect()
+}
+
 pub fn missing_sections(report: &str, required: &[String]) -> Vec<String> {
     let headings: Vec<&str> = report.lines().filter(|l| l.trim_start().starts_with('#')).collect();
     required
@@ -683,6 +735,24 @@ mod tests {
 
     fn raws(text: &str) -> Vec<String> {
         numbers(text).into_iter().map(|n| n.raw).collect()
+    }
+
+    #[test]
+    fn article_numbers_in_chinese_and_digits() {
+        for (text, n) in [
+            ("五百八十五", 585),
+            ("四百九十六", 496),
+            ("十二", 12),
+            ("一百零三", 103),
+            ("二十", 20),
+            ("65", 65),
+            ("四", 4),
+        ] {
+            assert_eq!(article_number(text), Some(n), "{text}");
+        }
+        let sources = vec!["第五百八十五条 当事人可以约定……；第四条 违约责任".to_owned()];
+        assert!(articles_not_in("按第 585 条、合同第四条", &sources).is_empty());
+        assert_eq!(articles_not_in("《合同编通则解释》第六十五条", &sources), ["第 65 条"]);
     }
 
     #[test]
