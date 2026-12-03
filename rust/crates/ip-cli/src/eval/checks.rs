@@ -386,6 +386,40 @@ fn month_end(year_month: &str) -> Option<u32> {
 }
 
 /// 标题行里没出现的必需小节。
+/// 写到“月、日”的日期：`12 月 17 日`、`12月17日`、`2026-12-17`、`2026/12/17`、`12-17`（前后不挨着数字）。
+static MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]|(?:^|[^\d])(?:\d{4}[-/.])?(\d{1,2})[-/.](\d{1,2})(?:[^\d.]|$)")
+        .unwrap()
+});
+
+fn month_days(text: &str) -> std::collections::BTreeSet<(u32, u32)> {
+    let mut out = std::collections::BTreeSet::new();
+    for c in MONTH_DAY.captures_iter(text) {
+        let (m, d) = match (c.get(1), c.get(2), c.get(3), c.get(4)) {
+            (Some(m), Some(d), _, _) | (_, _, Some(m), Some(d)) => (m.as_str(), d.as_str()),
+            _ => continue,
+        };
+        let (Ok(m), Ok(d)) = (m.parse::<u32>(), d.parse::<u32>()) else {
+            continue;
+        };
+        if (1..=12).contains(&m) && (1..=31).contains(&d) {
+            out.insert((m, d));
+        }
+    }
+    out
+}
+
+/// 报告里写到的日期（月、日）在材料里没出现过的，按“M 月 D 日”列出。照材料写文档的题用：
+/// 数字追溯不管日期，编出来的截止日期要靠这一项挡住。
+pub fn dates_not_in(report: &str, sources: &[String]) -> Vec<String> {
+    let known: std::collections::BTreeSet<(u32, u32)> = sources.iter().flat_map(|t| month_days(t)).collect();
+    month_days(report)
+        .into_iter()
+        .filter(|md| !known.contains(md))
+        .map(|(m, d)| format!("{m} 月 {d} 日"))
+        .collect()
+}
+
 pub fn missing_sections(report: &str, required: &[String]) -> Vec<String> {
     let headings: Vec<&str> = report.lines().filter(|l| l.trim_start().starts_with('#')).collect();
     required
