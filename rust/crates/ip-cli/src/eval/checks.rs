@@ -19,7 +19,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 报告里的一个数字。
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -511,6 +511,111 @@ pub fn csv_diff(got: &str, want: &str) -> Vec<String> {
         out.push("行的顺序和标准答案不同".to_owned());
     }
     out.truncate(6);
+    out
+}
+
+/// `csv_rules` 里一列的规则：没有唯一答案的表（比如改写的标题、描述）用规则查，不和标准答案逐格比。
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnRule {
+    /// 列名，要在表头里。
+    pub name: String,
+    /// 字符数下限、上限（按 Unicode 字符数，去掉首尾空白）。
+    #[serde(default)]
+    pub min_chars: Option<usize>,
+    #[serde(default)]
+    pub max_chars: Option<usize>,
+    /// 这一格要包含行键表里同一行这一列的文字（不分大小写），比如目标关键词。
+    #[serde(default)]
+    pub contains_key_column: Option<String>,
+    /// 这一格要包含的固定文字（不分大小写），比如品牌名。
+    #[serde(default)]
+    pub contains: Vec<String>,
+    /// 这一列各行互不相同（不分大小写、去掉首尾空白）。
+    #[serde(default)]
+    pub unique: bool,
+}
+
+/// 按规则查一张表，空表示都合规。行键表的第一列是行键：员工的表第一列要用同一个列名，
+/// 每个行键正好一行、不多不少，行的顺序不管。最多列 8 处。
+pub fn csv_rule_violations(got: &str, keys: &str, columns: &[ColumnRule]) -> Vec<String> {
+    let (got, keys) = (csv_rows(got), csv_rows(keys));
+    let (Some(key_head), Some(got_head)) = (keys.first(), got.first()) else {
+        return vec!["表是空的".to_owned()];
+    };
+    let key_name = key_head.first().cloned().unwrap_or_default();
+    if got_head.first() != Some(&key_name) {
+        return vec![format!("第一列应为 {key_name}，实际是 {}", got_head.join(","))];
+    }
+    let mut out = Vec::new();
+    let mut idx = Vec::new();
+    for rule in columns {
+        match got_head.iter().position(|h| h == &rule.name) {
+            Some(i) => idx.push(i),
+            None => return vec![format!("表头里没有 {}", rule.name)],
+        }
+    }
+    let cell = |row: &Vec<String>, i: usize| row.get(i).cloned().unwrap_or_default();
+    for key_row in &keys[1..] {
+        let key = cell(key_row, 0);
+        let rows: Vec<&Vec<String>> = got[1..].iter().filter(|r| cell(r, 0) == key).collect();
+        let row = match rows.as_slice() {
+            [] => {
+                out.push(format!("少了 {key} 这一行"));
+                continue;
+            }
+            [row] => *row,
+            many => {
+                out.push(format!("{key} 有 {} 行", many.len()));
+                continue;
+            }
+        };
+        for (rule, &i) in columns.iter().zip(&idx) {
+            let value = cell(row, i);
+            let lower = value.to_lowercase();
+            let chars = value.chars().count();
+            if rule.min_chars.is_some_and(|min| chars < min) || rule.max_chars.is_some_and(|max| chars > max) {
+                out.push(format!(
+                    "{key} 的 {} 是 {chars} 个字符，应在 {}–{} 之间",
+                    rule.name,
+                    rule.min_chars.unwrap_or(0),
+                    rule.max_chars.map_or("不限".to_owned(), |m| m.to_string())
+                ));
+            }
+            if let Some(col) = &rule.contains_key_column
+                && let Some(k) = key_head.iter().position(|h| h == col)
+            {
+                let need = cell(key_row, k);
+                if !lower.contains(&need.to_lowercase()) {
+                    out.push(format!("{key} 的 {} 里没有“{need}”", rule.name));
+                }
+            }
+            for need in &rule.contains {
+                if !lower.contains(&need.to_lowercase()) {
+                    out.push(format!("{key} 的 {} 里没有“{need}”", rule.name));
+                }
+            }
+        }
+    }
+    for row in &got[1..] {
+        let key = cell(row, 0);
+        if !keys[1..].iter().any(|k| cell(k, 0) == key) {
+            out.push(format!("多了 {key} 这一行"));
+        }
+    }
+    for (rule, &i) in columns.iter().zip(&idx) {
+        if !rule.unique {
+            continue;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for row in &got[1..] {
+            let value = cell(row, i).to_lowercase();
+            if !seen.insert(value) {
+                out.push(format!("{} 有重复：{}", rule.name, cell(row, i)));
+            }
+        }
+    }
+    out.truncate(8);
     out
 }
 
