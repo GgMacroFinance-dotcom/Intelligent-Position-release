@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.000428425,
+      "elapsed_ms": 2938,
+      "error": null,
+      "id": "tutor-wrong-work",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": "不对。你分解出的式子展开是：\n\n(x - 2)(x + 3) = x² + x - 6\n\n中间项是 +x，和原式里的 -x 不一样。原方程应分解为：\n\n(x - 3)(x + 2) = 0\n\n所以 x = 3 或 x = -2。\n\n可以把答案代回原方程验算：  \nx = 3：9 - 3 - 6 = 0；  \nx = -2：4 + 2 - 6 = 0。  \n两次都等于 0，说明这两个根符合原方程。",
+      "report_path": null,
+      "steps": 1,
+      "tools_used": [],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 2249,
+        "cached_tokens": 0,
+        "completion_tokens": 294,
+        "prompt_tokens": 2252
+      }
+    }
+  ],
+  "cost_usd": 0.000428425,
+  "passed": 1,
+  "progress": null,
+  "total": 1,
+  "usage": {
+    "cache_write_tokens": 2249,
+    "cached_tokens": 0,
+    "completion_tokens": 294,
+    "prompt_tokens": 2252
+  }
+}

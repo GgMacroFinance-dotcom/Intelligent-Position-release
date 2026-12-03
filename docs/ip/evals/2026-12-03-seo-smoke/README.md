@@ -2,7 +2,7 @@
 
 一句话：六遍分数依次是 2/4、3/4 → 2/4、2/4 → 4/4、4/4。前四遍判分没改；维护者同意修日期判分的两处毛病、GEO 改成用 shell 一次读完回答以后，第 5、6 遍四题全过。
 
-按[新岗位上线样板](../../role-playbook.md)第 3、4 步，给第五个岗位“SEO”（`seo-specialist`，员工小搜）出的 4 道固定冒烟题，用真模型跑了两遍。issue [#182](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/182)。维护者 2026-12-03 在卡片上同意跑两遍。
+按[新岗位上线样板](../../role-playbook.md)第 3、4 步，给第六个岗位“SEO”（`seo-specialist`，员工小搜）出的 4 道固定冒烟题，用真模型跑了两遍。issue [#182](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/182)。维护者 2026-12-03 在卡片上同意跑两遍。
 
 ## 先定题、后跑（防“改判分得分”）
 

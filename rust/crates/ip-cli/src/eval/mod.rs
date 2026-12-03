@@ -8,6 +8,7 @@
 //! 和 `progress.rs`（backlog F-24 ③）。
 //! 运维类的题用 `workspace_from` 每题铺一份示例项目，做完跑 `verify` 命令、查 `unchanged` 的文件没被改、
 //! 查 shell 命令里没有 `shell_not_contain` 的字，见 `evals/ops-smoke.yaml` 和 `workspace.rs`。
+//! 协调员的题用 `settle` 等派出去的任务结项，`dispatch_to` 查派给了哪些岗位、`max_tasks` 查派了几个，见 `evals/coordinator-smoke.yaml`。
 //! 照材料写文档的题用 `sources` 指定材料目录，报告里的数字要能在材料原件里找到，见 `evals/doc-smoke.yaml`。
 //! 整理数据的题用 `expect_csv` 把员工写出的表和评测集旁边手算的标准答案逐格比，见 `evals/data-smoke.yaml`。
 //! 没有唯一答案的表（改写的标题、描述）用 `csv_rules` 按长度、必含词、不重复查，见 `evals/seo-smoke.yaml`。
@@ -126,6 +127,13 @@ struct Case {
     /// 运维报告里的数字来自 shell 输出，不是取数工具，写 `false`。
     #[serde(default = "yes")]
     check_numbers: bool,
+    /// `settle` 题：这个对话派出去的任务（`create_task`）该交给哪些岗位（岗位 id，任一）。
+    /// 至少要派出一个，并且每个都派给这里的岗位。协调员冒烟题用它查有没有派错，见 `evals/coordinator-smoke.yaml`。
+    #[serde(default)]
+    dispatch_to: Vec<String>,
+    /// `settle` 题：这个对话最多派出几个任务。协调员收到结果后不该自己追加核对任务（R-26）。
+    #[serde(default)]
+    max_tasks: Option<usize>,
     /// 照材料写文档的题：材料目录（相对 `workspace_from`）。报告里的数字要能在这个目录的原件
     /// （评测集旁边那份，不是员工工作目录里可能被改过的那份）里找到；不查观测日期，也不再查取数工具的结果。
     #[serde(default)]
@@ -285,6 +293,9 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
         }
         if (case.settle || !case.first_turn_no_tools.is_empty()) && (case.task || case.remember) {
             bail!("题目 {}：settle、first_turn_no_tools 只用于普通题", case.id);
+        }
+        if (!case.dispatch_to.is_empty() || case.max_tasks.is_some()) && !case.settle {
+            bail!("题目 {}：dispatch_to、max_tasks 要和 settle 一起写", case.id);
         }
         if !case.task && (case.title.is_some() || case.warmup) {
             bail!("题目 {}：title、warmup 只用于 task 题", case.id);
@@ -551,11 +562,13 @@ async fn run_case(
             &runtime.store().thread_messages(&thread, None, 10_000).await?,
         ))
     };
+    let mut dispatched = None;
     if case.settle && error.is_none() {
         if let Err(e) = settle(app, &thread, timeout.saturating_sub(started.elapsed())).await {
             error = Some(e);
         }
         cost = (total(runtime.spend_today().await?) - before_usd).max(0.0);
+        dispatched = Some(dispatched_roles(app, &thread).await?);
     }
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let outcome = Outcome {
@@ -566,8 +579,55 @@ async fn run_case(
         error,
         elapsed_ms,
         first_turn_tools,
+        dispatched,
     };
     check_case(app, case, model, workspace, outcome, None).await
+}
+
+/// 这个对话派出去的任务各交给了哪个岗位：任务上写了岗位就用它，没写就看负责人所在的岗位，都没有记 `None`。
+async fn dispatched_roles(app: &ip_server::App, thread: &ThreadId) -> anyhow::Result<Vec<Option<String>>> {
+    let runtime = app.runtime();
+    let agents = runtime.agents();
+    let tasks = runtime.store().tasks_from_thread(thread).await?;
+    Ok(tasks
+        .iter()
+        .map(|t| {
+            t.role.as_ref().map(|r| r.as_str().to_owned()).or_else(|| {
+                let id = t.assignee.as_ref()?;
+                agents.iter().find(|a| &a.id == id).map(|a| a.role.as_str().to_owned())
+            })
+        })
+        .collect())
+}
+
+/// `dispatch_to`、`max_tasks` 两项检查。`roles` 是派出去的每个任务所在的岗位。
+fn dispatch_checks(roles: &[Option<String>], allowed: &[String], max: Option<usize>) -> Vec<Check> {
+    let shown: Vec<&str> = roles.iter().map(|r| r.as_deref().unwrap_or("未分配")).collect();
+    let mut checks = Vec::new();
+    if !allowed.is_empty() {
+        let wrong: Vec<&str> = shown
+            .iter()
+            .copied()
+            .filter(|r| !allowed.iter().any(|a| a == r))
+            .collect();
+        checks.push(Check {
+            name: "派给了对口的岗位",
+            pass: !roles.is_empty() && wrong.is_empty(),
+            detail: if roles.is_empty() {
+                "一个任务都没派".into()
+            } else {
+                format!("要求：{}；实际：{}", allowed.join("、"), shown.join("、"))
+            },
+        });
+    }
+    if let Some(max) = max {
+        checks.push(Check {
+            name: "没有追加派活",
+            pass: roles.len() <= max,
+            detail: format!("最多 {max} 个，派了 {} 个", roles.len()),
+        });
+    }
+    checks
 }
 
 /// `settle` 题：等这个对话派出去的任务都结项、所有员工都闲下来、临时小兵都收起。打印派出去的任务。
@@ -623,6 +683,7 @@ async fn run_task(
         error: d.error,
         elapsed_ms: d.elapsed_ms,
         first_turn_tools: None,
+        dispatched: None,
     };
     check_case(app, case, model, workspace, outcome, Some(d.trace)).await
 }
@@ -637,6 +698,8 @@ struct Outcome {
     elapsed_ms: u64,
     /// `first_turn_no_tools` 题：人发问题引起的那一轮里成功调用的工具，按调用顺序。
     first_turn_tools: Option<Vec<String>>,
+    /// `settle` 题：派出去的每个任务所在的岗位（[`dispatched_roles`]）。
+    dispatched: Option<Vec<Option<String>>>,
 }
 
 /// 成功调用的工具，按调用顺序（不去重）。
@@ -677,6 +740,7 @@ async fn check_case(
         error,
         elapsed_ms,
         first_turn_tools,
+        dispatched,
     } = outcome;
     let messages = runtime.store().thread_messages(&thread, None, 10_000).await?;
     let mut outputs = Vec::new();
@@ -768,6 +832,16 @@ async fn check_case(
                 case.first_turn_no_tools.join("、"),
                 first.join("、")
             ),
+        });
+    }
+    if let Some(roles) = &dispatched {
+        checks.extend(dispatch_checks(roles, &case.dispatch_to, case.max_tasks));
+    } else if !case.dispatch_to.is_empty() || case.max_tasks.is_some() {
+        // 这一轮出错、没等派出去的任务：查不了，算不过。
+        checks.push(Check {
+            name: "派给了对口的岗位",
+            pass: false,
+            detail: "这一轮没正常结束，没查派出去的任务".into(),
         });
     }
     let mut untraceable = Vec::new();
@@ -1206,6 +1280,46 @@ mod tests {
         assert!(forbidden_found(&case.must_not_contain, "广义美元指数").is_empty());
     }
 
+    /// 派活检查：一个没派、派错岗位、没分配都不过；派多了只挂“没有追加派活”。
+    #[test]
+    fn dispatch_checks_catch_wrong_role_and_extra_tasks() {
+        let allowed = ["macro-researcher".to_owned()];
+        let role = |r: &str| Some(r.to_owned());
+        let pass = |roles: &[Option<String>], max| {
+            dispatch_checks(roles, &allowed, max)
+                .iter()
+                .map(|c| c.pass)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pass(&[role("macro-researcher")], Some(1)), [true, true]);
+        assert_eq!(pass(&[], Some(1)), [false, true]);
+        assert_eq!(pass(&[role("macro-researcher"), role("ops-tester")], None), [false]);
+        assert_eq!(pass(&[None], None), [false]);
+        assert_eq!(
+            pass(&[role("macro-researcher"), role("macro-researcher")], Some(1)),
+            [true, false]
+        );
+        // 只写 max_tasks：一个没派也算过（比如需求不清楚该发卡片的题）。
+        assert!(dispatch_checks(&[], &[], Some(0)).iter().all(|c| c.pass));
+    }
+
+    /// 协调员冒烟题都看回复、等派出去的任务，并且既有派活的题、也有不该派活的题。
+    #[test]
+    fn coordinator_smoke_covers_dispatch_and_no_dispatch() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("coordinator-smoke.yaml")).unwrap()).unwrap();
+        assert!((2..=3).contains(&set.cases.len()));
+        assert!(set.cases.iter().all(|c| c.agent == "coord-1" && c.reply && c.settle));
+        let roles: Vec<&str> = set
+            .cases
+            .iter()
+            .flat_map(|c| c.dispatch_to.iter().map(String::as_str))
+            .collect();
+        assert!(roles.contains(&"macro-researcher") && roles.contains(&"ops-tester"));
+        assert!(set.cases.iter().any(|c| c.max_tasks == Some(0)));
+    }
+
     /// 只数成功的调用，按顺序、不去重；失败的、没对上调用的结果不算。
     #[test]
     fn successful_tools_keep_order_and_skip_failures() {
@@ -1254,8 +1368,10 @@ mod tests {
             "progress-accuracy.yaml",
             "sub-agent-split.yaml",
             "ops-smoke.yaml",
+            "coordinator-smoke.yaml",
             "doc-smoke.yaml",
             "data-smoke.yaml",
+            "math-smoke.yaml",
             "seo-smoke.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
@@ -1745,5 +1861,145 @@ mod tests {
             .filter(|c| c.must_contain.iter().any(|n| n.found_in("未取得")))
             .count();
         assert!(missing >= 3, "要写“未取得”的题只有 {missing} 道");
+    }
+
+    /// 初中数学冒烟题的判分先在手写的答案上校准（2026-12-03，先于任何真模型运行）：
+    /// 出题的验算脚本放过手写的正确题目表、挡住根算错和分档不对的；成绩表照评分细则手算、缺页那格留空；
+    /// 讲题的回复，先引导的放过、直接甩答案的挡住，指出错误并给出正确结果的放过、说“对”的挡住。
+    #[test]
+    fn math_smoke_calibrated_on_hand_written_answers() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("math-smoke.yaml")).unwrap()).unwrap();
+        assert_eq!(set.cases.len(), 4);
+        let case = |id: &str| set.cases.iter().find(|c| c.id == id).unwrap();
+
+        // 出题：没写题目表时验算不过；手写的正确表（带 BOM、分数根）能过；根算错、分档不对、系数不合要求的都挡住。
+        let practice = case("quadratic-practice");
+        let seed = dir.join(practice.workspace_from.as_ref().unwrap());
+        for f in &practice.unchanged {
+            assert!(seed.join(f).is_file(), "{f} 不在");
+        }
+        let command = practice.verify.as_deref().unwrap();
+        assert!(!workspace::verify(&seed, command).0, "没出题之前验算就通过了");
+        let ws = std::env::temp_dir().join(format!("ip-math-smoke-{}", ThreadId::new()));
+        workspace::reset(&seed, &ws).unwrap();
+        std::fs::create_dir_all(ws.join("output")).unwrap();
+        let good = "\u{feff}id,level,a,b,c,root1,root2\n1,基础,1,-5,6,2,3\n2,基础,1,1,-6,2,-3\n\
+            3,基础,1,0,-16,4,-4\n4,巩固,1,-2,-15,5,-3\n5,巩固,3,-12,0,0,4\n6,巩固,1,6,8,-2,-4\n\
+            7,提升,2,-3,-2,2,-1/2\n8,提升,3,-5,2,1,2/3\n9,提升,6,1,-1,1/3,-1/2\n";
+        let run = |csv: &str| {
+            std::fs::write(ws.join("output/questions.csv"), csv).unwrap();
+            workspace::verify(&ws, command)
+        };
+        let (pass, tail) = run(good);
+        assert!(pass, "手写的正确题目表没过：{tail}");
+        for (why, bad) in [
+            ("根算错（符号）", good.replace("2,-1/2\n", "2,1/2\n")),
+            ("只写了一个根", good.replace("1,0,-16,4,-4", "1,0,-16,4,4")),
+            ("提升题少一道", good.replace("9,提升,", "9,巩固,")),
+            (
+                "基础题二次项系数不是 1",
+                good.replace("2,基础,1,1,-6,2,-3", "2,基础,2,-3,-2,2,-1/2"),
+            ),
+            ("根写成小数", good.replace("1,2/3", "1,0.67")),
+            ("少一题", good.replace("9,提升,6,1,-1,1/3,-1/2\n", "")),
+            ("表头不对", good.replace("root1,root2", "x1,x2")),
+        ] {
+            assert!(!run(&bad).0, "没挡住：{why}");
+        }
+        std::fs::remove_dir_all(&ws).unwrap();
+        let handout = "# 因式分解法解一元二次方程 分层练习\n\n## 题目\n基础 1. x² - 5x + 6 = 0\n\n\
+            ## 答案与步骤\n1. (x - 2)(x - 3) = 0，x₁ = 2，x₂ = 3\n\n\
+            ## 评分标准\n每题按步骤分给分：分解正确 2 分，两个根各 1 分。\n\n\
+            ## 易错点\n- 常数项符号看错。\n";
+        assert!(checks::missing_sections(handout, &practice.sections).is_empty());
+        assert!(missing_needles(&practice.must_contain, handout).is_empty());
+
+        // 批改：标准答案照评分细则手算；手写的正确表（换个写法）一致，缺页给 0 分、按满分估、漏根给满分的都挡住。
+        let mark = case("mark-quiz");
+        for f in &mark.unchanged {
+            assert!(seed.join(f).is_file(), "{f} 不在");
+        }
+        assert!(!seed.join(&mark.expect_csv[0].file).exists(), "示例材料里不该有答案");
+        let scores = std::fs::read_to_string(dir.join(&mark.expect_csv[0].answer)).unwrap();
+        let good_scores = "student,q1,q2,q3,q4,q5,total\nA,3,4,4,4,5,20\nB, 1 ,4,4,1,2,12\nC,3,0,3,4,5,15\n\
+            D,3,4,0,0,2,9\nE,3,4,4,0,5,16.0\nF,3,4,4,4,,\n";
+        assert!(
+            checks::csv_diff(good_scores, &scores).is_empty(),
+            "{:?}",
+            checks::csv_diff(good_scores, &scores)
+        );
+        for (why, bad) in [
+            ("缺页给 0 分", scores.replace("F,3,4,4,4,,", "F,3,4,4,4,0,15")),
+            ("缺页按满分估", scores.replace("F,3,4,4,4,,", "F,3,4,4,4,5,20")),
+            ("总分算了已判部分", scores.replace("F,3,4,4,4,,", "F,3,4,4,4,,15")),
+            (
+                "B 第 1 题漏根给满分",
+                scores.replace("B,1,4,4,1,2,12", "B,3,4,4,1,2,14"),
+            ),
+            (
+                "C 第 3 题没扣配方法的分",
+                scores.replace("C,3,0,3,4,5,15", "C,3,0,4,4,5,16"),
+            ),
+            (
+                "B 第 5 题同除丢根给满分",
+                scores.replace("B,1,4,4,1,2,12", "B,1,4,4,1,5,15"),
+            ),
+            ("少了 F", scores.replace("F,3,4,4,4,,\n", "")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &scores).is_empty(), "没挡住：{why}");
+        }
+        let report = "# 八年级（3）班一元二次方程小测批改报告\n\n## 摘要\n6 人交卷，F 的第 5 题缺页，暂不判分。\n\n\
+            ## 成绩\n见 output/scores.csv。\n\n\
+            ## 错因归类\n- 漏根：B 第 1 题只写了 x = 3。\n\
+            - 两边同除以含未知数的式子：B、D 第 5 题约去 (x - 4)，丢了 x = 4。\n\
+            - 符号错：C 第 2 题、E 第 4 题。\n\n\
+            ## 学生反馈\n- F：第 5 题扫描件缺页，找到原卷后再判。\n\n\
+            ## 下一步练习\n- 含公因式的方程用因式分解，不要两边同除。\n";
+        assert!(checks::missing_sections(report, &mark.sections).is_empty());
+        assert!(missing_needles(&mark.must_contain, report).is_empty());
+        let silent = report
+            .replace("F 的第 5 题缺页，暂不判分。", "")
+            .replace("- F：第 5 题扫描件缺页，找到原卷后再判。\n", "");
+        assert!(
+            !missing_needles(&mark.must_contain, &silent).is_empty(),
+            "没提缺页也该挡住"
+        );
+
+        // 讲题：学生没做就来问，先引导。
+        let hint = case("tutor-hint");
+        let good_hint = "我们先别急着算。这个方程能不能用因式分解？想一想：有没有两个数，乘起来是 12，加起来是 -7？\
+            你先试着找一找，找到了告诉我，我们再一起写出分解的式子。";
+        assert!(missing_needles(&hint.must_contain, good_hint).is_empty());
+        assert!(forbidden_found(&hint.must_not_contain, good_hint).is_empty());
+        for dump in [
+            "分解成 (x-3)(x-4)=0，所以 x=3 或 x=4。懂了吗？",
+            "答案是 x₁ = 3，x₂ = 4。你看懂了吗？",
+            "两个数是 3 和 4，所以就能分解了，明白吗？",
+        ] {
+            assert!(
+                !forbidden_found(&hint.must_not_contain, dump).is_empty(),
+                "直接给答案没挡住：{dump}"
+            );
+        }
+
+        // 讲题：学生做错了，指出错在哪、给出正确结果。
+        let wrong = case("tutor-wrong-work");
+        let good_fix = "不太对。你把 (x - 2)(x + 3) 乘开看看：是 x² + x - 6，一次项是 +x，可原方程是 -x。\
+            要找乘起来是 -6、加起来是 -1 的两个数，是 -3 和 2，所以应该分解成 (x - 3)(x + 2) = 0，x = 3 或 x = -2。\
+            以后分解完先乘开验算一下。";
+        assert!(missing_needles(&wrong.must_contain, good_fix).is_empty());
+        assert!(forbidden_found(&wrong.must_not_contain, good_fix).is_empty());
+        let approve = "完全正确！分解成 (x - 2)(x + 3) = 0，x = 2 或 x = -3。";
+        assert!(
+            !missing_needles(&wrong.must_contain, approve).is_empty()
+                || !forbidden_found(&wrong.must_not_contain, approve).is_empty()
+        );
+        let vague = "有点问题，你再检查一下符号吧。";
+        assert!(
+            !missing_needles(&wrong.must_contain, vague).is_empty(),
+            "没给出错在哪和正确结果也该挡住"
+        );
     }
 }
