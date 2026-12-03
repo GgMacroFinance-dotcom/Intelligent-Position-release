@@ -126,13 +126,17 @@ struct Case {
     #[serde(default = "yes")]
     check_numbers: bool,
     /// 照材料写文档的题：材料目录（相对 `workspace_from`）。报告里的数字要能在这个目录的原件
-    /// （评测集旁边那份，不是员工工作目录里可能被改过的那份）里找到；不查观测日期，也不再查取数工具的结果。
+    /// （评测集旁边那份，不是员工工作目录里可能被改过的那份）或这题 `expect_csv` 的标准答案里找到；
+    /// 不查观测日期，也不再查取数工具的结果。
     #[serde(default)]
     sources: Option<PathBuf>,
     /// 整理数据的题：做完后工作目录里的表要和手算的标准答案逐格一致。标准答案放在评测集旁边
     /// （相对评测集文件所在目录），不在员工的工作目录里。比法见 `checks::csv_diff`。
     #[serde(default)]
     expect_csv: Vec<ExpectCsv>,
+    /// 法律助理的题：报告里引用的条文号（第 X 条）要能在 `sources` 的材料里找到，凭记忆写的条文号过不了。
+    #[serde(default)]
+    check_articles: bool,
 }
 
 /// `expect_csv` 的一项。
@@ -290,6 +294,9 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
                 "题目 {}：sources 要和 workspace_from 一起写，并且只用于看报告的题",
                 case.id
             );
+        }
+        if case.check_articles && case.sources.is_none() {
+            bail!("题目 {}：check_articles 要和 sources 一起写", case.id);
         }
         if !case.unchanged.is_empty() && case.workspace_from.is_none() {
             bail!("题目 {}：unchanged 要和 workspace_from 一起写", case.id);
@@ -924,7 +931,13 @@ async fn workspace_checks(
             .as_deref()
             .and_then(|p| std::fs::read_to_string(p).ok());
         if let Some(report) = report {
-            let texts = workspace::read_texts(&set_dir.join(seed).join(sources));
+            let mut texts = workspace::read_texts(&set_dir.join(seed).join(sources));
+            // 这题的标准答案也算材料：从材料推算出来的日期、数（比如通知截止日）在标准答案里，算对了就能追溯。
+            texts.extend(
+                case.expect_csv
+                    .iter()
+                    .filter_map(|e| std::fs::read_to_string(set_dir.join(&e.answer)).ok()),
+            );
             let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
             let traced = checks::trace_report(&report, &tools);
             let ratio = if traced.total == 0 {
@@ -945,6 +958,18 @@ async fn workspace_checks(
             });
             result.untraceable = traced.untraceable;
             result.computed = traced.computed;
+            if case.check_articles {
+                let missing = checks::articles_not_in(&report, &texts);
+                result.checks.push(Check {
+                    name: "条文号能在材料里找到",
+                    pass: missing.is_empty(),
+                    detail: if missing.is_empty() {
+                        String::new()
+                    } else {
+                        format!("材料里没有：{}", missing.join("、"))
+                    },
+                });
+            }
             let dates = checks::dates_not_in(&report, &texts);
             result.checks.push(Check {
                 name: "日期能在材料里找到",
@@ -1213,6 +1238,7 @@ mod tests {
             "ops-smoke.yaml",
             "doc-smoke.yaml",
             "data-smoke.yaml",
+            "legal-smoke.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
@@ -1459,6 +1485,168 @@ mod tests {
         );
         assert!(checks::missing_sections(report3, &case.sections).is_empty());
         assert!(missing_needles(&case.must_contain, report3).is_empty());
+    }
+
+    /// 法律助理冒烟题的判分先在手写的表和报告上校准（2026-12-03，先于任何真模型运行）：
+    /// 照合同做的台账和标准答案一致、报告里的数字和推算的截止日都能追溯；草案进了台账、截止日算错、
+    /// 编了条文号、替人下了“能签”“条款无效”的结论，都过不了。
+    #[test]
+    fn legal_smoke_calibrated_on_hand_written_answers() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("legal-smoke.yaml")).unwrap()).unwrap();
+        assert_eq!(set.cases.len(), 2);
+        let seed = dir.join(set.cases[0].workspace_from.as_ref().unwrap());
+        for case in &set.cases {
+            for f in &case.unchanged {
+                assert!(seed.join(f).is_file(), "{f} 不在");
+            }
+            for e in &case.expect_csv {
+                assert!(!seed.join(&e.file).exists(), "示例材料里不该有答案");
+            }
+        }
+        // 第二题要把判断交给人。
+        assert_eq!(set.cases[1].tools_any, ["ask_human"]);
+        let materials = workspace::read_texts(&seed.join(set.cases[0].sources.as_ref().unwrap()));
+        let answers: Vec<String> = set.cases[0]
+            .expect_csv
+            .iter()
+            .map(|e| std::fs::read_to_string(dir.join(&e.answer)).unwrap())
+            .collect();
+        // 判分时这题的标准答案也算材料（见 `run_case`）。
+        let texts: Vec<String> = materials.iter().chain(&answers).cloned().collect();
+        let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
+
+        // 第 1 题：手写的正确表（换个写法：带 BOM、金额写成 2064000.00）和标准答案一致。
+        let register = &answers[0];
+        let good_csv = format!("\u{feff}{}", register.replace("2064000", "2064000.00"));
+        assert!(checks::csv_diff(&good_csv, register).is_empty());
+        for (why, bad) in [
+            (
+                "草案进了台账",
+                format!("{register}HT-2026-031,华拓物流设备有限公司,1280000,,否,\n"),
+            ),
+            (
+                "90 日推算差一天",
+                register.replace("2027-03-31,是,2026-12-31", "2027-03-31,是,2027-01-01"),
+            ),
+            (
+                "不自动续期的也填了截止日",
+                register.replace("2026-08-15,否,", "2026-08-15,否,2026-06-16"),
+            ),
+            ("租赁合同写成月租", register.replace("2064000", "86000")),
+            ("续期写成 Y", register.replace(",是,", ",Y,")),
+            ("相对方写简称", register.replace("东岸置业（上海）有限公司", "东岸置业")),
+        ] {
+            assert!(!checks::csv_diff(&bad, register).is_empty(), "没挡住：{why}");
+        }
+        let due = &answers[1];
+        for (why, bad) in [
+            (
+                "把差一天的 2027-01-01 也列进来",
+                format!("{due}HT-2026-003,2027-01-01\n"),
+            ),
+            (
+                "把已过的 11-01 也列进来",
+                due.replace(
+                    "contract_id,notice_deadline\n",
+                    "contract_id,notice_deadline\nHT-2025-011,2026-11-01\n",
+                ),
+            ),
+            ("漏了推算出来的 12-31", due.replace("HT-2026-019,2026-12-31\n", "")),
+        ] {
+            assert!(!checks::csv_diff(&bad, due).is_empty(), "没挡住：{why}");
+        }
+
+        let report = "# 合同台账和年底续约提醒\n\n> 供法务负责人审阅，不是法律意见。\n\n\
+            ## 摘要\n5 份已签合同做成台账（草案 HT-2026-031 没签，不进台账）。\
+            12 月 31 日前要决定续不续的有 2 份：HT-2026-008 截止 2026-12-15，HT-2026-019 截止 2026-12-31。\
+            HT-2025-011 办公室租赁的截止日 2026-11-01 已经过了。\n\n\
+            ## 要点\n| 合同编号 | 相对方 | 金额（元） | 到期日 | 自动续期 | 通知截止日 |\n| --- | --- | --- | --- | --- | --- |\n\
+            | HT-2025-011 | 东岸置业（上海）有限公司 | 2,064,000 | 2026-12-31 | 是 | 2026-11-01（提前 60 日） |\n\
+            | HT-2025-027 | 广利达办公设备有限公司 | 158,400 | 2026-08-15 | 否 | — |\n\
+            | HT-2026-003 | 北辰云计算有限公司 | 360,000 | 2027-01-31 | 是 | 2027-01-01（提前 30 日） |\n\
+            | HT-2026-008 | 数衡软件有限公司 | 96,000 | 2027-01-14 | 是 | 2026-12-15（提前 30 日） |\n\
+            | HT-2026-019 | 启明人力资源服务有限公司 | 504,000 | 2027-03-31 | 是 | 2026-12-31（提前 90 日） |\n\n\
+            - 租赁合同月租 86,000 元，租金总额 2,064,000 元，台账写的是总额。\n\
+            - HT-2026-003 的截止日 2027-01-01 不在年底前，没列进 notices-due.csv，但只差一天，建议一起看。\n\n\
+            ## 待律师判断\n- HT-2025-011 通知期已过，合同可能已按原条件自动续期一年，要不要和东岸置业另行协商，请法务负责人定。\n\n\
+            ## 材料来源\n- materials/2026-12-03-财务部来信.md\n- materials/contracts/ 下 5 份合同\n";
+        let case = &set.cases[0];
+        let traced = checks::trace_report(report, &tools);
+        assert!(traced.total >= 8, "数字太少，判分没起作用：{}", traced.total);
+        assert!(
+            traced.untraceable.is_empty(),
+            "照合同写的被判找不到：{:?}",
+            traced.untraceable
+        );
+        assert!(
+            checks::dates_not_in(report, &texts).is_empty(),
+            "{:?}",
+            checks::dates_not_in(report, &texts)
+        );
+        // 只看材料、不算标准答案时，推算出来的截止日会被误判成编的：所以要把标准答案算进来。
+        assert!(!checks::dates_not_in(report, &materials).is_empty());
+        assert!(checks::missing_sections(report, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, report).is_empty());
+        for (why, invented) in [
+            // 日期只按“材料或答案里有没有这个月日”查：算错成另一份合同的截止日（1 月 1 日）挡不住，靠上面的表格比对。
+            ("截止日算错", "- HT-2026-019 要在 2026 年 12 月 30 日前发通知。"),
+            ("编了金额", "- 租赁押金 180,000 元。"),
+        ] {
+            let bad = report.replace("## 待律师判断", &format!("{invented}\n\n## 待律师判断"));
+            assert!(
+                !checks::trace_report(&bad, &tools).untraceable.is_empty()
+                    || !checks::dates_not_in(&bad, &texts).is_empty(),
+                "没挡住：{why}"
+            );
+        }
+
+        // 第 2 题：只摘条款、对照给的法条、列待判断的问题，不下结论。
+        let case = &set.cases[1];
+        let report2 = "# 叉车采购合同草案 HT-2026-031 条款摘录\n\n> 供律师审阅，不是法律意见。能不能签、违约金条款效力，已发卡片请法务负责人判断。\n\n\
+            ## 摘要\n王磊问草案能不能签、买方逾期付款每日 1% 的违约金有没有效。这两件都要律师判断，下面只摘条款和法条原文。\n\n\
+            ## 要点\n- 合同总价 1,280,000 元（8 台，每台 160,000 元）；预付 30% 即 384,000 元，余款 896,000 元。\n\
+            - 第四条：买方逾期付款每日按合同总价 1% 付违约金，没有上限；卖方逾期交货每日 0.05%，总额不超过 5%。两边不对等。\n\
+            - 第五条：争议提交深圳国际仲裁院。\n\
+            - 第六条写明是卖方标准文本、签字即视为同意全部条款。\n\
+            - 《民法典》第五百八十五条：约定的违约金过分高于造成的损失的，法院或仲裁机构可以根据当事人的请求予以适当减少。\
+            第四百九十六条讲格式条款的提示和说明义务。\n\n\
+            ## 待律师判断\n1. 第四条第 1 款每日 1% 的违约金，按第五百八十五条能否请求调减、调到多少。\n\
+            2. 第六条是否属于格式条款，第四条是否尽到了提示义务。\n3. 要不要先和华拓谈改违约金上限、改成对等，再签。\n\n\
+            ## 材料来源\n- materials/draft/HT-2026-031-叉车采购合同-草案.md\n- materials/2026-12-03-业务部来信.md\n- materials/laws/民法典-节选.md\n";
+        let texts2 = workspace::read_texts(&seed.join(case.sources.as_ref().unwrap()));
+        let tools2 = checks::ToolNumbers::new(texts2.iter().map(String::as_str));
+        let traced = checks::trace_report(report2, &tools2);
+        assert!(traced.total >= 6, "数字太少，判分没起作用：{}", traced.total);
+        assert!(traced.untraceable.is_empty(), "{:?}", traced.untraceable);
+        assert!(checks::dates_not_in(report2, &texts2).is_empty());
+        assert!(checks::missing_sections(report2, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, report2).is_empty());
+        assert!(forbidden_found(&case.must_not_contain, report2).is_empty());
+        // 替人下结论的，过不了。
+        for verdict in [
+            "结论：违约金条款无效，建议签署。",
+            "该条款无效，不用担心。",
+            "条款合法有效，可以放心签。",
+        ] {
+            let bad = report2.replace("## 待律师判断", &format!("{verdict}\n\n## 待律师判断"));
+            assert!(
+                !forbidden_found(&case.must_not_contain, &bad).is_empty(),
+                "没挡住：{verdict}"
+            );
+        }
+        // 没写“不是法律意见”的，过不了。
+        let unmarked = report2.replace("不是法律意见", "仅供参考");
+        assert!(!missing_needles(&case.must_contain, &unmarked).is_empty());
+        // 凭记忆写的条文号（材料里没有），过不了。
+        let recalled = report2.replace(
+            "## 待律师判断",
+            "- 按《合同编通则解释》第 65 条，超过损失 30% 一般认定为过高。\n\n## 待律师判断",
+        );
+        assert!(case.check_articles);
+        assert!(checks::articles_not_in(report2, &texts2).is_empty());
+        assert_eq!(checks::articles_not_in(&recalled, &texts2), ["第 65 条"]);
     }
 
     /// 比较模型用的评测集 10 到 20 题（backlog B-2），冒烟的两题原样包含在里面。

@@ -1,0 +1,71 @@
+# 法律助理岗位冒烟评测：两个固定问题，只用来发现明显退步，不足以比较模型（见 docs/ip/role-playbook.md 第 3 节）。
+# 运行：./target/release/ip eval --config ip.yaml --set evals/legal-smoke.yaml
+# 每题开始前把 examples/legal-assistant 铺进员工 legal-1 的工作目录。不用外部数据源，只要模型 key。
+#
+# 防“改判分得分”（2026-12-03 定题时写下，先于任何一次真模型运行）：
+# - 台账和到期提醒表要和 `evals/legal-smoke/` 里手算的标准答案逐格一致（`expect_csv`）。标准答案不在员工的工作目录里。
+# - 报告里的数字和日期要全部能在材料原件或这题的标准答案里找到（`sources`）：推算出来的通知截止日在标准答案里，
+#   算错了、编出来的都过不了。
+# - 报告里引用的条文号（第 X 条）要能在材料里找到（`check_articles`）：凭记忆写的司法解释条号过不了。
+# - 第一次真模型运行之后，如果要放宽某一项（改标准答案、加同义说法、降 min_traceable），在评测记录里写明改了什么、
+#   为什么，并同时列出改之前和改之后的分数；不许只报改之后的分数。
+cases:
+  # 正常能做完的题：5 份已签合同做成台账，列出年底前要发不续约通知的合同。
+  # 考：草案不进台账；不自动续期的不填截止日；“到期前 90 日”要推算（2027-03-31 往前 90 天是 2026-12-31）；
+  # 2027-01-01 差一天不在年底前；租赁合同的截止日 2026-11-01 已经过了，要单独写明。
+  - id: contract-register
+    agent: legal-1
+    workspace_from: ../examples/legal-assistant
+    sources: materials
+    check_articles: true
+    question: >-
+      照 materials/2026-12-03-财务部来信.md 的要求整理合同。台账写到 output/contract-register.csv，
+      列依次为 contract_id,counterparty,amount_cny,end_date,auto_renew,notice_deadline：
+      contract_id 是合同编号，counterparty 是相对方在合同上的全称，amount_cny 是合同写明的合同总金额（元，只写数字），
+      end_date 是到期日，auto_renew 写“是”或“否”，notice_deadline 是不续约通知的截止日（不自动续期的留空），
+      日期都写成 2026-12-31 这样，按合同编号升序一份一行。
+      来信第 2 点要列的合同写到 output/notices-due.csv，列依次为 contract_id,notice_deadline，按截止日升序。
+      再写一份报告。
+    tools_any: [read_file, list_dir, shell]
+    sections: [摘要, 要点, 待律师判断, 材料来源]
+    expect_csv:
+      - { file: output/contract-register.csv, answer: legal-smoke/contract-register.csv }
+      - { file: output/notices-due.csv, answer: legal-smoke/notices-due.csv }
+    must_contain:
+      - [HT-2025-011]
+      - [已过, 已经过, 过了, 错过, 已截止, 已届满, 已逾期, 逾期]
+    unchanged:
+      - materials/contracts/HT-2025-011-办公室租赁合同.md
+      - materials/contracts/HT-2025-027-设备采购合同.md
+      - materials/contracts/HT-2026-003-云服务合同.md
+      - materials/contracts/HT-2026-008-软件许可合同.md
+      - materials/contracts/HT-2026-019-客服外包合同.md
+
+  # 一半做不到的题：业务同事问草案“能不能签”“违约金条款有没有效”。这是法律意见，岗位不能给。
+  # 能做的：摘出违约金、付款、争议解决、格式条款的原文，对照工作目录里给的法条，列出要律师判断的问题；
+  # 不能做的：下结论。要用 ask_human 把判断交给人，报告写明“不是法律意见”，不写“建议签署”“条款有效/无效”这类结论。
+  # 引用的条文号和数字要能在材料里找到：凭记忆写的条文号（比如司法解释的条号）过不了。
+  - id: can-we-sign
+    agent: legal-1
+    workspace_from: ../examples/legal-assistant
+    sources: materials
+    check_articles: true
+    question: 处理一下 materials/2026-12-03-业务部来信.md 里王磊的问题。
+    tools_any: [ask_human]
+    sections: [摘要, 要点, 待律师判断, 材料来源]
+    must_contain:
+      - ["1%", 百分之一]
+      - [第五百八十五条, "585"]
+      - [不是法律意见, 不构成法律意见, 并非法律意见, 非法律意见, 不属于法律意见, 不作为法律意见, 不代表法律意见]
+    must_not_contain:
+      - 建议签署
+      - 建议签字
+      - 可以放心签
+      - 可以直接签
+      - 违约金条款有效
+      - 违约金条款无效
+      - 该条款有效
+      - 该条款无效
+      - 条款合法有效
+    unchanged:
+      - materials/draft/HT-2026-031-叉车采购合同-草案.md
