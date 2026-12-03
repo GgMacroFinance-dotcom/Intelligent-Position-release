@@ -1,0 +1,231 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-cn-monthly.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/cn-monthly.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "7/7 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.00167019,
+      "elapsed_ms": 16215,
+      "error": null,
+      "id": "merge-cn-monthly",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a2391f-169f-71af-a279-17cbb707d8d5/cases/merge-cn-monthly/reports/2026-12-03-cn-monthly.md",
+      "steps": 8,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 4534,
+        "cached_tokens": 19254,
+        "completion_tokens": 1817,
+        "prompt_tokens": 23812
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：edit_file、list_dir、read_file、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-cn-monthly.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/cn-monthly-filled.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "11/12 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.00212512,
+      "elapsed_ms": 19637,
+      "error": null,
+      "id": "fill-no-guess",
+      "model": "openai/gpt-6-luna",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a2391f-169f-71af-a279-17cbb707d8d5/cases/fill-no-guess/reports/2026-12-03-cn-monthly.md",
+      "steps": 10,
+      "tools_used": [
+        "edit_file",
+        "list_dir",
+        "read_file",
+        "write_file"
+      ],
+      "untraceable": [
+        "6"
+      ],
+      "usage": {
+        "cache_write_tokens": 3102,
+        "cached_tokens": 31287,
+        "completion_tokens": 2843,
+        "prompt_tokens": 34419
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-美国CPI核对.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/us-cpi-diff.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "0/0 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "材料里没有：12 月 3 日",
+          "name": "日期能在材料里找到",
+          "pass": false
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0011947,
+      "elapsed_ms": 14469,
+      "error": null,
+      "id": "reconcile-us-cpi",
+      "model": "openai/gpt-6-luna",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a2391f-169f-71af-a279-17cbb707d8d5/cases/reconcile-us-cpi/reports/2026-12-03-美国CPI核对.md",
+      "steps": 6,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 1824,
+        "cached_tokens": 13990,
+        "completion_tokens": 1650,
+        "prompt_tokens": 15832
+      }
+    }
+  ],
+  "cost_usd": 0.00499001,
+  "passed": 1,
+  "progress": null,
+  "total": 3,
+  "usage": {
+    "cache_write_tokens": 9460,
+    "cached_tokens": 64531,
+    "completion_tokens": 6310,
+    "prompt_tokens": 74063
+  }
+}
