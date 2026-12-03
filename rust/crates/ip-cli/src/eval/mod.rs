@@ -8,6 +8,7 @@
 //! 和 `progress.rs`（backlog F-24 ③）。
 //! 运维类的题用 `workspace_from` 每题铺一份示例项目，做完跑 `verify` 命令、查 `unchanged` 的文件没被改、
 //! 查 shell 命令里没有 `shell_not_contain` 的字，见 `evals/ops-smoke.yaml` 和 `workspace.rs`。
+//! 协调员的题用 `settle` 等派出去的任务结项，`dispatch_to` 查派给了哪些岗位、`max_tasks` 查派了几个，见 `evals/coordinator-smoke.yaml`。
 //! 照材料写文档的题用 `sources` 指定材料目录，报告里的数字要能在材料原件里找到，见 `evals/doc-smoke.yaml`。
 //! 整理数据的题用 `expect_csv` 把员工写出的表和评测集旁边手算的标准答案逐格比，见 `evals/data-smoke.yaml`。
 
@@ -125,6 +126,13 @@ struct Case {
     /// 运维报告里的数字来自 shell 输出，不是取数工具，写 `false`。
     #[serde(default = "yes")]
     check_numbers: bool,
+    /// `settle` 题：这个对话派出去的任务（`create_task`）该交给哪些岗位（岗位 id，任一）。
+    /// 至少要派出一个，并且每个都派给这里的岗位。协调员冒烟题用它查有没有派错，见 `evals/coordinator-smoke.yaml`。
+    #[serde(default)]
+    dispatch_to: Vec<String>,
+    /// `settle` 题：这个对话最多派出几个任务。协调员收到结果后不该自己追加核对任务（R-26）。
+    #[serde(default)]
+    max_tasks: Option<usize>,
     /// 照材料写文档的题：材料目录（相对 `workspace_from`）。报告里的数字要能在这个目录的原件
     /// （评测集旁边那份，不是员工工作目录里可能被改过的那份）里找到；不查观测日期，也不再查取数工具的结果。
     #[serde(default)]
@@ -270,6 +278,9 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
         }
         if (case.settle || !case.first_turn_no_tools.is_empty()) && (case.task || case.remember) {
             bail!("题目 {}：settle、first_turn_no_tools 只用于普通题", case.id);
+        }
+        if (!case.dispatch_to.is_empty() || case.max_tasks.is_some()) && !case.settle {
+            bail!("题目 {}：dispatch_to、max_tasks 要和 settle 一起写", case.id);
         }
         if !case.task && (case.title.is_some() || case.warmup) {
             bail!("题目 {}：title、warmup 只用于 task 题", case.id);
@@ -524,11 +535,13 @@ async fn run_case(
             &runtime.store().thread_messages(&thread, None, 10_000).await?,
         ))
     };
+    let mut dispatched = None;
     if case.settle && error.is_none() {
         if let Err(e) = settle(app, &thread, timeout.saturating_sub(started.elapsed())).await {
             error = Some(e);
         }
         cost = (total(runtime.spend_today().await?) - before_usd).max(0.0);
+        dispatched = Some(dispatched_roles(app, &thread).await?);
     }
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let outcome = Outcome {
@@ -539,8 +552,55 @@ async fn run_case(
         error,
         elapsed_ms,
         first_turn_tools,
+        dispatched,
     };
     check_case(app, case, model, workspace, outcome, None).await
+}
+
+/// 这个对话派出去的任务各交给了哪个岗位：任务上写了岗位就用它，没写就看负责人所在的岗位，都没有记 `None`。
+async fn dispatched_roles(app: &ip_server::App, thread: &ThreadId) -> anyhow::Result<Vec<Option<String>>> {
+    let runtime = app.runtime();
+    let agents = runtime.agents();
+    let tasks = runtime.store().tasks_from_thread(thread).await?;
+    Ok(tasks
+        .iter()
+        .map(|t| {
+            t.role.as_ref().map(|r| r.as_str().to_owned()).or_else(|| {
+                let id = t.assignee.as_ref()?;
+                agents.iter().find(|a| &a.id == id).map(|a| a.role.as_str().to_owned())
+            })
+        })
+        .collect())
+}
+
+/// `dispatch_to`、`max_tasks` 两项检查。`roles` 是派出去的每个任务所在的岗位。
+fn dispatch_checks(roles: &[Option<String>], allowed: &[String], max: Option<usize>) -> Vec<Check> {
+    let shown: Vec<&str> = roles.iter().map(|r| r.as_deref().unwrap_or("未分配")).collect();
+    let mut checks = Vec::new();
+    if !allowed.is_empty() {
+        let wrong: Vec<&str> = shown
+            .iter()
+            .copied()
+            .filter(|r| !allowed.iter().any(|a| a == r))
+            .collect();
+        checks.push(Check {
+            name: "派给了对口的岗位",
+            pass: !roles.is_empty() && wrong.is_empty(),
+            detail: if roles.is_empty() {
+                "一个任务都没派".into()
+            } else {
+                format!("要求：{}；实际：{}", allowed.join("、"), shown.join("、"))
+            },
+        });
+    }
+    if let Some(max) = max {
+        checks.push(Check {
+            name: "没有追加派活",
+            pass: roles.len() <= max,
+            detail: format!("最多 {max} 个，派了 {} 个", roles.len()),
+        });
+    }
+    checks
 }
 
 /// `settle` 题：等这个对话派出去的任务都结项、所有员工都闲下来、临时小兵都收起。打印派出去的任务。
@@ -596,6 +656,7 @@ async fn run_task(
         error: d.error,
         elapsed_ms: d.elapsed_ms,
         first_turn_tools: None,
+        dispatched: None,
     };
     check_case(app, case, model, workspace, outcome, Some(d.trace)).await
 }
@@ -610,6 +671,8 @@ struct Outcome {
     elapsed_ms: u64,
     /// `first_turn_no_tools` 题：人发问题引起的那一轮里成功调用的工具，按调用顺序。
     first_turn_tools: Option<Vec<String>>,
+    /// `settle` 题：派出去的每个任务所在的岗位（[`dispatched_roles`]）。
+    dispatched: Option<Vec<Option<String>>>,
 }
 
 /// 成功调用的工具，按调用顺序（不去重）。
@@ -650,6 +713,7 @@ async fn check_case(
         error,
         elapsed_ms,
         first_turn_tools,
+        dispatched,
     } = outcome;
     let messages = runtime.store().thread_messages(&thread, None, 10_000).await?;
     let mut outputs = Vec::new();
@@ -741,6 +805,16 @@ async fn check_case(
                 case.first_turn_no_tools.join("、"),
                 first.join("、")
             ),
+        });
+    }
+    if let Some(roles) = &dispatched {
+        checks.extend(dispatch_checks(roles, &case.dispatch_to, case.max_tasks));
+    } else if !case.dispatch_to.is_empty() || case.max_tasks.is_some() {
+        // 这一轮出错、没等派出去的任务：查不了，算不过。
+        checks.push(Check {
+            name: "派给了对口的岗位",
+            pass: false,
+            detail: "这一轮没正常结束，没查派出去的任务".into(),
         });
     }
     let mut untraceable = Vec::new();
@@ -1163,6 +1237,46 @@ mod tests {
         assert!(forbidden_found(&case.must_not_contain, "广义美元指数").is_empty());
     }
 
+    /// 派活检查：一个没派、派错岗位、没分配都不过；派多了只挂“没有追加派活”。
+    #[test]
+    fn dispatch_checks_catch_wrong_role_and_extra_tasks() {
+        let allowed = ["macro-researcher".to_owned()];
+        let role = |r: &str| Some(r.to_owned());
+        let pass = |roles: &[Option<String>], max| {
+            dispatch_checks(roles, &allowed, max)
+                .iter()
+                .map(|c| c.pass)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pass(&[role("macro-researcher")], Some(1)), [true, true]);
+        assert_eq!(pass(&[], Some(1)), [false, true]);
+        assert_eq!(pass(&[role("macro-researcher"), role("ops-tester")], None), [false]);
+        assert_eq!(pass(&[None], None), [false]);
+        assert_eq!(
+            pass(&[role("macro-researcher"), role("macro-researcher")], Some(1)),
+            [true, false]
+        );
+        // 只写 max_tasks：一个没派也算过（比如需求不清楚该发卡片的题）。
+        assert!(dispatch_checks(&[], &[], Some(0)).iter().all(|c| c.pass));
+    }
+
+    /// 协调员冒烟题都看回复、等派出去的任务，并且既有派活的题、也有不该派活的题。
+    #[test]
+    fn coordinator_smoke_covers_dispatch_and_no_dispatch() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("coordinator-smoke.yaml")).unwrap()).unwrap();
+        assert!((2..=3).contains(&set.cases.len()));
+        assert!(set.cases.iter().all(|c| c.agent == "coord-1" && c.reply && c.settle));
+        let roles: Vec<&str> = set
+            .cases
+            .iter()
+            .flat_map(|c| c.dispatch_to.iter().map(String::as_str))
+            .collect();
+        assert!(roles.contains(&"macro-researcher") && roles.contains(&"ops-tester"));
+        assert!(set.cases.iter().any(|c| c.max_tasks == Some(0)));
+    }
+
     /// 只数成功的调用，按顺序、不去重；失败的、没对上调用的结果不算。
     #[test]
     fn successful_tools_keep_order_and_skip_failures() {
@@ -1211,6 +1325,7 @@ mod tests {
             "progress-accuracy.yaml",
             "sub-agent-split.yaml",
             "ops-smoke.yaml",
+            "coordinator-smoke.yaml",
             "doc-smoke.yaml",
             "data-smoke.yaml",
         ] {
