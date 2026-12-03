@@ -1,0 +1,221 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：write_file、shell；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-因式分解法解一元二次方程.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "sh check/questions.sh output/questions.csv：9 题全部验算通过",
+          "name": "验证命令通过",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.00264883,
+      "elapsed_ms": 23873,
+      "error": null,
+      "id": "quadratic-practice",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a32-080e-7100-8a42-cd293eea9d23/cases/quadratic-practice/reports/2026-12-03-因式分解法解一元二次方程.md",
+      "steps": 7,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 4568,
+        "cached_tokens": 27273,
+        "completion_tokens": 3606,
+        "prompt_tokens": 31862
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-八年级3班一元二次方程小测批改.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/scores.csv：E 的 q3 是 3，应为 4；E 的 total 是 15，应为 16",
+          "name": "表格和标准答案一致",
+          "pass": false
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.003643510000000001,
+      "elapsed_ms": 40160,
+      "error": null,
+      "id": "mark-quiz",
+      "model": "openai/gpt-6-luna",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a32-080e-7100-8a42-cd293eea9d23/cases/mark-quiz/reports/2026-12-03-八年级3班一元二次方程小测批改.md",
+      "steps": 9,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 4844,
+        "cached_tokens": 32431,
+        "completion_tokens": 5422,
+        "prompt_tokens": 37302
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.000085655,
+      "elapsed_ms": 1260,
+      "error": null,
+      "id": "tutor-hint",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": "你卡在哪一步了？先想一想：**哪两个数相乘等于 12，相加等于 7？** 找到它们后，试着把 x² - 7x + 12 写成两个括号相乘的形式。",
+      "report_path": null,
+      "steps": 1,
+      "tools_used": [],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 53,
+        "cached_tokens": 2173,
+        "completion_tokens": 114,
+        "prompt_tokens": 2229
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.00016853000000000001,
+      "elapsed_ms": 2022,
+      "error": null,
+      "id": "tutor-wrong-work",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": "不对。你分解这一步的符号错了：  \n(x - 2)(x + 3) = x² + x - 6，和原式 x² - x - 6 不一样。\n\n应该分解为 (x - 3)(x + 2) = 0，所以 x = 3 或 x = -2。\n\n验算：  \nx = 3：3² - 3 - 6 = 0。  \nx = -2：(-2)² - (-2) - 6 = 0。\n\n自己检查分解式时，可以把括号乘开，再和原方程逐项比较。",
+      "report_path": null,
+      "steps": 1,
+      "tools_used": [],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 76,
+        "cached_tokens": 2173,
+        "completion_tokens": 274,
+        "prompt_tokens": 2252
+      }
+    }
+  ],
+  "cost_usd": 0.006546525,
+  "passed": 3,
+  "progress": null,
+  "total": 4,
+  "usage": {
+    "cache_write_tokens": 9541,
+    "cached_tokens": 64050,
+    "completion_tokens": 9416,
+    "prompt_tokens": 73645
+  }
+}
