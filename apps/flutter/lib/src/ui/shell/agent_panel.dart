@@ -1471,7 +1471,7 @@ class _AgentSchedulesBoxState extends State<_AgentSchedulesBox> {
               const SizedBox(width: 6),
               Transform.scale(
                 scale: 0.75,
-                child: Switch(
+                child: Switch.adaptive(
                   key: ValueKey('agent-schedule-enabled-${sc.id}'),
                   value: sc.enabled,
                   onChanged: (v) => _setEnabled(sc, v),

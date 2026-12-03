@@ -17,6 +17,7 @@ import 'src/ui/common.dart';
 import 'src/ui/connect_page.dart';
 import 'src/ui/home_page.dart';
 import 'src/ui/shell/settings.dart' show themeChoice;
+import 'src/ui/shell/system_bars.dart';
 import 'src/ui/shell/tokens.dart';
 
 void main() {
@@ -30,6 +31,8 @@ void main() {
       null => null,
     },
   );
+  // 安卓的状态栏、导航栏和 iOS 一样透明（lib/src/ui/shell/system_bars.dart）。
+  unawaited(enableEdgeToEdge());
   runApp(IpApp(state: state));
   // 上次选的界面语言（设置“外观”里换），读到以后界面跟着换。
   unawaited(loadLanguage(SystemSecretStore()));
@@ -102,6 +105,8 @@ class _IpAppState extends State<IpApp> {
           locale: appLanguage.value.locale,
           supportedLocales: [for (final l in AppLanguage.values) l.locale],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          builder: (context, child) =>
+              SystemBars(brightness: Theme.of(context).brightness, child: child ?? const SizedBox.shrink()),
           home: const _Root(),
         ),
       ),
