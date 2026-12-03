@@ -429,6 +429,91 @@ pub fn missing_sections(report: &str, required: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// 把一份 CSV 拆成行和格子：认双引号括起来的格子（里面可以有逗号、两个双引号代表一个），去掉开头的 BOM、
+/// 每格前后的空白和空行。评测里的表都很小，不处理引号里换行。
+pub fn csv_rows(text: &str) -> Vec<Vec<String>> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|line| {
+            let mut cells = Vec::new();
+            let mut cell = String::new();
+            let mut quoted = false;
+            let mut chars = line.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' if quoted && chars.peek() == Some(&'"') => {
+                        cell.push('"');
+                        chars.next();
+                    }
+                    '"' => quoted = !quoted,
+                    ',' if !quoted => cells.push(std::mem::take(&mut cell).trim().to_owned()),
+                    _ => cell.push(c),
+                }
+            }
+            cells.push(cell.trim().to_owned());
+            cells
+        })
+        .collect()
+}
+
+/// 两格是否一样：都能读成数就按数值比（`2.50` 和 `2.5` 一样），否则按去掉空白后的原文比。空格子只等于空格子。
+fn same_cell(got: &str, want: &str) -> bool {
+    match (got.parse::<f64>(), want.parse::<f64>()) {
+        (Ok(a), Ok(b)) => (a - b).abs() <= 1e-9 * b.abs().max(1.0),
+        _ => got == want,
+    }
+}
+
+/// 整理出来的表和标准答案对不上的地方，空表示一致。表头要一样；行按第一列对上（第一列是月份这类键），
+/// 逐格比，再查行的顺序。最多列 6 处，免得结果太长。
+pub fn csv_diff(got: &str, want: &str) -> Vec<String> {
+    let (got, want) = (csv_rows(got), csv_rows(want));
+    let (Some(want_head), Some(got_head)) = (want.first(), got.first()) else {
+        return vec!["表是空的".to_owned()];
+    };
+    if got_head != want_head {
+        return vec![format!("表头是 {}，应为 {}", got_head.join(","), want_head.join(","))];
+    }
+    let key = |row: &Vec<String>| row.first().cloned().unwrap_or_default();
+    let shown = |cell: &str| {
+        if cell.is_empty() {
+            "（空）".to_owned()
+        } else {
+            cell.to_owned()
+        }
+    };
+    let mut out = Vec::new();
+    for row in &want[1..] {
+        let matches: Vec<&Vec<String>> = got[1..].iter().filter(|r| key(r) == key(row)).collect();
+        match matches.as_slice() {
+            [] => out.push(format!("少了 {} 这一行", key(row))),
+            [found] => {
+                for (i, name) in want_head.iter().enumerate().skip(1) {
+                    let (g, w) = (found.get(i).map_or("", String::as_str), row[i].as_str());
+                    if !same_cell(g, w) {
+                        out.push(format!("{} 的 {name} 是 {}，应为 {}", key(row), shown(g), shown(w)));
+                    }
+                }
+                if found.len() > want_head.len() {
+                    out.push(format!("{} 这一行多了格子", key(row)));
+                }
+            }
+            many => out.push(format!("{} 有 {} 行", key(row), many.len())),
+        }
+    }
+    for row in &got[1..] {
+        if !want[1..].iter().any(|r| key(r) == key(row)) {
+            out.push(format!("多了 {} 这一行", key(row)));
+        }
+    }
+    if out.is_empty() && got[1..].iter().map(key).ne(want[1..].iter().map(key)) {
+        out.push("行的顺序和标准答案不同".to_owned());
+    }
+    out.truncate(6);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

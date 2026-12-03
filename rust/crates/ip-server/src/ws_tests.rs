@@ -1719,6 +1719,9 @@ fn acceptance_runbook_phrases_route_as_described() {
         ("ops-demo 的测试报错了，帮忙修一下", "ops-tester"),
         ("把周四评审会的会议记录整理成纪要", "doc-writer"),
         ("写一份上周的宏观周报", "coordinator"),
+        ("把这三张 CPI、PMI、M2 表合并成一张月度表", "data-organizer"),
+        ("宏观组和市场部两份表的美国 CPI 对不上，帮我对一下", "data-organizer"),
+        ("取一下最新的 CPI 写个研报，几张表附在后面", "macro-researcher"),
     ] {
         let decision = router.route(ip_router::RouteInput {
             text,

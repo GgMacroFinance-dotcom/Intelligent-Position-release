@@ -37,8 +37,8 @@ fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 目录下（含子目录）所有能按 UTF-8 读出来的文件内容，按路径排序。CSV 的逗号换成空格，
-/// 免得相邻两列被当成一个带千分位的数（`1284,3655` 不是一百多万）。
+/// 目录下（含子目录）所有能按 UTF-8 读出来的文件内容，按路径排序。CSV 按格子拆开、用空格连起来，
+/// 免得相邻两列被当成一个带千分位的数（`1284,3655` 不是一百多万）；引号里带千分位的格子（`"3,301,234.5"`）保持一个数。
 pub fn read_texts(dir: &Path) -> Vec<String> {
     let mut files = Vec::new();
     collect_files(dir, &mut files);
@@ -48,7 +48,11 @@ pub fn read_texts(dir: &Path) -> Vec<String> {
         .filter_map(|f| {
             let text = std::fs::read_to_string(f).ok()?;
             Some(if f.extension().is_some_and(|e| e == "csv") {
-                text.replace(',', " ")
+                super::checks::csv_rows(&text)
+                    .iter()
+                    .map(|row| row.join(" "))
+                    .collect::<Vec<_>>()
+                    .join("\n")
             } else {
                 text
             })
