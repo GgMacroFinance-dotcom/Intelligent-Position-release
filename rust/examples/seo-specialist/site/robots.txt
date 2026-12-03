@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /blog/
+Disallow: /quote
+
+Sitemap: https://hydrofin.example/sitemap.xml

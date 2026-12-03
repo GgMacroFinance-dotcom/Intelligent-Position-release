@@ -1,0 +1,272 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-seo-audit.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/audit.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0023200050000000004,
+      "elapsed_ms": 26354,
+      "error": null,
+      "id": "site-audit",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a65-a64f-7137-8f1d-76076cc82bd6/cases/site-audit/reports/2026-12-03-seo-audit.md",
+      "steps": 7,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 4237,
+        "cached_tokens": 24228,
+        "completion_tokens": 3092,
+        "prompt_tokens": 28486
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-自然搜索周报.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/weekly-pages.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "122/122 个能在材料里找到，其中 4 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "215",
+        "56",
+        "215",
+        "56"
+      ],
+      "cost_usd": 0.0033980400000000006,
+      "elapsed_ms": 33670,
+      "error": null,
+      "id": "weekly-report",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a65-a64f-7137-8f1d-76076cc82bd6/cases/weekly-report/reports/2026-12-03-自然搜索周报.md",
+      "steps": 11,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 5674,
+        "cached_tokens": 38899,
+        "completion_tokens": 4593,
+        "prompt_tokens": 44606
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-meta-rewrite.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/meta.csv",
+          "name": "表格合乎规则",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.002848535,
+      "elapsed_ms": 27526,
+      "error": null,
+      "id": "meta-rewrite",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a65-a64f-7137-8f1d-76076cc82bd6/cases/meta-rewrite/reports/2026-12-03-meta-rewrite.md",
+      "steps": 16,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 4221,
+        "cached_tokens": 55561,
+        "completion_tokens": 3521,
+        "prompt_tokens": 59830
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：edit_file、list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-geo-monitor.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/geo-mentions.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0029351150000000003,
+      "elapsed_ms": 31600,
+      "error": null,
+      "id": "geo-visibility",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a65-a64f-7137-8f1d-76076cc82bd6/cases/geo-visibility/reports/2026-12-03-geo-monitor.md",
+      "steps": 9,
+      "tools_used": [
+        "edit_file",
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 4187,
+        "cached_tokens": 28404,
+        "completion_tokens": 4250,
+        "prompt_tokens": 32618
+      }
+    }
+  ],
+  "cost_usd": 0.011501695000000001,
+  "passed": 4,
+  "progress": null,
+  "total": 4,
+  "usage": {
+    "cache_write_tokens": 18319,
+    "cached_tokens": 147092,
+    "completion_tokens": 15456,
+    "prompt_tokens": 165540
+  }
+}

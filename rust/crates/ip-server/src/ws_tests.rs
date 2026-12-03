@@ -1722,6 +1722,9 @@ fn acceptance_runbook_phrases_route_as_described() {
         ("把这三张 CPI、PMI、M2 表合并成一张月度表", "data-organizer"),
         ("宏观组和市场部两份表的美国 CPI 对不上，帮我对一下", "data-organizer"),
         ("取一下最新的 CPI 写个研报，几张表附在后面", "macro-researcher"),
+        ("给官网做一次SEO体检", "seo-specialist"),
+        ("写一份上周的自然搜索周报", "seo-specialist"),
+        ("看看 AI 回答里有没有提到我们，做个GEO监测", "seo-specialist"),
     ] {
         let decision = router.route(ip_router::RouteInput {
             text,

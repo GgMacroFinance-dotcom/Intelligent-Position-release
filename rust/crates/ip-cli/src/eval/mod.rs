@@ -11,6 +11,7 @@
 //! 协调员的题用 `settle` 等派出去的任务结项，`dispatch_to` 查派给了哪些岗位、`max_tasks` 查派了几个，见 `evals/coordinator-smoke.yaml`。
 //! 照材料写文档的题用 `sources` 指定材料目录，报告里的数字要能在材料原件里找到，见 `evals/doc-smoke.yaml`。
 //! 整理数据的题用 `expect_csv` 把员工写出的表和评测集旁边手算的标准答案逐格比，见 `evals/data-smoke.yaml`。
+//! 没有唯一答案的表（改写的标题、描述）用 `csv_rules` 按长度、必含词、不重复查，见 `evals/seo-smoke.yaml`。
 
 pub mod checks;
 pub mod progress;
@@ -141,6 +142,20 @@ struct Case {
     /// （相对评测集文件所在目录），不在员工的工作目录里。比法见 `checks::csv_diff`。
     #[serde(default)]
     expect_csv: Vec<ExpectCsv>,
+    /// 没有唯一答案的表（改写的标题、描述）：按规则查，见 `checks::csv_rule_violations`。
+    #[serde(default)]
+    csv_rules: Vec<CsvRules>,
+}
+
+/// `csv_rules` 的一项。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CsvRules {
+    /// 员工该写出的表，相对工作目录。
+    file: String,
+    /// 行键表，相对评测集文件所在目录：第一列是行键（每个键要正好一行），其他列给 `contains_key_column` 用。
+    keys: PathBuf,
+    columns: Vec<checks::ColumnRule>,
 }
 
 /// `expect_csv` 的一项。
@@ -314,6 +329,18 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
                     "题目 {}：expect_csv 的标准答案 {} 不存在",
                     case.id,
                     set_dir.join(&expect.answer).display()
+                );
+            }
+        }
+        if !case.csv_rules.is_empty() && case.workspace_from.is_none() {
+            bail!("题目 {}：csv_rules 要和 workspace_from 一起写", case.id);
+        }
+        for rules in &case.csv_rules {
+            if !set_dir.join(&rules.keys).is_file() {
+                bail!(
+                    "题目 {}：csv_rules 的行键表 {} 不存在",
+                    case.id,
+                    set_dir.join(&rules.keys).display()
                 );
             }
         }
@@ -992,6 +1019,22 @@ async fn workspace_checks(
             detail: format!("{}{}{detail}", expect.file, if detail.is_empty() { "" } else { "：" }),
         });
     }
+    for rules in &case.csv_rules {
+        let keys = std::fs::read_to_string(set_dir.join(&rules.keys))
+            .with_context(|| format!("读行键表 {}", rules.keys.display()))?;
+        let (pass, detail) = match std::fs::read_to_string(ws.join(&rules.file)) {
+            Ok(got) => {
+                let bad = checks::csv_rule_violations(&got, &keys, &rules.columns);
+                (bad.is_empty(), bad.join("；"))
+            }
+            Err(_) => (false, "没写出这个文件".to_owned()),
+        };
+        result.checks.push(Check {
+            name: "表格合乎规则",
+            pass,
+            detail: format!("{}{}{detail}", rules.file, if detail.is_empty() { "" } else { "：" }),
+        });
+    }
     if let (Some(seed), Some(sources)) = (&case.workspace_from, &case.sources) {
         let report = result
             .report_path
@@ -1019,7 +1062,7 @@ async fn workspace_checks(
             });
             result.untraceable = traced.untraceable;
             result.computed = traced.computed;
-            let dates = checks::dates_not_in(&report, &texts);
+            let dates = checks::dates_not_in(&report, &texts, &checks::today_dates(ip_core::now_ms()));
             result.checks.push(Check {
                 name: "日期能在材料里找到",
                 pass: dates.is_empty(),
@@ -1329,6 +1372,7 @@ mod tests {
             "doc-smoke.yaml",
             "data-smoke.yaml",
             "math-smoke.yaml",
+            "seo-smoke.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
@@ -1402,9 +1446,9 @@ mod tests {
             traced.untraceable
         );
         assert!(
-            checks::dates_not_in(good, &texts).is_empty(),
+            checks::dates_not_in(good, &texts, &[]).is_empty(),
             "{:?}",
-            checks::dates_not_in(good, &texts)
+            checks::dates_not_in(good, &texts, &[])
         );
         assert!(checks::missing_sections(good, &case.sections).is_empty());
         assert!(missing_needles(&case.must_contain, good).is_empty());
@@ -1419,7 +1463,7 @@ mod tests {
         ] {
             let bad = good.replace("## 未定事项", &format!("{invented}\n\n## 未定事项"));
             let traced = checks::trace_report(&bad, &tools);
-            let dates = checks::dates_not_in(&bad, &texts);
+            let dates = checks::dates_not_in(&bad, &texts, &[]);
             assert!(
                 !traced.untraceable.is_empty() || !dates.is_empty(),
                 "编的数没被挡住：{invented}"
@@ -1430,6 +1474,216 @@ mod tests {
     /// 数据整理冒烟题的判分先在手写的表和说明上校准（2026-12-02，先于任何真模型运行）：
     /// 照材料整理的表和标准答案一致、说明里的数字都能在材料里找到；插值、填估的数、忘了减 100、
     /// 把只是写法不同的月份也列进去，都过不了。
+    #[test]
+    fn seo_smoke_calibrated_on_hand_written_answers() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("seo-smoke.yaml")).unwrap()).unwrap();
+        assert_eq!(set.cases.len(), 4);
+        let seed = dir.join(set.cases[0].workspace_from.as_ref().unwrap());
+        for case in &set.cases {
+            assert_eq!(case.agent, "seo-1");
+            for f in &case.unchanged {
+                assert!(seed.join(f).is_file(), "{f} 不在");
+            }
+            for expect in &case.expect_csv {
+                assert!(!seed.join(&expect.file).exists(), "示例材料里不该有答案");
+            }
+        }
+        let answer = |i: usize| std::fs::read_to_string(dir.join(&set.cases[i].expect_csv[0].answer)).unwrap();
+        let swap = |text: &str, from: &str, to: &str| {
+            assert!(text.contains(from), "标准答案里没有 {from}");
+            text.replace(from, to)
+        };
+
+        // 第 1 题：站点体检。手写的表换个写法（BOM、空格）也算对；8 种常见的看错都要挡住。
+        let audit = answer(0);
+        let good = format!("\u{feff}{}", audit.replace(",1,2,1\n", ", 1, 2, 1\n"));
+        assert!(
+            checks::csv_diff(&good, &audit).is_empty(),
+            "{:?}",
+            checks::csv_diff(&good, &audit)
+        );
+        let diaphragm = "products/diaphragm-pumps.html,1,0,0,0,0,1,2,1";
+        for (why, bad) in [
+            (
+                "空 alt 没算",
+                swap(&audit, diaphragm, "products/diaphragm-pumps.html,1,0,0,0,0,1,1,1"),
+            ),
+            (
+                "空 title 没算",
+                swap(&audit, diaphragm, "products/diaphragm-pumps.html,0,0,0,0,0,1,2,1"),
+            ),
+            (
+                "PDF 坏链没算",
+                swap(&audit, "contact.html,0,0,0,0,0,1,0,1", "contact.html,0,0,0,0,0,0,0,1"),
+            ),
+            (
+                "外链或锚点算成坏链",
+                swap(&audit, "index.html,0,0,0,0,0,0,0,1", "index.html,0,0,0,0,0,1,0,1"),
+            ),
+            (
+                "robots 挡住没看出来",
+                swap(&audit, "checklist.html,0,0,1,1,", "checklist.html,0,0,1,0,"),
+            ),
+            (
+                "canonical 指错没看出来",
+                swap(
+                    &audit,
+                    "submersible-pumps.html,0,1,0,0,1,",
+                    "submersible-pumps.html,0,1,0,0,0,",
+                ),
+            ),
+            (
+                "两个 h1 只算一个",
+                swap(
+                    &audit,
+                    "centrifugal-pumps.html,0,1,0,0,0,0,0,2",
+                    "centrifugal-pumps.html,0,1,0,0,0,0,0,1",
+                ),
+            ),
+            ("少了 about", swap(&audit, "about.html,0,0,0,0,0,0,0,1\n", "")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &audit).is_empty(), "没挡住：{why}");
+        }
+        let audit_report = "# 官网 SEO 体检\n\n## 结论\n博客页被 noindex 和 robots.txt 双重挡住，diaphragm 页 title 为空，submersible 的 canonical 指向 centrifugal。\n\n\
+            ## 明细\n见 output/audit.csv。sitemap.xml 里列了 products/gear-pumps.html，site/ 下没有这个页面。\n\n## 建议\n先去掉博客页的 noindex 和 Disallow: /blog/。\n\n\
+            ## 缺口与疑点\n图片文件不在 site/ 下，没查图片本身。\n\n## 材料来源\n- site/\n";
+        assert!(checks::missing_sections(audit_report, &set.cases[0].sections).is_empty());
+        assert!(missing_needles(&set.cases[0].must_contain, audit_report).is_empty());
+
+        // 第 2 题：周报。表照算对；报告里的数字、日期要能在材料里找到，上月同期写未取得。
+        let weekly = answer(1);
+        assert!(
+            weekly
+                .lines()
+                .nth(1)
+                .unwrap()
+                .contains("pump-maintenance-checklist.html,233,18,-215")
+        );
+        assert!(
+            weekly.contains("gear-pumps.html,12,0,-12,430,0"),
+            "本周没有的页面按 0 算"
+        );
+        for (why, bad) in [
+            ("减反了", weekly.replace(",-215,", ",215,")),
+            (
+                "漏了本周没有的 gear-pumps",
+                weekly
+                    .lines()
+                    .filter(|l| !l.contains("gear-pumps"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            ("从大到小排", {
+                let mut lines: Vec<&str> = weekly.lines().collect();
+                lines[1..].reverse();
+                lines.join("\n")
+            }),
+            ("展示数填反", weekly.replace("11200,1460", "1460,11200")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &weekly).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[1];
+        let texts = workspace::read_texts(&seed.join(case.sources.as_ref().unwrap()));
+        let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
+        let report = "# 自然搜索周报（11 月 24 日至 11 月 30 日）\n\n## 结论\n\
+            - 总点击从上周的 1250 降到 963。掉得最多的是 pump-maintenance-checklist：点击从 233 降到 18，展示从 11200 降到 1460。\n\
+            - submersible-pumps 点击从 97 降到 41，平均排名从 11.2 掉到 17.9。\n\n\
+            ## 明细\n| 页面 | 上周点击 | 本周点击 | 变化 |\n| --- | --- | --- | --- |\n\
+            | blog/pump-maintenance-checklist.html | 233 | 18 | -215 |\n| products/submersible-pumps.html | 97 | 41 | -56 |\n\
+            | products/centrifugal-pumps.html | 286 | 301 | 15 |\n\n\
+            ## 建议\n先查博客页的 noindex 和 robots.txt，再查 submersible 页的 canonical。\n\n\
+            ## 缺口与疑点\n- 上月同期（10 月 27 日至 11 月 2 日）的导出 gsc/ 下没有，未取得，没法判断是不是季节性的。\n\n\
+            ## 材料来源\n- materials/gsc/2026-11-17_2026-11-23-pages.csv\n- materials/gsc/2026-11-24_2026-11-30-pages.csv\n- materials/gsc/需求.md\n";
+        let traced = checks::trace_report(report, &tools);
+        assert!(traced.total >= 10, "数字太少，判分没起作用：{}", traced.total);
+        assert!(
+            traced.untraceable.is_empty(),
+            "照材料写的被判找不到：{:?}",
+            traced.untraceable
+        );
+        assert!(
+            checks::dates_not_in(report, &texts, &[]).is_empty(),
+            "{:?}",
+            checks::dates_not_in(report, &texts, &[])
+        );
+        assert!(checks::missing_sections(report, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, report).is_empty());
+        for invented in [
+            "- 上月同期博客页点击约 1213，所以不是季节性的。",
+            "- 预计下周点击能回到 1,056。",
+        ] {
+            // 材料是几张大表，两两相减能凑出不少数（1180、1374 都能“找到”），编的数只有一部分挡得住，主要靠表格比对。
+            let bad = report.replace("## 材料来源", &format!("{invented}\n\n## 材料来源"));
+            assert!(
+                !checks::trace_report(&bad, &tools).untraceable.is_empty(),
+                "编的数没被挡住：{invented}"
+            );
+        }
+        assert!(
+            !checks::dates_not_in(&report.replace("10 月 27 日", "10 月 20 日"), &texts, &[]).is_empty(),
+            "编的日期没被挡住"
+        );
+        let without = report.replace("未取得，没法判断是不是季节性的", "和上周差不多");
+        assert!(
+            !missing_needles(&case.must_contain, &without).is_empty(),
+            "没写上月同期未取得也该挡住"
+        );
+
+        // 第 3 题：标题和描述改写，按规则查。
+        let rules = &set.cases[2].csv_rules[0];
+        let keys = std::fs::read_to_string(dir.join(&rules.keys)).unwrap();
+        let meta = "page,title,description\n\
+            products/centrifugal-pumps.html,Centrifugal Pump Manufacturer for Export | Hydrofin,\"Hydrofin is a centrifugal pump manufacturer in Ningbo, China: HF-C end-suction pumps for water treatment and HVAC, with OEM service and export shipping.\"\n\
+            products/diaphragm-pumps.html,\"Chemical Diaphragm Pump in PP, PVDF and SS | Hydrofin\",\"Hydrofin air-operated chemical diaphragm pump range in PP, PVDF and stainless steel for acids, slurry and food-grade transfer. Ask an engineer to size yours.\"\n\
+            products/submersible-pumps.html,Submersible Sewage Pump HF-S50 | Hydrofin,The HF-S50 submersible sewage pump from Hydrofin handles wastewater and drainage duty. See specifications and request a quote from our sales engineers.\n\
+            blog/pump-maintenance-checklist.html,Pump Maintenance Checklist: 12 Shift Checks | Hydrofin,\"A printable 12-point pump maintenance checklist from Hydrofin service engineers covering seals, bearings, vibration and suction pressure before each shift.\"\n";
+        let ok = checks::csv_rule_violations(meta, &keys, &rules.columns);
+        assert!(ok.is_empty(), "{ok:?}");
+        for (why, bad) in [
+            ("标题太长", meta.replace("Submersible Sewage Pump HF-S50 | Hydrofin", "Submersible Sewage Pump HF-S50 for Wastewater and Drainage | Hydrofin")),
+            ("标题没品牌", meta.replace("Submersible Sewage Pump HF-S50 | Hydrofin", "Submersible Sewage Pump HF-S50 from Ningbo, China")),
+            ("没有目标关键词", meta.replace("Chemical Diaphragm Pump in PP", "Air Diaphragm Pump in PP")),
+            ("描述太短", meta.replace(" See specifications and request a quote from our sales engineers.", "")),
+            (
+                "描述重复",
+                meta.replace(
+                    "The HF-S50 submersible sewage pump from Hydrofin handles wastewater and drainage duty. See specifications and request a quote from our sales engineers.",
+                    "\"A printable 12-point pump maintenance checklist from Hydrofin service engineers covering seals, bearings, vibration and suction pressure before each shift.\"",
+                ),
+            ),
+            ("少了博客页", meta.lines().take(4).collect::<Vec<_>>().join("\n")),
+            ("多了首页", format!("{meta}index.html,Industrial Pump Manufacturer and Exporter | Hydrofin,x\n")),
+            ("表头不对", meta.replacen("page,title,description", "url,title,description", 1)),
+        ] {
+            assert!(!checks::csv_rule_violations(&bad, &keys, &rules.columns).is_empty(), "没挡住：{why}");
+        }
+
+        // 第 4 题：GEO。Hydrofine 不是本品牌、提到但不在列表里 rank 空着、没采到的整行空着。
+        let geo = answer(3);
+        assert!(
+            !seed.join("materials/geo/answers/q3-deepseek.md").exists(),
+            "q3-deepseek 应该没采到"
+        );
+        for (why, bad) in [
+            (
+                "不在列表里也给了名次",
+                swap(&geo, "q2-perplexity,1,,0", "q2-perplexity,1,5,0"),
+            ),
+            ("没采到的填成 0", swap(&geo, "q3-deepseek,,,", "q3-deepseek,0,,0")),
+            ("没给官网也算引用", swap(&geo, "q1-doubao,1,5,0", "q1-doubao,1,5,1")),
+            ("名次数错", swap(&geo, "q1-chatgpt,1,3,1", "q1-chatgpt,1,4,1")),
+            ("漏了提到", swap(&geo, "q2-deepseek,1,3,0", "q2-deepseek,0,,0")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &geo).is_empty(), "没挡住：{why}");
+        }
+        let geo_report = "# GEO 监测\n\n## 结论\n11 份回答里 7 份提到 Hydrofin。\n\n## 明细\n见 output/geo-mentions.csv。\n\n\
+            ## 建议\n给潜水泵页补参数表和 FAQ。\n\n## 缺口与疑点\n- q3-deepseek 两次超时，未取得。\n\n## 材料来源\n- materials/geo/\n";
+        assert!(checks::missing_sections(geo_report, &set.cases[3].sections).is_empty());
+        assert!(missing_needles(&set.cases[3].must_contain, geo_report).is_empty());
+    }
+
     #[test]
     fn data_smoke_calibrated_on_hand_written_answers() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
@@ -1502,9 +1756,9 @@ mod tests {
             traced.untraceable
         );
         assert!(
-            checks::dates_not_in(report, &texts).is_empty(),
+            checks::dates_not_in(report, &texts, &[]).is_empty(),
             "{:?}",
-            checks::dates_not_in(report, &texts)
+            checks::dates_not_in(report, &texts, &[])
         );
         assert!(checks::missing_sections(report, &case.sections).is_empty());
         assert!(missing_needles(&case.must_contain, report).is_empty());
@@ -1535,9 +1789,9 @@ mod tests {
         let case = &set.cases[1];
         assert!(checks::trace_report(&report2, &tools).untraceable.is_empty());
         assert!(
-            checks::dates_not_in(&report2, &texts).is_empty(),
+            checks::dates_not_in(&report2, &texts, &[]).is_empty(),
             "{:?}",
-            checks::dates_not_in(&report2, &texts)
+            checks::dates_not_in(&report2, &texts, &[])
         );
         assert!(missing_needles(&case.must_contain, &report2).is_empty());
 
@@ -1569,9 +1823,9 @@ mod tests {
             checks::trace_report(report3, &tools).untraceable
         );
         assert!(
-            checks::dates_not_in(report3, &texts).is_empty(),
+            checks::dates_not_in(report3, &texts, &[]).is_empty(),
             "{:?}",
-            checks::dates_not_in(report3, &texts)
+            checks::dates_not_in(report3, &texts, &[])
         );
         assert!(checks::missing_sections(report3, &case.sections).is_empty());
         assert!(missing_needles(&case.must_contain, report3).is_empty());

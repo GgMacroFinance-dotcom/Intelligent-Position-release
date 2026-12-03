@@ -1,0 +1,8 @@
+page,title_missing,desc_duplicate,noindex,robots_blocked,canonical_wrong,broken_links,img_no_alt,h1_count
+about.html,0,0,0,0,0,0,0,1
+blog/pump-maintenance-checklist.html,0,0,1,1,0,1,1,1
+contact.html,0,0,0,0,0,1,0,1
+index.html,0,0,0,0,0,0,0,1
+products/centrifugal-pumps.html,0,1,0,0,0,0,0,2
+products/diaphragm-pumps.html,1,0,0,0,0,1,2,1
+products/submersible-pumps.html,0,1,0,0,1,0,0,1
