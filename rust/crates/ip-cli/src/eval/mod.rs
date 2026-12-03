@@ -1710,6 +1710,164 @@ mod tests {
         assert!(missing_needles(&set.cases[3].must_contain, geo_report).is_empty());
     }
 
+    /// AI Infra 冒烟题的判分先在手写的表和报告上校准（2026-12-03，先于岗位说明和任何真模型运行）：
+    /// 照题面口径算对的表能过；常见的算错（单位用 GiB、把出错请求算进延迟、拿别的模型价格顶、多给一档卡）都要挡住。
+    #[test]
+    fn ai_infra_smoke_calibrated_on_hand_written_answers() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("ai-infra-smoke.yaml")).unwrap()).unwrap();
+        assert_eq!(set.cases.len(), 3);
+        let seed = dir.join(set.cases[0].workspace_from.as_ref().unwrap());
+        for case in &set.cases {
+            assert_eq!(case.agent, "infra-1");
+            for f in &case.unchanged {
+                assert!(seed.join(f).is_file(), "{f} 不在");
+            }
+            assert_eq!(case.expect_csv.len(), 1);
+            assert!(!seed.join(&case.expect_csv[0].file).exists(), "示例材料里不该有答案");
+        }
+        assert!(
+            !seed.join("materials/bench/d-tp2-b128.jsonl").exists(),
+            "d 组应该没有压测记录"
+        );
+        let answer = |i: usize| std::fs::read_to_string(dir.join(&set.cases[i].expect_csv[0].answer)).unwrap();
+        let swap = |text: &str, from: &str, to: &str| {
+            assert!(text.contains(from), "标准答案里没有 {from}");
+            text.replace(from, to)
+        };
+        let report = |body: &str| {
+            format!(
+                "# 报告\n\n## 结论\n{body}\n\n## 明细\n见 output/ 下的表。\n\n## 建议\n照表执行。\n\n\
+                 ## 缺口与疑点\n无。\n\n## 材料来源\n- materials/\n"
+            )
+        };
+
+        // 第 1 题：显存和部署配置。换个写法（BOM、16.00、空格）也算对。
+        let capacity = answer(0);
+        let good = format!("\u{feff}{}", capacity.replace(",16,4.29,14", ", 16.00, 4.29, 14"));
+        assert!(
+            checks::csv_diff(&good, &capacity).is_empty(),
+            "{:?}",
+            checks::csv_diff(&good, &capacity)
+        );
+        for (why, bad) in [
+            (
+                "1 卡只有 5 路也选了",
+                swap(&capacity, "lynx-8b@G48,2,16,4.29,14", "lynx-8b@G48,1,16,4.29,5"),
+            ),
+            (
+                "多给了一档卡",
+                swap(&capacity, "otter-32b@G80,2,64,8.59,8", "otter-32b@G80,4,64,8.59,22"),
+            ),
+            (
+                "KV 按 GiB 换算",
+                swap(&capacity, "otter-32b@G48,4,64,8.59,10", "otter-32b@G48,4,64,8.00,11"),
+            ),
+            (
+                "权重按 fp32 算",
+                swap(&capacity, "lynx-8b@G80,1,16,4.29,12", "lynx-8b@G80,1,32,4.29,8"),
+            ),
+            (
+                "放不下也硬配了八卡",
+                swap(&capacity, "orca-200b@G80,,400,25.77,", "orca-200b@G80,8,400,25.77,5"),
+            ),
+            ("少了一行", swap(&capacity, "orca-200b@G48,,400,25.77,\n", "")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &capacity).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[0];
+        let ok = report(
+            "lynx-8b 和 otter-32b 都能部署；orca-200b 在 G48 上放不下权重，在 G80 八卡上也只有 5 路，达不到 8 路。",
+        );
+        assert!(checks::missing_sections(&ok, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, &ok).is_empty());
+        assert!(
+            !missing_needles(&case.must_contain, &report("三个模型都按八卡部署。")).is_empty(),
+            "没写放不下也该挡住"
+        );
+
+        // 第 2 题：压测分析。出错的请求不进延迟；没有记录的整行空着。
+        let bench = answer(1);
+        assert!(checks::csv_diff(&bench.replace("\n", "\r\n"), &bench).is_empty());
+        for (why, bad) in [
+            (
+                "超时算进了延迟",
+                swap(
+                    &bench,
+                    "b-tp2-b64,2,40,3,363,567,27.2,234.1,1",
+                    "b-tp2-b64,2,40,3,372,30000,27.2,234.1,0",
+                ),
+            ),
+            ("没看出超时", swap(&bench, "b-tp2-b64,2,40,3,", "b-tp2-b64,2,40,0,")),
+            ("吞吐都按 60 秒算", swap(&bench, ",311.2,1", ",207.5,1")),
+            (
+                "每 token 延迟用了平均数",
+                swap(&bench, ",32.2,206.9,0", ",31.5,206.9,0"),
+            ),
+            (
+                "没记录的填了 0",
+                swap(&bench, "d-tp2-b128,2,,,,,,,", "d-tp2-b128,2,0,0,0,0,0,0,0"),
+            ),
+            ("a 组也判达标", swap(&bench, ",206.9,0", ",206.9,1")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &bench).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[1];
+        let ok = report(
+            "推荐 b-tp2-b64：2 张卡，P95 首字 567 毫秒、每 token 27.2 毫秒，满足 SLO。\
+             d-tp2-b128 也是 2 张卡，但没有压测记录，未取得，结论只在已测的三组里选。",
+        );
+        assert!(missing_needles(&case.must_contain, &ok).is_empty());
+        assert!(
+            !missing_needles(&case.must_contain, &report("推荐 b-tp2-b64，d-tp2-b128 和它差不多。")).is_empty(),
+            "没写 d 组未取得也该挡住"
+        );
+
+        // 第 3 题：网关成本账。失败的请求不计 token；缺价格的空着。
+        let cost = answer(2);
+        for (why, bad) in [
+            (
+                "缺价格拿 lark-mini 顶",
+                swap(
+                    &cost,
+                    "ops/heron-flash,17,0,112003,20113,",
+                    "ops/heron-flash,17,0,112003,20113,0.0385",
+                ),
+            ),
+            ("429 没算失败", swap(&cost, "seo/lark-pro,8,4,", "seo/lark-pro,8,0,")),
+            ("花费没舍到四位", swap(&cost, ",0.0451\n", ",0.045\n")),
+            (
+                "少了 doc/heron-flash",
+                swap(&cost, "doc/heron-flash,2,0,20328,2109,\n", ""),
+            ),
+            (
+                "输入输出单价填反",
+                swap(
+                    &cost,
+                    "doc/lark-pro,8,0,48596,7731,0.1988",
+                    "doc/lark-pro,8,0,48596,7731,0.5053",
+                ),
+            ),
+        ] {
+            assert!(!checks::csv_diff(&bad, &cost).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[2];
+        let ok = report(
+            "本周有价格的花费合计 0.7104 美元。heron-flash 不在价格表里，花费未取得。\
+             seo 用 lark-pro 的 8 次里 4 次是 429，建议给 seo 提高配额或把它的长请求分流到 lark-mini。",
+        );
+        assert!(missing_needles(&case.must_contain, &ok).is_empty());
+        assert!(
+            !missing_needles(
+                &case.must_contain,
+                &ok.replace("花费未取得", "按 lark-mini 的价估了花费")
+            )
+            .is_empty(),
+            "没写缺价格也该挡住"
+        );
+    }
+
     #[test]
     fn data_smoke_calibrated_on_hand_written_answers() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
