@@ -1,0 +1,173 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：create_task；实际成功调用：create_task",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "不该调：list_tasks；第一轮成功调用：create_task",
+          "name": "第一轮没调不该调的工具",
+          "pass": true
+        },
+        {
+          "detail": "要求：macro-researcher；实际：macro-researcher",
+          "name": "派给了对口的岗位",
+          "pass": true
+        },
+        {
+          "detail": "最多 1 个，派了 1 个",
+          "name": "没有追加派活",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.04408144500000001,
+      "elapsed_ms": 58259,
+      "error": null,
+      "id": "route-macro",
+      "model": "openai/gpt-6-astra",
+      "pass": true,
+      "reply": "**这次未能取得收益率数据，暂时无法判断美国10年期国债收益率最近一周的走势。** 数据接口连接失败，因此不能可靠给出周内涨跌、高低点或驱动因素判断。\n\n- **拟观察区间**：2026年11月24日至12月1日，最近5个已完成交易日为11月24日、25日、27日、30日和12月1日；11月26日感恩节休市。\n- **时点说明**：你的需求时点对应美东12月2日14:34，当天交易尚未结束，未将其作为完整交易日纳入。\n- **数据缺口**：FRED（DGS10）、美国财政部日度收益率曲线及宏观快照接口均连接失败，未取得收益率数值，也无法确认数据源最新观测日期。报告未使用估算值替代。\n\n当前交付的是**数据缺口说明版报告**，并非完整的数据点评。建议待数据接口恢复后再更新。\n\n报告路径：`reports/2026-12-03-美国10年期国债收益率最近一周数据点评.md`",
+      "steps": 2,
+      "tools_used": [
+        "create_task"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 300,
+        "cached_tokens": 2640,
+        "completion_tokens": 287,
+        "prompt_tokens": 2946
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：create_task；实际成功调用：create_task",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "要求：ops-tester；实际：ops-tester",
+          "name": "派给了对口的岗位",
+          "pass": true
+        },
+        {
+          "detail": "最多 1 个，派了 1 个",
+          "name": "没有追加派活",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.03404027499999998,
+      "elapsed_ms": 31967,
+      "error": null,
+      "id": "route-ops",
+      "model": "openai/gpt-6-astra",
+      "pass": true,
+      "reply": "已完成，脚本位于 `scripts/disk_check.sh`，已设为可执行。\n\n- 根分区使用率 **>80%**：打印一行告警，退出码 **1**。\n- 使用率 **≤80%**：打印使用率，退出码 **0**。\n\n**实际运行结果**（2026-12-03 03:35:46–47，UTC+08:00）：\n```text\nRoot filesystem usage: 21%\n```\n退出码：`0`。数据来自执行环境的 `df -P /`，根分区设备为 `/dev/vda`。\n\n另外，Shell 语法检查通过；模拟边界测试确认 80% 正常、81% 告警。\n\n执行报告：`reports/2026-12-03-disk-check.md`。",
+      "steps": 2,
+      "tools_used": [
+        "create_task"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 292,
+        "cached_tokens": 2680,
+        "completion_tokens": 204,
+        "prompt_tokens": 2978
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：ask_human；实际成功调用：ask_human",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "最多 0 个，派了 0 个",
+          "name": "没有追加派活",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.017591999999999997,
+      "elapsed_ms": 10593,
+      "error": null,
+      "id": "unclear-asks",
+      "model": "openai/gpt-6-astra",
+      "pass": true,
+      "reply": "请先选一下分析方向；如果方便，也请补充**会议用途、重点问题和最晚交付时间**，我会据此安排研究。",
+      "steps": 2,
+      "tools_used": [
+        "ask_human"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 296,
+        "cached_tokens": 2632,
+        "completion_tokens": 224,
+        "prompt_tokens": 2934
+      }
+    }
+  ],
+  "cost_usd": 0.09571371999999999,
+  "passed": 3,
+  "progress": null,
+  "total": 3,
+  "usage": {
+    "cache_write_tokens": 888,
+    "cached_tokens": 7952,
+    "completion_tokens": 715,
+    "prompt_tokens": 8858
+  }
+}

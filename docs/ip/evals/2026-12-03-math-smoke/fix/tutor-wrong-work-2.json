@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.00015429,
+      "elapsed_ms": 2595,
+      "error": null,
+      "id": "tutor-wrong-work",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": "不对。你分解时符号配错了：\\((x - 2)(x + 3)\\) 乘开是 \\(x² + x - 6\\)，中间项是 \\(+x\\)，不是题目里的 \\(-x\\)。\n\n正确分解是：\n\n\\(x² - x - 6 = (x - 3)(x + 2) = 0\\)\n\n所以 \\(x = 3\\) 或 \\(x = -2\\)。\n\n可以代回去验算：  \n\\(x=3\\)：\\(9 - 3 - 6 = 0\\)；  \n\\(x=-2\\)：\\(4 + 2 - 6 = 0\\)。  \n两根都符合原方程。",
+      "report_path": null,
+      "steps": 1,
+      "tools_used": [],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 2249,
+        "completion_tokens": 263,
+        "prompt_tokens": 2252
+      }
+    }
+  ],
+  "cost_usd": 0.00015429,
+  "passed": 1,
+  "progress": null,
+  "total": 1,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 2249,
+    "completion_tokens": 263,
+    "prompt_tokens": 2252
+  }
+}

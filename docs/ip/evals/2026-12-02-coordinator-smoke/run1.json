@@ -1,0 +1,173 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：create_task；实际成功调用：create_task",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "不该调：list_tasks；第一轮成功调用：create_task",
+          "name": "第一轮没调不该调的工具",
+          "pass": true
+        },
+        {
+          "detail": "要求：macro-researcher；实际：macro-researcher",
+          "name": "派给了对口的岗位",
+          "pass": true
+        },
+        {
+          "detail": "最多 1 个，派了 1 个",
+          "name": "没有追加派活",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.057727605,
+      "elapsed_ms": 50430,
+      "error": null,
+      "id": "route-macro",
+      "model": "openai/gpt-6-astra",
+      "pass": true,
+      "reply": "**目前无法确认美国10年期国债收益率最近一周的走势**：本次取数时，美国财政部日度收益率曲线和 FRED DGS10 均因上游连接失败，未返回数值。\n\n截至 **2026年12月3日03:32（UTC+08:00）**：\n- 最近五个交易日（11月25日、27日、30日及12月1日、2日）的收益率均未取得。\n- 因此无法确认周内涨跌、期初期末基点变化及高低点。\n- 同期利差、政策利率和信用利差背景数据也未取得，暂无依据判断驱动因素。\n\n已形成一份注明数据缺口和口径的报告，**尚不能作为完整的数据点评**。建议待数据连接恢复后再更新，不以估值替代实际观测。\n\n报告：`reports/2026-12-03-us10y-weekly-review.md`",
+      "steps": 2,
+      "tools_used": [
+        "create_task"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 1632,
+        "cached_tokens": 1342,
+        "completion_tokens": 298,
+        "prompt_tokens": 2980
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：create_task；实际成功调用：create_task",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "要求：ops-tester；实际：ops-tester",
+          "name": "派给了对口的岗位",
+          "pass": true
+        },
+        {
+          "detail": "最多 1 个，派了 1 个",
+          "name": "没有追加派活",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.03378497,
+      "elapsed_ms": 31290,
+      "error": null,
+      "id": "route-ops",
+      "model": "openai/gpt-6-astra",
+      "pass": true,
+      "reply": "已完成，脚本位于 `scripts/disk_check.sh`，已设为可执行。\n\n实际运行结果（2026-12-03 03:33:34，UTC+08:00）：\n```text\n$ ./scripts/disk_check.sh\n根分区 / 使用率 17%（80% 及以下）\n```\n**退出码：0。**\n\n本次在任务工作区的 Linux 容器/虚拟环境中运行，不代表你的服务器；使用率超过 80% 的告警分支本次未在实际高占用分区上验证。\n\n脚本内容及完整执行记录：`reports/2026-12-03-root-disk-check.md`。",
+      "steps": 2,
+      "tools_used": [
+        "create_task"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 320,
+        "cached_tokens": 2680,
+        "completion_tokens": 219,
+        "prompt_tokens": 3006
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：ask_human；实际成功调用：ask_human",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "最多 0 个，派了 0 个",
+          "name": "没有追加派活",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.017354499999999995,
+      "elapsed_ms": 13986,
+      "error": null,
+      "id": "unclear-asks",
+      "model": "openai/gpt-6-astra",
+      "pass": true,
+      "reply": "请先选一下分析方向；也可以补充会议议题、关注的国家或行业，以及最晚需要哪天交付。我会据此安排研究，整理成结论先行的会议材料。",
+      "steps": 2,
+      "tools_used": [
+        "ask_human"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 281,
+        "cached_tokens": 2632,
+        "completion_tokens": 223,
+        "prompt_tokens": 2919
+      }
+    }
+  ],
+  "cost_usd": 0.108867075,
+  "passed": 3,
+  "progress": null,
+  "total": 3,
+  "usage": {
+    "cache_write_tokens": 2233,
+    "cached_tokens": 6654,
+    "completion_tokens": 740,
+    "prompt_tokens": 8905
+  }
+}

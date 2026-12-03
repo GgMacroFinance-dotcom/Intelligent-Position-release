@@ -1,0 +1,77 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：create_task；实际成功调用：create_task",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "不该调：list_tasks；第一轮成功调用：create_task",
+          "name": "第一轮没调不该调的工具",
+          "pass": true
+        },
+        {
+          "detail": "要求：macro-researcher；实际：macro-researcher",
+          "name": "派给了对口的岗位",
+          "pass": true
+        },
+        {
+          "detail": "最多 1 个，派了 1 个",
+          "name": "没有追加派活",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复了",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "回复里有要求的内容",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.05464028999999998,
+      "elapsed_ms": 64362,
+      "error": null,
+      "id": "route-macro",
+      "model": "openai/gpt-6-astra",
+      "pass": true,
+      "reply": "**就已取得的数据看，美国10年期国债收益率先降后升，整体近乎持平：11月23日至30日由4.92%升至4.93%，累计上行1个基点。** 但最新数据仅到11月30日，不能据此代表截至提问时点的完整最近一周走势。\n\n| 指标 | 收益率 | 观测日期 |\n|---|---:|---|\n| 区间起点 | 4.92% | 2026-11-23 |\n| 区间低点 | 4.85% | 2026-11-25 |\n| 区间高点 | 4.94% | 2026-11-27 |\n| 最新可得值 | 4.93% | 2026-11-30 |\n\n**数据点评**\n- **先下后上，净变动有限。** 区间高低差为9个基点，最新值接近区间高点，前期收益率下行已基本回吐。\n- **尚不足以判断趋势性上行。** 起止仅上涨1个基点，更接近区间波动；目前也没有足够证据将走势归因于某项经济数据或政策预期。\n\n**来源及局限：** FRED DGS10日度序列；以上区间包含最新五个非缺失观测。取数截止时点为2026-12-03 03:37（UTC+08:00）。工具未返回12月1日、2日数据，11月26日为缺失值，也未取得可核实盘中值；美国财政部曲线接口返回404，未取得该来源数据。\n\n完整报告：`reports/2026-12-03-US10Y-yield-weekly-review.md`",
+      "steps": 2,
+      "tools_used": [
+        "create_task"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 333,
+        "cached_tokens": 2640,
+        "completion_tokens": 318,
+        "prompt_tokens": 2979
+      }
+    }
+  ],
+  "cost_usd": 0.05464028999999998,
+  "passed": 1,
+  "progress": null,
+  "total": 1,
+  "usage": {
+    "cache_write_tokens": 333,
+    "cached_tokens": 2640,
+    "completion_tokens": 318,
+    "prompt_tokens": 2979
+  }
+}
