@@ -58,6 +58,7 @@
 | D-7 | 定时任务那一轮失败时重试三次，还失败才通知人（维护者 2026-12-02 定，m2-spec D-63） | 代码已做，只在假模型上测过；部署到 mobius 等维护者，见 [#164](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/164) |
 | D-8 | 第三个岗位“文档写作”：照材料写周报、会议纪要。岗位说明、冒烟评测 `evals/doc-smoke.yaml` 已做，`gpt-6-luna` 两遍 2/2（[记录](evals/2026-12-02-doc-smoke/README.md)）；还差完整链路和写进主页 | 进行中，见 [#173](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/173) |
 | D-9 | 第四个岗位“数据整理”：清洗、合并已有的表，核对几份表对不上的地方，不编数。岗位说明、冒烟评测 `evals/data-smoke.yaml` 已做，`gpt-6-luna` 两遍 6 张表都对，按跑前定的判分 1/3（没过的都是判分的毛病，[记录](evals/2026-12-02-data-smoke/README.md)）；判分怎么改等维护者定，还差完整链路和写进主页 | 进行中，见 [#176](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/176) |
+| D-12 | 新岗位“法律助理”（企业法务方向）：合同台账、到期和续约提醒、条款摘录，不给法律意见、判断转人（[JD 调研](legal-assistant-jd-research.md)）。冒烟评测 `evals/legal-smoke.yaml` 2 题和判分已先定好，岗位说明已写；还差 `gpt-6-luna` 真跑、完整链路和写进主页 | 进行中，见 [#184](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/184) |
 | D-6 | 存储层改用 PostgreSQL：代码已做完，剩 mobius 生产主机迁移 | 等人，见 [#132](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/132) |
 
 ## E. 已知的小问题
