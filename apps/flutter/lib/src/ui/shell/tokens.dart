@@ -7,6 +7,8 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../skin/skin.dart';
+
 /// 一套颜色。浅色和深色各一份，挂在 ThemeData.extensions 上，用 `Shell.of(context)` 取。
 @immutable
 class Shell extends ThemeExtension<Shell> {
@@ -242,11 +244,14 @@ abstract final class Sizes {
 }
 
 /// 浅色、深色两套主题。字体先用系统的（macOS 苹方、Windows 微软雅黑），字重不加粗。
-ThemeData shellTheme(Brightness brightness) =>
-    _themeFor(brightness == Brightness.light ? Shell.light : Shell.dark, brightness);
+/// 配色跟着主题皮肤（lib/src/ui/skin/）：天穹就是原来的浅色、深色。
+ThemeData shellTheme(Brightness brightness) => _themeFor(shellFor(appSkin.value, brightness), brightness);
 
 /// 桌面浮空窗口与左上角小组件共用的 Liquid Glass 主题（深色模式下也保持清透玻璃质感）。
-ThemeData glassTheme() => _themeFor(Shell.glass, Brightness.light);
+/// 每套皮肤只建一次，换皮肤后下一次 build 取到新的。
+ThemeData glassTheme() =>
+    _glassThemes.putIfAbsent(appSkin.value, () => _themeFor(glassFor(appSkin.value), Brightness.light));
+final _glassThemes = <AppSkin, ThemeData>{};
 
 /// 兼容旧名：统一指向 Liquid Glass 主题。
 ThemeData ivoryTheme() => glassTheme();

@@ -1123,4 +1123,18 @@ const Map<String, String> en = {
   '返回': 'Back',
   '设置': 'Settings',
   '打开左栏': 'Open sidebar',
+  // 主题皮肤（lib/src/ui/skin/）。
+  '主题皮肤': 'Skin',
+  '天穹': 'Sky dome',
+  '音符': 'Music notes',
+  '小机器人': 'Little robots',
+  '塔罗牌': 'Tarot',
+  '动漫人物': 'Anime friends',
+  '古希腊神话': 'Greek myths',
+  '文艺复兴的天空和字符画星球（默认）': 'Renaissance sky and ASCII-art planets (default)',
+  '五线谱和音符，幕僚长是高音谱号': 'Staves and notes; the chief of staff is a treble clef',
+  '电路板和一群小机器人': 'A circuit board and a crew of little robots',
+  '星夜和塔罗牌，员工是一张张牌': 'A starry night; each agent is a tarot card',
+  '粉色天空和原创动漫小人': 'A pink sky and original chibi characters',
+  '爱琴海、大理石柱和神话人物': 'The Aegean, marble columns and mythic figures',
 };

@@ -288,7 +288,7 @@ class _LiquidGlass extends StatelessWidget {
   }
 }
 
-final _glassTheme = glassTheme();
+ThemeData get _glassTheme => glassTheme();
 
 /// macOS 标志性的红 / 黄 / 绿三灯，每颗灯实时反映对应紧急度是否有事项，点击可直达该分组。
 class _TrafficLights extends StatelessWidget {

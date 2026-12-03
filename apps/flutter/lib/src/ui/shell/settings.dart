@@ -12,6 +12,7 @@ import '../admin/rules_page.dart';
 import '../admin/schedules_page.dart';
 import '../common.dart';
 import '../me_page.dart';
+import '../skin/skin_picker.dart';
 import 'tokens.dart';
 
 enum SettingsTab { general, notify, appearance, devices, schedules, memory, rules, about }
@@ -496,6 +497,10 @@ class _AppearancePane extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+          SettingsGroup(
+            title: tr('主题皮肤'),
+            children: const [Padding(padding: EdgeInsets.symmetric(vertical: 8), child: SkinPicker())],
           ),
         ],
       ),
