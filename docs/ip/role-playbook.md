@@ -144,7 +144,7 @@
 
 给以后的岗位：铺进员工工作目录的材料里不要写“埋了哪些问题”，出题思路写在评测集的注释里（员工看不到）。要读很多文件的题，岗位说明里写明用 shell 一次读完，每轮只有 16 步，一份一步不够用。
 
-## 法律助理现在走到哪
+## 第七个岗位“法律助理”现在走到哪
 
 维护者 2026-12-03 定做法律助理，首版只做企业法务方向（[#184](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/184)，[JD 调研](legal-assistant-jd-research.md)）。
 
