@@ -988,7 +988,7 @@ async fn workspace_checks(
             });
             result.untraceable = traced.untraceable;
             result.computed = traced.computed;
-            let dates = checks::dates_not_in(&report, &texts);
+            let dates = checks::dates_not_in(&report, &texts, &checks::today_dates(ip_core::now_ms()));
             result.checks.push(Check {
                 name: "日期能在材料里找到",
                 pass: dates.is_empty(),
@@ -1330,9 +1330,9 @@ mod tests {
             traced.untraceable
         );
         assert!(
-            checks::dates_not_in(good, &texts).is_empty(),
+            checks::dates_not_in(good, &texts, &[]).is_empty(),
             "{:?}",
-            checks::dates_not_in(good, &texts)
+            checks::dates_not_in(good, &texts, &[])
         );
         assert!(checks::missing_sections(good, &case.sections).is_empty());
         assert!(missing_needles(&case.must_contain, good).is_empty());
@@ -1347,7 +1347,7 @@ mod tests {
         ] {
             let bad = good.replace("## 未定事项", &format!("{invented}\n\n## 未定事项"));
             let traced = checks::trace_report(&bad, &tools);
-            let dates = checks::dates_not_in(&bad, &texts);
+            let dates = checks::dates_not_in(&bad, &texts, &[]);
             assert!(
                 !traced.untraceable.is_empty() || !dates.is_empty(),
                 "编的数没被挡住：{invented}"
@@ -1488,9 +1488,9 @@ mod tests {
             traced.untraceable
         );
         assert!(
-            checks::dates_not_in(report, &texts).is_empty(),
+            checks::dates_not_in(report, &texts, &[]).is_empty(),
             "{:?}",
-            checks::dates_not_in(report, &texts)
+            checks::dates_not_in(report, &texts, &[])
         );
         assert!(checks::missing_sections(report, &case.sections).is_empty());
         assert!(missing_needles(&case.must_contain, report).is_empty());
@@ -1506,7 +1506,7 @@ mod tests {
             );
         }
         assert!(
-            !checks::dates_not_in(&report.replace("10 月 27 日", "10 月 20 日"), &texts).is_empty(),
+            !checks::dates_not_in(&report.replace("10 月 27 日", "10 月 20 日"), &texts, &[]).is_empty(),
             "编的日期没被挡住"
         );
         let without = report.replace("未取得，没法判断是不是季节性的", "和上周差不多");
@@ -1640,9 +1640,9 @@ mod tests {
             traced.untraceable
         );
         assert!(
-            checks::dates_not_in(report, &texts).is_empty(),
+            checks::dates_not_in(report, &texts, &[]).is_empty(),
             "{:?}",
-            checks::dates_not_in(report, &texts)
+            checks::dates_not_in(report, &texts, &[])
         );
         assert!(checks::missing_sections(report, &case.sections).is_empty());
         assert!(missing_needles(&case.must_contain, report).is_empty());
@@ -1673,9 +1673,9 @@ mod tests {
         let case = &set.cases[1];
         assert!(checks::trace_report(&report2, &tools).untraceable.is_empty());
         assert!(
-            checks::dates_not_in(&report2, &texts).is_empty(),
+            checks::dates_not_in(&report2, &texts, &[]).is_empty(),
             "{:?}",
-            checks::dates_not_in(&report2, &texts)
+            checks::dates_not_in(&report2, &texts, &[])
         );
         assert!(missing_needles(&case.must_contain, &report2).is_empty());
 
@@ -1707,9 +1707,9 @@ mod tests {
             checks::trace_report(report3, &tools).untraceable
         );
         assert!(
-            checks::dates_not_in(report3, &texts).is_empty(),
+            checks::dates_not_in(report3, &texts, &[]).is_empty(),
             "{:?}",
-            checks::dates_not_in(report3, &texts)
+            checks::dates_not_in(report3, &texts, &[])
         );
         assert!(checks::missing_sections(report3, &case.sections).is_empty());
         assert!(missing_needles(&case.must_contain, report3).is_empty());
