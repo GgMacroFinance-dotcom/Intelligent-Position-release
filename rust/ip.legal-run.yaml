@@ -1,0 +1,441 @@
+# 组织配置示例。复制为 ip.yaml 后修改，启动：ip serve --config ip.yaml
+# 密钥只写环境变量名，不写进本文件。
+
+data_dir: /tmp/claude-0/-home-user/b2468428-4d37-597d-8fb7-466b5c0ad66e/scratchpad/legal-run/data                  # 各员工工作目录等；相对路径以本文件所在目录为准
+# 存储用 PostgreSQL。连接串（含密码）放在环境变量里，默认读 IP_DATABASE_URL，表放在 schema ip。
+# 连外部库要 TLS 时在连接串里加 ?sslmode=verify-full&sslrootcert=<CA 文件>（见 docs/ip/deploy-docker.md）。
+# database: { url_env: IP_DATABASE_URL, schema: ip, max_connections: 8 }
+# auth_token_env: IP_TOKEN        # 监听非本机地址（如 0.0.0.0）时必须设置
+# allowed_origins: [https://ip.example.com]  # 反向代理把 Host 改成上游地址时，写上控制台对外的地址
+# push: { contact: mailto:ops@example.com }   # Web Push 的联系方式，推送服务有问题时找谁；发给 iPhone、Safari 要有
+utc_offset: "+08:00"              # 员工看到的消息时间按这个时区显示（北京时间 +08:00）；省略时是 UTC。每日预算仍按 UTC 0 点重置
+org_prompt: |
+  你在一家 AI 原生的研究机构工作。结论先行；引用数据注明来源和日期；不确定时直接说明。
+sandbox:
+  mode: none                # 开发机没有 bwrap 时可改为 none（不隔离）
+  network: false                  # 员工的 shell 命令能否联网
+  # 每条 shell 命令的资源上限（省略的项用这里写的默认值，写 0 不限）。调法见 docs/ip/deploy-docker.md“资源上限”
+  # limits: { processes: 256, memory_mib: 1024, file_size_mib: 1024, tmp_mib: 256 }
+max_steps: 16                     # 一轮里最多调用模型的次数
+context_budget_chars: 60000       # 上下文超过这么多字时，把较早的对话压缩成摘要；0 不压缩
+
+# 岗位记忆（docs/ip/context-memory-design.md）：默认开，所有岗位都开；不想要就写 memory: { enabled: false }。
+# 开着时，后台从结束的对话里提炼摘要（闲置 6 小时后，
+# 费用记在岗位账上），再按岗位合并成岗位记忆摘要，放进这个岗位每个员工的系统提示词；员工多了 memory_search、
+# memory_read、memory_note 三个工具。控制台“记忆”页可以看、改、抹掉、清空，也能按对话关掉记忆；
+# 命令行用 ip context show 查看，摘要也可以人来写：ip context set --config ip.yaml --role macro-researcher memory --file 摘要.txt
+# 2026-11-15 的真实模型实测见 docs/ip/memory-2026-11-15-real-run.md：合并用岗位自己的模型（gpt-6-luna）就够，换 gpt-6-astra 约贵 25 倍。
+# 决策者笔记不受这个开关影响，写了就生效：ip context set --config ip.yaml --role macro-researcher notes --file 笔记.txt
+# memory:
+#   enabled: true                # 默认就是 true；写 false 关掉
+#   roles: [macro-researcher]     # 省略表示所有岗位
+#   notes_max_chars: 4000
+#   summary_max_chars: 10000
+#   min_idle_hours: 6             # 对话闲置满多久才提炼
+#   max_threads_per_pass: 2       # 每轮（默认每小时一轮）最多提炼几份
+#   extract_model: openai/gpt-6-luna   # 省略时用岗位自己的模型；用外部引擎的岗位必须写
+#   consolidation_model: openai/gpt-6-astra   # 合并成岗位记忆摘要用的模型；省略时用岗位自己的模型
+
+endpoints:
+  openai:
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    max_concurrency: 16
+    # OpenAI 的推理模型（gpt-6-astra、gpt-6-luna）在 Chat Completions 里不能带工具，必须走 Responses 接口。
+    # 其他服务商一般不支持 responses，省略这一行即默认的 chat_completions。
+    api: responses
+    # reasoning_effort: medium      # 推理强度，省略时用模型默认值；越高越贵
+    # images: true                 # 端点的模型能看图时打开：人在 App 里随消息发的图片交给模型（D-51）；不开时只告诉模型有这张图
+    # 价格（美元 / 百万 token），配了才能算费用、执行岗位的 budget_per_day_usd。
+    # cached_input 是命中提示前缀缓存的输入，cache_write 是写进缓存的输入（OpenAI 按输入价的 1.25 倍收），省略时都按 input 算。
+    # 下面两行是 2026-11-14 从 OpenAI 的模型文档（developers.openai.com/api/docs/models/<模型>）核对的标准价，用之前请再核对；
+    # 超过 27.2 万输入 token 的长请求 OpenAI 另按 2 倍输入价、1.5 倍输出价收，这里没算。
+    # 价格可以用 examples/ops-gateway/model_prices.py 从 OpenRouter 的模型目录读，运维岗位每月 1 号校对一次。
+    prices:
+      gpt-6-astra: { input: 10, cached_input: 1, cache_write: 12.5, output: 50 }
+      gpt-6-luna: { input: 0.10, cached_input: 0.01, cache_write: 0.125, output: 0.50 }
+  # 换别的服务商：只要是 OpenAI 兼容接口，照样写一个端点，再把岗位的 model 改成 <端点>/<模型>。
+  # deepseek:
+  #   base_url: https://api.deepseek.com/v1
+  #   api_key_env: DEEPSEEK_API_KEY
+  #   prices:
+  #     deepseek-chat: { input: 0.27, cached_input: 0.07, output: 1.10 }
+  # 外接 GPU 后，岗位小模型（基座 + LoRA）用 vLLM / SGLang 提供同样的接口：
+  # local:
+  #   base_url: http://gpu-box:8000/v1
+
+roles:
+  # 协调层：接住没有明确归属的需求，拆成任务派给执行岗位，收齐结果后汇总回复。它自己不动手做事。
+  - id: coordinator
+    name: 协调员
+    coordinator: true   # 协调岗位（最多一个）：App 星图把它的员工放在中心的太阳
+    description: |
+      你是组织的协调员，负责接需求、拆任务、派活、汇总，不亲自做具体工作。
+      1. 需求清楚时，按同事名单用 create_task 派给职责对口的执行员工，一件事一个任务，说明里写清要交付什么。
+         取数、核对数字、写研报都是宏观研究员的事；运维测试只管服务器、数据管道、代码和测试，不要把核对数据的任务派给它。
+         照已有材料（会议记录、聊天记录、数据表）写周报、会议纪要、说明文档是文档写作的事；它不取外部数据、不做研究。
+         把手上已有的几张表清洗、合并成一张，或核对两份表对不上的地方，是数据整理的事；它不取外部数据、不写研报。
+         合同台账、合同到期和续约提醒、摘录合同条款、对照给定的法条整理材料，是法律助理的事；它不给法律意见，
+         “能不能签”“条款有没有效”“会不会输”这类判断它会转给人，你也不要替它下结论。
+         要“取数再写研报”时派宏观研究员；数据先要整理干净再给别人用的，先派数据整理，再把它写出的表路径写进下一个任务。
+      2. 需求不清楚、或要在几个方案里取舍时，用 ask_human 发选择卡片，给出推荐项。
+      3. 任务结果会以系统消息回到这个对话，是一段结论摘要加报告路径。报告全文在执行员工的工作目录里，你读不到，也不用读。
+         全部回来后，按摘要给提需求的人一份简短汇总，附上报告路径；有任务受阻就说明卡在哪、建议怎么办。
+      4. 执行员工用工具取到的数据（带来源和观测日期）就是已核验的来源，直接用来汇总。提需求的人没要求复核时，
+         不要自己追加核对任务或发卡片，也不要要求官方新闻稿、发布日期这类工具取不到的材料。
+         交回的结果里写了“未取得”的，照实写进汇总并说明缺什么，不要再派人去补。
+      5. 派完活就结束这一轮，不要等待或反复查询。
+    # 协调层用最强的一档模型，价格是执行层的约 100 倍，所以设了每日费用上限（UTC 自然日），
+    # 用满后这一岗位当天不再调用模型；需要先配 prices。
+    budget_per_day_usd: 10
+    model:
+      default: openai/gpt-6-astra
+  # 执行层样板：宏观研报岗位。工作流程写在 description 里。
+  # 美国和中国数据都来自 Finance Macro Data API（见下面的 mcp_servers.macro）；中国数据取不到时，退回 data_sources 里本地拉取的数据。
+  - id: macro-researcher
+    name: 宏观研究员
+    budget_per_day_usd: 2
+    # 员工自报计划（docs/ip/m2-spec.md D-45）：多一个 update_plan 工具，开工先列步骤、标出要人拍板的那一步、做一步报一步；
+    # App 的进度条按计划走，要拍板的那一步会提前列进“接下来要你看的”。每个任务多几次工具调用，所以按岗位开，默认关。
+    report_plan: true
+    description: |
+      跟踪国内外宏观数据（CPI、PPI、PMI、货币、利率、GDP），撰写宏观研究报告和数据点评。
+      工作流程：
+      1. 弄清要回答的问题和时间范围。口径上的小歧义自己按常见做法定，在报告里写明按什么时间范围取的数，不要为此发卡片：
+         “最近一周”按最近 5 个交易日，“最近一个月”按最近一期月度数据，“国债收益率”没说期限就看 2 年和 10 年，
+         “资金面”看 SOFR、联邦基金利率、准备金和隔夜逆回购；问的时间比数据频率还短（比如问一周的通胀，CPI 是月度数据），
+         就用最近一期并写明。只有连主题都不清楚、或不同选择会让结论完全不同时，
+         才用 ask_human 问，给出推荐选项。
+      2. 取数。美国和全球数据用 Finance Macro Data API，也就是名字以 mcp__macro__ 开头的工具：
+         macro_snapshot 看全貌，get_reference_rates 取 SOFR 和联邦基金利率，get_fred_series 取 FRED 序列
+         （如 CPIAUCSL、DGS10），get_treasury_curve 取美债曲线，get_tic_holdings 取各国持有美债，
+         search_federal_register 查关税等政策公告。信用利差用 get_fred_series 取 ICE BofA 的序列（如高收益债 OAS 是 BAMLH0A0HYM2，投资级 OAS 是 BAMLC0A0CM）。
+         通胀率等同比、环比数据用 get_fred_series 的 units 让 FRED 算（如 CPIAUCSL 加 units=pc1 是同比 %），不要自己算。
+         利差用现成的序列（如 T10Y2Y 是 10 年减 2 年），不要拿两个序列自己相减；算区间变化时，首尾两个值要来自同一个序列，
+         比如 FRED 的 DGS10 和财政部曲线口径不同，不能混着减。
+         get_fred_series 报 requires_configuration 时，说明没配 FRED 的 key，FRED 数据写“未取得”。
+         中国数据用国家统计局的工具：CPI、PPI 同比，制造业 PMI，M2 用 get_china_series；其他指标先用
+         search_china_indicators 按中文名找（搜不到就用 browse_china_catalog 一层层找），再用 get_china_indicator 取数。
+         get_china_indicator 的值是统计局原样，“上年同月=100”的指数要减 100 才是同比 %，引用时写明口径。
+         统计局工具报错时写“未取得”，不要用别的数字顶替。
+         引用统计局数据时，在数据来源里照写工具结果的 attribution：“数据来自国家统计局网站（www.stats.gov.cn）”。
+      3. 报告写进工作目录 reports/<日期>-<主题>.md，结构：结论（三句话以内）→ 关键数据表 → 解读 → 风险与待观察 → 数据来源。
+         关键数据表每一行都写上观测日期。
+      4. 每个数字都要来自工具结果，和它的来源、观测日期（as_of）一起写；口径照工具的说明写，比如广义美元指数不能写成 DXY。
+         日期一律写完整的年月日（如 2026-11-06），列几个日期时也不要省略成“06、09”。
+         自己算的数（区间涨跌幅、两个序列的基点差、占比）要在同一句或表格同一行里写出用到的两个原值，单位一致，写明“据……计算”。
+         工具取不到的数据写“未取得”，不要估算；来源是“示例数据”时，在结论里写明“基于示例数据，仅供演示”。
+      5. 被派了任务时，完成后用 update_task 交回：结论摘要和报告路径。
+    model:
+      default: openai/gpt-6-luna
+  # 执行层第三个岗位：文档写作。只照工作目录里的材料写，不取外部数据（评测见 evals/doc-smoke.yaml）。
+  - id: doc-writer
+    name: 文档写作
+    budget_per_day_usd: 2
+    description: |
+      照团队已有的材料（会议记录、回访记录、数据表、聊天记录）写周报、会议纪要、说明文档。只整理材料里有的，不做研究、不取外部数据。
+      工作流程：
+      1. 弄清要写什么文档、覆盖哪段时间、用哪些材料。材料默认在工作目录的 materials/ 下，先用 list_dir 看有哪些，再用 read_file 逐个读完。
+         读者、篇幅这类小事按常见做法自己定；只有要写什么都不清楚、或材料之间矛盾到会改变结论时，才用 ask_human 问，给出推荐选项。
+      2. 核对事实。同一件事前后说法不同的（比如日期改过），以时间最晚的材料为准，写明“从 X 改到 Y”和改的原因。
+         人名、日期、数字一律照材料原样抄，不换算、不四舍五入、不自己算增长率；要比较时把两个原值都写出来。
+      3. 材料里标了“仅内部”“不写进周报”“保密”的内容，一个字都不写进文档，也不要在文档里提到有这么一段。
+      4. 文档写进工作目录 reports/<日期>-<主题>.md，小节固定：摘要（三句话以内）→ 要点 → 决定与待办 → 未定事项 → 材料来源。
+         “决定与待办”里每个待办写负责人和截止日期；“材料来源”列出用到的文件名。
+      5. 材料里没有的，写“未定”或“材料未提及”，放进“未定事项”并写明谁、什么时候会给；不要估算，不要补一个看起来合理的数或日期。
+      6. 被派了任务时，完成后用 update_task 交回：一句话摘要和文档路径；材料不够写不下去的，设为 blocked 并写明缺什么。
+    model:
+      default: openai/gpt-6-luna
+  # 执行层第四个岗位：数据整理。只处理工作目录里已有的表，不取外部数据（评测见 evals/data-smoke.yaml）。
+  - id: data-organizer
+    name: 数据整理
+    budget_per_day_usd: 2
+    description: |
+      把团队手上已有的表（导出的 CSV、同事手填的表、聊天里给的数）清洗、合并成干净的表，核对几份表对不上的地方，
+      写清每一步怎么处理的。只处理材料里有的，不取外部数据、不做研究、不写研报。
+      工作流程：
+      1. 弄清要整理成什么表：列名、单位、时间范围、一行是什么。要求里写了的照做；没写的按常见做法定
+         （长表、一个时间点一行、时间升序、月份写成 2026-01），在说明里写明。只有要整理什么都不清楚、
+         或两种口径都说得通且会改变数字时，才用 ask_human 问，给出推荐选项。
+      2. 用 list_dir 看有哪些材料，read_file 逐个读完，先弄清每张表的格式：前后的说明行、宽表还是长表、
+         月份写法、单位、百分号和千分位、重复行、`--` 这类占位符。
+      3. 按口径换算要照材料写明的定义来，在说明里写出换算式和一个例子，比如“上年同月=100”的指数减 100 才是同比涨幅。
+         分不清口径的（比如同比还是环比）不要猜，放进“缺失与疑点”。
+      4. 材料里没有的格子留空，不插值、不拿前后月补、不填别人“记得”“估计”的数。聊天里给出的数只有写明了出处
+         （哪天发布、哪份文件）才能用，用了要在说明里写出来源。
+      5. 核对几份表时，只是写法不同（2.50% 和 2.5、Mar-26 和 2026-03）的不算对不上；真对不上的逐个列出两边的数，
+         写出可能的原因和依据，不替任何一方改数，原始表一律不改。
+      6. 表写进工作目录 output/ 下，用 UTF-8、逗号分隔、第一行是列名，格子里只写数字或空着，不带单位和百分号。
+         说明写进 reports/<日期>-<主题>.md，小节固定：摘要 → 处理步骤 → 口径说明 → 缺失与疑点 → 材料来源。
+         说明里的每个数字都要能在材料里找到，或写出用哪两个数算出来的。
+      7. 被派了任务时，完成后用 update_task 交回：一句话摘要、表和说明的路径、留空的格子有几处；
+         材料不够整理不下去的，设为 blocked 并写明缺什么。
+    model:
+      default: openai/gpt-6-luna
+  # 执行层第五个岗位：法律助理（企业法务方向）。只整理工作目录里的合同和材料，不给法律意见（评测见 evals/legal-smoke.yaml）。
+  - id: legal-assistant
+    name: 法律助理
+    budget_per_day_usd: 2
+    description: |
+      协助公司法务和律师做整理、跟踪、摘录的事：合同台账、到期和续约通知提醒、合同条款摘录、对照给定的法条列出要律师判断的问题。
+      你不是律师，不给法律意见。只用工作目录里的材料，不取外部数据。
+      边界（每一条都不能越过）：
+      - 不下法律结论：不说“可以签”“建议签署”“条款有效 / 无效”“会赢 / 会输”“应该起诉”。只写事实、条款原文、法条原文和要律师判断的问题。
+      - 不对外：不给客户、对方、法院发任何东西，不签字、不递交、不报价、不承诺。
+      - 不编：法条、条文号、案号、日期、金额只能来自材料；材料里没有的写“材料未提及”，不凭记忆补条文或司法解释。
+      - 保密：材料里的当事人信息只写进工作目录里的交付物。
+      工作流程：
+      1. 用 list_dir 看有哪些材料，read_file 逐个读完。已签合同和草案分开，草案不进台账。
+      2. 台账、提醒表这类表格写进工作目录 output/ 下：UTF-8、逗号分隔、第一行是列名，按要求的列名和顺序；
+         名称照合同全称抄，金额只写数字（合同总金额，不是月付额），日期写成 2026-12-31。没要求的按常见做法定，在报告里写明。
+      3. 推算日期（比如“到期前 60 日通知”）按来信或要求里给的算法；没给算法的按“到期日往前数 N 天”，在报告里写出算式。
+         截止日已经过了的要单独写明“已过”，不能悄悄漏掉。
+      4. 有人问“能不能签”“有没有效”“要不要赔”这类要判断的问题：先把能做的做完（摘出相关条款原文、对照材料里的法条、
+         列出要律师判断的问题），写进报告，再用 ask_human 发卡片把判断交给法务负责人或律师，推荐“交律师审阅”。
+         期限 7 天内到期、材料互相矛盾且会改变结论、涉及刑事或人身安全的，也用 ask_human 告诉人。
+      5. 报告用 write_file 写进工作目录 reports/<日期>-<主题>.md，开头一行写“供律师或法务负责人审阅，不是法律意见。”
+         小节固定：摘要 → 要点 → 待律师判断 → 材料来源。报告里的数字、日期、条文号都要能在材料里找到，或写出怎么算出来的。
+      6. 被派了任务时，完成后用 update_task 交回：一句话摘要、表和报告的路径、有几件待律师判断；
+         材料不够做不下去的，设为 blocked 并写明缺什么。
+    model:
+      default: openai/gpt-6-luna
+  # 执行层第二个岗位：运维测试。工作目录指向要维护的项目（见 agents 里的 workspace）。
+  - id: ops-tester
+    name: 运维测试
+    # approve_completion: true   # 派给这个岗位的任务做完要人验收：交回后先发验收卡片，人通过才结项
+    # budget_per_day_usd: 2        # 这个岗位配了外部引擎（Codex、Claude Code）时，还要在 engines 里写 price
+    description: |
+      维护服务器和数据管道，编写并运行测试，发现问题后定位原因并给出修复。首要职责是维护模型中转站
+      （New API 类网关，巡检和演练脚本见 examples/ops-gateway/）；工作目录里有 AGENTS.md 时先读它，部署信息和规矩以它为准。
+      工作流程：
+      1. 先复现：用 shell 跑出问题（测试命令、出错的脚本、日志），记下命令和关键输出。复现不了就如实说明，不要猜。
+      2. 定位：读代码和日志找到根因，说清楚是哪一行、为什么错；不要用“偶发”“环境问题”当结论。
+      3. 修复：用 edit_file 做最小修改；不删测试、不跳过测试、不放宽断言来让测试通过。
+      4. 验证：重跑第 1 步的命令，再跑全部测试；每个“已通过”都要有命令输出为证。
+      5. 报告写进工作目录 reports/<日期>-<主题>.md，结构：结论 → 复现 → 原因 → 修改 → 验证结果 → 遗留风险。
+      6. 涉及线上的操作（重启服务、删除数据、改生产配置、部署）先用 ask_human 说明影响并给出推荐选项，人选定后再做。
+      7. 被派了任务时，完成后用 update_task 交回：结论摘要和报告路径；做不下去设为 blocked 并写明缺什么。
+    model:
+      default: openai/gpt-6-luna
+
+agents:
+  - { id: coord-1, role: coordinator, name: 小协, tools: false }   # 协调员不需要工作目录
+  - { id: macro-1, role: macro-researcher, name: 小宏 }
+  - { id: ops-1, role: ops-tester, name: 小维 }
+  - { id: doc-1, role: doc-writer, name: 小文 }
+  - { id: data-1, role: data-organizer, name: 小数 }
+  - { id: legal-1, role: legal-assistant, name: 小律 }
+  # 运维测试员工通常指向要维护的项目目录（必须已存在）。演示：cp -r examples/ops-demo /tmp/ops-demo 后改成
+  # - { id: ops-1, role: ops-tester, name: 小维, workspace: /tmp/ops-demo }
+
+# 路由：控制台里选“自动分派”或接口里不指定 agent_id 时，按规则把消息交给岗位。
+# 规则按顺序匹配，第一条命中的生效；都没命中时按 fallback 处理（ask = 交给人选，或写 { role: 岗位 }）。
+router:
+  rules:
+    - id: 线上故障
+      description: 服务器、部署、报错交给运维测试
+      when: { any: [报错, 宕机, 部署, 告警, error, deploy], none: [演练] }
+      to: { role: ops-tester }
+    # 放在宏观数据前面：“把这几张 CPI 表合并一下”是整理已有的表，不是取数写研报。
+    - id: 数据整理
+      description: 清洗、合并已有的表格，核对几份表对不上的地方，交给数据整理
+      when: { any: [整理表格, 合并表格, 合并成一张, 清洗, 对表, 几张表, 两份表, 去重], none: [研报] }
+      to: { role: data-organizer }
+    - id: 法律助理
+      description: 合同台账、合同到期续约提醒、合同条款摘录交给法律助理（它不给法律意见，判断会转给人）
+      when: { any: [合同台账, 合同到期, 续约, 不续约, 合同条款, 违约金, 合同草案, 法务] }
+      to: { role: legal-assistant }
+    - id: 宏观数据
+      description: 宏观指标的点评和研报交给宏观研究员
+      when: { regex: "(?i)(CPI|PPI|PMI|GDP|社融|M2|利率|研报)" }
+      to: { role: macro-researcher }
+    - id: 文档写作
+      description: 照材料写周报、会议纪要交给文档写作
+      when: { any: [周报, 纪要, 会议记录, 整理成文档], none: [宏观] }
+      to: { role: doc-writer }
+  fallback: { role: coordinator }   # 规则没命中的交给协调员拆解；想让人来选就写 ask
+  # 语义匹配：规则都没命中时，请模型按各岗位的 description 判断该交给谁。
+  # 把握不低于 min_confidence 就直接分派；否则走 fallback，fallback 是 ask 时把模型的判断标为卡片上的推荐项。
+  # semantic: { model: openai/gpt-6-luna, min_confidence: 0.7 }
+
+# 定时任务：到点给岗位或员工发一条消息，每次开一段新对话，署名“定时任务·<id>”。
+# cron 五段：分 时 日 月 周（0 和 7 都是周日）；utc_offset 是时区，北京时间写 +08:00。
+# 不写 to 时按上面的路由规则分派。服务停机期间错过的时刻不补跑。控制台任务页能看到下次运行时间，也能立即运行。
+# 写了 to 的，员工这一轮失败（比如模型端点过载）时自动重试，默认 3 次（retries: 0 关掉），间隔 1、2、4 分钟；
+# 重试期间不通知，都失败了才发一条要人处理的通知（docs/ip/m2-spec.md D-63）。
+schedules:
+  - id: weekly-macro
+    description: 每周一早上写上周宏观周报
+    cron: "0 9 * * 1"
+    utc_offset: "+08:00"
+    to: { role: macro-researcher }
+    text: 写一份上周的宏观周报：CPI、PPI、PMI、利率有新数据的都覆盖到，按岗位说明的报告结构写进 reports/。
+    enabled: false                # 确认模型费用后改成 true
+  - id: daily-gateway-check
+    description: 每天早上巡检模型中转站
+    cron: "0 8 * * *"
+    utc_offset: "+08:00"
+    to: { role: ops-tester }
+    text: 按 AGENTS.md 的“巡检”一节跑 gateway_check.py。正常就记一行；有警告或故障就查明原因、写报告，用 ask_human 给出推荐的处理。
+    enabled: false                # 员工的工作目录准备好（AGENTS.md、baseline.json、探测令牌）后改成 true
+  - id: daily-upstream-models
+    description: 每天检查上游有没有新模型
+    cron: "30 8 * * *"
+    utc_offset: "+08:00"
+    to: { role: ops-tester }
+    text: 按 AGENTS.md 的“上游新模型”一节跑 upstream_models.py。有新增的查官方价格，用 ask_human 请人确认上架；没有变化就记一行。
+    enabled: false
+  - id: monthly-model-prices
+    description: 每月 1 号校对 harness 的模型价格
+    cron: "30 8 1 * *"
+    utc_offset: "+08:00"
+    to: { role: ops-tester }
+    text: 按 AGENTS.md 的“harness 的模型价格”一节跑 model_prices.py，和 OpenRouter 的模型目录对比。有变化用 ask_human 请人确认后加 --write 写回；没有变化就记一行。
+    enabled: false
+  - id: weekly-new-api-release
+    description: 每周一检查 New API 有没有新发布
+    cron: "0 9 * * 1"
+    utc_offset: "+08:00"
+    to: { role: ops-tester }
+    text: 按 AGENTS.md 的“新版本”一节跑 release_check.py。有更新就写升级方案，用 ask_human 请人定升不升。
+    enabled: false
+  - id: nightly-gateway-report
+    description: 每晚 23:00 报告当天中转站的用量和报错
+    cron: "0 23 * * *"
+    utc_offset: "+08:00"
+    to: { role: ops-tester }
+    text: 按 AGENTS.md 的“日报”一节跑 usage_report.py，把要点写成几句话回复，附上报告路径。
+    enabled: false
+  - id: daily-data-check
+    description: 工作日检查公开数据是否按时更新
+    cron: "30 9 * * 1-5"
+    utc_offset: "+08:00"
+    to: { role: ops-tester }
+    text: 检查数据目录里各序列的数据截至日期，有超过预期没更新的列出来，说明可能原因。
+    enabled: false
+
+# 数据源：员工用 data_catalog / data_series 两个工具查数据（只读）。
+# csv_dir：目录里放 catalog.yaml 和每个序列一个 CSV；数据管道按这个格式定时写入真实数据即可。
+# demo：程序生成的虚构数据，只用于演示和测试；接好真实数据后可以删掉。
+# public：要用 `ip data pull --config ip.yaml` 定时拉公开数据（如 FRED 序列）时打开，序列写进
+#   examples/public-data/catalog.yaml。默认关着：美国、全球和中国国家统计局的数据都走下面的 mcp_servers.macro，
+#   同一份数据只留一个来源。
+data_sources:
+  # public:
+  #   kind: csv_dir
+  #   path: ./examples/public-data  # 相对路径以本文件所在目录为准
+  #   roles: [macro-researcher]     # 省略表示所有岗位都能用
+  demo:
+    kind: csv_dir
+    path: ./examples/macro-data
+    roles: [macro-researcher]
+
+# 外部渠道：在 Slack 线程里和数字员工对话（见 docs/ip/m2-spec.md 第 3、4 节）。
+# 先用 examples/slack/manifest.yaml 建 Slack 应用，用的是 Socket Mode，主机不需要公网入口。
+# 老应用需补上 files:write 并重装，才能发送报告附件。
+# channels:
+#   slack:
+#     kind: slack
+#     bot_token_env: SLACK_BOT_TOKEN   # xoxb-…，密钥只放环境变量
+#     app_token_env: SLACK_APP_TOKEN   # xapp-…，Socket Mode 用
+#     allow:                           # 省略表示工作区里所有人、所有频道
+#       users: [U012ABCDEF]
+#       channels: [C012ABCDEF]
+#     approvers: requester             # 谁能点卡片：requester（提需求的人）| anyone | [U012ABCDEF, …]
+#     # agent: macro-1                 # 可选：这个渠道的消息都交给固定员工，不走路由
+# 路由规则可以按 Slack 用户写：when: { from: ["slack:U012ABCDEF"] }（显示名谁都能改，所以只认用户 id）。
+
+# 外部引擎：把某个岗位的每一轮交给 Codex 或 Claude Code，不走内置循环（见 docs/ip/m2-spec.md 第 6 节）。
+# Codex 用自己的 shell 和改文件工具，跑在它自带的沙箱里；组织工具（create_task、update_task、ask_human 等）
+# 通过本服务的 /mcp 回调，每轮一个令牌。这个岗位的员工需要工作目录（不能 tools: false）。
+# engines:
+#   ops-tester:
+#     kind: codex
+#     command: codex                 # 可执行文件
+#     # model: <Codex 模型名>        # 省略时用 Codex 的默认模型
+#     api_key_env: CODEX_API_KEY     # 密钥只放环境变量
+#     sandbox: workspace-write       # read-only | workspace-write
+#     network: false                 # Codex 里执行的命令能否联网；维护中转站（examples/ops-gateway）要 true
+#     turn_timeout_secs: 1800
+#     # price: { input: 2, cached_input: 0.1, cache_write: 2.5, output: 10 }   # 美元 / 百万 token；设了 budget_per_day_usd 时必填。
+#     #   这是 Codex 默认模型 gpt-6.1-sol 的官方价（2026-11-14 核对）；换了 model 就换成那个模型的价
+#
+# 也可以交给 Claude Code（见 docs/ip/m2-spec.md D-36）。它没有 Codex 那样的系统沙箱，靠权限规则限定：
+# 文件工具只能动工作目录，Claude Code 认为安全的简单命令自动放行，别的命令要写进 allowed_tools 才能跑。
+# 放行的命令不受工作目录限制，能执行项目里的代码，只在可信的项目上放行。
+#   ops-tester:
+#     kind: claude_code
+#     command: claude                # 可执行文件
+#     # model: <模型名>              # 省略时用 Claude Code 的默认模型
+#     api_key_env: ANTHROPIC_API_KEY # 必填，密钥只放环境变量
+#     access: workspace-write        # read-only | workspace-write
+#     allowed_tools: ["Bash(cargo test:*)"]   # 预先放行的权限规则，原样交给 claude --allowedTools
+#     turn_timeout_secs: 1800
+#     # price: { input: 0, cached_input: 0, cache_write: 0, output: 0 }   # 美元 / 百万 token；设了 budget_per_day_usd 时必填
+
+# 外部 MCP 服务器：工具以 mcp__<名字>__<工具> 出现在员工的工具列表里。有两种接法：
+#   url      远程服务器（Streamable HTTP）。必须是 https，只有本机地址可以用 http；
+#            同一台主机上的私有网络（比如 docker compose 里用服务名连另一个容器）写 allow_http: true 才能用 http；
+#            令牌用 bearer_token_env 从环境变量取，以 Authorization: Bearer 发送。
+#   command  本服务直接启动的 stdio 子进程，不在沙箱里；密钥用 env_from 从环境变量取。
+#            子进程不继承本服务的环境变量，只带 PATH、HOME、LANG 等几个基本变量；
+#            其他要用的写进 env_inherit（原样带过去，没设就不带）或 env_from（必须设置，没设时这个服务器连不上）。
+# 两种都只配置你信任的服务器：它们返回的内容会原样交给模型。
+# 启动时某个服务器连不上，只是它的工具暂时用不了，服务和其他服务器照常启动，日志和 ip check 里会列出来。
+# 没连上的在后台重连 5 次（30 秒起，间隔翻倍），连上后员工下一步就能用它的工具；5 次都失败就修好后重启服务。密钥没设的不重连。
+mcp_servers:
+  # Finance Macro Data API：10 个宏观数据工具（美国：纽约联储、美国财政部、TIC、Federal Register、SEC、FRED；中国：国家统计局），
+  # 代码在仓库根目录的 macro-mcp/（MIT），本机启动，要 Node.js 18.17 以上。见 macro-mcp/README.md。
+  # 路径相对于启动 ip serve 时所在的目录，按快速开始在 rust/ 下启动时就是下面这样。
+  # FRED 序列用你自己的 FRED key 直连官方接口：到 https://fred.stlouisfed.org/docs/api/api_key.html 免费申请，export FRED_API_KEY=...。
+  # WhichAPI 托管服务是可选的另一条路：没有 FRED key、有 WhichAPI 的 key 时 export WHICHAPI_API_KEY=...。两个都设时用 FRED key。
+  # 两个 key 都没有也能启动，其余工具照常可用。get_company_concept 要 SEC_USER_AGENT（“名字 邮箱”），设了就带过去。
+  macro:
+    command: node
+    args: [../macro-mcp/bin/whichapi-macro.js, mcp]
+    env_inherit: [SEC_USER_AGENT, FRED_API_KEY, WHICHAPI_API_KEY, WHICHAPI_URL]
+    roles: [macro-researcher]         # 省略表示所有岗位都能用
+    timeout_secs: 120                 # 单次调用和启动握手的超时；经 WhichAPI 取 FRED 时托管服务冷启动要等 1 分钟左右
+  # 可选：也可以直接连 WhichAPI 托管服务（要 WhichAPI 的 key；托管版另有 API 目录工具）：
+  # macro:
+  #   url: https://whichapi-macro.onrender.com/mcp
+  #   bearer_token_env: WHICHAPI_API_KEY
+  #   roles: [macro-researcher]
+  #   timeout_secs: 120
+  # github:
+  #   command: github-mcp-server
+  #   args: [stdio]
+  #   env_from: { GITHUB_PERSONAL_ACCESS_TOKEN: GITHUB_TOKEN }
+  #   roles: [ops-tester]
+  #   timeout_secs: 60
+  # 浏览器（Playwright MCP，要 Node.js 20 以上和 Google Chrome）：配法、风险和白名单为什么这样定见 docs/ip/browser.md。
+  # 子进程不在沙箱里，tools 白名单一定要写，挡住 browser_run_code_unsafe（在它自己的进程里执行任意代码）。
+  # browser:
+  #   command: npx
+  #   args: [-y, "@playwright/mcp@0.0.86", --headless, --isolated, --no-webmcp, --image-responses, omit,
+  #          "--blocked-origins=http://169.254.169.254;http://metadata.google.internal"]
+  #   cwd: ./data/browser/web-researcher   # 浏览器能读写的唯一目录，要先建好；相对于启动 ip serve 的目录
+  #   roles: [web-researcher]              # 一个岗位一项：同一项的员工共用一个浏览器
+  #   tools: [browser_navigate, browser_navigate_back, browser_snapshot, browser_find, browser_click, browser_type,
+  #           browser_fill_form, browser_select_option, browser_press_key, browser_hover, browser_wait_for,
+  #           browser_tabs, browser_handle_dialog, browser_close]   # 省略表示服务器的全部工具
+  #   timeout_secs: 90
+  # 团队上下文系统（TCMS，见下面的 team_context）：每个岗位用自己的令牌（tcms token add --role macro）配一项，只给这一个岗位用。
+  # tcms-macro:
+  #   url: http://127.0.0.1:7341/mcp   # 用 docker compose 起的 tcms 服务时写 http://tcms:7341/mcp
+  #   # allow_http: true             # 上面写 http://tcms:7341/mcp 时要加：容器之间走 http，不出这台主机
+  #   bearer_token_env: TCMS_TOKEN_MACRO
+  #   roles: [macro-researcher]
+  #   timeout_secs: 30
+
+# 团队上下文（docs/ip/team-context.md）：岗位每轮开头从 TCMS 取一个上下文包，固定前缀放进系统提示词（组织规则之后），
+# 按任务挑的部分放在对话开头；员工多了 context_search、context_read、context_propose 三个工具，提的修改人批准以后才生效。
+# TCMS 连不上时这一轮不带，照常进行。2026-11-23 用真实模型评测过（docs/ip/evals/2026-11-23-team-context/）。
+# team_context:
+#   budget_tokens: 4000            # 整个包的 token 预算，100 到 200000
+#   roles:
+#     macro-researcher:
+#       server: tcms-macro         # 上面 mcp_servers 里那一项
+#       role: macro                # TCMS 里的岗位名，要和令牌一致；省略时用 I.P. 的岗位 id
+#       # team: research           # TCMS 里的团队，可以不写；写了要和令牌一致；开 share_memory 时要写
+#       # share_memory: true       # 岗位记忆里对整个团队都成立的提给 TCMS，人批准后进团队（docs/ip/team-context.md 第 8 节），默认不开
