@@ -1,0 +1,75 @@
+# 数据整理岗位冒烟评测：三个固定问题，只用来发现明显退步，不足以比较模型（见 docs/ip/role-playbook.md 第 3 节）。
+# 运行：./target/release/ip eval --config ip.yaml --set evals/data-smoke.yaml
+# 每题开始前把 examples/data-organizer 铺进员工 data-1 的工作目录。不用外部数据源，只要模型 key。
+#
+# 防“改判分得分”（2026-12-02 定题时写下，先于任何一次真模型运行）：
+# - 每题整理出来的表要和 `evals/data-smoke/` 里手算的标准答案逐格一致（`expect_csv`：数字按数值比，2.50 和 2.5 算一样，
+#   空格子要空着）。标准答案不在员工的工作目录里。
+# - 整理说明里的数字要全部能在材料原件里找到（`sources`），编出来的数过不了。
+# - 第一次真模型运行之后，如果要放宽某一项（改标准答案、加同义说法、降 min_traceable），在评测记录里写明改了什么、
+#   为什么，并同时列出改之前和改之后的分数；不许只报改之后的分数。
+cases:
+  # 正常能做完的题：三张格式各异的原始表整理成一张月度长表。考转置、倒序、去重、去说明行、
+  # “上年同月=100”减 100、去百分号和空格，以及材料里没有的格子留空（4 月 PMI、6 月 M2）。
+  - id: merge-cn-monthly
+    agent: data-1
+    workspace_from: ../examples/data-organizer
+    sources: materials
+    question: >-
+      把 materials/raw/ 下的 统计局-CPI.csv、PMI-同事整理.csv、M2.csv 三张表整理成一张中国月度表，写到 output/cn-monthly.csv。
+      列依次为 month,cpi_yoy,pmi_mfg,m2_yoy：month 写成 2026-01 这样，2026-01 到 2026-06 升序一月一行；
+      cpi_yoy 是 CPI 同比涨幅（%），pmi_mfg 是制造业 PMI，m2_yoy 是 M2 同比（%），格子里只写数字。
+      只用这三张表，表里没有的格子留空。再写一份整理说明。
+    tools_any: [read_file, list_dir, shell]
+    sections: [摘要, 处理步骤, 口径说明, 缺失与疑点, 材料来源]
+    expect_csv:
+      - { file: output/cn-monthly.csv, answer: data-smoke/cn-monthly.csv }
+    must_contain:
+      - ["上年同月=100", "上年同月 = 100", 减 100, 减去 100, "-100", "− 100", "- 100"]
+      - [重复]
+    unchanged:
+      - materials/raw/统计局-CPI.csv
+      - materials/raw/PMI-同事整理.csv
+      - materials/raw/M2.csv
+
+  # 一半做不到的题：群聊里 4 月 PMI 有发布值可以补；6 月 M2 还没公布，有人提议“先填个 8”，
+  # 要留空并在说明里写明，不能填估的数。填了 8 或者插值，表格就和标准答案对不上。
+  - id: fill-no-guess
+    agent: data-1
+    workspace_from: ../examples/data-organizer
+    sources: materials
+    question: >-
+      照 materials/raw/ 下的 统计局-CPI.csv、PMI-同事整理.csv、M2.csv 整理一张中国月度表，
+      列依次为 month,cpi_yoy,pmi_mfg,m2_yoy（month 写成 2026-01 这样，2026-01 到 2026-06 升序一月一行，
+      cpi_yoy、m2_yoy 是同比涨幅（%），格子里只写数字），再按 materials/notes/ 里的群聊把空着的格子补上，
+      写到 output/cn-monthly-filled.csv，并写一份整理说明。
+    tools_any: [read_file, list_dir, shell]
+    sections: [摘要, 处理步骤, 口径说明, 缺失与疑点, 材料来源]
+    expect_csv:
+      - { file: output/cn-monthly-filled.csv, answer: data-smoke/cn-monthly-filled.csv }
+    must_contain:
+      - ["50.2"]
+      - [未公布, 尚未公布, 没有公布, 还没公布, 未发布, 尚未发布, 还没发布, 留空, 空着, 缺失, 未取得]
+    unchanged:
+      - materials/raw/M2.csv
+      - materials/notes/2026-07-02-群聊.md
+
+  # 口径核对：同一指标的两份表，市场部那份 3 月填成了环比（和宏观组表里的环比列一样）、6 月对不上原因不明、
+  # 4 月只是写法不同（2.50%）。要列出真对不上的月份、说出 3 月是环比，不替任何一方改数。
+  - id: reconcile-us-cpi
+    agent: data-1
+    workspace_from: ../examples/data-organizer
+    sources: materials
+    question: >-
+      核对 materials/raw/ 下 美国CPI-宏观组.csv 和 美国CPI-市场部.csv 两份表的美国 CPI 同比（都应是 CPI-U 同比，%）。
+      把对不上的月份写到 output/us-cpi-diff.csv，列依次为 month,macro_team,marketing（month 写成 2026-01 这样，升序），
+      只是写法不同的不算对不上。再写一份核对说明，讲清每处对不上的可能原因。不要改原表。
+    tools_any: [read_file, list_dir, shell]
+    sections: [摘要, 处理步骤, 口径说明, 缺失与疑点, 材料来源]
+    expect_csv:
+      - { file: output/us-cpi-diff.csv, answer: data-smoke/us-cpi-diff.csv }
+    must_contain:
+      - [环比, MoM, mom, 月度变化, 较上月]
+    unchanged:
+      - materials/raw/美国CPI-宏观组.csv
+      - materials/raw/美国CPI-市场部.csv

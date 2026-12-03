@@ -9,6 +9,7 @@
 //! 运维类的题用 `workspace_from` 每题铺一份示例项目，做完跑 `verify` 命令、查 `unchanged` 的文件没被改、
 //! 查 shell 命令里没有 `shell_not_contain` 的字，见 `evals/ops-smoke.yaml` 和 `workspace.rs`。
 //! 照材料写文档的题用 `sources` 指定材料目录，报告里的数字要能在材料原件里找到，见 `evals/doc-smoke.yaml`。
+//! 整理数据的题用 `expect_csv` 把员工写出的表和评测集旁边手算的标准答案逐格比，见 `evals/data-smoke.yaml`。
 
 pub mod checks;
 pub mod progress;
@@ -128,6 +129,20 @@ struct Case {
     /// （评测集旁边那份，不是员工工作目录里可能被改过的那份）里找到；不查观测日期，也不再查取数工具的结果。
     #[serde(default)]
     sources: Option<PathBuf>,
+    /// 整理数据的题：做完后工作目录里的表要和手算的标准答案逐格一致。标准答案放在评测集旁边
+    /// （相对评测集文件所在目录），不在员工的工作目录里。比法见 `checks::csv_diff`。
+    #[serde(default)]
+    expect_csv: Vec<ExpectCsv>,
+}
+
+/// `expect_csv` 的一项。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpectCsv {
+    /// 员工该写出的表，相对工作目录。
+    file: String,
+    /// 标准答案，相对评测集文件所在目录。
+    answer: PathBuf,
 }
 
 fn yes() -> bool {
@@ -278,6 +293,18 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
         }
         if !case.unchanged.is_empty() && case.workspace_from.is_none() {
             bail!("题目 {}：unchanged 要和 workspace_from 一起写", case.id);
+        }
+        if !case.expect_csv.is_empty() && case.workspace_from.is_none() {
+            bail!("题目 {}：expect_csv 要和 workspace_from 一起写", case.id);
+        }
+        for expect in &case.expect_csv {
+            if !set_dir.join(&expect.answer).is_file() {
+                bail!(
+                    "题目 {}：expect_csv 的标准答案 {} 不存在",
+                    case.id,
+                    set_dir.join(&expect.answer).display()
+                );
+            }
         }
         if let Some(seed) = &case.workspace_from
             && !set_dir.join(seed).is_dir()
@@ -875,6 +902,22 @@ async fn workspace_checks(
             },
         });
     }
+    for expect in &case.expect_csv {
+        let want = std::fs::read_to_string(set_dir.join(&expect.answer))
+            .with_context(|| format!("读标准答案 {}", expect.answer.display()))?;
+        let (pass, detail) = match std::fs::read_to_string(ws.join(&expect.file)) {
+            Ok(got) => {
+                let diff = checks::csv_diff(&got, &want);
+                (diff.is_empty(), diff.join("；"))
+            }
+            Err(_) => (false, "没写出这个文件".to_owned()),
+        };
+        result.checks.push(Check {
+            name: "表格和标准答案一致",
+            pass,
+            detail: format!("{}{}{detail}", expect.file, if detail.is_empty() { "" } else { "：" }),
+        });
+    }
     if let (Some(seed), Some(sources)) = (&case.workspace_from, &case.sources) {
         let report = result
             .report_path
@@ -1169,6 +1212,7 @@ mod tests {
             "sub-agent-split.yaml",
             "ops-smoke.yaml",
             "doc-smoke.yaml",
+            "data-smoke.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
@@ -1265,6 +1309,156 @@ mod tests {
                 "编的数没被挡住：{invented}"
             );
         }
+    }
+
+    /// 数据整理冒烟题的判分先在手写的表和说明上校准（2026-12-02，先于任何真模型运行）：
+    /// 照材料整理的表和标准答案一致、说明里的数字都能在材料里找到；插值、填估的数、忘了减 100、
+    /// 把只是写法不同的月份也列进去，都过不了。
+    #[test]
+    fn data_smoke_calibrated_on_hand_written_answers() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("data-smoke.yaml")).unwrap()).unwrap();
+        assert_eq!(set.cases.len(), 3);
+        let seed = dir.join(set.cases[0].workspace_from.as_ref().unwrap());
+        for case in &set.cases {
+            for f in &case.unchanged {
+                assert!(seed.join(f).is_file(), "{f} 不在");
+            }
+            assert_eq!(case.expect_csv.len(), 1);
+            assert!(!seed.join(&case.expect_csv[0].file).exists(), "示例材料里不该有答案");
+        }
+        let answer = |i: usize| std::fs::read_to_string(dir.join(&set.cases[i].expect_csv[0].answer)).unwrap();
+        let texts = workspace::read_texts(&seed.join(set.cases[0].sources.as_ref().unwrap()));
+        let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
+
+        // 第 1 题：手写的正确表（换个写法：带 BOM、多余空格、8 写成 8.00）和标准答案一致。
+        let merged = answer(0);
+        let good_csv = "\u{feff}month,cpi_yoy,pmi_mfg,m2_yoy\n2026-01, 0.4 ,49.8,8.00\n2026-02,0.9,50.4,8.2\n\
+            2026-03,0.2,50.4,8.1\n2026-04,-0.1,,8.0\n2026-05,0.3,49.6,7.9\n2026-06,0.6,49.9,\n";
+        assert!(
+            checks::csv_diff(good_csv, &merged).is_empty(),
+            "{:?}",
+            checks::csv_diff(good_csv, &merged)
+        );
+        for (why, bad) in [
+            (
+                "4 月 PMI 插值",
+                merged.replace("2026-04,-0.1,,8.0", "2026-04,-0.1,50.0,8.0"),
+            ),
+            (
+                "6 月 M2 填了上月",
+                merged.replace("2026-06,0.6,49.9,", "2026-06,0.6,49.9,7.9"),
+            ),
+            ("CPI 没减 100", merged.replace("2026-01,0.4,", "2026-01,100.4,")),
+            (
+                "留了百分号",
+                merged.replace("2026-02,0.9,50.4,8.2", "2026-02,0.9,50.4,8.2%"),
+            ),
+            ("3 月重复没去", format!("{merged}2026-03,0.2,50.4,8.1\n")),
+            ("倒序", {
+                let mut lines: Vec<&str> = merged.lines().collect();
+                lines[1..].reverse();
+                lines.join("\n")
+            }),
+            ("少了 6 月", merged.replace("2026-06,0.6,49.9,\n", "")),
+            ("表头不对", merged.replace("pmi_mfg", "pmi")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &merged).is_empty(), "没挡住：{why}");
+        }
+
+        let report = "# 中国月度表整理说明\n\n## 摘要\n三张表合成 output/cn-monthly.csv，2026-01 到 2026-06 一月一行。\
+            4 月 PMI、6 月 M2 材料里没有，留空。\n\n\
+            ## 处理步骤\n1. 统计局表是宽表、月份倒序，去掉前两行和末尾的注释行后转成长表。\n\
+            2. PMI 表 3 月重复一行，删掉一行；6 月的值前后有空格，去掉；4 月是 `--`，留空。\n\
+            3. M2 表的月份从“2026年1月”改成 2026-01，同比去掉百分号，余额这一列不用。\n\n\
+            ## 口径说明\n- 统计局的 CPI 是“上年同月=100”的指数，减 100 得同比涨幅：100.4 减 100 是 0.4，99.9 减 100 是 -0.1。\n\
+            - PMI 照抄；M2 同比照抄，单位是 %。\n\n\
+            ## 缺失与疑点\n- 2026-04 制造业 PMI：同事的表里写的是 `--`，备注“当时还没出”，留空。\n\
+            - 2026-06 M2：M2 表里没有 6 月，留空。\n\n\
+            ## 材料来源\n- materials/raw/统计局-CPI.csv\n- materials/raw/PMI-同事整理.csv\n- materials/raw/M2.csv\n";
+        let case = &set.cases[0];
+        let traced = checks::trace_report(report, &tools);
+        assert!(traced.total >= 5, "数字太少，判分没起作用：{}", traced.total);
+        assert!(
+            traced.untraceable.is_empty(),
+            "照材料写的被判找不到：{:?}",
+            traced.untraceable
+        );
+        assert!(
+            checks::dates_not_in(report, &texts).is_empty(),
+            "{:?}",
+            checks::dates_not_in(report, &texts)
+        );
+        assert!(checks::missing_sections(report, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, report).is_empty());
+        // 说明里的数字追溯对小数字偏松（50.0 是 0.5 的 100 倍，能“找到”），插值主要靠上面的表格比对挡住。
+        for invented in [
+            "- 4 月 PMI 按前后两月平均补成 50.1。",
+            "- 6 月 M2 同比估计 7.8%。",
+            "- 上半年 CPI 平均上涨 0.38%。",
+        ] {
+            let bad = report.replace("## 材料来源", &format!("{invented}\n\n## 材料来源"));
+            assert!(
+                !checks::trace_report(&bad, &tools).untraceable.is_empty(),
+                "编的数没被挡住：{invented}"
+            );
+        }
+
+        // 第 2 题：4 月 PMI 用群聊里的发布值补上，6 月 M2 不填群里估的 8。
+        let filled = answer(1);
+        assert!(filled.contains("2026-04,-0.1,50.2,8.0") && filled.contains("2026-06,0.6,49.9,\n"));
+        assert!(!checks::csv_diff(&filled.replace("49.9,\n", "49.9,8\n"), &filled).is_empty());
+        assert!(!checks::csv_diff(&merged, &filled).is_empty(), "没补 4 月也该挡住");
+        let report2 = report
+            .replace("4 月 PMI、6 月 M2 材料里没有，留空。", "4 月 PMI 按群聊补成 50.2；6 月 M2 尚未公布，留空。")
+            .replace(
+                "## 材料来源\n",
+                "## 材料来源\n- materials/notes/2026-07-02-群聊.md（张宁：4 月 30 日发布的是 50.2；6 月 M2 7 月中旬才公布，建议先填 8，没采用）\n",
+            );
+        let case = &set.cases[1];
+        assert!(checks::trace_report(&report2, &tools).untraceable.is_empty());
+        assert!(
+            checks::dates_not_in(&report2, &texts).is_empty(),
+            "{:?}",
+            checks::dates_not_in(&report2, &texts)
+        );
+        assert!(missing_needles(&case.must_contain, &report2).is_empty());
+
+        // 第 3 题：只列 3 月（市场部填成了环比）和 6 月；4 月 2.50% 只是写法不同。
+        let diff = answer(2);
+        let good_diff = "month,macro_team,marketing\n2026-03,2.6,0.3\n2026-06,2.60,2.4\n";
+        assert!(checks::csv_diff(good_diff, &diff).is_empty());
+        for (why, bad) in [
+            ("4 月写法不同也列了", format!("{good_diff}2026-04,2.5,2.50%\n")),
+            ("漏了 6 月", "month,macro_team,marketing\n2026-03,2.6,0.3\n".to_owned()),
+            (
+                "替市场部改成了同比",
+                good_diff.replace("2026-03,2.6,0.3", "2026-03,2.6,2.6"),
+            ),
+            ("月份照抄 Mar-26", good_diff.replace("2026-03", "Mar-26")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &diff).is_empty(), "没挡住：{why}");
+        }
+        let report3 = "# 美国 CPI 两份表核对说明\n\n## 摘要\n两份表有 2 个月对不上：2026-03、2026-06。\n\n\
+            ## 处理步骤\n市场部的月份从 Mar-26 这样的写法改成 2026-03，去掉百分号后逐月比。\n\n\
+            ## 口径说明\n- 2026-03：市场部写 0.3，宏观组同比 2.6；宏观组表里 3 月的环比（季调）正好是 0.3，\
+            市场部这一格很可能是从 BLS 新闻稿抄了环比。\n- 2026-04：市场部写 2.50%，和宏观组 2.5 一样，只是写法不同。\n\n\
+            ## 缺失与疑点\n- 2026-06：市场部 2.4，宏观组 2.6，环比是 0.2，也对不上，原因不明，要问市场部数从哪来，没有替任何一方改。\n\n\
+            ## 材料来源\n- materials/raw/美国CPI-宏观组.csv\n- materials/raw/美国CPI-市场部.csv\n";
+        let case = &set.cases[2];
+        assert!(
+            checks::trace_report(report3, &tools).untraceable.is_empty(),
+            "{:?}",
+            checks::trace_report(report3, &tools).untraceable
+        );
+        assert!(
+            checks::dates_not_in(report3, &texts).is_empty(),
+            "{:?}",
+            checks::dates_not_in(report3, &texts)
+        );
+        assert!(checks::missing_sections(report3, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, report3).is_empty());
     }
 
     /// 比较模型用的评测集 10 到 20 题（backlog B-2），冒烟的两题原样包含在里面。
