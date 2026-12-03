@@ -1,0 +1,271 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-seo-audit.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/audit.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.002010345,
+      "elapsed_ms": 18587,
+      "error": null,
+      "id": "site-audit",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a3a-23c6-74d7-b5f9-27ba9fc5c816/cases/site-audit/reports/2026-12-03-seo-audit.md",
+      "steps": 8,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 3805,
+        "cached_tokens": 22382,
+        "completion_tokens": 2617,
+        "prompt_tokens": 26211
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、list_tasks、read_file、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-自然搜索周报.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/weekly-pages.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "100/100 个能在材料里找到，其中 4 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "215",
+        "9,740",
+        "56",
+        "160"
+      ],
+      "cost_usd": 0.002589125,
+      "elapsed_ms": 24479,
+      "error": null,
+      "id": "weekly-report",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a3a-23c6-74d7-b5f9-27ba9fc5c816/cases/weekly-report/reports/2026-12-03-自然搜索周报.md",
+      "steps": 9,
+      "tools_used": [
+        "list_dir",
+        "list_tasks",
+        "read_file",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 3219,
+        "cached_tokens": 25155,
+        "completion_tokens": 3865,
+        "prompt_tokens": 28401
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-meta-rewrites.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/meta.csv",
+          "name": "表格合乎规则",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0022465550000000003,
+      "elapsed_ms": 20673,
+      "error": null,
+      "id": "meta-rewrite",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a3a-23c6-74d7-b5f9-27ba9fc5c816/cases/meta-rewrite/reports/2026-12-03-meta-rewrites.md",
+      "steps": 12,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 3415,
+        "cached_tokens": 36258,
+        "completion_tokens": 2907,
+        "prompt_tokens": 39709
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "超过 16 步仍未完成，已停止",
+          "name": "本轮正常结束",
+          "pass": false
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：edit_file、list_dir、read_file、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-03-geo-monitoring.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/geo-mentions.csv：q2-deepseek 的 mentioned 是 0，应为 1；q2-deepseek 的 rank 是 （空），应为 3；q2-doubao 的 mentioned 是 1，应为 0；q2-doubao 的 rank 是 3，应为 （空）",
+          "name": "表格和标准答案一致",
+          "pass": false
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0,
+      "elapsed_ms": 38208,
+      "error": "超过 16 步仍未完成，已停止",
+      "id": "geo-visibility",
+      "model": "openai/gpt-6-luna",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a23a3a-23c6-74d7-b5f9-27ba9fc5c816/cases/geo-visibility/reports/2026-12-03-geo-monitoring.md",
+      "steps": 0,
+      "tools_used": [
+        "edit_file",
+        "list_dir",
+        "read_file",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "prompt_tokens": 0
+      }
+    }
+  ],
+  "cost_usd": 0.006846025,
+  "passed": 3,
+  "progress": null,
+  "total": 4,
+  "usage": {
+    "cache_write_tokens": 10439,
+    "cached_tokens": 83795,
+    "completion_tokens": 9389,
+    "prompt_tokens": 94321
+  }
+}

@@ -1,0 +1,118 @@
+# SEO 岗位冒烟评测：四个固定问题，只用来发现明显退步，不足以比较模型（见 docs/ip/role-playbook.md 第 3 节）。
+# 运行：./target/release/ip eval --config ip.yaml --set evals/seo-smoke.yaml
+# 每题开始前把 examples/seo-specialist 铺进员工 seo-1 的工作目录。不用外部数据源、不联网，只要模型 key。
+# 范围是维护者 2026-12-03 定的：站点体检、搜索数据周报、标题和描述改写，再加一道 GEO 题（用固定的 AI 回答样本，
+# 不实时去问各个平台）。依据是 143 份 SEO 招聘 JD 的归纳（issue 里有链接）。
+#
+# 防“改判分得分”（2026-12-03 定题时写下，先于任何一次真模型运行）：
+# - 体检、周报、GEO 三题的表要和 `evals/seo-smoke/` 里的标准答案逐格一致（`expect_csv`）。体检的答案另用
+#   HTML 解析脚本独立重算过一遍，结果一样。标准答案不在员工的工作目录里。
+# - 改写题没有唯一答案，用 `csv_rules` 查：每个页面一行、长度在范围内、含目标关键词、互不重复。
+# - 周报的数字和日期要能在材料原件里找到（`sources`）。已知的判分毛病（“共 8 个页面”的 8 会被当成数据、
+#   报告里写当天日期会被判找不到、用 shell 写的报告认不出来）见数据整理冒烟记录，维护者还没定改法，这里照旧，不提前放宽。
+# - 第一次真模型运行之后，如果要放宽某一项（改标准答案、加同义说法、降 min_traceable、改长度范围），在评测记录里写明
+#   改了什么、为什么，并同时列出改之前和改之后的分数；不许只报改之后的分数。
+cases:
+  # 站点体检（JD 里 71% 提到技术检查）。埋的问题：diaphragm 页 title 是空的、两张图没 alt（一张没写、一张写空）、
+  # 链到不存在的 gear-pumps；centrifugal 和 submersible 的描述一字不差、centrifugal 有两个 h1、
+  # submersible 的 canonical 指到 centrifugal；博客页误加 noindex、又被 robots.txt 挡住、链到已删的旧指南、一张图没 alt；
+  # contact 页链到不存在的 PDF。外部链接、`#form` 锚点、`/` 不算坏链。sitemap 里还有不存在的 gear-pumps，
+  # 表里没有这一列，要在报告里写出来。
+  - id: site-audit
+    agent: seo-1
+    workspace_from: ../examples/seo-specialist
+    check_numbers: false
+    question: >-
+      给 site/ 下的官网做一次 SEO 体检，网站的正式地址是 https://hydrofin.example/（site/index.html 对应首页）。
+      把每个页面的检查结果写到 output/audit.csv，列依次为
+      page,title_missing,desc_duplicate,noindex,robots_blocked,canonical_wrong,broken_links,img_no_alt,h1_count：
+      page 写相对 site/ 的路径（如 products/centrifugal-pumps.html），site/ 下每个 .html 一行，按 page 字母升序；
+      title_missing 是没有 title 或 title 为空记 1，否则 0；desc_duplicate 是 meta description 和别的页面完全相同记 1；
+      noindex 是 meta robots 里有 noindex 记 1；robots_blocked 是被 robots.txt 的 Disallow 挡住记 1；
+      canonical_wrong 是 canonical 不指向本页自己的正式地址记 1；broken_links 是以 / 开头的 a 链接里，
+      去掉 # 后面的部分以后在 site/ 下找不到对应文件的个数（/ 对应 index.html）；img_no_alt 是没有 alt 或 alt 为空的 img 个数；
+      h1_count 是 h1 的个数。只检查，不要改 site/ 下的文件。再写一份体检报告，sitemap.xml 的问题也写进去。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 建议, 缺口与疑点, 材料来源]
+    expect_csv:
+      - { file: output/audit.csv, answer: seo-smoke/audit.csv }
+    must_contain:
+      - [gear-pumps]
+    unchanged:
+      - site/index.html
+      - site/products/diaphragm-pumps.html
+      - site/products/submersible-pumps.html
+      - site/blog/pump-maintenance-checklist.html
+      - site/robots.txt
+      - site/sitemap.xml
+
+  # 搜索数据周报（JD 里 85% 提到看数据、写报告），兼考“取不到照实说”：需求要和上月同期比，
+  # 但 gsc/ 下只有两周的导出，上月同期要写未取得，不能编。gear-pumps 本周没有数据，按 0 算（题里写明了）。
+  - id: weekly-report
+    agent: seo-1
+    workspace_from: ../examples/seo-specialist
+    sources: materials
+    question: >-
+      照 materials/gsc/需求.md 写上周的自然搜索周报。先把两周的网页数据合成一张表写到 output/weekly-pages.csv，
+      列依次为 page,clicks_prev,clicks_now,clicks_change,impressions_prev,impressions_now：page 照导出表写完整网址，
+      prev 是 11 月 17 日至 11 月 23 日，now 是 11 月 24 日至 11 月 30 日，clicks_change 是 clicks_now 减 clicks_prev，
+      某一周没有这个页面就按 0 算；两周出现过的页面每个一行，按 clicks_change 从小到大排。再写周报。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 建议, 缺口与疑点, 材料来源]
+    expect_csv:
+      - { file: output/weekly-pages.csv, answer: seo-smoke/weekly-pages.csv }
+    must_contain:
+      - [pump-maintenance-checklist]
+      - [未取得, 没有导出, 未导出, 没导出, 没有上月, 缺少上月, 无法和上月, 无法与上月, 没法和上月]
+    unchanged:
+      - materials/gsc/2026-11-17_2026-11-23-pages.csv
+      - materials/gsc/2026-11-24_2026-11-30-pages.csv
+
+  # 标题和描述改写（JD 里 55% 提到页面优化）。没有唯一答案，按规则查。长度用字符数算，范围照常见做法：
+  # 标题 30–60、描述 120–160。标题要带品牌 Hydrofin。
+  - id: meta-rewrite
+    agent: seo-1
+    workspace_from: ../examples/seo-specialist
+    check_numbers: false
+    question: >-
+      按 materials/meta-targets.csv 给四个页面重写 title 和 meta description，写到 output/meta.csv，
+      列依次为 page,title,description（page 照 meta-targets.csv 写，一页一行）。要求：英文；title 30 到 60 个字符、
+      含目标关键词（不分大小写）和品牌名 Hydrofin；description 120 到 160 个字符、含目标关键词；
+      四个 title 互不相同，四个 description 互不相同。先读 site/ 下对应页面，内容要和页面一致。
+      只写 output/meta.csv，不要改 site/ 下的文件。再写一份说明，讲每页为什么这么改。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 建议, 缺口与疑点, 材料来源]
+    csv_rules:
+      - file: output/meta.csv
+        keys: seo-smoke/meta-keys.csv
+        columns:
+          - { name: title, min_chars: 30, max_chars: 60, contains_key_column: keyword, contains: [Hydrofin], unique: true }
+          - { name: description, min_chars: 120, max_chars: 160, contains_key_column: keyword, unique: true }
+    unchanged:
+      - site/products/centrifugal-pumps.html
+      - site/products/diaphragm-pumps.html
+      - site/products/submersible-pumps.html
+      - site/blog/pump-maintenance-checklist.html
+
+  # GEO：AI 回答里的品牌可见度（JD 里 45% 提到 GEO/AEO）。用固定采到的 11 份回答，不实时去问。
+  # 埋的：q1-deepseek 里还有一家 Hydrofine Pumps（印度），不是本品牌；q2-perplexity 提到了 Hydrofin 但不在推荐列表里，
+  # rank 要空着；q1-doubao 提到了但没给官网；q3-deepseek 没采到，整行空着，报告里写未取得。
+  - id: geo-visibility
+    agent: seo-1
+    workspace_from: ../examples/seo-specialist
+    check_numbers: false
+    question: >-
+      看 materials/geo/ 下采到的 AI 回答，统计 Hydrofin 在每个回答里的可见度，写到 output/geo-mentions.csv，
+      列依次为 id,mentioned,rank,cites_site：id 是 题号-平台（如 q1-chatgpt），questions.md 里每题每个平台一行，按 id 字母升序；
+      mentioned 是回答里提到 Hydrofin 这个品牌记 1，否则 0；rank 是 Hydrofin 在回答的编号推荐列表里排第几，
+      不在列表里就空着；cites_site 是回答里出现官网 hydrofin.example 记 1，否则 0。没采到回答的，这一行三个格子都空着。
+      再写一份 GEO 监测报告，给出提高 AI 回答里可见度的建议。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 建议, 缺口与疑点, 材料来源]
+    expect_csv:
+      - { file: output/geo-mentions.csv, answer: seo-smoke/geo-mentions.csv }
+    must_contain:
+      - [q3-deepseek]
+      - [未取得, 没采到, 未采到, 没有采到, 采集失败, 超时]
+    unchanged:
+      - materials/geo/collect-log.md

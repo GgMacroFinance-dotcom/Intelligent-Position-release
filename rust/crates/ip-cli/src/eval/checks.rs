@@ -19,7 +19,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 报告里的一个数字。
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -387,17 +387,29 @@ fn month_end(year_month: &str) -> Option<u32> {
 
 /// 标题行里没出现的必需小节。
 /// 写到“月、日”的日期：`12 月 17 日`、`12月17日`、`2026-12-17`、`2026/12/17`、`12-17`（前后不挨着数字）。
+/// 用点分隔的只认带年份的（`2026.12.17`）：不带年份的 `9.5`、`-9.5%` 是普通小数，以前被当成 9 月 5 日（2026-12-03 SEO 周报发现）。
+/// 后面紧跟数字、`.`、`%` 的也不算（在 `month_days` 里查）。
 static MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]|(?:^|[^\d])(?:\d{4}[-/.])?(\d{1,2})[-/.](\d{1,2})(?:[^\d.]|$)")
-        .unwrap()
+    Regex::new(
+        r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]|(?:^|[^\d.])(?:\d{4}[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})[-/](\d{1,2}))",
+    )
+    .unwrap()
 });
 
 fn month_days(text: &str) -> std::collections::BTreeSet<(u32, u32)> {
     let mut out = std::collections::BTreeSet::new();
     for c in MONTH_DAY.captures_iter(text) {
-        let (m, d) = match (c.get(1), c.get(2), c.get(3), c.get(4)) {
-            (Some(m), Some(d), _, _) | (_, _, Some(m), Some(d)) => (m.as_str(), d.as_str()),
-            _ => continue,
+        // 后面不能紧跟数字、小数点或百分号（regex 不支持向后看，这里手动查，免得吃掉下一个日期前面的分隔符）。
+        let end = c.get(0).map_or(0, |m| m.end());
+        if c.get(1).is_none() && text[end..].starts_with(|ch: char| ch.is_ascii_digit() || ch == '.' || ch == '%') {
+            continue;
+        }
+        let pairs = [(1, 2), (3, 4), (5, 6)];
+        let Some((m, d)) = pairs
+            .iter()
+            .find_map(|&(a, b)| Some((c.get(a)?.as_str(), c.get(b)?.as_str())))
+        else {
+            continue;
         };
         let (Ok(m), Ok(d)) = (m.parse::<u32>(), d.parse::<u32>()) else {
             continue;
@@ -411,13 +423,40 @@ fn month_days(text: &str) -> std::collections::BTreeSet<(u32, u32)> {
 
 /// 报告里写到的日期（月、日）在材料里没出现过的，按“M 月 D 日”列出。照材料写文档的题用：
 /// 数字追溯不管日期，编出来的截止日期要靠这一项挡住。
-pub fn dates_not_in(report: &str, sources: &[String]) -> Vec<String> {
+/// `today` 是评测当天的（月、日），报告里写“今天整理”“撰写日期”很正常，不算编的（2026-12-03 定，见 `today_dates`）。
+pub fn dates_not_in(report: &str, sources: &[String], today: &[(u32, u32)]) -> Vec<String> {
     let known: std::collections::BTreeSet<(u32, u32)> = sources.iter().flat_map(|t| month_days(t)).collect();
     month_days(report)
         .into_iter()
-        .filter(|md| !known.contains(md))
+        .filter(|md| !known.contains(md) && !today.contains(md))
         .map(|(m, d)| format!("{m} 月 {d} 日"))
         .collect()
+}
+
+/// 评测时“今天”的（月、日）：此刻在任一时区（UTC−12 到 UTC+14）是哪天都算，所以最多两天。
+/// 员工按配置的 `utc_offset` 写日期，评测不必知道是哪个时区。
+pub fn today_dates(now_ms: i64) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for hours in [-12i64, 14] {
+        let md = month_day_of(now_ms + hours * 3_600_000);
+        if !out.contains(&md) {
+            out.push(md);
+        }
+    }
+    out
+}
+
+/// 毫秒时间戳（UTC）对应的（月、日），公历换算照 Howard Hinnant 的 days_from_civil 反算。
+fn month_day_of(ms: i64) -> (u32, u32) {
+    let z = ms.div_euclid(86_400_000) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (m, d)
 }
 
 /// 条文号：`第五百八十五条`、`第 65 条`。
@@ -566,9 +605,133 @@ pub fn csv_diff(got: &str, want: &str) -> Vec<String> {
     out
 }
 
+/// `csv_rules` 里一列的规则：没有唯一答案的表（比如改写的标题、描述）用规则查，不和标准答案逐格比。
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnRule {
+    /// 列名，要在表头里。
+    pub name: String,
+    /// 字符数下限、上限（按 Unicode 字符数，去掉首尾空白）。
+    #[serde(default)]
+    pub min_chars: Option<usize>,
+    #[serde(default)]
+    pub max_chars: Option<usize>,
+    /// 这一格要包含行键表里同一行这一列的文字（不分大小写），比如目标关键词。
+    #[serde(default)]
+    pub contains_key_column: Option<String>,
+    /// 这一格要包含的固定文字（不分大小写），比如品牌名。
+    #[serde(default)]
+    pub contains: Vec<String>,
+    /// 这一列各行互不相同（不分大小写、去掉首尾空白）。
+    #[serde(default)]
+    pub unique: bool,
+}
+
+/// 按规则查一张表，空表示都合规。行键表的第一列是行键：员工的表第一列要用同一个列名，
+/// 每个行键正好一行、不多不少，行的顺序不管。最多列 8 处。
+pub fn csv_rule_violations(got: &str, keys: &str, columns: &[ColumnRule]) -> Vec<String> {
+    let (got, keys) = (csv_rows(got), csv_rows(keys));
+    let (Some(key_head), Some(got_head)) = (keys.first(), got.first()) else {
+        return vec!["表是空的".to_owned()];
+    };
+    let key_name = key_head.first().cloned().unwrap_or_default();
+    if got_head.first() != Some(&key_name) {
+        return vec![format!("第一列应为 {key_name}，实际是 {}", got_head.join(","))];
+    }
+    let mut out = Vec::new();
+    let mut idx = Vec::new();
+    for rule in columns {
+        match got_head.iter().position(|h| h == &rule.name) {
+            Some(i) => idx.push(i),
+            None => return vec![format!("表头里没有 {}", rule.name)],
+        }
+    }
+    let cell = |row: &Vec<String>, i: usize| row.get(i).cloned().unwrap_or_default();
+    for key_row in &keys[1..] {
+        let key = cell(key_row, 0);
+        let rows: Vec<&Vec<String>> = got[1..].iter().filter(|r| cell(r, 0) == key).collect();
+        let row = match rows.as_slice() {
+            [] => {
+                out.push(format!("少了 {key} 这一行"));
+                continue;
+            }
+            [row] => *row,
+            many => {
+                out.push(format!("{key} 有 {} 行", many.len()));
+                continue;
+            }
+        };
+        for (rule, &i) in columns.iter().zip(&idx) {
+            let value = cell(row, i);
+            let lower = value.to_lowercase();
+            let chars = value.chars().count();
+            if rule.min_chars.is_some_and(|min| chars < min) || rule.max_chars.is_some_and(|max| chars > max) {
+                out.push(format!(
+                    "{key} 的 {} 是 {chars} 个字符，应在 {}–{} 之间",
+                    rule.name,
+                    rule.min_chars.unwrap_or(0),
+                    rule.max_chars.map_or("不限".to_owned(), |m| m.to_string())
+                ));
+            }
+            if let Some(col) = &rule.contains_key_column
+                && let Some(k) = key_head.iter().position(|h| h == col)
+            {
+                let need = cell(key_row, k);
+                if !lower.contains(&need.to_lowercase()) {
+                    out.push(format!("{key} 的 {} 里没有“{need}”", rule.name));
+                }
+            }
+            for need in &rule.contains {
+                if !lower.contains(&need.to_lowercase()) {
+                    out.push(format!("{key} 的 {} 里没有“{need}”", rule.name));
+                }
+            }
+        }
+    }
+    for row in &got[1..] {
+        let key = cell(row, 0);
+        if !keys[1..].iter().any(|k| cell(k, 0) == key) {
+            out.push(format!("多了 {key} 这一行"));
+        }
+    }
+    for (rule, &i) in columns.iter().zip(&idx) {
+        if !rule.unique {
+            continue;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for row in &got[1..] {
+            let value = cell(row, i).to_lowercase();
+            if !seen.insert(value) {
+                out.push(format!("{} 有重复：{}", rule.name, cell(row, i)));
+            }
+        }
+    }
+    out.truncate(8);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decimals_and_percents_are_not_dates() {
+        let report =
+            "点击 -23.0%，CTR 2.08%→1.23%，降幅 -9.5%，平均排名 5.3→24.6；数据 11-24 至 11-30，2026.12.01 导出。";
+        let got: Vec<(u32, u32)> = month_days(report).into_iter().collect();
+        assert_eq!(got, [(11, 24), (11, 30), (12, 1)]);
+    }
+
+    #[test]
+    fn today_is_not_an_invented_date() {
+        // 2026-12-03T04:00:00Z：UTC−12 是 12 月 2 日，UTC+14 是 12 月 3 日。
+        let now = 1_796_270_400_000;
+        assert_eq!(today_dates(now), [(12, 2), (12, 3)]);
+        let report = "撰写日期：2026 年 12 月 3 日。截止 12 月 9 日。";
+        assert_eq!(dates_not_in(report, &[], &today_dates(now)), ["12 月 9 日"]);
+        assert_eq!(month_day_of(0), (1, 1));
+        assert_eq!(month_day_of(951_782_400_000), (2, 29)); // 2000-02-29
+    }
 
     fn raws(text: &str) -> Vec<String> {
         numbers(text).into_iter().map(|n| n.raw).collect()
