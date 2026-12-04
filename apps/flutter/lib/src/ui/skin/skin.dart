@@ -53,22 +53,30 @@ enum AppSkin {
 /// 现在的皮肤。默认天穹；设置“外观”里能换，换了存到本机。
 final appSkin = ValueNotifier<AppSkin>(AppSkin.cosmos);
 
+/// 单测里打开全部试做皮肤；正式版只开放天穹，其余 5 套暂不上线。
+@visibleForTesting
+bool debugEnableAllSkins = false;
+
+/// 当前对外开放的主题皮肤列表。
+List<AppSkin> get availableSkins => debugEnableAllSkins ? AppSkin.values : const [AppSkin.cosmos];
+
 const _storeKey = 'ui.skin';
 SecretStore? _store;
 
-/// 启动时读上次选的皮肤。读不出来就用天穹。
+/// 启动时读上次选的皮肤。读不出来或选的是暂未上线的皮肤就回退到天穹。
 Future<void> loadSkin(SecretStore store) async {
   _store = store;
   try {
     final saved = AppSkin.fromCode(await store.read(_storeKey));
-    if (saved != null) appSkin.value = saved;
+    appSkin.value = (saved != null && availableSkins.contains(saved)) ? saved : AppSkin.cosmos;
   } catch (e) {
     debugPrint('读不出主题皮肤：$e');
   }
 }
 
-/// 换皮肤并存下来。
+/// 换皮肤并存下来（未上线的皮肤忽略）。
 Future<void> setSkin(AppSkin skin) async {
+  if (!availableSkins.contains(skin)) return;
   appSkin.value = skin;
   try {
     await _store?.write(_storeKey, skin.code);

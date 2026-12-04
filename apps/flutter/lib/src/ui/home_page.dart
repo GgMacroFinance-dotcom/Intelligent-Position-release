@@ -2,12 +2,16 @@
 // 2026-12-01 维护者定手机也照桌面复刻（F-28），原来手机上的五标签导航和旧星图页删掉了；
 // 手机竖屏的排布在外壳里按宽度切换（Sizes.compactMax）。
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
 import '../protocol/client.dart';
 import 'common.dart';
 import 'shell/desktop_shell.dart';
+import 'shell/system_bars.dart';
+import 'skin/skin.dart';
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
@@ -15,17 +19,23 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pad = MediaQuery.paddingOf(context);
-    return Stack(
-      children: [
-        const Positioned.fill(child: DesktopShell()),
-        // 被主机拒绝、协议版本对不上、加载出错时浮在底栏上面的一条（正在连接、断开了底栏左下角已经写着）。
-        Positioned(
-          left: 16,
-          right: 16,
-          bottom: pad.bottom + 108,
-          child: const Center(child: ConnectionBanner(problemsOnly: true)),
-        ),
-      ],
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    return ValueListenableBuilder<AppSkin>(
+      valueListenable: appSkin,
+      builder: (context, skin, child) =>
+          SkySystemBars(topSky: skin.palette.sky.first, bottomSky: skin.palette.sky.last, child: child!),
+      child: Stack(
+        children: [
+          const Positioned.fill(child: DesktopShell()),
+          // 被主机拒绝、协议版本对不上、加载出错时浮在底栏上面的一条（正在连接、断开了底栏左下角已经写着）。
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: math.max(pad.bottom + 108, keyboard + 12),
+            child: const Center(child: ConnectionBanner(problemsOnly: true)),
+          ),
+        ],
+      ),
     );
   }
 }

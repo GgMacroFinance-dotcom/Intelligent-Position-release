@@ -47,6 +47,7 @@ import 'local_bot.dart';
 import 'orbit.dart';
 import 'planet_importance.dart';
 import 'settings.dart';
+import 'sheet_columns.dart' show ShellBackRegistry, ShellBackScope;
 import 'stone_charm.dart';
 import 'sub_agent.dart';
 import 'task_progress_hud.dart';
@@ -146,6 +147,38 @@ class _DesktopShellState extends State<DesktopShell> {
 
   /// 工作台右栏（员工详情）开着没有：默认收起，手动展开/收起后在切换页面时保留用户偏好。
   bool _detailOpen = false;
+
+  final _backRegistry = ShellBackRegistry();
+
+  /// 按“最上层优先”收起当前打开的抽屉、详情、对话正文、小兵或浮空面板；处理过返回 true。
+  bool _handleBack() {
+    if (_open) {
+      if (_backRegistry.popTop()) return true;
+      if (_subAgentId != null) {
+        setState(() => _subAgentId = null);
+        return true;
+      }
+      _close();
+      return true;
+    }
+    if (_createBotOpen) {
+      setState(() => _createBotOpen = false);
+      return true;
+    }
+    if (_progressPanelOpen) {
+      setState(() => _progressPanelOpen = false);
+      return true;
+    }
+    if (_approvalPopoverOpen) {
+      _closeApprovalPopover();
+      return true;
+    }
+    if (_inboxExpanded) {
+      setState(() => _inboxExpanded = false);
+      return true;
+    }
+    return false;
+  }
 
   @override
   void dispose() {
@@ -763,852 +796,871 @@ class _DesktopShellState extends State<DesktopShell> {
     // 只有大窗口/待办/进度面板展开时停转；打开星球图鉴时保持低帧运行，方便实机观察行星自转与云层流动。
     _clock.sync(frozen: freezeSky, enabled: visible && !disableAnim);
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.comma, meta: true): _settings,
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_open && _subAgentId != null) {
-            setState(() => _subAgentId = null);
-          } else if (_open) {
-            _close();
-          } else if (_createBotOpen) {
-            setState(() => _createBotOpen = false);
-          } else if (_progressPanelOpen) {
-            setState(() => _progressPanelOpen = false);
-          } else if (_approvalPopoverOpen) {
-            _closeApprovalPopover();
-          } else if (_inboxExpanded) {
-            setState(() => _inboxExpanded = false);
-          }
+    final hasOverlay = _open || _createBotOpen || _progressPanelOpen || _approvalPopoverOpen || _inboxExpanded;
+    return ShellBackScope(
+      registry: _backRegistry,
+      child: PopScope(
+        canPop: !hasOverlay,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _handleBack();
         },
-      },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          backgroundColor: Pigment.ground,
-          body: LayoutBuilder(
-            builder: (context, box) {
-              // 规则 2：审批通过后自动解除该员工此前手动拖拽固定的轨道 pin，让其回自动排轨（空闲时落外环）。
-              final manualOrbitPins = state.manualOrbitPins;
-              for (final entry in state.completionApprovedAtMs.entries) {
-                final pin = manualOrbitPins[entry.key];
-                if (pin != null && pin.pinnedAtMs <= entry.value) {
-                  manualOrbitPins.remove(entry.key);
-                }
-              }
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.comma, meta: true): _settings,
+            const SingleActivator(LogicalKeyboardKey.escape): () {
+              _handleBack();
+            },
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              backgroundColor: Pigment.ground,
+              // 软键盘弹起时不压缩天穹与轨道高度，改由浮空面板和新建弹窗各自按 viewInsets 顺滑上抬避让。
+              resizeToAvoidBottomInset: false,
+              body: LayoutBuilder(
+                builder: (context, box) {
+                  // 规则 2：审批通过后自动解除该员工此前手动拖拽固定的轨道 pin，让其回自动排轨（空闲时落外环）。
+                  final manualOrbitPins = state.manualOrbitPins;
+                  for (final entry in state.completionApprovedAtMs.entries) {
+                    final pin = manualOrbitPins[entry.key];
+                    if (pin != null && pin.pinnedAtMs <= entry.value) {
+                      manualOrbitPins.remove(entry.key);
+                    }
+                  }
 
-              final demoBodies = _demoBodiesFor(
-                map.bodies,
-                reworkAgents: state.completionReworkAgents,
-                importanceOverrides: state.importanceOverrideValues,
-              );
-              final bodies = [...map.bodies, ...demoBodies];
-              final agentsSettled = state.host == null || state.agents.isNotEmpty;
-              if (_demoApprovalCount > 0 &&
-                  !state.demoCompletionApprovalsSeeded &&
-                  agentsSettled &&
-                  bodies.isNotEmpty) {
-                state.demoCompletionApprovalsSeeded = true;
-                final seedTargets = bodies.take(_demoApprovalCount).toList();
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (!mounted) return;
-                  final st = AppScope.read(context);
-                  for (var i = 0; i < seedTargets.length; i++) {
-                    final b = seedTargets[i];
-                    st.triggerDemoCompletionApproval(
-                      agentId: b.agent.id,
-                      agentName: b.agent.name,
-                      taskTitle: i == 0 ? tr('Q4 竞品调研简报整理完毕') : tr('新版本发布检查清单已核验'),
-                      summary: i == 0 ? tr('已整理 6 家竞品动态并输出结论摘要，等待你的审批通过后归档。') : tr('全部 12 项上线前校验均已通过，请确认审批放行。'),
+                  final demoBodies = _demoBodiesFor(
+                    map.bodies,
+                    reworkAgents: state.completionReworkAgents,
+                    importanceOverrides: state.importanceOverrideValues,
+                  );
+                  final bodies = [...map.bodies, ...demoBodies];
+                  final agentsSettled = state.host == null || state.agents.isNotEmpty;
+                  if (_demoApprovalCount > 0 &&
+                      !state.demoCompletionApprovalsSeeded &&
+                      agentsSettled &&
+                      bodies.isNotEmpty) {
+                    state.demoCompletionApprovalsSeeded = true;
+                    final seedTargets = bodies.take(_demoApprovalCount).toList();
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted) return;
+                      final st = AppScope.read(context);
+                      for (var i = 0; i < seedTargets.length; i++) {
+                        final b = seedTargets[i];
+                        st.triggerDemoCompletionApproval(
+                          agentId: b.agent.id,
+                          agentName: b.agent.name,
+                          taskTitle: i == 0 ? tr('Q4 竞品调研简报整理完毕') : tr('新版本发布检查清单已核验'),
+                          summary: i == 0 ? tr('已整理 6 家竞品动态并输出结论摘要，等待你的审批通过后归档。') : tr('全部 12 项上线前校验均已通过，请确认审批放行。'),
+                        );
+                      }
+                    });
+                  }
+
+                  final bodyById = {for (final b in bodies) b.agent.id: b};
+                  final completionList = state.pendingCompletionApprovals;
+                  final completionByAgent = CompletionApproval.primaryByAgent(completionList);
+                  final dockedEntries = <({BotBody body, CompletionApproval approval})>[
+                    for (final entry in completionByAgent.entries)
+                      if (bodyById[entry.key] case final b?) (body: b, approval: entry.value),
+                  ];
+                  final dockedIds = {for (final e in dockedEntries) e.body.agent.id};
+                  // 规则 2：进入「完成 · 待审批」的星球暂时脱离三条公转轨道，释放 3/4/7 容量槽位。
+                  final orbitBodies = [
+                    for (final b in bodies)
+                      if (!dockedIds.contains(b.agent.id)) b,
+                  ];
+
+                  if (_demoPlanetCount > 0 && !state.demoSubAgentsSeeded && agentsSettled && orbitBodies.isNotEmpty) {
+                    final targets = [
+                      for (final b in orbitBodies.take(3)) (agentId: b.agent.id, agentName: b.agent.name),
+                    ];
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted) return;
+                      AppScope.read(context).seedDemoSubAgents(targets);
+                    });
+                  }
+
+                  if (_demoPlanetCount > 0 &&
+                      !state.demoTaskProgressSeeded &&
+                      agentsSettled &&
+                      orbitBodies.isNotEmpty) {
+                    final progressSeedBodies = List<BotBody>.of(orbitBodies);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted) return;
+                      AppScope.read(context).seedDemoTaskProgress(progressSeedBodies);
+                    });
+                  }
+
+                  final allBodiesForProgress = [?map.chief, ...bodies];
+                  final progressSnapshot = state.taskProgressSnapshot(bodies: allBodiesForProgress);
+                  final inboxBuckets = InboxBuckets.from(state);
+                  final fallbackAllClearWidth = !state.connected
+                      ? 168.0
+                      : inboxBuckets.greenCount > 0
+                      ? 182.0
+                      : 156.0;
+                  final inboxWidth = _inboxExpanded
+                      ? TopLeftInboxWidget.expandedWidth
+                      : inboxBuckets.actionCount > 0
+                      ? TopLeftInboxWidget.compactWidth
+                      : (_allClearInboxWidth ?? fallbackAllClearWidth);
+                  // 进度条按窗口宽度自适应（方案 A 舒展留白）：
+                  //   - 距待办间距：>= 1150px 保持 64px，窄屏平滑收敛至 28..64px；
+                  //   - 条长目标：窗口宽度的 44%（下限 220px，大屏封顶 720px），再与右边界可用净空取小；
+                  //   - 主行高 22px（中线 +11px）齐平待办红绿灯标题行中线（16 + 8 + 12 = 36 => top = 25）；
+                  //   - 宽屏展开待办时整条保持原长丝滑右移 80px，极窄屏则边右移边柔和收短，绝不溢出右边界。
+                  //   - 手机竖屏（compact）：进度条单独占顶上一行（让开刘海），待办小组件挪到它下面，卷帘从顶上整宽落下。
+                  final compact = box.maxWidth < Sizes.compactMax;
+                  // iPad 全屏也用宽屏排布，顶部仍须避开系统状态栏。
+                  final safe = MediaQuery.paddingOf(context);
+                  final hudGap = (((box.maxWidth - 760.0) / 390.0) * 36.0 + 28.0).clamp(28.0, 64.0).toDouble();
+                  final hudLeft = compact ? 16.0 : 16.0 + inboxWidth + hudGap;
+                  final hudTop = safe.top + (compact ? 12.0 : 25.0);
+                  final hudAvailWidth = compact ? box.maxWidth - 32.0 - 120.0 : box.maxWidth - hudLeft - 156.0;
+                  final targetRailWidth = (box.maxWidth * 0.44).clamp(220.0, 720.0).toDouble();
+                  final hudRailWidth = compact ? hudAvailWidth : math.min(targetRailWidth, hudAvailWidth);
+                  final inboxTop = safe.top + (compact ? 48.0 : 16.0);
+                  // 手机上太阳和行星都收小一些，竖屏放得下三条轨道。
+                  final sunHomeScale = compact ? 0.46 : 1.0;
+                  final planetScale = compact ? 0.70 : 1.0;
+
+                  final strip = FrostedSheet.topFor(
+                    box.maxHeight,
+                    expanded: _sheetExpanded,
+                    compactSafe: compact ? safe : null,
+                  );
+                  final centerX = box.maxWidth / 2;
+                  // 手机：上面是进度条和待办小组件（约 190），下面是两行胶囊（约 100），轨道放在中间这一段的正中。
+                  final compactTop = safe.top + 190.0;
+                  final compactBottom = safe.bottom + 104.0;
+                  final centerY = compact
+                      ? compactTop + (box.maxHeight - compactTop - compactBottom) * 0.5
+                      : box.maxHeight * 0.48;
+
+                  // 三条固定通用轨道的几何：太阳居中，外圈留足左右/上下安全边距（不贴窗边、不压待办和底部胶囊），
+                  // 内圈最小半宽保底避开太阳本体；三条轨道按 [0.52, 0.76, 1.00] 分布并各自微倾。
+                  // 手机竖屏把轨道竖向拉开（lift），像从更高处往下看，三条轨道占满中间那段竖向空间。
+                  final orbitLift = compact ? 3.6 : 1.0;
+                  final maxRx = compact
+                      ? OrbitPose.fitOuterRx(
+                          width: box.maxWidth,
+                          topRoom: centerY - compactTop + 20,
+                          bottomRoom: box.maxHeight - centerY - compactBottom - 10,
+                          lift: orbitLift,
+                          widthFrac: 0.42,
+                          minOuter: 110.0,
+                        )
+                      : OrbitPose.fitOuterRx(
+                          width: box.maxWidth,
+                          topRoom: centerY - 96,
+                          bottomRoom: box.maxHeight - centerY - 118,
+                        );
+                  final minRx = math.min(
+                    math.max(_sunRadius * sunHomeScale + (compact ? 34 : 130), maxRx * OrbitTrack.all.first.frac),
+                    maxRx * 0.72,
+                  );
+                  final orbit = OrbitGeometry(
+                    center: Offset(centerX, centerY),
+                    minRx: minRx,
+                    maxRx: maxRx,
+                    lift: orbitLift,
+                  );
+
+                  // 按手动拖放覆盖 + 实时状态 + 3/4/7 容量上限，只为在轨员工分配轨道槽位（待审批星球已离轨释放槽位）。
+                  final layout = OrbitTrack.assign(orbitBodies, manualPins: manualOrbitPins);
+                  _lastOrbit = orbit;
+                  _lastBodies = orbitBodies;
+                  _lastLayout = layout;
+
+                  // 预留 AI 资源分配与先后顺位计算器：按有效重要度与轨道实时算出 #1..#N 顺位（滚动时即显顺位微提示）。
+                  final trackByAgent = <String, int>{
+                    for (final entry in layout.slots.entries) entry.key: entry.value.track.id,
+                  };
+                  final prioritySnapshot = PriorityAllocator.compute(
+                    bodies: bodies,
+                    trackByAgent: trackByAgent,
+                    overrides: state.manualImportanceOverrides,
+                  );
+
+                  // 1C（位置 1）：页面左中下底栏单一孪生胶囊——紧邻左下角“已连接”胶囊右侧 8px，
+                  // 与“已连接”严格等宽（222px）、等高（38px）、同圆角（20）与同款冷白 Liquid Glass；
+                  // 胶囊内只显示固定“完成 · 待审批”与计数，永不因长员工名溢出；悬停或点击后在正上方展开 308px 清爽浮层展示完整长名与极轻快捷审批。
+                  //   手机上底栏一行放不下，待审批胶囊挪到底栏上面一行的左边。
+                  const footerWidth = Sizes.sidebar - 20;
+                  const dockWidth = footerWidth - 38.0 - 8.0;
+                  final dockLeft = compact ? 16.0 : 16.0 + footerWidth + 8.0;
+                  final dockBottom = compact ? safe.bottom + 16.0 + 38.0 + 8.0 : 16.0;
+                  const dockHeight = 38.0;
+                  final visibleDocked = dockedEntries.take(3).toList();
+                  final dockCenterY = box.maxHeight - dockBottom - dockHeight / 2;
+                  final planetStartX = visibleDocked.length >= 3 ? dockLeft + 19.0 : dockLeft + 20.0;
+                  final planetStep = visibleDocked.length >= 3 ? 18.0 : 26.0;
+                  final dockCenterByAgent = <String, Offset>{};
+                  for (var i = 0; i < visibleDocked.length; i++) {
+                    dockCenterByAgent[visibleDocked[i].body.agent.id] = Offset(
+                      planetStartX + i * planetStep,
+                      dockCenterY,
                     );
                   }
-                });
-              }
+                  final dockTextStart = visibleDocked.isEmpty
+                      ? 12.0
+                      : (planetStartX - dockLeft) + (visibleDocked.length - 1) * planetStep + 17.0;
+                  final showApprovalPopover =
+                      !_open && !_createBotOpen && dockedEntries.isNotEmpty && _approvalPopoverOpen;
 
-              final bodyById = {for (final b in bodies) b.agent.id: b};
-              final completionList = state.pendingCompletionApprovals;
-              final completionByAgent = CompletionApproval.primaryByAgent(completionList);
-              final dockedEntries = <({BotBody body, CompletionApproval approval})>[
-                for (final entry in completionByAgent.entries)
-                  if (bodyById[entry.key] case final b?) (body: b, approval: entry.value),
-              ];
-              final dockedIds = {for (final e in dockedEntries) e.body.agent.id};
-              // 规则 2：进入「完成 · 待审批」的星球暂时脱离三条公转轨道，释放 3/4/7 容量槽位。
-              final orbitBodies = [
-                for (final b in bodies)
-                  if (!dockedIds.contains(b.agent.id)) b,
-              ];
+                  final activeDrag = (!_open && !_createBotOpen) ? _drag : null;
+                  final usedCelestialCounts = <CelestialStyle, int>{};
+                  for (final b in bodies) {
+                    final st = CelestialStyle.fromCelestial(b.celestial);
+                    usedCelestialCounts[st] = (usedCelestialCounts[st] ?? 0) + 1;
+                  }
+                  final snappedTrackId = (activeDrag != null && activeDrag.snap.snapped)
+                      ? activeDrag.snap.track.id
+                      : null;
+                  final previewEvictedTo = <String, int>{
+                    if (activeDrag?.preview != null)
+                      for (final c in activeDrag!.preview!.changes)
+                        if (c.evicted) c.agentId: c.toTrackId,
+                  };
 
-              if (_demoPlanetCount > 0 && !state.demoSubAgentsSeeded && agentsSettled && orbitBodies.isNotEmpty) {
-                final targets = [for (final b in orbitBodies.take(3)) (agentId: b.agent.id, agentName: b.agent.name)];
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (!mounted) return;
-                  AppScope.read(context).seedDemoSubAgents(targets);
-                });
-              }
+                  // 窗顶横排天体切换栏布局（窗口打开时，太阳在最左，其余星球严格按“距太阳远近”等距横排）：
+                  //   太阳 → 内环（0）→ 中环（1）→ 外环（2）→ 已完成待审批（Q1=A，纯等距无多余分隔符 Q2=A）。
+                  //   包含用户手动拖拽固定到各环的结果；同环内按固定优先、紧急度降序、ID 稳定排序。
+                  int rankWithinTrack(String aId, String bId) {
+                    final aPin = manualOrbitPins.containsKey(aId) ? 1 : 0;
+                    final bPin = manualOrbitPins.containsKey(bId) ? 1 : 0;
+                    if (aPin != bPin) return bPin.compareTo(aPin);
+                    final aUrg = bodyById[aId]?.urgency ?? 0.0;
+                    final bUrg = bodyById[bId]?.urgency ?? 0.0;
+                    final u = bUrg.compareTo(aUrg);
+                    if (u != 0) return u;
+                    return aId.compareTo(bId);
+                  }
 
-              if (_demoPlanetCount > 0 && !state.demoTaskProgressSeeded && agentsSettled && orbitBodies.isNotEmpty) {
-                final progressSeedBodies = List<BotBody>.of(orbitBodies);
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (!mounted) return;
-                  AppScope.read(context).seedDemoTaskProgress(progressSeedBodies);
-                });
-              }
+                  final topOrderedIds = <String>[];
+                  final topSeen = <String>{};
+                  for (final tk in OrbitTrack.all) {
+                    final group = List<String>.from(layout.membersByTrack[tk.id])..sort(rankWithinTrack);
+                    for (final id in group) {
+                      if (topSeen.add(id)) topOrderedIds.add(id);
+                    }
+                  }
+                  for (final e in dockedEntries) {
+                    if (topSeen.add(e.body.agent.id)) topOrderedIds.add(e.body.agent.id);
+                  }
+                  for (final b in bodies) {
+                    if (topSeen.add(b.agent.id)) topOrderedIds.add(b.agent.id);
+                  }
+                  final topRankByAgent = <String, int>{
+                    for (var i = 0; i < topOrderedIds.length; i++) topOrderedIds[i]: i,
+                  };
 
-              final allBodiesForProgress = [?map.chief, ...bodies];
-              final progressSnapshot = state.taskProgressSnapshot(bodies: allBodiesForProgress);
-              final inboxBuckets = InboxBuckets.from(state);
-              final fallbackAllClearWidth = !state.connected
-                  ? 168.0
-                  : inboxBuckets.greenCount > 0
-                  ? 182.0
-                  : 156.0;
-              final inboxWidth = _inboxExpanded
-                  ? TopLeftInboxWidget.expandedWidth
-                  : inboxBuckets.actionCount > 0
-                  ? TopLeftInboxWidget.compactWidth
-                  : (_allClearInboxWidth ?? fallbackAllClearWidth);
-              // 进度条按窗口宽度自适应（方案 A 舒展留白）：
-              //   - 距待办间距：>= 1150px 保持 64px，窄屏平滑收敛至 28..64px；
-              //   - 条长目标：窗口宽度的 44%（下限 220px，大屏封顶 720px），再与右边界可用净空取小；
-              //   - 主行高 22px（中线 +11px）齐平待办红绿灯标题行中线（16 + 8 + 12 = 36 => top = 25）；
-              //   - 宽屏展开待办时整条保持原长丝滑右移 80px，极窄屏则边右移边柔和收短，绝不溢出右边界。
-              //   - 手机竖屏（compact）：进度条单独占顶上一行（让开刘海），待办小组件挪到它下面，卷帘从顶上整宽落下。
-              final compact = box.maxWidth < Sizes.compactMax;
-              // iPad 全屏也用宽屏排布，顶部仍须避开系统状态栏。
-              final safe = MediaQuery.paddingOf(context);
-              final hudGap = (((box.maxWidth - 760.0) / 390.0) * 36.0 + 28.0).clamp(28.0, 64.0).toDouble();
-              final hudLeft = compact ? 16.0 : 16.0 + inboxWidth + hudGap;
-              final hudTop = safe.top + (compact ? 12.0 : 25.0);
-              final hudAvailWidth = compact ? box.maxWidth - 32.0 - 120.0 : box.maxWidth - hudLeft - 156.0;
-              final targetRailWidth = (box.maxWidth * 0.44).clamp(220.0, 720.0).toDouble();
-              final hudRailWidth = compact ? hudAvailWidth : math.min(targetRailWidth, hudAvailWidth);
-              final inboxTop = safe.top + (compact ? 48.0 : 16.0);
-              // 手机上太阳和行星都收小一些，竖屏放得下三条轨道。
-              final sunHomeScale = compact ? 0.46 : 1.0;
-              final planetScale = compact ? 0.70 : 1.0;
+                  // 太阳坐标与缩放（窗顶保持主角体量且绝不撞上浮空窗顶边）。
+                  final sunExtent = CelestialBody.extentFor(_sunRadius, CelestialStyle.sun);
+                  final sunScale = _open ? ((strip - 16) / sunExtent).clamp(0.18, 0.48) : sunHomeScale;
+                  final sunTopVisualR = _sunRadius * sunScale;
+                  final topCenterY = strip >= 120 ? strip * 0.43 : strip * 0.50;
 
-              final strip = FrostedSheet.topFor(
-                box.maxHeight,
-                expanded: _sheetExpanded,
-                compactSafe: compact ? safe : null,
-              );
-              final centerX = box.maxWidth / 2;
-              // 手机：上面是进度条和待办小组件（约 190），下面是两行胶囊（约 100），轨道放在中间这一段的正中。
-              final compactTop = safe.top + 190.0;
-              final compactBottom = safe.bottom + 104.0;
-              final centerY = compact
-                  ? compactTop + (box.maxHeight - compactTop - compactBottom) * 0.5
-                  : box.maxHeight * 0.48;
+                  // 除太阳外全部行星统一视觉球体大小 + 严格等距排布：
+                  // 太阳永远明显大于行星（即使在 86% 扩屏窄天空条里也约束在 0.72× 太阳半径内）；
+                  // 太阳右侧按“半径差 + 日冕留白”补出光学呼吸缝，使其与第 1 颗行星的净空视觉上等同于行星间净空，其余行星中心距完全一致。
+                  final planetCount = topOrderedIds.length;
+                  final topPlanetRBase = strip >= 120
+                      ? ((strip - 56) * 0.30).clamp(16.0, 23.5)
+                      : math.min(((strip - 26) * 0.30).clamp(12.0, 20.0), sunTopVisualR * 0.72);
+                  // 手机：顶上一排星球左右只留 12，间距最小 40（桌面 56），七八位员工也排得下。
+                  final availTopSpan = compact ? box.maxWidth - 64.0 : math.max(120.0, box.maxWidth - 156.0);
+                  final minTopPitch = compact ? 36.0 : 56.0;
+                  final roughSunGap = planetCount > 0 ? (sunTopVisualR - topPlanetRBase + 6.0).clamp(8.0, 26.0) : 0.0;
+                  final topPitch = planetCount == 0
+                      ? 0.0
+                      : ((availTopSpan - roughSunGap) / planetCount).clamp(minTopPitch, 112.0);
+                  final topPlanetRadius = math.min(topPlanetRBase, (topPitch * 0.28).clamp(14.0, 23.5));
+                  final sunExtraGap = planetCount > 0 ? (sunTopVisualR - topPlanetRadius + 6.0).clamp(8.0, 26.0) : 0.0;
+                  final totalTopSpan = planetCount == 0 ? 0.0 : sunExtraGap + planetCount * topPitch;
+                  final sunTopX = centerX - totalTopSpan / 2;
+                  double topPlanetXForRank(int rank) => sunTopX + sunExtraGap + (rank + 1) * topPitch;
+                  // 窗顶所有天体（含太阳与全部行星、星芒恒星）共用同一条名字水平基线，杜绝高低参差或星芒压字。
+                  final topLabelBaselineY = (topCenterY + math.max(sunTopVisualR + 7.0, topPlanetRadius + 13.0)).clamp(
+                    8.0,
+                    strip - 22.0,
+                  );
 
-              // 三条固定通用轨道的几何：太阳居中，外圈留足左右/上下安全边距（不贴窗边、不压待办和底部胶囊），
-              // 内圈最小半宽保底避开太阳本体；三条轨道按 [0.52, 0.76, 1.00] 分布并各自微倾。
-              // 手机竖屏把轨道竖向拉开（lift），像从更高处往下看，三条轨道占满中间那段竖向空间。
-              final orbitLift = compact ? 3.6 : 1.0;
-              final maxRx = compact
-                  ? OrbitPose.fitOuterRx(
-                      width: box.maxWidth,
-                      topRoom: centerY - compactTop + 20,
-                      bottomRoom: box.maxHeight - centerY - compactBottom - 10,
-                      lift: orbitLift,
-                      widthFrac: 0.42,
-                      minOuter: 110.0,
-                    )
-                  : OrbitPose.fitOuterRx(
-                      width: box.maxWidth,
-                      topRoom: centerY - 96,
-                      bottomRoom: box.maxHeight - centerY - 118,
-                    );
-              final minRx = math.min(
-                math.max(_sunRadius * sunHomeScale + (compact ? 34 : 130), maxRx * OrbitTrack.all.first.frac),
-                maxRx * 0.72,
-              );
-              final orbit = OrbitGeometry(
-                center: Offset(centerX, centerY),
-                minRx: minRx,
-                maxRx: maxRx,
-                lift: orbitLift,
-              );
+                  final sunCx = _open ? sunTopX : centerX;
+                  final sunCy = _open ? topCenterY : centerY;
 
-              // 按手动拖放覆盖 + 实时状态 + 3/4/7 容量上限，只为在轨员工分配轨道槽位（待审批星球已离轨释放槽位）。
-              final layout = OrbitTrack.assign(orbitBodies, manualPins: manualOrbitPins);
-              _lastOrbit = orbit;
-              _lastBodies = orbitBodies;
-              _lastLayout = layout;
+                  final chief = map.chief;
+                  final sunLabel = chief?.agent.name ?? (state.connected ? tr('幕僚长') : tr('幕僚长'));
+                  final sunSub = chief != null
+                      ? (chief.working ? tr('幕僚长 · 正在处理') : tr('幕僚长 · 太阳'))
+                      : (state.connected ? tr('太阳 · 空位') : tr('未连接主机'));
+                  final sunUrgentColor = chief != null
+                      ? _statusDotColor(chief, routingWaiting: map.routingWaiting)
+                      : null;
+                  final allowDemoTrigger = _demoPlanetCount > 0 || _demoApprovalCount > 0;
+                  final panelMap = (_agent != null && _agent!.startsWith(_demoPrefix))
+                      ? StarMap(chief: map.chief, bodies: bodies, links: map.links, routingWaiting: map.routingWaiting)
+                      : map;
 
-              // 预留 AI 资源分配与先后顺位计算器：按有效重要度与轨道实时算出 #1..#N 顺位（滚动时即显顺位微提示）。
-              final trackByAgent = <String, int>{
-                for (final entry in layout.slots.entries) entry.key: entry.value.track.id,
-              };
-              final prioritySnapshot = PriorityAllocator.compute(
-                bodies: bodies,
-                trackByAgent: trackByAgent,
-                overrides: state.manualImportanceOverrides,
-              );
-
-              // 1C（位置 1）：页面左中下底栏单一孪生胶囊——紧邻左下角“已连接”胶囊右侧 8px，
-              // 与“已连接”严格等宽（222px）、等高（38px）、同圆角（20）与同款冷白 Liquid Glass；
-              // 胶囊内只显示固定“完成 · 待审批”与计数，永不因长员工名溢出；悬停或点击后在正上方展开 308px 清爽浮层展示完整长名与极轻快捷审批。
-              //   手机上底栏一行放不下，待审批胶囊挪到底栏上面一行的左边。
-              const footerWidth = Sizes.sidebar - 20;
-              const dockWidth = footerWidth - 38.0 - 8.0;
-              final dockLeft = compact ? 16.0 : 16.0 + footerWidth + 8.0;
-              final dockBottom = compact ? safe.bottom + 16.0 + 38.0 + 8.0 : 16.0;
-              const dockHeight = 38.0;
-              final visibleDocked = dockedEntries.take(3).toList();
-              final dockCenterY = box.maxHeight - dockBottom - dockHeight / 2;
-              final planetStartX = visibleDocked.length >= 3 ? dockLeft + 19.0 : dockLeft + 20.0;
-              final planetStep = visibleDocked.length >= 3 ? 18.0 : 26.0;
-              final dockCenterByAgent = <String, Offset>{};
-              for (var i = 0; i < visibleDocked.length; i++) {
-                dockCenterByAgent[visibleDocked[i].body.agent.id] = Offset(planetStartX + i * planetStep, dockCenterY);
-              }
-              final dockTextStart = visibleDocked.isEmpty
-                  ? 12.0
-                  : (planetStartX - dockLeft) + (visibleDocked.length - 1) * planetStep + 17.0;
-              final showApprovalPopover = !_open && !_createBotOpen && dockedEntries.isNotEmpty && _approvalPopoverOpen;
-
-              final activeDrag = (!_open && !_createBotOpen) ? _drag : null;
-              final usedCelestialCounts = <CelestialStyle, int>{};
-              for (final b in bodies) {
-                final st = CelestialStyle.fromCelestial(b.celestial);
-                usedCelestialCounts[st] = (usedCelestialCounts[st] ?? 0) + 1;
-              }
-              final snappedTrackId = (activeDrag != null && activeDrag.snap.snapped) ? activeDrag.snap.track.id : null;
-              final previewEvictedTo = <String, int>{
-                if (activeDrag?.preview != null)
-                  for (final c in activeDrag!.preview!.changes)
-                    if (c.evicted) c.agentId: c.toTrackId,
-              };
-
-              // 窗顶横排天体切换栏布局（窗口打开时，太阳在最左，其余星球严格按“距太阳远近”等距横排）：
-              //   太阳 → 内环（0）→ 中环（1）→ 外环（2）→ 已完成待审批（Q1=A，纯等距无多余分隔符 Q2=A）。
-              //   包含用户手动拖拽固定到各环的结果；同环内按固定优先、紧急度降序、ID 稳定排序。
-              int rankWithinTrack(String aId, String bId) {
-                final aPin = manualOrbitPins.containsKey(aId) ? 1 : 0;
-                final bPin = manualOrbitPins.containsKey(bId) ? 1 : 0;
-                if (aPin != bPin) return bPin.compareTo(aPin);
-                final aUrg = bodyById[aId]?.urgency ?? 0.0;
-                final bUrg = bodyById[bId]?.urgency ?? 0.0;
-                final u = bUrg.compareTo(aUrg);
-                if (u != 0) return u;
-                return aId.compareTo(bId);
-              }
-
-              final topOrderedIds = <String>[];
-              final topSeen = <String>{};
-              for (final tk in OrbitTrack.all) {
-                final group = List<String>.from(layout.membersByTrack[tk.id])..sort(rankWithinTrack);
-                for (final id in group) {
-                  if (topSeen.add(id)) topOrderedIds.add(id);
-                }
-              }
-              for (final e in dockedEntries) {
-                if (topSeen.add(e.body.agent.id)) topOrderedIds.add(e.body.agent.id);
-              }
-              for (final b in bodies) {
-                if (topSeen.add(b.agent.id)) topOrderedIds.add(b.agent.id);
-              }
-              final topRankByAgent = <String, int>{for (var i = 0; i < topOrderedIds.length; i++) topOrderedIds[i]: i};
-
-              // 太阳坐标与缩放（窗顶保持主角体量且绝不撞上浮空窗顶边）。
-              final sunExtent = CelestialBody.extentFor(_sunRadius, CelestialStyle.sun);
-              final sunScale = _open ? ((strip - 16) / sunExtent).clamp(0.18, 0.48) : sunHomeScale;
-              final sunTopVisualR = _sunRadius * sunScale;
-              final topCenterY = strip >= 120 ? strip * 0.43 : strip * 0.50;
-
-              // 除太阳外全部行星统一视觉球体大小 + 严格等距排布：
-              // 太阳永远明显大于行星（即使在 86% 扩屏窄天空条里也约束在 0.72× 太阳半径内）；
-              // 太阳右侧按“半径差 + 日冕留白”补出光学呼吸缝，使其与第 1 颗行星的净空视觉上等同于行星间净空，其余行星中心距完全一致。
-              final planetCount = topOrderedIds.length;
-              final topPlanetRBase = strip >= 120
-                  ? ((strip - 56) * 0.30).clamp(16.0, 23.5)
-                  : math.min(((strip - 26) * 0.30).clamp(12.0, 20.0), sunTopVisualR * 0.72);
-              // 手机：顶上一排星球左右只留 12，间距最小 40（桌面 56），七八位员工也排得下。
-              final availTopSpan = compact ? box.maxWidth - 64.0 : math.max(120.0, box.maxWidth - 156.0);
-              final minTopPitch = compact ? 36.0 : 56.0;
-              final roughSunGap = planetCount > 0 ? (sunTopVisualR - topPlanetRBase + 6.0).clamp(8.0, 26.0) : 0.0;
-              final topPitch = planetCount == 0
-                  ? 0.0
-                  : ((availTopSpan - roughSunGap) / planetCount).clamp(minTopPitch, 112.0);
-              final topPlanetRadius = math.min(topPlanetRBase, (topPitch * 0.28).clamp(14.0, 23.5));
-              final sunExtraGap = planetCount > 0 ? (sunTopVisualR - topPlanetRadius + 6.0).clamp(8.0, 26.0) : 0.0;
-              final totalTopSpan = planetCount == 0 ? 0.0 : sunExtraGap + planetCount * topPitch;
-              final sunTopX = centerX - totalTopSpan / 2;
-              double topPlanetXForRank(int rank) => sunTopX + sunExtraGap + (rank + 1) * topPitch;
-              // 窗顶所有天体（含太阳与全部行星、星芒恒星）共用同一条名字水平基线，杜绝高低参差或星芒压字。
-              final topLabelBaselineY = (topCenterY + math.max(sunTopVisualR + 7.0, topPlanetRadius + 13.0)).clamp(
-                8.0,
-                strip - 22.0,
-              );
-
-              final sunCx = _open ? sunTopX : centerX;
-              final sunCy = _open ? topCenterY : centerY;
-
-              final chief = map.chief;
-              final sunLabel = chief?.agent.name ?? (state.connected ? tr('幕僚长') : tr('幕僚长'));
-              final sunSub = chief != null
-                  ? (chief.working ? tr('幕僚长 · 正在处理') : tr('幕僚长 · 太阳'))
-                  : (state.connected ? tr('太阳 · 空位') : tr('未连接主机'));
-              final sunUrgentColor = chief != null ? _statusDotColor(chief, routingWaiting: map.routingWaiting) : null;
-              final allowDemoTrigger = _demoPlanetCount > 0 || _demoApprovalCount > 0;
-              final panelMap = (_agent != null && _agent!.startsWith(_demoPrefix))
-                  ? StarMap(chief: map.chief, bodies: bodies, links: map.links, routingWaiting: map.routingWaiting)
-                  : map;
-
-              return Stack(
-                key: _stageKey,
-                children: [
-                  // 1. 文艺复兴字符画蓝天背景（点击空白天空收起窗口/待办/新建弹窗；打开大玻璃窗或新建弹窗时停帧省电）。
-                  Positioned.fill(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _open
-                          ? _close
-                          : _createBotOpen
-                          ? () => setState(() => _createBotOpen = false)
-                          : _progressPanelOpen
-                          ? () => setState(() => _progressPanelOpen = false)
-                          : _approvalPopoverOpen
-                          ? _closeApprovalPopover
-                          : _inboxExpanded
-                          ? () => setState(() => _inboxExpanded = false)
-                          : null,
-                      // 手机上双指捏合星球附近的天空调重要度（桌面是悬停滚轮）。
-                      onScaleStart: compact ? _onSkyScaleStart : null,
-                      onScaleUpdate: compact ? _onSkyScaleUpdate : null,
-                      onScaleEnd: compact ? _onSkyScaleEnd : null,
-                      child: TickerMode(
-                        enabled: !freezeSky && !_createBotOpen,
-                        // 主题皮肤（lib/src/ui/skin/）不是天穹时换成皮肤的背景。
-                        child: ValueListenableBuilder<AppSkin>(
-                          valueListenable: appSkin,
-                          builder: (context, skin, _) =>
-                              skin == AppSkin.cosmos ? CosmosBackdrop(clock: _clock) : SkinBackdrop(skin: skin),
-                        ),
-                      ),
-                    ),
-                  ),
-
-                  // 2. 三条固定通用轨道金线层（统一画在太阳与所有行星后面，球永远在线前面；
-                  //    平时按外环包围盒紧致离屏缓存成 1 张 Retina 贴图，20fps 公转零矢量细分开销；拖动时目标环亮起并实时画磁吸落点）。
-                  if (!_open && orbitBodies.isNotEmpty)
-                    Positioned.fill(
-                      key: const ValueKey('orbit-tracks'),
-                      child: IgnorePointer(
-                        child: _CachedOrbitTracks(
-                          orbit: orbit,
-                          dragActive: activeDrag != null,
-                          highlightedTrackId: snappedTrackId,
-                          snapPoint: snappedTrackId != null ? activeDrag!.snap.pose.position : null,
-                        ),
-                      ),
-                    ),
-
-                  // 2.5 1C（位置 1）：左中下「完成 · 待审批」单一孪生玻璃胶囊（与左下“已连接”严格等宽 222×38、圆角 20；
-                  //     画在星球层后面，缩小后的真实 GPU 星球落在胶囊左侧；悬停/点击后在正上方浮出清爽待审批列表）。
-                  if (!_open && visibleDocked.isNotEmpty)
-                    Positioned(
-                      key: const ValueKey('completion-approval-dock'),
-                      left: dockLeft,
-                      bottom: dockBottom,
-                      child: MouseRegion(
-                        onEnter: (_) => _onApprovalHoverEnter(),
-                        onExit: (_) => _onApprovalHoverExit(),
-                        child: _CompletionApprovalDock(
-                          totalCount: dockedEntries.length,
-                          width: dockWidth,
-                          height: dockHeight,
-                          textStart: dockTextStart,
-                          popoverOpen: showApprovalPopover,
-                          onTap: _toggleApprovalPopoverNow,
-                        ),
-                      ),
-                    ),
-
-                  // 3. 太阳与员工行星：按远近排先后（远的先画、被太阳和近的挡住），待审批停泊星球浮于 1C 玻璃槽之上，拖拽中置顶；
-                  //    公转只听共享时钟 _clock，不触发整棵 DesktopShell 重建；子项带稳定 key，换序或离轨/回轨绝不重建着色器。
-                  Positioned.fill(
-                    // 带稳定 key：前面的轨道层/待审停泊托盘显隐时，这一层（连同太阳、行星的状态）不会被错认、重建。
-                    key: const ValueKey('orbit-system'),
-                    child: _DepthSortedOrbit(
-                      clock: _clock,
-                      draggingAgentId: activeDrag?.agentId,
-                      planets: [
-                        for (var idx = 0; idx < bodies.length; idx++)
-                          if (!dockedIds.contains(bodies[idx].agent.id) ||
-                              dockCenterByAgent.containsKey(bodies[idx].agent.id) ||
-                              _open)
-                            () {
-                              final body = bodies[idx];
-                              final id = body.agent.id;
-                              final slot = layout.slots[id];
-                              final dockCenter = dockCenterByAgent[id];
-                              final isDocked = dockCenter != null;
-                              final isDragged = !isDocked && activeDrag?.agentId == id;
-                              final style = CelestialStyle.fromCelestial(body.celestial);
-                              final dockRadius = style == CelestialStyle.ringed ? 8.8 : 11.0;
-                              final dockScale = (dockRadius / _OrbitingPlanetItem.bakeRadius).clamp(0.24, 0.50);
-                              final alloc = prioritySnapshot.of(id);
-                              final subAgents = state.subAgentsForParent(id);
-                              final zoomPill = (!_open && !isDocked && _zoomHudAgentId == id && alloc != null)
-                                  ? tr('重要度 {percent}% · 顺位 #{rank}', {
-                                      'percent': importancePercent(body.importance),
-                                      'rank': alloc.rank,
-                                    })
-                                  : null;
-                              return _OrbitingPlanetItem(
-                                key: ValueKey('planet-item-$id'),
-                                body: body,
-                                subAgents: subAgents,
-                                track: slot?.track,
-                                slotPhase: slot?.phase,
-                                roles: state.allRoles,
-                                clock: _clock,
-                                sheetOpen: _open,
-                                selected: _planetSelected(id),
-                                hovered: _hoveredBodyId == id,
-                                systemFocused: !_open && !isDocked && !isDragged && _hoveredSystemId == id,
-                                hoveredSubAgentId: _hoveredSystemId == id ? _hoveredSubAgentId : null,
-                                frozen: freezeSky || _createBotOpen,
-                                orbit: orbit,
-                                homeScale: planetScale,
-                                selectedLabelOnly: compact,
-                                stripHeight: strip,
-                                topX: topPlanetXForRank(topRankByAgent[id] ?? idx),
-                                topY: topCenterY,
-                                topPlanetRadius: topPlanetRadius,
-                                topLabelY: topLabelBaselineY,
-                                dragCenter: isDragged ? activeDrag!.visualCenter : null,
-                                dragScale: isDragged ? activeDrag!.visualScale : null,
-                                approvalDockCenter: dockCenter,
-                                approvalDockScale: isDocked ? dockScale : null,
-                                evictTargetTrackId: previewEvictedTo[id],
-                                zoomPillText: zoomPill,
-                                board: state.progress,
-                                progress: state.progress?.of(id),
-                                onHoverChanged: (h) {
-                                  if (isDocked) {
-                                    setState(() => _hoveredBodyId = h ? id : null);
-                                    h ? _onApprovalHoverEnter() : _onApprovalHoverExit();
-                                  } else {
-                                    _onSystemHoverChanged(leadId: id, hovered: h);
-                                  }
-                                },
-                                onSubAgentHoverChanged: (subId, h) =>
-                                    _onSystemHoverChanged(leadId: id, subAgentId: subId, hovered: h),
-                                onTapSubAgent: (subId) => _openSubAgent(id, subId),
-                                onTap: () => isDocked ? _openAgentFromApproval(id) : _togglePlanet(id),
-                                // 方案 A：天穹在轨星球支持悬停滚轮平滑放大缩小；太阳与左下泊位星球不触发。
-                                onScrollZoom: (_open || isDocked || _createBotOpen)
-                                    ? null
-                                    : (dy) => _onPlanetScrollZoom(id, body.importance, dy),
-                                // 规则 2：待审批期间锁定禁止拖拽，必须先完成审批。
-                                onDragStart: (_open || isDocked || _createBotOpen)
-                                    ? null
-                                    : (d) => _onPlanetDragStart(id, d),
-                                onDragUpdate: (_open || isDocked || _createBotOpen)
-                                    ? null
-                                    : (d) => _onPlanetDragUpdate(id, d),
-                                onDragEnd: (_open || isDocked || _createBotOpen)
-                                    ? null
-                                    : (d) => _onPlanetDragEnd(id, d),
-                                onDragCancel: (_open || isDocked || _createBotOpen)
-                                    ? null
-                                    : () => _onPlanetDragCancel(id),
-                                onSecondaryTap:
-                                    (!_open &&
-                                        !isDocked &&
-                                        !_createBotOpen &&
-                                        (allowDemoTrigger || state.isLocalBot(id)))
-                                    ? () =>
-                                          AppScope.read(context)
-                                              .triggerDemoCompletionApproval(agentId: id, agentName: body.agent.name)
-                                    : null,
-                              );
-                            }(),
-                      ],
-                      sun: [
-                        AnimatedPositioned(
-                          key: const ValueKey('sun-slot'),
-                          duration: const Duration(milliseconds: 300),
-                          curve: Motion.curve,
-                          left: sunCx - sunExtent / 2,
-                          top: sunCy - sunExtent / 2,
-                          width: sunExtent,
-                          height: sunExtent,
-                          child: AnimatedScale(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Motion.curve,
-                            scale: sunScale,
-                            child: CelestialBody(
-                              key: const ValueKey('sun'),
-                              radius: _sunRadius,
-                              style: CelestialStyle.sun,
-                              selected: sunSelected,
-                              frozen: freezeSky || _createBotOpen,
-                              clock: _clock,
-                              onHoverChanged: (h) => setState(() => _hoveredBodyId = h ? '__sun__' : null),
-                              semanticsLabel: chief != null
-                                  ? tr('太阳：{agentName}', {'agentName': chief.agent.name})
-                                  : (state.connected ? tr('太阳（幕僚长空位）') : tr('太阳（未连接）')),
-                              onTap: _toggleSun,
+                  return Stack(
+                    key: _stageKey,
+                    children: [
+                      // 1. 文艺复兴字符画蓝天背景（点击空白天空收起窗口/待办/新建弹窗；打开大玻璃窗或新建弹窗时停帧省电）。
+                      Positioned.fill(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _open
+                              ? _close
+                              : _createBotOpen
+                              ? () => setState(() => _createBotOpen = false)
+                              : _progressPanelOpen
+                              ? () => setState(() => _progressPanelOpen = false)
+                              : _approvalPopoverOpen
+                              ? _closeApprovalPopover
+                              : _inboxExpanded
+                              ? () => setState(() => _inboxExpanded = false)
+                              : null,
+                          // 手机上双指捏合星球附近的天空调重要度（桌面是悬停滚轮）。
+                          onScaleStart: compact ? _onSkyScaleStart : null,
+                          onScaleUpdate: compact ? _onSkyScaleUpdate : null,
+                          onScaleEnd: compact ? _onSkyScaleEnd : null,
+                          child: TickerMode(
+                            enabled: !freezeSky && !_createBotOpen,
+                            // 主题皮肤（lib/src/ui/skin/）不是天穹时换成皮肤的背景。
+                            child: ValueListenableBuilder<AppSkin>(
+                              valueListenable: appSkin,
+                              builder: (context, skin, _) =>
+                                  skin == AppSkin.cosmos ? CosmosBackdrop(clock: _clock) : SkinBackdrop(skin: skin),
                             ),
                           ),
                         ),
-                        // 太阳的轻量名字标签（窗口合起时在球下方，窗口打开且高度充足时悬在窗顶小球下沿）。
-                        // 手机上顶上一排挤，名字只给选中的那颗。
-                        if (!_open || (strip >= 120 && (!compact || sunSelected)))
-                          AnimatedPositioned(
-                            key: const ValueKey('sun-label-slot'),
-                            duration: const Duration(milliseconds: 300),
-                            curve: Motion.curve,
-                            left: sunCx - 76,
-                            top: _open ? topLabelBaselineY : sunCy + _sunRadius * sunHomeScale + 16,
-                            width: 152,
-                            child: IgnorePointer(
-                              child: _PlanetLabel(
-                                name: sunLabel,
-                                subtitle: _open ? null : sunSub,
-                                emphasized: sunSelected || _hoveredBodyId == '__sun__',
-                                compact: _open,
-                                dotColor: sunUrgentColor,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-
-                  // 3.5 拖拽换轨时的轨道边缘容量徽章（方案 2A：平时完全隐藏保持天穹干净，开始拖拽星球时淡入显示 1/3、2/3、3/3 等）。
-                  if (!_open && !_createBotOpen && bodies.isNotEmpty)
-                    Positioned.fill(
-                      key: const ValueKey('orbit-capacity-badges'),
-                      child: IgnorePointer(
-                        child: _OrbitCapacityBadges(
-                          orbit: orbit,
-                          stageWidth: box.maxWidth,
-                          layout: layout,
-                          drag: activeDrag,
-                        ),
                       ),
-                    ),
 
-                  // 3.8 1C 悬停/点击展开的「完成 · 待审批」轻浮层（画在星球层之上，距底部胶囊 8px 内置鼠标无断层桥接；
-                  //     308px 宽给足长员工名空间，每行支持整行直开三栏窗 3B，或右侧极轻快捷审批 ✓ / ↩）。
-                  if (showApprovalPopover)
-                    Positioned(
-                      key: const ValueKey('completion-approval-popover'),
-                      left: dockLeft,
-                      bottom: dockBottom + dockHeight,
-                      child: MouseRegion(
-                        onEnter: (_) => _onApprovalHoverEnter(),
-                        onExit: (_) => _onApprovalHoverExit(),
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: _CompletionApprovalPopover(
-                            entries: dockedEntries,
-                            roles: state.allRoles,
-                            maxHeight: math.min(288.0, math.max(156.0, box.maxHeight - 160)),
-                            hoveredAgentId: _hoveredBodyId,
-                            onRowHoverChanged: (id, h) => setState(
-                              () => _hoveredBodyId = h ? id : (_hoveredBodyId == id ? null : _hoveredBodyId),
-                            ),
-                            onOpenAgent: _openAgentFromApproval,
-                          ),
-                        ),
-                      ),
-                    ),
-
-                  // 3.9 天穹星球悬停多任务 ETA 浮卡（严格 IgnorePointer，绝不抢占星球拖拽或小兵点击；自动避让屏幕边界）。
-                  if (!_open &&
-                      !_createBotOpen &&
-                      !_inboxExpanded &&
-                      !_progressPanelOpen &&
-                      activeDrag == null &&
-                      _hoveredBodyId != null &&
-                      _hoveredBodyId != '__sun__' &&
-                      _hoveredSubAgentId == null &&
-                      !dockedIds.contains(_hoveredBodyId))
-                    if ((bodyById[_hoveredBodyId!], layout.slots[_hoveredBodyId!]) case (
-                      final hoveredBody?,
-                      final hoveredSlot?,
-                    ))
-                      () {
-                        final hoveredRuns = progressSnapshot.activeForAgent(hoveredBody.agent.id);
-                        final hoveredNextRoutine = progressSnapshot.nextRoutineForAgent(
-                          hoveredBody.agent.id,
-                          roleId: hoveredBody.agent.role,
-                        );
-                        if (hoveredRuns.isEmpty && hoveredNextRoutine == null && !hoveredBody.working) {
-                          return const SizedBox.shrink();
-                        }
-                        final hoveredRole = hoveredBody.agent.role == 'demo'
-                            ? tr('演示星球')
-                            : roleNameFor(state.allRoles, hoveredBody.agent.role);
-                        return Positioned.fill(
-                          key: ValueKey('planet-hover-eta-layer-${hoveredBody.agent.id}'),
+                      // 2. 三条固定通用轨道金线层（统一画在太阳与所有行星后面，球永远在线前面；
+                      //    平时按外环包围盒紧致离屏缓存成 1 张 Retina 贴图，20fps 公转零矢量细分开销；拖动时目标环亮起并实时画磁吸落点）。
+                      if (!_open && orbitBodies.isNotEmpty)
+                        Positioned.fill(
+                          key: const ValueKey('orbit-tracks'),
                           child: IgnorePointer(
-                            child: AnimatedBuilder(
-                              animation: _clock,
-                              builder: (context, child) {
-                                final pose = OrbitPose.onTrack(
-                                  orbit: orbit,
-                                  track: hoveredSlot.track,
-                                  phase: hoveredSlot.phase,
-                                  t: _clock.value - 40.0,
-                                );
-                                const cardW = 242.0;
-                                final placeRight = pose.position.dx + 52 + cardW + 16 <= box.maxWidth;
-                                final cardLeft = (placeRight ? pose.position.dx + 48 : pose.position.dx - 48 - cardW)
-                                    .clamp(16.0, math.max(16.0, box.maxWidth - cardW - 16.0))
-                                    .toDouble();
-                                final cardTop = (pose.position.dy - 58)
-                                    .clamp(74.0, math.max(74.0, box.maxHeight - 196.0))
-                                    .toDouble();
-                                return Stack(
-                                  children: [Positioned(left: cardLeft, top: cardTop, child: child!)],
-                                );
-                              },
-                              child: PlanetHoverEtaCard(
-                                body: hoveredBody,
-                                roleLabel: hoveredRole,
-                                activeRuns: hoveredRuns,
-                                nextRoutine: hoveredNextRoutine,
-                                clock: _clock,
-                                frozen: freezeSky || _createBotOpen,
-                              ),
+                            child: _CachedOrbitTracks(
+                              orbit: orbit,
+                              dragActive: activeDrag != null,
+                              highlightedTrackId: snappedTrackId,
+                              snapPoint: snappedTrackId != null ? activeDrag!.snap.pose.position : null,
                             ),
                           ),
-                        );
-                      }(),
-
-                  // 4.4 右上角、顶部进度条下方：模型端点满了、有员工在排队时的提示（m2-spec D-47）；点一下打开排在最前面的员工。
-                  //     「小组进程」卷帘展开时会盖住这里，先收起。
-                  if (!_open && !_progressPanelOpen && state.contentionFeed.current != null)
-                    Positioned(
-                      right: 16,
-                      top: compact ? null : 72,
-                      bottom: compact ? dockBottom + dockHeight + 8 : null,
-                      child: _ContentionStrip(
-                        snapshot: state.contentionFeed.current!,
-                        onOpenAgent: _openAgentFromApproval,
-                      ),
-                    ),
-
-                  // 4.5 左上角：Apple Liquid Glass + 红绿灯紧急度待办小组件（与左中下待审批停泊区数据同源；浮空窗打开时卸掉省模糊层）。
-                  if (!_open)
-                    Positioned(
-                      left: 16,
-                      top: inboxTop,
-                      child: _MeasureWidth(
-                        onWidthChanged: (w) {
-                          if (!_inboxExpanded &&
-                              inboxBuckets.actionCount == 0 &&
-                              (_allClearInboxWidth == null || (_allClearInboxWidth! - w).abs() > 0.5)) {
-                            final hadWidth = _allClearInboxWidth != null;
-                            setState(() {
-                              _hudAnimateSlide = hadWidth;
-                              _allClearInboxWidth = w;
-                            });
-                          }
-                        },
-                        child: TopLeftInboxWidget(
-                          expanded: _inboxExpanded,
-                          maxHeight: (box.maxHeight - inboxTop - (compact ? safe.bottom + 70 : 70)).clamp(240.0, 900.0),
-                          expandedWidthLimit: compact ? box.maxWidth - 32 : null,
-                          onExpandedChanged: (v) => setState(() {
-                            _hudAnimateSlide = true;
-                            _inboxExpanded = v;
-                          }),
-                          onOpenThread: _openThreadFromInbox,
-                          onOpenAgent: _openAgentFromApproval,
                         ),
-                      ),
-                    ),
 
-                  // 6. 平时天穹底部的 Liquid Glass 胶囊：左下“我”与连接状态，右下「+ 新建 Bot」（合并原星球形态预览）与暂留“面板”。
-                  if (!_open && compact)
-                    // 手机：一行放下“我”、连接状态、新建（只留图标）和面板。
-                    Positioned(
-                      key: const ValueKey('compact-footer'),
-                      left: 16,
-                      right: 16,
-                      bottom: safe.bottom + 16,
-                      child: BackdropGroup(
-                        backdropKey: _leftGlassKey,
-                        child: Row(
-                          children: [
-                            Expanded(child: _Footer(onSettings: _settings, frosted: true)),
-                            const SizedBox(width: 8),
-                            _CreateBotBubble(active: _createBotOpen, onTap: _toggleCreateBot, iconOnly: true),
-                            const SizedBox(width: 8),
-                            _PanelBubble(onTap: _openPanel),
+                      // 2.5 1C（位置 1）：左中下「完成 · 待审批」单一孪生玻璃胶囊（与左下“已连接”严格等宽 222×38、圆角 20；
+                      //     画在星球层后面，缩小后的真实 GPU 星球落在胶囊左侧；悬停/点击后在正上方浮出清爽待审批列表）。
+                      if (!_open && visibleDocked.isNotEmpty)
+                        Positioned(
+                          key: const ValueKey('completion-approval-dock'),
+                          left: dockLeft,
+                          bottom: dockBottom,
+                          child: MouseRegion(
+                            onEnter: (_) => _onApprovalHoverEnter(),
+                            onExit: (_) => _onApprovalHoverExit(),
+                            child: _CompletionApprovalDock(
+                              totalCount: dockedEntries.length,
+                              width: dockWidth,
+                              height: dockHeight,
+                              textStart: dockTextStart,
+                              popoverOpen: showApprovalPopover,
+                              onTap: _toggleApprovalPopoverNow,
+                            ),
+                          ),
+                        ),
+
+                      // 3. 太阳与员工行星：按远近排先后（远的先画、被太阳和近的挡住），待审批停泊星球浮于 1C 玻璃槽之上，拖拽中置顶；
+                      //    公转只听共享时钟 _clock，不触发整棵 DesktopShell 重建；子项带稳定 key，换序或离轨/回轨绝不重建着色器。
+                      Positioned.fill(
+                        // 带稳定 key：前面的轨道层/待审停泊托盘显隐时，这一层（连同太阳、行星的状态）不会被错认、重建。
+                        key: const ValueKey('orbit-system'),
+                        child: _DepthSortedOrbit(
+                          clock: _clock,
+                          draggingAgentId: activeDrag?.agentId,
+                          planets: [
+                            for (var idx = 0; idx < bodies.length; idx++)
+                              if (!dockedIds.contains(bodies[idx].agent.id) ||
+                                  dockCenterByAgent.containsKey(bodies[idx].agent.id) ||
+                                  _open)
+                                () {
+                                  final body = bodies[idx];
+                                  final id = body.agent.id;
+                                  final slot = layout.slots[id];
+                                  final dockCenter = dockCenterByAgent[id];
+                                  final isDocked = dockCenter != null;
+                                  final isDragged = !isDocked && activeDrag?.agentId == id;
+                                  final style = CelestialStyle.fromCelestial(body.celestial);
+                                  final dockRadius = style == CelestialStyle.ringed ? 8.8 : 11.0;
+                                  final dockScale = (dockRadius / _OrbitingPlanetItem.bakeRadius).clamp(0.24, 0.50);
+                                  final alloc = prioritySnapshot.of(id);
+                                  final subAgents = state.subAgentsForParent(id);
+                                  final zoomPill = (!_open && !isDocked && _zoomHudAgentId == id && alloc != null)
+                                      ? tr('重要度 {percent}% · 顺位 #{rank}', {
+                                          'percent': importancePercent(body.importance),
+                                          'rank': alloc.rank,
+                                        })
+                                      : null;
+                                  return _OrbitingPlanetItem(
+                                    key: ValueKey('planet-item-$id'),
+                                    body: body,
+                                    subAgents: subAgents,
+                                    track: slot?.track,
+                                    slotPhase: slot?.phase,
+                                    roles: state.allRoles,
+                                    clock: _clock,
+                                    sheetOpen: _open,
+                                    selected: _planetSelected(id),
+                                    hovered: _hoveredBodyId == id,
+                                    systemFocused: !_open && !isDocked && !isDragged && _hoveredSystemId == id,
+                                    hoveredSubAgentId: _hoveredSystemId == id ? _hoveredSubAgentId : null,
+                                    frozen: freezeSky || _createBotOpen,
+                                    orbit: orbit,
+                                    homeScale: planetScale,
+                                    selectedLabelOnly: compact,
+                                    stripHeight: strip,
+                                    topX: topPlanetXForRank(topRankByAgent[id] ?? idx),
+                                    topY: topCenterY,
+                                    topPlanetRadius: topPlanetRadius,
+                                    topLabelY: topLabelBaselineY,
+                                    dragCenter: isDragged ? activeDrag!.visualCenter : null,
+                                    dragScale: isDragged ? activeDrag!.visualScale : null,
+                                    approvalDockCenter: dockCenter,
+                                    approvalDockScale: isDocked ? dockScale : null,
+                                    evictTargetTrackId: previewEvictedTo[id],
+                                    zoomPillText: zoomPill,
+                                    board: state.progress,
+                                    progress: state.progress?.of(id),
+                                    onHoverChanged: (h) {
+                                      if (isDocked) {
+                                        setState(() => _hoveredBodyId = h ? id : null);
+                                        h ? _onApprovalHoverEnter() : _onApprovalHoverExit();
+                                      } else {
+                                        _onSystemHoverChanged(leadId: id, hovered: h);
+                                      }
+                                    },
+                                    onSubAgentHoverChanged: (subId, h) =>
+                                        _onSystemHoverChanged(leadId: id, subAgentId: subId, hovered: h),
+                                    onTapSubAgent: (subId) => _openSubAgent(id, subId),
+                                    onTap: () => isDocked ? _openAgentFromApproval(id) : _togglePlanet(id),
+                                    // 方案 A：天穹在轨星球支持悬停滚轮平滑放大缩小；太阳与左下泊位星球不触发。
+                                    onScrollZoom: (_open || isDocked || _createBotOpen)
+                                        ? null
+                                        : (dy) => _onPlanetScrollZoom(id, body.importance, dy),
+                                    // 规则 2：待审批期间锁定禁止拖拽，必须先完成审批。
+                                    onDragStart: (_open || isDocked || _createBotOpen)
+                                        ? null
+                                        : (d) => _onPlanetDragStart(id, d),
+                                    onDragUpdate: (_open || isDocked || _createBotOpen)
+                                        ? null
+                                        : (d) => _onPlanetDragUpdate(id, d),
+                                    onDragEnd: (_open || isDocked || _createBotOpen)
+                                        ? null
+                                        : (d) => _onPlanetDragEnd(id, d),
+                                    onDragCancel: (_open || isDocked || _createBotOpen)
+                                        ? null
+                                        : () => _onPlanetDragCancel(id),
+                                    onSecondaryTap:
+                                        (!_open &&
+                                            !isDocked &&
+                                            !_createBotOpen &&
+                                            (allowDemoTrigger || state.isLocalBot(id)))
+                                        ? () => AppScope.read(context)
+                                              .triggerDemoCompletionApproval(agentId: id, agentName: body.agent.name)
+                                        : null,
+                                  );
+                                }(),
+                          ],
+                          sun: [
+                            AnimatedPositioned(
+                              key: const ValueKey('sun-slot'),
+                              duration: const Duration(milliseconds: 300),
+                              curve: Motion.curve,
+                              left: sunCx - sunExtent / 2,
+                              top: sunCy - sunExtent / 2,
+                              width: sunExtent,
+                              height: sunExtent,
+                              child: AnimatedScale(
+                                duration: const Duration(milliseconds: 300),
+                                curve: Motion.curve,
+                                scale: sunScale,
+                                child: CelestialBody(
+                                  key: const ValueKey('sun'),
+                                  radius: _sunRadius,
+                                  style: CelestialStyle.sun,
+                                  selected: sunSelected,
+                                  frozen: freezeSky || _createBotOpen,
+                                  clock: _clock,
+                                  onHoverChanged: (h) => setState(() => _hoveredBodyId = h ? '__sun__' : null),
+                                  semanticsLabel: chief != null
+                                      ? tr('太阳：{agentName}', {'agentName': chief.agent.name})
+                                      : (state.connected ? tr('太阳（幕僚长空位）') : tr('太阳（未连接）')),
+                                  onTap: _toggleSun,
+                                ),
+                              ),
+                            ),
+                            // 太阳的轻量名字标签（窗口合起时在球下方，窗口打开且高度充足时悬在窗顶小球下沿）。
+                            // 手机上顶上一排挤，名字只给选中的那颗。
+                            if (!_open || (strip >= 120 && (!compact || sunSelected)))
+                              AnimatedPositioned(
+                                key: const ValueKey('sun-label-slot'),
+                                duration: const Duration(milliseconds: 300),
+                                curve: Motion.curve,
+                                left: sunCx - 76,
+                                top: _open ? topLabelBaselineY : sunCy + _sunRadius * sunHomeScale + 16,
+                                width: 152,
+                                child: IgnorePointer(
+                                  child: _PlanetLabel(
+                                    name: sunLabel,
+                                    subtitle: _open ? null : sunSub,
+                                    emphasized: sunSelected || _hoveredBodyId == '__sun__',
+                                    compact: _open,
+                                    dotColor: sunUrgentColor,
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
-                    ),
-                  if (!_open && !compact) ...[
-                    Align(
-                      alignment: Alignment.bottomLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        child: SizedBox(
-                          width: Sizes.sidebar - 20,
-                          child: BackdropGroup(
-                            backdropKey: _leftGlassKey,
-                            child: _Footer(onSettings: _settings, frosted: true),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Align(
-                      alignment: Alignment.bottomRight,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        child: BackdropGroup(
-                          backdropKey: _rightGlassKey,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _CreateBotBubble(active: _createBotOpen, onTap: _toggleCreateBot),
-                              const SizedBox(width: 8),
-                              _PanelBubble(onTap: _openPanel),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
 
-                  // 6.5 点击或下拉顶部进度条，原地展开「小组进程」卷帘，宽屏时顶缘与「待办」齐平。
-                  //     左缘锁定在 hudLeft，点空白天空、顶栏或上推拉手可收起，Esc 也可收起。
-                  if (!_open && !_createBotOpen && hudAvailWidth >= 140.0)
-                    AnimatedPositioned(
-                      key: ValueKey(_progressPanelOpen ? 'squad-progress-panel-slot' : 'top-task-hud-slot'),
-                      duration: _hudAnimateSlide ? const Duration(milliseconds: 260) : Duration.zero,
-                      curve: Motion.curve,
-                      left: hudLeft,
-                      top: _progressPanelOpen ? (compact ? safe.top + 8.0 : inboxTop) : hudTop,
-                      child: _progressPanelOpen
-                          ? () {
-                              final squads = progressSnapshot.squadGroups(
-                                leadBodies: allBodiesForProgress,
+                      // 3.5 拖拽换轨时的轨道边缘容量徽章（方案 2A：平时完全隐藏保持天穹干净，开始拖拽星球时淡入显示 1/3、2/3、3/3 等）。
+                      if (!_open && !_createBotOpen && bodies.isNotEmpty)
+                        Positioned.fill(
+                          key: const ValueKey('orbit-capacity-badges'),
+                          child: IgnorePointer(
+                            child: _OrbitCapacityBadges(
+                              orbit: orbit,
+                              stageWidth: box.maxWidth,
+                              layout: layout,
+                              drag: activeDrag,
+                            ),
+                          ),
+                        ),
+
+                      // 3.8 1C 悬停/点击展开的「完成 · 待审批」轻浮层（画在星球层之上，距底部胶囊 8px 内置鼠标无断层桥接；
+                      //     308px 宽给足长员工名空间，每行支持整行直开三栏窗 3B，或右侧极轻快捷审批 ✓ / ↩）。
+                      if (showApprovalPopover)
+                        Positioned(
+                          key: const ValueKey('completion-approval-popover'),
+                          left: dockLeft,
+                          bottom: dockBottom + dockHeight,
+                          child: MouseRegion(
+                            onEnter: (_) => _onApprovalHoverEnter(),
+                            onExit: (_) => _onApprovalHoverExit(),
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: _CompletionApprovalPopover(
+                                entries: dockedEntries,
                                 roles: state.allRoles,
-                                subAgents: state.subAgents,
-                                chiefAgentId: map.chief?.agent.id,
-                              );
-                              final availCurtainW = math.max(300.0, box.maxWidth - hudLeft - 16.0);
-                              final targetW = hudRailWidth + (_measuredHudStatusExtra ?? 116.0);
-                              final curtainW = compact
-                                  ? box.maxWidth - 32.0
-                                  : targetW.clamp(300.0, availCurtainW).toDouble();
-                              final curtainMaxH = compact
-                                  ? (box.maxHeight - safe.top - safe.bottom - 80.0).clamp(240.0, 640.0).toDouble()
-                                  : (box.maxHeight - inboxTop - 76.0).clamp(240.0, 560.0).toDouble();
-                              return SquadProgressPanel(
-                                snapshot: progressSnapshot,
-                                activeSquads: squads.active,
-                                standbySquads: squads.standby,
-                                width: curtainW,
-                                maxHeight: curtainMaxH,
-                                clock: _clock,
-                                frozen: freezeSky || _createBotOpen,
-                                onClose: () => setState(() => _progressPanelOpen = false),
-                                onOpenLead: (leadId) {
-                                  if (map.chief != null && map.chief!.agent.id == leadId) {
-                                    _toggleSun();
-                                  } else {
-                                    _togglePlanet(leadId);
-                                  }
-                                },
-                                onOpenSubAgent: _openSubAgent,
-                              );
-                            }()
-                          : _MeasureWidth(
-                              onWidthChanged: (w) {
-                                final extra = math.max(0.0, w - hudRailWidth);
-                                if (w > hudRailWidth &&
-                                    (_measuredHudStatusExtra == null ||
-                                        (_measuredHudStatusExtra! - extra).abs() > 0.5)) {
-                                  setState(() => _measuredHudStatusExtra = extra);
-                                }
-                              },
-                              child: TopTaskProgressHud(
-                                snapshot: progressSnapshot,
-                                maxBarWidth: hudRailWidth,
-                                clock: _clock,
-                                frozen: freezeSky || _createBotOpen,
-                                suppressHover: activeDrag != null,
-                                onTap: _toggleProgressPanel,
-                                onPullDown: _toggleProgressPanel,
+                                maxHeight: math.min(288.0, math.max(156.0, box.maxHeight - 160)),
+                                hoveredAgentId: _hoveredBodyId,
+                                onRowHoverChanged: (id, h) => setState(
+                                  () => _hoveredBodyId = h ? id : (_hoveredBodyId == id ? null : _hoveredBodyId),
+                                ),
+                                onOpenAgent: _openAgentFromApproval,
                               ),
                             ),
-                    ),
+                          ),
+                        ),
 
-                  // 7. 居中浮起的「新建 Bot」macOS Liquid Glass 弹窗（9 种实机 GPU 星球可选，严格排除太阳，关掉后零额外开销）。
-                  if (_createBotOpen)
-                    Positioned.fill(
-                      child: CreateBotModal(
-                        clock: _clock,
-                        usedCelestialCounts: usedCelestialCounts,
-                        onClose: () => setState(() => _createBotOpen = false),
-                        onCreated: _onLocalBotCreated,
-                      ),
-                    ),
+                      // 3.9 天穹星球悬停多任务 ETA 浮卡（严格 IgnorePointer，绝不抢占星球拖拽或小兵点击；自动避让屏幕边界）。
+                      if (!_open &&
+                          !_createBotOpen &&
+                          !_inboxExpanded &&
+                          !_progressPanelOpen &&
+                          activeDrag == null &&
+                          _hoveredBodyId != null &&
+                          _hoveredBodyId != '__sun__' &&
+                          _hoveredSubAgentId == null &&
+                          !dockedIds.contains(_hoveredBodyId))
+                        if ((bodyById[_hoveredBodyId!], layout.slots[_hoveredBodyId!]) case (
+                          final hoveredBody?,
+                          final hoveredSlot?,
+                        ))
+                          () {
+                            final hoveredRuns = progressSnapshot.activeForAgent(hoveredBody.agent.id);
+                            final hoveredNextRoutine = progressSnapshot.nextRoutineForAgent(
+                              hoveredBody.agent.id,
+                              roleId: hoveredBody.agent.role,
+                            );
+                            if (hoveredRuns.isEmpty && hoveredNextRoutine == null && !hoveredBody.working) {
+                              return const SizedBox.shrink();
+                            }
+                            final hoveredRole = hoveredBody.agent.role == 'demo'
+                                ? tr('演示星球')
+                                : roleNameFor(state.allRoles, hoveredBody.agent.role);
+                            return Positioned.fill(
+                              key: ValueKey('planet-hover-eta-layer-${hoveredBody.agent.id}'),
+                              child: IgnorePointer(
+                                child: AnimatedBuilder(
+                                  animation: _clock,
+                                  builder: (context, child) {
+                                    final pose = OrbitPose.onTrack(
+                                      orbit: orbit,
+                                      track: hoveredSlot.track,
+                                      phase: hoveredSlot.phase,
+                                      t: _clock.value - 40.0,
+                                    );
+                                    const cardW = 242.0;
+                                    final placeRight = pose.position.dx + 52 + cardW + 16 <= box.maxWidth;
+                                    final cardLeft =
+                                        (placeRight ? pose.position.dx + 48 : pose.position.dx - 48 - cardW)
+                                            .clamp(16.0, math.max(16.0, box.maxWidth - cardW - 16.0))
+                                            .toDouble();
+                                    final cardTop = (pose.position.dy - 58)
+                                        .clamp(74.0, math.max(74.0, box.maxHeight - 196.0))
+                                        .toDouble();
+                                    return Stack(
+                                      children: [Positioned(left: cardLeft, top: cardTop, child: child!)],
+                                    );
+                                  },
+                                  child: PlanetHoverEtaCard(
+                                    body: hoveredBody,
+                                    roleLabel: hoveredRole,
+                                    activeRuns: hoveredRuns,
+                                    nextRoutine: hoveredNextRoutine,
+                                    clock: _clock,
+                                    frozen: freezeSky || _createBotOpen,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }(),
 
-                  // 8. 浮空 macOS Liquid Glass 三栏大窗（员工工作窗 / 暂留工作台窗）。
-                  Positioned.fill(
-                    child: FrostedSheet(
-                      key: const ValueKey('agent-sheet'),
-                      open: _open,
-                      expanded: _sheetExpanded,
-                      onClose: _close,
-                      child: _view == _SheetView.agent
-                          ? AgentPanel(
-                              key: ValueKey('agent-panel-${_agent ?? map.chief?.agent.id}'),
-                              map: panelMap,
-                              agentId: _agent,
-                              activeSubAgentId: _subAgentId,
-                              detailOpen: _agentDetailOpen,
-                              expanded: _sheetExpanded,
-                              onToggleExpand: _toggleExpand,
-                              onOpenThread: _openAgentThread,
-                              onNewChat: _newChatWith,
-                              onSelectAgent: (id) {
-                                setState(() => _subAgentId = null);
-                                _selectAgent(id);
-                              },
-                              onSelectSubAgent: (subId) {
-                                final lead = _agent ?? map.chief?.agent.id;
-                                if (lead != null) _openSubAgent(lead, subId);
-                              },
-                              onBackToLead: () => setState(() => _subAgentId = null),
-                              onToggleDetail: () => setState(() => _agentDetailOpen = !_agentDetailOpen),
-                              onClose: _close,
-                            )
-                          : ShellPanel(
-                              map: map,
-                              section: _section,
-                              agentId: _agent,
-                              detailOpen: _detailOpen,
-                              expanded: _sheetExpanded,
-                              onToggleExpand: _toggleExpand,
-                              onSection: _selectSection,
-                              onSelectAgent: _selectAgent,
-                              onOpenThread: _openThread,
-                              onNewChat: _newChat,
-                              onChatWith: _chatWith,
-                              chatIntent: _chatIntent,
-                              onToggleDetail: _toggleDetail,
-                              onClose: _close,
-                              footer: _Footer(onSettings: _settings, frosted: false),
+                      // 4.4 右上角、顶部进度条下方：模型端点满了、有员工在排队时的提示（m2-spec D-47）；点一下打开排在最前面的员工。
+                      //     「小组进程」卷帘展开时会盖住这里，先收起。
+                      if (!_open && !_progressPanelOpen && state.contentionFeed.current != null)
+                        Positioned(
+                          right: 16,
+                          top: compact ? null : 72,
+                          bottom: compact ? dockBottom + dockHeight + 8 : null,
+                          child: _ContentionStrip(
+                            snapshot: state.contentionFeed.current!,
+                            onOpenAgent: _openAgentFromApproval,
+                          ),
+                        ),
+
+                      // 4.5 左上角：Apple Liquid Glass + 红绿灯紧急度待办小组件（与左中下待审批停泊区数据同源；浮空窗打开时卸掉省模糊层）。
+                      if (!_open)
+                        Positioned(
+                          left: 16,
+                          top: inboxTop,
+                          child: _MeasureWidth(
+                            onWidthChanged: (w) {
+                              if (!_inboxExpanded &&
+                                  inboxBuckets.actionCount == 0 &&
+                                  (_allClearInboxWidth == null || (_allClearInboxWidth! - w).abs() > 0.5)) {
+                                final hadWidth = _allClearInboxWidth != null;
+                                setState(() {
+                                  _hudAnimateSlide = hadWidth;
+                                  _allClearInboxWidth = w;
+                                });
+                              }
+                            },
+                            child: TopLeftInboxWidget(
+                              expanded: _inboxExpanded,
+                              maxHeight: (box.maxHeight - inboxTop - (compact ? safe.bottom + 70 : 70)).clamp(
+                                240.0,
+                                900.0,
+                              ),
+                              expandedWidthLimit: compact ? box.maxWidth - 32 : null,
+                              onExpandedChanged: (v) => setState(() {
+                                _hudAnimateSlide = true;
+                                _inboxExpanded = v;
+                              }),
+                              onOpenThread: _openThreadFromInbox,
+                              onOpenAgent: _openAgentFromApproval,
                             ),
-                    ),
-                  ),
-                ],
-              );
-            },
+                          ),
+                        ),
+
+                      // 6. 平时天穹底部的 Liquid Glass 胶囊：左下“我”与连接状态，右下「+ 新建 Bot」（合并原星球形态预览）与暂留“面板”。
+                      if (!_open && compact)
+                        // 手机：一行放下“我”、连接状态、新建（只留图标）和面板。
+                        Positioned(
+                          key: const ValueKey('compact-footer'),
+                          left: 16,
+                          right: 16,
+                          bottom: safe.bottom + 16,
+                          child: BackdropGroup(
+                            backdropKey: _leftGlassKey,
+                            child: Row(
+                              children: [
+                                Expanded(child: _Footer(onSettings: _settings, frosted: true)),
+                                const SizedBox(width: 8),
+                                _CreateBotBubble(active: _createBotOpen, onTap: _toggleCreateBot, iconOnly: true),
+                                const SizedBox(width: 8),
+                                _PanelBubble(onTap: _openPanel),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (!_open && !compact) ...[
+                        Align(
+                          alignment: Alignment.bottomLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                            child: SizedBox(
+                              width: Sizes.sidebar - 20,
+                              child: BackdropGroup(
+                                backdropKey: _leftGlassKey,
+                                child: _Footer(onSettings: _settings, frosted: true),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.bottomRight,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                            child: BackdropGroup(
+                              backdropKey: _rightGlassKey,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _CreateBotBubble(active: _createBotOpen, onTap: _toggleCreateBot),
+                                  const SizedBox(width: 8),
+                                  _PanelBubble(onTap: _openPanel),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+
+                      // 6.5 点击或下拉顶部进度条，原地展开「小组进程」卷帘，宽屏时顶缘与「待办」齐平。
+                      //     左缘锁定在 hudLeft，点空白天空、顶栏或上推拉手可收起，Esc 也可收起。
+                      if (!_open && !_createBotOpen && hudAvailWidth >= 140.0)
+                        AnimatedPositioned(
+                          key: ValueKey(_progressPanelOpen ? 'squad-progress-panel-slot' : 'top-task-hud-slot'),
+                          duration: _hudAnimateSlide ? const Duration(milliseconds: 260) : Duration.zero,
+                          curve: Motion.curve,
+                          left: hudLeft,
+                          top: _progressPanelOpen ? (compact ? safe.top + 8.0 : inboxTop) : hudTop,
+                          child: _progressPanelOpen
+                              ? () {
+                                  final squads = progressSnapshot.squadGroups(
+                                    leadBodies: allBodiesForProgress,
+                                    roles: state.allRoles,
+                                    subAgents: state.subAgents,
+                                    chiefAgentId: map.chief?.agent.id,
+                                  );
+                                  final availCurtainW = math.max(300.0, box.maxWidth - hudLeft - 16.0);
+                                  final targetW = hudRailWidth + (_measuredHudStatusExtra ?? 116.0);
+                                  final curtainW = compact
+                                      ? box.maxWidth - 32.0
+                                      : targetW.clamp(300.0, availCurtainW).toDouble();
+                                  final curtainMaxH = compact
+                                      ? (box.maxHeight - safe.top - safe.bottom - 80.0).clamp(240.0, 640.0).toDouble()
+                                      : (box.maxHeight - inboxTop - 76.0).clamp(240.0, 560.0).toDouble();
+                                  return SquadProgressPanel(
+                                    snapshot: progressSnapshot,
+                                    activeSquads: squads.active,
+                                    standbySquads: squads.standby,
+                                    width: curtainW,
+                                    maxHeight: curtainMaxH,
+                                    clock: _clock,
+                                    frozen: freezeSky || _createBotOpen,
+                                    onClose: () => setState(() => _progressPanelOpen = false),
+                                    onOpenLead: (leadId) {
+                                      if (map.chief != null && map.chief!.agent.id == leadId) {
+                                        _toggleSun();
+                                      } else {
+                                        _togglePlanet(leadId);
+                                      }
+                                    },
+                                    onOpenSubAgent: _openSubAgent,
+                                  );
+                                }()
+                              : _MeasureWidth(
+                                  onWidthChanged: (w) {
+                                    final extra = math.max(0.0, w - hudRailWidth);
+                                    if (w > hudRailWidth &&
+                                        (_measuredHudStatusExtra == null ||
+                                            (_measuredHudStatusExtra! - extra).abs() > 0.5)) {
+                                      setState(() => _measuredHudStatusExtra = extra);
+                                    }
+                                  },
+                                  child: TopTaskProgressHud(
+                                    snapshot: progressSnapshot,
+                                    maxBarWidth: hudRailWidth,
+                                    clock: _clock,
+                                    frozen: freezeSky || _createBotOpen,
+                                    suppressHover: activeDrag != null,
+                                    onTap: _toggleProgressPanel,
+                                    onPullDown: _toggleProgressPanel,
+                                  ),
+                                ),
+                        ),
+
+                      // 7. 居中浮起的「新建 Bot」macOS Liquid Glass 弹窗（9 种实机 GPU 星球可选，严格排除太阳，关掉后零额外开销）。
+                      if (_createBotOpen)
+                        Positioned.fill(
+                          child: CreateBotModal(
+                            clock: _clock,
+                            usedCelestialCounts: usedCelestialCounts,
+                            onClose: () => setState(() => _createBotOpen = false),
+                            onCreated: _onLocalBotCreated,
+                          ),
+                        ),
+
+                      // 8. 浮空 macOS Liquid Glass 三栏大窗（员工工作窗 / 暂留工作台窗）。
+                      Positioned.fill(
+                        child: FrostedSheet(
+                          key: const ValueKey('agent-sheet'),
+                          open: _open,
+                          expanded: _sheetExpanded,
+                          onToggleExpand: _toggleExpand,
+                          onClose: _close,
+                          child: _view == _SheetView.agent
+                              ? AgentPanel(
+                                  key: ValueKey('agent-panel-${_agent ?? map.chief?.agent.id}'),
+                                  map: panelMap,
+                                  agentId: _agent,
+                                  activeSubAgentId: _subAgentId,
+                                  detailOpen: _agentDetailOpen,
+                                  expanded: _sheetExpanded,
+                                  onToggleExpand: _toggleExpand,
+                                  onOpenThread: _openAgentThread,
+                                  onNewChat: _newChatWith,
+                                  onSelectAgent: (id) {
+                                    setState(() => _subAgentId = null);
+                                    _selectAgent(id);
+                                  },
+                                  onSelectSubAgent: (subId) {
+                                    final lead = _agent ?? map.chief?.agent.id;
+                                    if (lead != null) _openSubAgent(lead, subId);
+                                  },
+                                  onBackToLead: () => setState(() => _subAgentId = null),
+                                  onToggleDetail: () => setState(() => _agentDetailOpen = !_agentDetailOpen),
+                                  onClose: _close,
+                                )
+                              : ShellPanel(
+                                  map: map,
+                                  section: _section,
+                                  agentId: _agent,
+                                  detailOpen: _detailOpen,
+                                  expanded: _sheetExpanded,
+                                  onToggleExpand: _toggleExpand,
+                                  onSection: _selectSection,
+                                  onSelectAgent: _selectAgent,
+                                  onOpenThread: _openThread,
+                                  onNewChat: _newChat,
+                                  onChatWith: _chatWith,
+                                  chatIntent: _chatIntent,
+                                  onToggleDetail: _toggleDetail,
+                                  onClose: _close,
+                                  footer: _Footer(onSettings: _settings, frosted: false),
+                                ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),

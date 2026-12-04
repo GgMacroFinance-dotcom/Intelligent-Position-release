@@ -5,7 +5,7 @@
 // 这里的算法和以前 sky.frag 里的 cloudAt 一样：云的位置、形状不变。
 
 #version 460 core
-precision mediump float;
+precision highp float;
 
 #include <flutter/runtime_effect.glsl>
 

@@ -17,7 +17,7 @@ on:
         description: 安装包范围
         type: choice
         default: all
-        options: [all, macos-preview]
+        options: [all, apk, macos-preview]
       release_tag:
         description: 把安装包补挂到这个已有的 Release（只认 app-v 开头，如 app-v0.8.0）；留空不挂
         type: string
@@ -73,17 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-22.04
-            target: linux
-            out: build/dist/
-          - os: ubuntu-24.04
-            target: apk
-            out: build/dist/
-          # macOS 和 iPhone 的签名包在 app-release.yml 里打（Developer ID 公证、TestFlight）。
-          - os: windows-latest
-            target: windows
-            out: build/windows/installer/
+        include: ${{ fromJson(inputs.build == 'apk' && '[{"os":"ubuntu-24.04","target":"apk","out":"build/dist/"}]' || '[{"os":"ubuntu-22.04","target":"linux","out":"build/dist/"},{"os":"ubuntu-24.04","target":"apk","out":"build/dist/"},{"os":"windows-latest","target":"windows","out":"build/windows/installer/"}]') }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write # 打标签时把安装包挂到 Release 上

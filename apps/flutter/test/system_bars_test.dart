@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/ui/shell/settings.dart' show themeChoice;
 import 'package:ip_app/src/ui/shell/system_bars.dart';
+import 'package:ip_app/src/ui/skin/skin.dart';
 
 import 'harness.dart';
 
@@ -41,6 +42,43 @@ void main() {
     themeChoice.value = ThemeMode.dark;
     await tester.pumpAndSettle();
     expect(tester.widget<SystemBars>(find.byType(SystemBars)).brightness, Brightness.dark);
+    await h.stop(tester);
+  });
+
+  test('天穹和各皮肤按天空明度单独定顶栏、底栏图标深浅', () {
+    // 天穹：顶部深群青用白字，底部浅蓝用深色横条。
+    final cosmos = skySystemBarsFor(
+      topSky: AppSkin.cosmos.palette.sky.first,
+      bottomSky: AppSkin.cosmos.palette.sky.last,
+    );
+    expect(cosmos.statusBarIconBrightness, Brightness.light);
+    expect(cosmos.systemNavigationBarIconBrightness, Brightness.dark);
+
+    // 塔罗牌：顶底都是深色夜空，顶栏底栏都用浅色图标。
+    final tarot = skySystemBarsFor(topSky: AppSkin.tarot.palette.sky.first, bottomSky: AppSkin.tarot.palette.sky.last);
+    expect(tarot.statusBarIconBrightness, Brightness.light);
+    expect(tarot.systemNavigationBarIconBrightness, Brightness.light);
+
+    // 动漫皮肤：顶底都是浅色天空，深色模式下顶栏也保持深色图标。
+    final anime = skySystemBarsFor(topSky: AppSkin.anime.palette.sky.first, bottomSky: AppSkin.anime.palette.sky.last);
+    expect(anime.statusBarIconBrightness, Brightness.dark);
+    expect(anime.systemNavigationBarIconBrightness, Brightness.dark);
+  });
+
+  testWidgets('首页挂着 SkySystemBars，换皮肤实时切换顶底明度', (tester) async {
+    addTearDown(() => appSkin.value = AppSkin.cosmos);
+    appSkin.value = AppSkin.cosmos;
+    final h = Harness();
+    await h.savePaired();
+    await h.start(tester);
+    expect(find.byType(SkySystemBars), findsOneWidget);
+    final first = tester.widget<SkySystemBars>(find.byType(SkySystemBars));
+    expect(first.topSky, AppSkin.cosmos.palette.sky.first);
+
+    appSkin.value = AppSkin.anime;
+    await tester.pumpAndSettle();
+    final second = tester.widget<SkySystemBars>(find.byType(SkySystemBars));
+    expect(second.topSky, AppSkin.anime.palette.sky.first);
     await h.stop(tester);
   });
 }

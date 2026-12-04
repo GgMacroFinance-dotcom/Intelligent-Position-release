@@ -14,7 +14,7 @@
 // （找边要的上下左右四格也是查表），GPU 的活少很多。按 Flutter 的 FragmentProgram 写。
 
 #version 460 core
-precision mediump float;
+precision highp float;
 
 #include <flutter/runtime_effect.glsl>
 
@@ -152,11 +152,16 @@ void main() {
   float halfW = mix(18.0, 20.0, flat2);               // 光带的半宽（逻辑像素）：中段宽 40，两头宽 36
   // 横截面：三层柔和的渐变叠起来，没有硬的芯：中间暖亮，往外越来越淡、越来越宽。
   // 每层的亮度调低，中段最亮处自然在 0.7 左右，不用截断，横截面没有平顶。
-  float inner = exp(-pow(dist / (halfW * 0.55), 2.0));
-  float mid = exp(-pow(dist / halfW, 2.0));
-  float outer = exp(-pow(dist / (halfW * 2.6), 2.0));
+  // 注意：GLSL/SPIR-V 里 pow(x, y) 在 x < 0 时是未定义行为（弧下方 dist < 0 会在部分 GPU 上退化成 0 导致整片泛黄），平方一律写 t * t。
+  float dInner = dist / (halfW * 0.55);
+  float dMid = dist / halfW;
+  float dOuter = dist / (halfW * 2.6);
+  float inner = exp(-dInner * dInner);
+  float mid = exp(-dMid * dMid);
+  float outer = exp(-dOuter * dOuter);
   float pulse = 0.92 + 0.08 * sin(t * 0.35);
-  float walker = exp(-pow((along - 0.85 * sin(t * 0.045)) * 2.6, 2.0));
+  float dWalk = (along - 0.85 * sin(t * 0.045)) * 2.6;
+  float walker = exp(-dWalk * dWalk);
   float light = (inner * 0.267 + mid * 0.25 + outer * 0.183) * strength * pulse * (1.0 + 0.35 * walker);
   // 颜色也从里到外渐变：中间浅金，往外是暖的金，再往外只是一点暖。
   vec3 glowCol = mix(mix(WARM, GOLD, 0.55), GOLD_LIGHT, clamp(inner * 0.9 + walker * 0.2, 0.0, 1.0));

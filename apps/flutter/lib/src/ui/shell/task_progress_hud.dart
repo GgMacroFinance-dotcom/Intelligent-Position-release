@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../star_map.dart';
+import '../skin/skin.dart';
 import 'celestial_body.dart';
 import 'stone_charm.dart';
 import 'sub_agent.dart';
@@ -683,16 +684,27 @@ class _SkyEnglishStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final lightSky = appSkin.value.palette.lightSky;
     final baseStyle = TextStyle(
       fontSize: 11.5 * (0.90 + 0.10 * scale),
       fontWeight: FontWeight.w500,
-      color: hovered ? const Color(0xFFFFFCF2) : const Color(0xE0FFF9EC),
+      color: lightSky
+          ? (hovered ? const Color(0xFF3B1830) : const Color(0xD93B1830))
+          : (hovered ? const Color(0xFFFFFCF2) : const Color(0xE0FFF9EC)),
       letterSpacing: 0.15,
       height: 1.0,
       fontFeatures: const [FontFeature.tabularFigures()],
-      shadows: const [Shadow(color: Color(0xA80A1432), offset: Offset(0, 1), blurRadius: 8)],
+      shadows: [
+        Shadow(
+          color: lightSky ? const Color(0xE6FFFFFF) : const Color(0xA80A1432),
+          offset: const Offset(0, 1),
+          blurRadius: 8,
+        ),
+      ],
     );
-    final blockedStyle = baseStyle.copyWith(color: hovered ? const Color(0xFFFFDFDC) : const Color(0xF0FFC6C2));
+    final blockedStyle = baseStyle.copyWith(
+      color: lightSky ? const Color(0xFFC21E3A) : (hovered ? const Color(0xFFFFDFDC) : const Color(0xF0FFC6C2)),
+    );
 
     if (activeCount > 0 && blockedCount > 0) {
       return Text.rich(

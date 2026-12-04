@@ -8,6 +8,7 @@
 
 import '../../l10n/l10n.dart';
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -110,6 +111,7 @@ class FrostedSheet extends StatefulWidget {
     super.key,
     required this.open,
     this.expanded = false,
+    this.onToggleExpand,
     required this.onClose,
     required this.child,
   });
@@ -118,6 +120,7 @@ class FrostedSheet extends StatefulWidget {
 
   /// 绿灯切换的大视野高度（86%），默认标准高度（72%）。
   final bool expanded;
+  final VoidCallback? onToggleExpand;
   final VoidCallback onClose;
   final Widget child;
 
@@ -209,6 +212,7 @@ class _FrostedSheetState extends State<FrostedSheet> with TickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     return LayoutBuilder(
       builder: (context, box) {
         final compact = box.maxWidth < Sizes.compactMax;
@@ -217,12 +221,17 @@ class _FrostedSheetState extends State<FrostedSheet> with TickerProviderStateMix
         final width = (box.maxWidth - margin * 2).clamp(0.0, 1420.0);
         final normalH = FrostedSheet.heightFor(box.maxHeight, expanded: false, compactSafe: safe);
         final expandedH = FrostedSheet.heightFor(box.maxHeight, expanded: true, compactSafe: safe);
-        final restBottom = FrostedSheet.bottomFor(compactSafe: safe);
+        final baseBottom = FrostedSheet.bottomFor(compactSafe: safe);
+        // 软键盘弹起时浮空窗顺滑抬到键盘上方，手机上同时收起顶部 150px 星球留白，给聊天区和输入框腾出空间。
+        final restBottom = keyboard > 0 ? math.max(baseBottom, keyboard + 6.0) : baseBottom;
+        final topLimit = (safe?.top ?? 8.0) + 8.0;
+        final maxVisibleH = math.max(180.0, box.maxHeight - restBottom - topLimit);
         return AnimatedBuilder(
           animation: Listenable.merge([_c, _expand]),
           builder: (context, child) {
             if (_c.value == 0) return const SizedBox.shrink();
-            final height = ui.lerpDouble(normalH, expandedH, _expand.value)!;
+            final baseHeight = ui.lerpDouble(normalH, expandedH, _expand.value)!;
+            final height = keyboard > 0 ? (compact ? maxVisibleH : math.min(baseHeight, maxVisibleH)) : baseHeight;
             // 用位置（不用变换）做滑动：背景模糊放在变换图层里时，有的渲染后端会把整块丢掉（star_map_page.dart 里记过）。
             final bottom = ui.lerpDouble(-(height + 32), restBottom, _c.value)! - _drag;
             return _SheetDragScope(
@@ -241,7 +250,7 @@ class _FrostedSheetState extends State<FrostedSheet> with TickerProviderStateMix
               ),
             );
           },
-          child: _Frost(child: widget.child),
+          child: _Frost(compact: compact, onGrabberTap: widget.onToggleExpand, child: widget.child),
         );
       },
     );
@@ -250,9 +259,11 @@ class _FrostedSheetState extends State<FrostedSheet> with TickerProviderStateMix
 
 /// 浮空 macOS Liquid Glass 玻璃壳：外层柔和深蓝投影 + 真实超椭圆裁剪 + 36px 模糊增饱和 + 顶部受光微渐变 + 镜面高光边。
 class _Frost extends StatelessWidget {
-  const _Frost({required this.child});
+  const _Frost({required this.child, this.compact = false, this.onGrabberTap});
 
   final Widget child;
+  final bool compact;
+  final VoidCallback? onGrabberTap;
 
   @override
   Widget build(BuildContext context) {
@@ -287,7 +298,41 @@ class _Frost extends StatelessWidget {
                   side: const BorderSide(color: Color(0xCCFFFFFF), width: 0.8),
                 ),
               ),
-              child: Material(type: MaterialType.transparency, child: child),
+              child: Material(
+                type: MaterialType.transparency,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    child,
+                    if (compact)
+                      Positioned(
+                        top: 0,
+                        left: 88,
+                        right: 88,
+                        height: 18,
+                        child: SheetDragRegion(
+                          child: GestureDetector(
+                            key: const ValueKey('sheet-grabber'),
+                            behavior: HitTestBehavior.translucent,
+                            onTap: onGrabberTap,
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              child: Container(
+                                margin: const EdgeInsets.only(top: 5),
+                                width: 36,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  color: const Color(0x380E183A),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -323,6 +368,9 @@ class _MacTrafficLightsState extends State<MacTrafficLights> {
 
   @override
   Widget build(BuildContext context) {
+    final compact = SheetColumns.isCompact(context);
+    final circleSize = compact ? 18.0 : 12.0;
+    final showGlyph = (compact || _hover);
     Widget dot({
       required Key key,
       required String tooltip,
@@ -337,16 +385,16 @@ class _MacTrafficLightsState extends State<MacTrafficLights> {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 6),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 5 : 3.5, vertical: 6),
           child: Container(
-            width: 12,
-            height: 12,
+            width: circleSize,
+            height: circleSize,
             decoration: BoxDecoration(
               color: onTap == null ? fill.withValues(alpha: 0.4) : fill,
               shape: BoxShape.circle,
               border: Border.all(color: ring, width: 0.6),
             ),
-            child: _hover && onTap != null ? CustomPaint(painter: _TrafficGlyphPainter(glyph)) : null,
+            child: showGlyph && onTap != null ? CustomPaint(painter: _TrafficGlyphPainter(glyph)) : null,
           ),
         ),
       ),
@@ -742,7 +790,12 @@ class ShellPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SheetDragRegion(
-              child: _TopBar(title: section.label, detailOpen: detailOpen, onToggleDetail: onToggleDetail),
+              child: _TopBar(
+                title: section.label,
+                detailOpen: detailOpen,
+                onToggleDetail: onToggleDetail,
+                onClose: onClose,
+              ),
             ),
             Container(height: 0.5, color: s.edge),
             Expanded(child: middle),
@@ -768,13 +821,37 @@ class ShellPanel extends StatelessWidget {
   }
 }
 
+/// 手机竖屏顶栏最右边的快捷收起按钮：不用打开左栏抽屉就能单手收起面板；桌面上已有左上角红绿灯，不重复画。
+class SheetCompactCloseButton extends StatelessWidget {
+  const SheetCompactCloseButton({super.key, required this.onClose});
+
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = SheetColumnsScope.maybeOf(context);
+    if (scope == null || !scope.compact) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: GlassIconButton(
+        key: const ValueKey('sheet-compact-close'),
+        icon: Icons.keyboard_arrow_down_rounded,
+        iconSize: 18,
+        tooltip: tr('收起窗口'),
+        onPressed: onClose,
+      ),
+    );
+  }
+}
+
 /// 中间内嵌面顶栏（高度 42px，与左栏红绿灯严格对齐同一水平中线）。
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.title, required this.detailOpen, required this.onToggleDetail});
+  const _TopBar({required this.title, required this.detailOpen, required this.onToggleDetail, required this.onClose});
 
   final String title;
   final bool detailOpen;
   final VoidCallback onToggleDetail;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -798,6 +875,7 @@ class _TopBar extends StatelessWidget {
               active: detailOpen,
               onPressed: onToggleDetail,
             ),
+            SheetCompactCloseButton(onClose: onClose),
           ],
         ),
       ),
@@ -1051,7 +1129,9 @@ class _ChatSectionState extends State<_ChatSection> {
         const Expanded(child: ThreadView()),
       ],
     );
-    if (compact) return view;
+    if (compact) {
+      return ShellBackStep(enabled: _thread, priority: 10, onBack: () => setState(() => _thread = false), child: view);
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

@@ -177,6 +177,7 @@ class AgentPanel extends StatelessWidget {
                 pendingCompletion: pendingCompletion,
                 detailOpen: detailOpen,
                 onToggleDetail: onToggleDetail,
+                onClose: onClose,
               ),
             ),
             Container(height: 0.5, color: s.edge),
@@ -239,6 +240,7 @@ class _CenterHeader extends StatelessWidget {
     required this.pendingCompletion,
     required this.detailOpen,
     required this.onToggleDetail,
+    required this.onClose,
   });
 
   final StarMap map;
@@ -246,6 +248,7 @@ class _CenterHeader extends StatelessWidget {
   final CompletionApproval? pendingCompletion;
   final bool detailOpen;
   final VoidCallback onToggleDetail;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -348,6 +351,7 @@ class _CenterHeader extends StatelessWidget {
               active: detailOpen,
               onPressed: onToggleDetail,
             ),
+            SheetCompactCloseButton(onClose: onClose),
           ],
         ),
       ),
