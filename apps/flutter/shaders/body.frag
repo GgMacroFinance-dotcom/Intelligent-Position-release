@@ -19,7 +19,7 @@
 //   - 行星的字更小（由 Dart 端传入的 uCell 决定）。
 
 #version 460 core
-precision mediump float;
+precision highp float;
 
 #include <flutter/runtime_effect.glsl>
 
@@ -195,47 +195,8 @@ vec4 legacyBody(vec2 p) {
     return vec4(clamp(rgb, 0.0, 1.0) * alpha, alpha);
   }
 
-  if (rc < R) {
-    vec2 n2 = cc / R;
-    float nz = sqrt(max(0.0, 1.0 - dot(n2, n2)));
-    vec3 nrm = vec3(n2, nz);
-    vec3 lightDir = (style > 4.5 && style < 5.5)
-        ? normalize(vec3(-0.76, -0.34, 0.55))
-        : normalize(vec3(-0.45, -0.55, 0.70));
-    float lam = max(0.0, dot(nrm, lightDir));
-    float limb = pow(nz, 0.45);
-    float rim = pow(1.0 - nz, 2.6);
-    vec4 surf = surfaceAt(cellId);
-
-    vec3 col = GOLD;
-    float q = 0.5;
-    vec3 rimGlow = vec3(0.0);
-
-    if (style < 0.5) {
-      // 0 · 太阳
-      q = clamp((0.30 + 0.62 * lam + (surf.r - 0.5) * 0.55) * (0.45 + 0.55 * limb), 0.0, 1.0);
-      col = q > 0.62 ? mix(GOLD_LIGHT, IVORY, (q - 0.62) / 0.38)
-          : q > 0.32 ? mix(GOLD, GOLD_LIGHT, (q - 0.32) / 0.30)
-                     : mix(CINNABAR, GOLD_DEEP, q / 0.32);
-    } else {
-      // 5 · 水星 / 银霜月相（备用旧版分支）
-      float phase = smoothstep(0.02, 0.28, lam);
-      vec3 craterTone = mix(vec3(0.46, 0.52, 0.63), vec3(0.96, 0.97, 0.99), clamp(surf.r * 0.78 + surf.g * 0.26, 0.0, 1.0));
-      vec3 earthshine = vec3(0.20, 0.29, 0.48) * (0.78 + 0.32 * surf.r);
-      col = mix(earthshine, craterTone * (0.82 + 0.24 * lam), phase);
-      rimGlow = vec3(0.84, 0.92, 1.00) * rim * (0.28 + 0.40 * phase);
-      q = clamp(0.18 + phase * 0.62 + surf.g * 0.20, 0.0, 1.0);
-    }
-
-    vec3 base = mix(col * 0.82, col, 0.38);
-    float cover = glyphOnSphere(clamp(floor(q * 9.0 + 0.5), 0.0, 9.0), local, cc, rc, R);
-    vec3 ink = mix(col, IVORY, 0.36 * q);
-    vec3 sphere = (mix(base, ink, cover * 0.88) + rimGlow) * lift;
-    float edge = 1.0 - smoothstep(R - 1.2, R + 0.4, r);
-    rgb = mix(rgb, sphere, edge);
-    alpha = mix(alpha, 1.0, edge);
-  } else if (style < 0.5 && rc < R + rayLen) {
-    // 太阳 24 道点阵放射光芒
+  if (style < 0.5 && rc >= R && rc < R + rayLen) {
+    // 太阳 24 道点阵放射光芒（画在球边平滑圆切之前，紧贴球边自然衔接到日冕）
     float th = atan(cc.y, cc.x) - t * 0.02;
     float seg = PI / 6.0;
     float idx = floor(th / seg + 0.5);
@@ -255,6 +216,60 @@ vec4 legacyBody(vec2 p) {
       rgb = mix(rgb, col * lift, k);
       alpha = mix(alpha, 1.0, k);
     }
+  }
+
+  float sunEdge = 1.0 - smoothstep(R - 1.2, R + 0.4, r);
+  if (sunEdge > 0.0) {
+    vec2 sc = (rc > R * 0.998) ? cc * (R * 0.998 / max(rc, 0.001)) : cc;
+    float rsc = min(rc, R * 0.998);
+    // 底色明暗按逐像素圆球法线平滑过渡，字符疏密仍按字符格中心采样，既保留清晰点阵字形又消除球边锯齿方块。
+    vec2 n2Pix = clamp(d / R, vec2(-0.999), vec2(0.999));
+    float d2Pix = dot(n2Pix, n2Pix);
+    if (d2Pix > 0.998) n2Pix *= inversesqrt(d2Pix) * 0.999;
+    float nz = sqrt(max(0.0, 1.0 - dot(n2Pix, n2Pix)));
+    vec3 nrm = vec3(n2Pix, nz);
+    vec3 lightDir = (style > 4.5 && style < 5.5)
+        ? normalize(vec3(-0.76, -0.34, 0.55))
+        : normalize(vec3(-0.45, -0.55, 0.70));
+    float lam = max(0.0, dot(nrm, lightDir));
+    float limb = pow(nz, 0.45);
+    float rim = pow(1.0 - nz, 2.6);
+    vec4 surf = surfaceAt(cellId);
+
+    vec2 n2Cell = sc / R;
+    float nzCell = sqrt(max(0.0, 1.0 - dot(n2Cell, n2Cell)));
+    float lamCell = max(0.0, dot(vec3(n2Cell, nzCell), lightDir));
+    float limbCell = pow(nzCell, 0.45);
+
+    vec3 col = GOLD;
+    float q = 0.5;
+    float qCell = 0.5;
+    vec3 rimGlow = vec3(0.0);
+
+    if (style < 0.5) {
+      // 0 · 太阳
+      q = clamp((0.30 + 0.62 * lam + (surf.r - 0.5) * 0.32) * (0.45 + 0.55 * limb), 0.0, 1.0);
+      qCell = clamp((0.30 + 0.62 * lamCell + (surf.r - 0.5) * 0.55) * (0.45 + 0.55 * limbCell), 0.0, 1.0);
+      col = q > 0.62 ? mix(GOLD_LIGHT, IVORY, (q - 0.62) / 0.38)
+          : q > 0.32 ? mix(GOLD, GOLD_LIGHT, (q - 0.32) / 0.30)
+                     : mix(CINNABAR, GOLD_DEEP, q / 0.32);
+    } else {
+      // 5 · 水星 / 银霜月相（备用旧版分支）
+      float phase = smoothstep(0.02, 0.28, lam);
+      vec3 craterTone = mix(vec3(0.46, 0.52, 0.63), vec3(0.96, 0.97, 0.99), clamp(surf.r * 0.78 + surf.g * 0.26, 0.0, 1.0));
+      vec3 earthshine = vec3(0.20, 0.29, 0.48) * (0.78 + 0.32 * surf.r);
+      col = mix(earthshine, craterTone * (0.82 + 0.24 * lam), phase);
+      rimGlow = vec3(0.84, 0.92, 1.00) * rim * (0.28 + 0.40 * phase);
+      q = clamp(0.18 + phase * 0.62 + surf.g * 0.20, 0.0, 1.0);
+      qCell = q;
+    }
+
+    vec3 base = mix(col * 0.82, col, 0.38);
+    float cover = glyphOnSphere(clamp(floor(qCell * 9.0 + 0.5), 0.0, 9.0), local, sc, rsc, R);
+    vec3 ink = mix(col, IVORY, 0.36 * qCell);
+    vec3 sphere = (mix(base, ink, cover * 0.88) + rimGlow) * lift;
+    rgb = mix(rgb, sphere, sunEdge);
+    alpha = mix(alpha, 1.0, sunEdge);
   }
 
   return vec4(clamp(rgb, 0.0, 1.0) * alpha, alpha);

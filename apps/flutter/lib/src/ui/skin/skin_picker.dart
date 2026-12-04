@@ -1,5 +1,7 @@
 // 设置“外观”里选主题皮肤：每套一张小预览（背景 + 三个形象），点一下就换。
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../shell/tokens.dart';
@@ -23,7 +25,7 @@ class SkinPicker extends StatelessWidget {
             spacing: gap,
             runSpacing: gap,
             children: [
-              for (final skin in AppSkin.values)
+              for (final skin in availableSkins)
                 SizedBox(
                   width: w,
                   child: _SkinCard(skin: skin, selected: skin == current),
@@ -117,12 +119,76 @@ class SkinPreviewPainter extends CustomPainter {
     for (final (fx, variant, k) in spots) {
       final o = Offset(size.width * fx, y - (variant == 0 ? r * 0.15 : 0));
       if (skin == AppSkin.cosmos) {
-        // 天穹没有形象，画几颗示意的星球。
-        const colors = {0: Color(0xFFE6AD48), 3: Color(0xFF3E84D6), 7: Color(0xFFD6633E)};
-        canvas.drawCircle(o, r * k * 0.8, Paint()..color = colors[variant]!);
+        _paintAsciiPreviewOrb(canvas, o, r * k * 0.85, variant);
       } else {
         paintSkinFigure(canvas, o, r * k, skin, variant);
       }
+    }
+  }
+
+  void _paintAsciiPreviewOrb(Canvas canvas, Offset center, double radius, int variant) {
+    final (base, hi, isSun, ringed) = switch (variant) {
+      0 => (const Color(0xFFD68624), const Color(0xFFFFF6D6), true, false),
+      3 => (const Color(0xFF2860B8), const Color(0xFF9EE4FF), false, false),
+      _ => (const Color(0xFFC47A3B), const Color(0xFFFFE5B8), false, true),
+    };
+    canvas.drawCircle(
+      center,
+      radius * 1.25,
+      Paint()
+        ..color = hi.withValues(alpha: 0.22)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+    );
+    if (isSun) {
+      for (var i = 0; i < 12; i++) {
+        final a = i * math.pi / 6;
+        for (final f in [1.18, 1.38]) {
+          canvas.drawCircle(
+            center + Offset(math.cos(a), math.sin(a)) * (radius * f),
+            1.0,
+            Paint()..color = hi.withValues(alpha: f < 1.3 ? 0.85 : 0.45),
+          );
+        }
+      }
+    }
+    canvas.drawCircle(center, radius, Paint()..color = base);
+    const chars = ['#', '@', '%', '*', '+', ':', '·'];
+    const stepX = 3.6, stepY = 4.4;
+    for (var dy = -radius + 2; dy <= radius - 2; dy += stepY) {
+      for (var dx = -radius + 2; dx <= radius - 2; dx += stepX) {
+        final rr = (dx * dx + dy * dy) / (radius * radius);
+        if (rr > 0.92) continue;
+        final shade = ((-dx - dy) / (radius * 1.4) * 0.5 + 0.55).clamp(0.0, 1.0);
+        final ch = chars[((1.0 - shade) * (chars.length - 1)).round()];
+        final tp = TextPainter(
+          text: TextSpan(
+            text: ch,
+            style: TextStyle(
+              fontFamily: 'Menlo',
+              fontFamilyFallback: const ['monospace'],
+              fontSize: 4.4,
+              height: 1,
+              color: Color.lerp(base, hi, 0.45 + 0.55 * shade),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, center + Offset(dx - tp.width / 2, dy - tp.height / 2));
+        tp.dispose();
+      }
+    }
+    if (ringed) {
+      canvas.save();
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(-0.35);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset.zero, width: radius * 3.0, height: radius * 0.82),
+        Paint()
+          ..color = hi.withValues(alpha: 0.78)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.3,
+      );
+      canvas.restore();
     }
   }
 

@@ -26,6 +26,23 @@ SystemUiOverlayStyle systemBarsFor(Brightness theme) {
   );
 }
 
+/// 天穹首页（及各套主题皮肤）下的系统栏：背景不随浅色/深色主题变色，
+/// 按顶边和底边实际天空颜色的明度分别决定状态栏与底部手势横条的深浅，避免浅色模式下深蓝天空叠黑字看不清。
+SystemUiOverlayStyle skySystemBarsFor({required Color topSky, required Color bottomSky}) {
+  final topLight = topSky.computeLuminance() > 0.42;
+  final bottomLight = bottomSky.computeLuminance() > 0.42;
+  return SystemUiOverlayStyle(
+    statusBarColor: const Color(0x00000000),
+    statusBarIconBrightness: topLight ? Brightness.dark : Brightness.light,
+    statusBarBrightness: topLight ? Brightness.light : Brightness.dark,
+    systemNavigationBarColor: const Color(0x00000000),
+    systemNavigationBarDividerColor: const Color(0x00000000),
+    systemNavigationBarIconBrightness: bottomLight ? Brightness.dark : Brightness.light,
+    systemNavigationBarContrastEnforced: false,
+    systemStatusBarContrastEnforced: false,
+  );
+}
+
 /// 安卓：让界面画到系统栏下面。安卓 15 起系统本来就这样，更早的版本要自己开。
 Future<void> enableEdgeToEdge() async {
   if (kIsWeb || !Platform.isAndroid) return;
@@ -42,4 +59,19 @@ class SystemBars extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       AnnotatedRegion<SystemUiOverlayStyle>(value: systemBarsFor(brightness), child: child);
+}
+
+/// 把 [skySystemBarsFor] 挂在天穹首页上，覆盖外层按主题亮暗算的默认样式。
+class SkySystemBars extends StatelessWidget {
+  const SkySystemBars({super.key, required this.topSky, required this.bottomSky, required this.child});
+
+  final Color topSky;
+  final Color bottomSky;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: skySystemBarsFor(topSky: topSky, bottomSky: bottomSky),
+    child: child,
+  );
 }

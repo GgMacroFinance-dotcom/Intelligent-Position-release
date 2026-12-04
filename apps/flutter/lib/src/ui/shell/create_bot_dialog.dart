@@ -231,11 +231,12 @@ class _CreateBotModalState extends State<CreateBotModal> {
     );
     final auraTint = _celestialAuraTint(selectedStyle);
 
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     return LayoutBuilder(
       builder: (context, box) {
         // 严格对齐 duskbot 440px 的克制弹窗宽度，并将横向起点锁定到整像素，杜绝窗口缩放时的 .5 亚像素抖动。
         final dialogW = math.min(440.0, math.max(320.0, box.maxWidth - 32)).floorToDouble();
-        final dialogMaxH = math.min(680.0, math.max(360.0, box.maxHeight - 32)).floorToDouble();
+        final dialogMaxH = math.min(680.0, math.max(240.0, box.maxHeight - keyboard - 32)).floorToDouble();
         final dialogLeft = ((box.maxWidth - dialogW) / 2).floorToDouble();
         return Stack(
           children: [
@@ -250,7 +251,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
             Positioned(
               left: dialogLeft,
               top: 0,
-              bottom: 0,
+              bottom: keyboard,
               width: dialogW,
               child: Center(
                 child: ConstrainedBox(

@@ -6,7 +6,7 @@
 //   - 顶部自带极微弱 Liquid Glass 玻璃边折射高光，末段叠三角分布亚像素抖动，彻底消除暗色 8-bit 渐变断层。
 
 #version 460 core
-precision mediump float;
+precision highp float;
 
 #include <flutter/runtime_effect.glsl>
 
