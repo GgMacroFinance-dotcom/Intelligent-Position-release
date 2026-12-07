@@ -1731,6 +1731,10 @@ fn acceptance_runbook_phrases_route_as_described() {
         ("看下这几组压测结果，哪组满足 SLO", "ai-infra"),
         ("算一下上周网关用量和各团队的 token 成本", "ai-infra"),
         ("推理服务压测时报错了，帮忙看看", "ops-tester"),
+        ("把这几张单据做成记账凭证", "finance"),
+        ("做一下 10 月的月结，出科目余额表和利润表", "finance"),
+        ("测算一下 11 月要交多少增值税", "finance"),
+        ("把这两份销售表合并成一张", "data-organizer"),
     ] {
         let decision = router.route(ip_router::RouteInput {
             text,
