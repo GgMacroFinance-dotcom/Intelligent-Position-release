@@ -54,13 +54,15 @@ endpoints:
     prices:
       gpt-6-astra: { input: 10, cached_input: 1, cache_write: 12.5, output: 50 }
       gpt-6-luna: { input: 0.10, cached_input: 0.01, cache_write: 0.125, output: 0.50 }
-  # 智谱 GLM（OpenAI 兼容，走 chat completions）。2026-12-08 起维护者定真跑用 glm-5.4，评测时加 --model glm/glm-5.4。
+  # 智谱 GLM（OpenAI 兼容，走 chat completions，不要写 api: responses）。2026-12-08 起维护者定默认用 glm-5.4：
+  # 下面所有岗位（含协调员）的 model.default 都是 glm/glm-5.4。想换回 OpenAI，把各岗位的 model 改成 openai/gpt-6-luna
+  # （协调员 openai/gpt-6-astra），再 export OPENAI_API_KEY。
   # 价格是第三方价格页给的（和 glm-5.3 官方价相同），官方价目表没核到 glm-5.4，用之前请再核对。
-  # glm:
-  #   base_url: https://open.bigmodel.cn/api/paas/v4
-  #   api_key_env: GLM_API_KEY
-  #   prices:
-  #     glm-5.4: { input: 1.40, cached_input: 0.26, output: 4.40 }
+  glm:
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    api_key_env: GLM_API_KEY
+    prices:
+      glm-5.4: { input: 1.40, cached_input: 0.26, output: 4.40 }
   # 换别的服务商：只要是 OpenAI 兼容接口，照样写一个端点，再把岗位的 model 改成 <端点>/<模型>。
   # deepseek:
   #   base_url: https://api.deepseek.com/v1
@@ -97,11 +99,11 @@ roles:
          不要自己追加核对任务或发卡片，也不要要求官方新闻稿、发布日期这类工具取不到的材料。
          交回的结果里写了“未取得”的，照实写进汇总并说明缺什么，不要再派人去补。
       5. 派完活就结束这一轮，不要等待或反复查询。
-    # 协调层用最强的一档模型，价格是执行层的约 100 倍，所以设了每日费用上限（UTC 自然日），
-    # 用满后这一岗位当天不再调用模型；需要先配 prices。
+    # 协调层原本用最强的一档模型（OpenAI 时是 gpt-6-astra，价格是执行层的约 100 倍），现在默认和执行层一样用 glm-5.4。
+    # 每日费用上限（UTC 自然日）照留，用满后这一岗位当天不再调用模型；需要先配 prices。
     budget_per_day_usd: 10
     model:
-      default: openai/gpt-6-astra
+      default: glm/glm-5.4
   # 执行层样板：宏观研报岗位。工作流程写在 description 里。
   # 美国和中国数据都来自 Finance Macro Data API（见下面的 mcp_servers.macro）；中国数据取不到时，退回 data_sources 里本地拉取的数据。
   - id: macro-researcher
@@ -139,7 +141,7 @@ roles:
          工具取不到的数据写“未取得”，不要估算；来源是“示例数据”时，在结论里写明“基于示例数据，仅供演示”。
       5. 被派了任务时，完成后用 update_task 交回：结论摘要和报告路径。
     model:
-      default: openai/gpt-6-luna
+      default: glm/glm-5.4
   # 执行层第三个岗位：文档写作。只照工作目录里的材料写，不取外部数据（评测见 evals/doc-smoke.yaml）。
   - id: doc-writer
     name: 文档写作
@@ -157,7 +159,7 @@ roles:
       5. 材料里没有的，写“未定”或“材料未提及”，放进“未定事项”并写明谁、什么时候会给；不要估算，不要补一个看起来合理的数或日期。
       6. 被派了任务时，完成后用 update_task 交回：一句话摘要和文档路径；材料不够写不下去的，设为 blocked 并写明缺什么。
     model:
-      default: openai/gpt-6-luna
+      default: glm/glm-5.4
   # 执行层第四个岗位：数据整理。只处理工作目录里已有的表，不取外部数据（评测见 evals/data-smoke.yaml）。
   - id: data-organizer
     name: 数据整理
@@ -183,7 +185,7 @@ roles:
       7. 被派了任务时，完成后用 update_task 交回：一句话摘要、表和说明的路径、留空的格子有几处；
          材料不够整理不下去的，设为 blocked 并写明缺什么。
     model:
-      default: openai/gpt-6-luna
+      default: glm/glm-5.4
   # 执行层第五个岗位：初中数学。出题、批改诊断、讲题答疑，只用工作目录里的材料，不接外部题库（评测见 evals/math-smoke.yaml）。
   - id: math-teacher
     name: 初中数学
@@ -216,7 +218,7 @@ roles:
       9. 用初中生听得懂的话，一次讲一步；式子写成 x² - 5x + 6 = 0 这样的纯文本。讲题直接回复在对话里，不用写文件。
       10. 被派了任务时，完成后用 update_task 交回：一句话摘要和讲义、成绩表、报告的路径；材料不够做不下去的，设为 blocked 并写明缺什么。
     model:
-      default: openai/gpt-6-luna
+      default: glm/glm-5.4
   # 执行层第六个岗位：SEO。只看工作目录里的网站文件和导出表，不联网、不改线上网站（评测见 evals/seo-smoke.yaml）。
   - id: seo-specialist
     name: SEO
@@ -245,7 +247,7 @@ roles:
       8. 改线上网站、发外链邮件、投广告这类对外的操作不做；建议里写清楚，由人去做。
       9. 被派了任务时，完成后用 update_task 交回：一句话结论、表和报告的路径；材料不够做不下去的，设为 blocked 并写明缺什么。
     model:
-      default: openai/gpt-6-luna
+      default: glm/glm-5.4
   # 执行层第七个岗位：法律助理（企业法务方向）。只整理工作目录里的合同和材料，不给法律意见（评测见 evals/legal-smoke.yaml）。
   - id: legal-assistant
     name: 法律助理
@@ -272,7 +274,7 @@ roles:
       6. 被派了任务时，完成后用 update_task 交回：一句话摘要、表和报告的路径、有几件待律师判断；
          材料不够做不下去的，设为 blocked 并写明缺什么。
     model:
-      default: openai/gpt-6-luna
+      default: glm/glm-5.4
   # 执行层第九个岗位：AI Infra。离线算部署配置、看压测记录、算网关成本，只出方案和表，不动线上（评测见 evals/ai-infra-smoke.yaml）。
   - id: ai-infra
     name: AI Infra
@@ -301,7 +303,7 @@ roles:
          报告里自己算的数在同一句写出用到的原值或算式。
       7. 被派了任务时，完成后用 update_task 交回：一句话结论、表和报告的路径；材料不够做不下去的，设为 blocked 并写明缺什么。
     model:
-      default: openai/gpt-6-luna
+      default: glm/glm-5.4
   # 执行层第二个岗位：运维测试。工作目录指向要维护的项目（见 agents 里的 workspace）。
   - id: ops-tester
     name: 运维测试
@@ -319,7 +321,7 @@ roles:
       6. 涉及线上的操作（重启服务、删除数据、改生产配置、部署）先用 ask_human 说明影响并给出推荐选项，人选定后再做。
       7. 被派了任务时，完成后用 update_task 交回：结论摘要和报告路径；做不下去设为 blocked 并写明缺什么。
     model:
-      default: openai/gpt-6-luna
+      default: glm/glm-5.4
 
 agents:
   - { id: coord-1, role: coordinator, name: 小协, tools: false }   # 协调员不需要工作目录

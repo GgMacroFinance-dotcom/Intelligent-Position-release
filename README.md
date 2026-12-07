@@ -104,12 +104,12 @@ export IP_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
 | --- | --- |
 | 没装 bubblewrap | 装上：`sudo apt-get install -y bubblewrap`，或者用上面的 Docker 部署（镜像里带）。不要为了省事把 `sandbox.mode` 改成 `none`，见下面的“无隔离模式” |
 | 没有 FRED 的 key | 不用改。FRED 数据要你自己的 FRED key（[免费申请](https://fred.stlouisfed.org/docs/api/api_key.html)），有了就 `export FRED_API_KEY=...` 再启动；没有时研究员会写“未取得”，纽约联储、财政部、TIC、Federal Register、SEC、国家统计局的数据照常。WhichAPI 托管服务是可选的另一条路：有 WhichAPI 的 key 时 `export WHICHAPI_API_KEY=...` |
-| 不用 OpenAI | 照 `endpoints` 里注释掉的 `deepseek` 写一个 OpenAI 兼容端点，再把各岗位的 `model` 改成 `<端点>/<模型>` |
+| 不用智谱 GLM | 示例配置默认所有岗位用 `glm/glm-5.4`（2026-12-08 起）。换回 OpenAI：把各岗位的 `model` 改成 `openai/gpt-6-luna`（协调员 `openai/gpt-6-astra`），设 `OPENAI_API_KEY`；换别家：照 `endpoints` 里注释掉的 `deepseek` 写一个 OpenAI 兼容端点，再把 `model` 改成 `<端点>/<模型>` |
 
 密钥只放环境变量：
 
 ```bash
-export OPENAI_API_KEY=你的密钥
+export GLM_API_KEY=你的密钥   # 智谱开放平台的 key；换回 OpenAI 时设 OPENAI_API_KEY
 ```
 
 先自检，再启动：

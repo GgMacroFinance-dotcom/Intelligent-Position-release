@@ -359,9 +359,33 @@ async fn check_endpoint(
     r: &mut Report,
 ) {
     let item = format!("端点 {name}");
+    // 这个端点上岗位、语义分派和岗位记忆要用的模型（用外部引擎的岗位不调模型），去重后按名字排。
+    let mut wanted: Vec<String> = config
+        .roles
+        .iter()
+        .filter(|role| !config.engines.contains_key(role.id.as_str()))
+        .flat_map(|role| std::iter::once(&role.model.default).chain(role.model.escalate.as_ref()))
+        .chain(config.router.semantic.as_ref().map(|s| &s.model))
+        .chain(config.memory.extract_model.as_ref())
+        .chain(config.memory.consolidation_model.as_ref())
+        .filter_map(|m| m.split_once('/'))
+        .filter(|(ep_name, _)| *ep_name == name)
+        .map(|(_, model)| model.to_string())
+        .collect();
+    wanted.sort();
+    wanted.dedup();
     let key = match &ep.api_key_env {
         Some(var) => match present(var) {
             Some(k) => Some(k),
+            // 示例配置里留着备用的端点（比如换回 OpenAI 用的），没人用时缺 key 不算失败。
+            None if wanted.is_empty() => {
+                r.push(
+                    Status::Warn,
+                    item,
+                    format!("没有岗位用这个端点，环境变量 {var} 也没设置，先不查"),
+                );
+                return;
+            }
             None => {
                 r.push(Status::Fail, item, format!("环境变量 {var} 没有设置"));
                 return;
@@ -369,17 +393,6 @@ async fn check_endpoint(
         },
         None => None,
     };
-    // 这个端点上岗位和语义分派要用的模型（用外部引擎的岗位不调模型）。
-    let wanted: Vec<String> = config
-        .roles
-        .iter()
-        .filter(|role| !config.engines.contains_key(role.id.as_str()))
-        .flat_map(|role| std::iter::once(&role.model.default).chain(role.model.escalate.as_ref()))
-        .chain(config.router.semantic.as_ref().map(|s| &s.model))
-        .filter_map(|m| m.split_once('/'))
-        .filter(|(ep_name, _)| *ep_name == name)
-        .map(|(_, model)| model.to_string())
-        .collect();
     let url = format!("{}/models", ep.base_url.trim_end_matches('/'));
     let mut req = http.get(&url);
     if let Some(k) = &key {
@@ -579,6 +592,7 @@ auth_token_env: IP_TOKEN
 sandbox: {{ mode: none }}
 endpoints:
   ep: {{ base_url: "{endpoint}", api_key_env: EP_KEY }}
+  spare: {{ base_url: "{endpoint}", api_key_env: SPARE_KEY }}
 roles:
   - {{ id: macro, description: 研报, model: {{ default: ep/m1, escalate: ep/m2 }} }}
   - {{ id: ops, description: 运维, model: {{ default: ep/unused }} }}
@@ -626,7 +640,7 @@ channels:
         config.database = database;
 
         let all = |var: &str| match var {
-            "EP_KEY" => Some("good".to_string()),
+            "EP_KEY" | "SPARE_KEY" => Some("good".to_string()),
             ip_store::testing::URL_ENV => std::env::var(var).ok(),
             _ => Some(format!("{var}-value")),
         };
@@ -681,6 +695,13 @@ channels:
             assert_eq!(status_of(&r, item).status, Status::Fail, "{item}：{}", r.render());
         }
         assert!(status_of(&r, "端点 ep").detail.contains("key 无效"));
+        // 没有岗位用的备用端点缺 key 只提醒，不算失败。
+        let spare = status_of(&r, "端点 spare");
+        assert!(
+            spare.status == Status::Warn && spare.detail.contains("SPARE_KEY"),
+            "{}",
+            spare.detail
+        );
         assert!(status_of(&r, "岗位 ops 的 Codex 引擎").detail.contains("CODEX_KEY"));
         assert!(status_of(&r, "渠道 slack").detail.contains("invalid_auth"));
     }
