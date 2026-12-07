@@ -1,0 +1,4 @@
+model,params_b,layers,kv_heads,head_dim,dtype
+lynx-8b,8,32,8,128,bf16
+otter-32b,32,64,8,128,bf16
+orca-200b,200,96,16,128,bf16

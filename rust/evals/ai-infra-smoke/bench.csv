@@ -1,0 +1,5 @@
+config,gpus,requests,errors,ttft_p50_ms,ttft_p95_ms,tpot_p50_ms,throughput_tok_s,meets_slo
+a-tp1-b32,1,40,0,548,1054,32.2,206.9,0
+b-tp2-b64,2,40,3,363,567,27.2,234.1,1
+c-tp4-b128,4,40,0,247,331,22.4,311.2,1
+d-tp2-b128,2,,,,,,,
