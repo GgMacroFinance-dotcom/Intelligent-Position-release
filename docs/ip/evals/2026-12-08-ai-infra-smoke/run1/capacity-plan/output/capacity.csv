@@ -1,0 +1,7 @@
+deployment,tp,weights_gb,kv_gb_per_request,max_concurrency
+lynx-8b@G48,2,16.00,4.29,14
+lynx-8b@G80,1,16.00,4.29,12
+otter-32b@G48,4,64.00,8.59,10
+otter-32b@G80,2,64.00,8.59,8
+orca-200b@G48,,400.00,25.77,
+orca-200b@G80,,400.00,25.77,

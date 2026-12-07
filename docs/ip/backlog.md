@@ -61,7 +61,7 @@
 | D-10 | 第五个岗位“初中数学”：出题、批改诊断、讲题答疑（[JD 调研](math-teacher-jd-research.md)）。冒烟评测 `evals/math-smoke.yaml` 4 题、判分在手写答案上校准过；`gpt-6-luna` 三遍 4/4、4/4、3/4（[记录](evals/2026-12-03-math-smoke/README.md)）；还差完整链路和写进主页 | 进行中，见 [#180](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/180) |
 | D-11 | 第六个岗位“SEO”：站点体检、搜索周报、标题描述改写、GEO 可见度（范围按 143 份 JD 定）。冒烟评测 4 题、岗位说明 `seo-specialist`（员工小搜）已做；`gpt-6-luna` 最后两遍 4/4、4/4（[记录](evals/2026-12-03-seo-smoke/README.md)）；完整链路和主页没做 | 进行中，见 [#182](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/182) |
 | D-12 | 第七个岗位“法律助理”（企业法务方向）：合同台账、到期和续约提醒、条款摘录，不给法律意见、判断转人（[JD 调研](legal-assistant-jd-research.md)）。冒烟评测 `evals/legal-smoke.yaml` 2 题和判分先定好，岗位说明已写；`gpt-6-luna` 两遍都 2/2，判分没改，约 0.08 美元（[记录](evals/2026-12-03-legal-smoke/README.md)）；还差完整链路和写进主页 | 进行中，见 [#184](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/184) |
-| D-14 | 第九个岗位“AI Infra”：显存和部署配置估算、压测结果分析、网关用量和成本账，只出方案和表、不动线上（[JD 调研](ai-infra-jd-research.md)，234 份）。冒烟评测 `evals/ai-infra-smoke.yaml` 3 题和判分先定好、在手写答案上校准过，岗位说明 `ai-infra`（员工小框）已写；还没用真模型跑 | 进行中，见 [#188](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/188) |
+| D-14 | 第九个岗位“AI Infra”：显存和部署配置估算、压测结果分析、网关用量和成本账，只出方案和表、不动线上（[JD 调研](ai-infra-jd-research.md)，234 份）。冒烟评测 `evals/ai-infra-smoke.yaml` 3 题和判分先定好、在手写答案上校准过，岗位说明 `ai-infra`（员工小框）已写；`glm-5.4` 两遍 2/3、3/3，判分没改，约 0.57 美元（[记录](evals/2026-12-08-ai-infra-smoke/README.md)）；还差完整链路和写进主页 | 进行中，见 [#188](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/188) |
 | D-6 | 存储层改用 PostgreSQL：代码已做完，剩 mobius 生产主机迁移 | 等人，见 [#132](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/132) |
 
 ## E. 已知的小问题
