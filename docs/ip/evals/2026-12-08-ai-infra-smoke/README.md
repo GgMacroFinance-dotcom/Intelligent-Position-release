@@ -6,7 +6,7 @@
 
 原计划用 `openai/gpt-6-luna`。2026-12-07 第一次跑时 OpenAI 组织的 gpt-6-luna 每分钟 token 限额已用满（接口要求等约 15 小时），3 题第一步就失败，花费 0，不算一遍。维护者随后定改用智谱 `glm-5.4`，以后的真跑都用它。所以这份记录和之前各岗位 luna 的分数不能直接比。
 
-配置：`rust/ip.example.yaml` 加一个端点（OpenAI 兼容的 chat completions，不走 Responses）：
+配置：从 `rust/ip.example.yaml` 复制，打开注释掉的 `glm` 端点（OpenAI 兼容的 chat completions，不走 Responses）：
 
 ```yaml
 glm:
