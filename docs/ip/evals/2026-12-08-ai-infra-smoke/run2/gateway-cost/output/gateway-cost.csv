@@ -1,0 +1,12 @@
+team_model,requests,failed,prompt_tokens,completion_tokens,cost_usd
+doc/heron-flash,2,0,20328,2109,
+doc/lark-mini,17,0,142513,20796,0.0451
+doc/lark-pro,8,0,48596,7731,0.1988
+macro/heron-flash,6,0,42817,6486,
+macro/lark-mini,37,1,264111,41568,0.0861
+macro/lark-pro,7,0,43614,7557,0.1846
+ops/heron-flash,17,0,112003,20113,
+ops/lark-mini,18,1,103591,16822,0.0342
+seo/heron-flash,9,1,71283,6883,
+seo/lark-mini,31,1,184377,31711,0.0622
+seo/lark-pro,8,4,22553,4298,0.0994
