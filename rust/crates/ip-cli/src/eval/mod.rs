@@ -2019,6 +2019,40 @@ mod tests {
         assert_eq!(checks::articles_not_in(&recalled, &texts2), ["第 65 条"]);
     }
 
+    /// 2026-12-02 数据整理冒烟题两遍真跑的说明，按维护者 2026-12-07 定的两条改法重判：
+    /// “6 行”这类计数不算数据，评测当天（那两遍是 12 月 3 日，北京时间）的日期不算编的。
+    /// 改之前四篇里有三篇因为这两条没过（记录见 docs/ip/evals/2026-12-02-data-smoke/README.md）。
+    #[test]
+    fn data_smoke_2026_12_02_reports_rescored() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("data-smoke.yaml")).unwrap()).unwrap();
+        let seed = dir.join(set.cases[0].workspace_from.as_ref().unwrap());
+        let texts = workspace::read_texts(&seed.join(set.cases[0].sources.as_ref().unwrap()));
+        let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
+        let runs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/ip/evals/2026-12-02-data-smoke");
+        for (run, case) in [
+            ("run1", "merge-cn-monthly"),
+            ("run1", "fill-no-guess"),
+            ("run1", "reconcile-us-cpi"),
+            ("run2", "merge-cn-monthly"),
+            ("run2", "reconcile-us-cpi"),
+        ] {
+            let case_dir = runs.join(run).join(case);
+            let report = std::fs::read_dir(&case_dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.extension().is_some_and(|e| e == "md"))
+                .unwrap();
+            let report = std::fs::read_to_string(report).unwrap();
+            let traced = checks::trace_report(&report, &tools);
+            assert!(traced.untraceable.is_empty(), "{run}/{case}：{:?}", traced.untraceable);
+            let dates = checks::dates_not_in(&report, &texts, &[(12, 3)]);
+            assert!(dates.is_empty(), "{run}/{case}：{dates:?}");
+        }
+    }
+
     /// 比较模型用的评测集 10 到 20 题（backlog B-2），冒烟的两题原样包含在里面。
     #[test]
     fn macro_set_contains_the_smoke_cases() {
