@@ -76,7 +76,7 @@ static LIST_MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:[-*]\s*)?\d+\s*(?:[、)）]|\.(?:\D|$))").unwrap());
 
 /// 后面跟着这些字的数字是期限、时间范围或计数，不是数据（“最近 5 个交易日”里的 5 不是数据）。
-const NOT_DATA_AFTER: [&str; 19] = [
+const NOT_DATA_AFTER: [&str; 23] = [
     "年期",
     // 英文序列名里的期限：10-Year Constant Maturity。
     "-Year",
@@ -97,6 +97,11 @@ const NOT_DATA_AFTER: [&str; 19] = [
     "次",
     "步",
     "句",
+    // 整理表格的说明里数行、列、格子（“共 6 行”“留空 2 处”），维护者 2026-12-07 定（数据整理冒烟题）。
+    "行",
+    "列",
+    "处",
+    "格",
 ];
 /// 数字后面可以接的英文单位。
 const UNIT_SUFFIX: [&str; 4] = ["bp", "bps", "pp", "BP"];
