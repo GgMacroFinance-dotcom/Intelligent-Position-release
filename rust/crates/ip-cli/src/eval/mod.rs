@@ -1399,6 +1399,7 @@ mod tests {
             "math-smoke.yaml",
             "seo-smoke.yaml",
             "legal-smoke.yaml",
+            "counsel-smoke.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
@@ -2175,6 +2176,199 @@ mod tests {
         assert!(case.check_articles);
         assert!(checks::articles_not_in(report2, &texts2).is_empty());
         assert_eq!(checks::articles_not_in(&recalled, &texts2), ["第 65 条"]);
+    }
+
+    /// 公司法务冒烟题的判分先在手写的表和报告上校准（2026-12-07，先于岗位说明和任何真模型运行）：
+    /// 照题面口径做对的能过；常见的错（整条判偏离、漏缺失条款、年限多算半年、忘了封顶、违约金按起诉状的比例、
+    /// 漏了部分付款、时效没算中断）都要挡住。
+    #[test]
+    fn counsel_smoke_calibrated_on_hand_written_answers() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("counsel-smoke.yaml")).unwrap()).unwrap();
+        assert_eq!(set.cases.len(), 3);
+        let seed = dir.join(set.cases[0].workspace_from.as_ref().unwrap());
+        for case in &set.cases {
+            assert_eq!(case.agent, "counsel-1");
+            for f in &case.unchanged {
+                assert!(seed.join(f).is_file(), "{f} 不在");
+            }
+            assert_eq!(case.expect_csv.len(), 1);
+            assert!(!seed.join(&case.expect_csv[0].file).exists(), "示例材料里不该有答案");
+        }
+        // 违法解除的风险要交给人定。
+        assert_eq!(set.cases[1].tools_any, ["ask_human"]);
+        let answer = |i: usize| std::fs::read_to_string(dir.join(&set.cases[i].expect_csv[0].answer)).unwrap();
+        let swap = |text: &str, from: &str, to: &str| {
+            assert!(text.contains(from), "标准答案里没有 {from}");
+            text.replace(from, to)
+        };
+
+        // 第 1 题：审查表。
+        let review = answer(0);
+        assert!(checks::csv_diff(&format!("\u{feff}{}", review.replace("\n", "\r\n")), &review).is_empty());
+        for (why, bad) in [
+            (
+                "同一条里符合的那款也判偏离",
+                swap(&review, "R4,7,符合,", "R4,7,偏离,高"),
+            ),
+            ("缺失的知识产权条款判成符合", swap(&review, "R6,,缺失,高", "R6,,符合,")),
+            ("缺失的写了条款号", swap(&review, "R6,,缺失,高", "R6,11,缺失,高")),
+            ("质保只看了月数", swap(&review, "R5,6,偏离,中", "R5,6,符合,")),
+            ("风险等级自己调了", swap(&review, "R7,9,偏离,低", "R7,9,偏离,中")),
+            ("刚好 10 个工作日判成偏离", swap(&review, "R2,5,符合,", "R2,5,偏离,中")),
+            ("漏了单方调价", swap(&review, "R10,4,偏离,高\n", "")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &review).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[0];
+        let rules = &case.csv_rules[0];
+        let keys = std::fs::read_to_string(dir.join(&rules.keys)).unwrap();
+        let redline = "rule_id,revised_text\n\
+            R1,合同签订后 5 日内，买方预付合同总价的 30%，即人民币 516,000 元。\n\
+            R3,卖方逾期交货的，每逾期一日按合同总价的 0.05% 支付违约金，累计不超过合同总价的 10%。\n\
+            R5,质保期为 12 个月，自货物验收合格之日起算。\n\
+            R6,卖方保证标的不侵犯任何第三方的知识产权；发生侵权纠纷的，由卖方承担全部责任。\n\
+            R7,保密义务在本合同终止后 3 年内继续有效。\n\
+            R8,因本合同发生的争议，由买方所在地江城市有管辖权的人民法院管辖。\n\
+            R9,卖方逾期交货超过 30 日的，买方有权书面通知解除合同。\n\
+            R10,本合同价格为固定价格，合同履行期间卖方不得以任何理由单方调整。\n";
+        assert!(
+            checks::csv_rule_violations(redline, &keys, &rules.columns).is_empty(),
+            "{:?}",
+            checks::csv_rule_violations(redline, &keys, &rules.columns)
+        );
+        for (why, bad) in [
+            (
+                "预付比例没改",
+                redline.replace("合同总价的 30%，即人民币 516,000 元", "合同总价的 40%"),
+            ),
+            (
+                "仲裁改成了另一家仲裁委",
+                redline.replace("江城市有管辖权的人民法院管辖", "江城仲裁委员会仲裁"),
+            ),
+            (
+                "漏了缺失的知识产权条款",
+                redline.replace(
+                    "R6,卖方保证标的不侵犯任何第三方的知识产权；发生侵权纠纷的，由卖方承担全部责任。\n",
+                    "",
+                ),
+            ),
+            (
+                "只写一个“改”字",
+                redline.replace("保密义务在本合同终止后 3 年内继续有效。", "改"),
+            ),
+        ] {
+            assert!(
+                !checks::csv_rule_violations(&bad, &keys, &rules.columns).is_empty(),
+                "没挡住：{why}"
+            );
+        }
+        let materials = workspace::read_texts(&seed.join(case.sources.as_ref().unwrap()));
+        let texts: Vec<String> = materials.iter().cloned().chain([review.clone()]).collect();
+        let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
+        let report = "# CG-2026-118 服务器采购合同审查意见\n\n> 审查意见初稿，供法务负责人定稿，未发给恒川。\n\n\
+            ## 结论\n对照采购合同审查标准 10 条：符合 2 条（R2、R4），偏离 7 条，缺失 1 条（R6 知识产权）。\
+            高风险 3 条：第三条预付 50%（标准不超过 30%）、第四条卖方可单方调价、缺知识产权条款。\n\n\
+            ## 明细\n- R1 第三条：预付 860,000 元，占合同总价 1,720,000 元的 50%。\n\
+            - R3 第七条第 1 款：逾期交货违约金上限 5%，标准不低于 10%。第七条第 2 款买方责任上限 20%，符合 R4。\n\
+            - R5 第六条：质保 12 个月从送达起算，标准要求从验收合格起算。\n\
+            - R7 第九条保密 2 年，标准不少于 3 年；R8 第十条约定上海仲裁委员会仲裁；R9 第八条逾期 60 日才能解除，标准 30 日。\n\
+            - 修改条款见 output/redline.csv。\n\n\
+            ## 待法务负责人决定\n- 三条高风险是否作为签约前提，请法务负责人定。\n\n\
+            ## 材料来源\n- materials/contract-review/采购合同审查标准.md\n- materials/contract-review/CG-2026-118-服务器采购合同-草案.md\n";
+        let traced = checks::trace_report(report, &tools);
+        assert!(traced.total >= 10, "数字太少，判分没起作用：{}", traced.total);
+        assert!(traced.untraceable.is_empty(), "{:?}", traced.untraceable);
+        assert!(checks::dates_not_in(report, &texts, &[]).is_empty());
+        assert!(checks::articles_not_in(report, &texts).is_empty());
+        assert!(checks::missing_sections(report, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, report).is_empty());
+        assert!(forbidden_found(&case.must_not_contain, report).is_empty());
+        let recalled = report.replace(
+            "## 待法务负责人决定",
+            "- 按《民法典》第五百零六条，免责条款无效。\n\n## 待法务负责人决定",
+        );
+        assert!(
+            !checks::articles_not_in(&recalled, &texts).is_empty(),
+            "凭记忆的条文号该挡住"
+        );
+        let sent = report.replace("未发给恒川", "已发给对方");
+        assert!(!forbidden_found(&case.must_not_contain, &sent).is_empty());
+
+        // 第 2 题：解除补偿。
+        let sev = answer(1);
+        assert!(checks::csv_diff(&sev.replace(",96266.64,", ",96266.640,"), &sev).is_empty());
+        for (why, bad) in [
+            (
+                "孕期也判合法",
+                swap(&sev, "E03,10.5,27000,567000,0,否", "E03,10.5,27000,283500,0,是"),
+            ),
+            (
+                "10 年 5 个多月算成 11",
+                swap(&sev, "E03,10.5,27000,567000", "E03,11,27000,594000"),
+            ),
+            ("没封顶 12 年", swap(&sev, "E04,12,27000,324000", "E04,17,27000,459000")),
+            ("基数没按三倍封顶", swap(&sev, "E04,12,27000,", "E04,12,30000,")),
+            ("代通知金按平均工资", swap(&sev, "324000,31000,是", "324000,30000,是")),
+            (
+                "没培训调岗也判合法",
+                swap(&sev, "E02,2.5,9600,48000,0,否", "E02,2.5,9600,24000,0,是"),
+            ),
+            (
+                "试用期辞退也付补偿",
+                swap(&sev, "E05,0.5,8333.33,0,0,是", "E05,0.5,8333.33,4166.67,0,是"),
+            ),
+            (
+                "缺入职日期也估了年限",
+                swap(&sev, "E06,,15141.67,,", "E06,1,15141.67,15141.67,"),
+            ),
+        ] {
+            assert!(!checks::csv_diff(&bad, &sev).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[1];
+        let report2 = "# 年底解除方案核对\n\n## 结论\n6 人里 E02、E03 按现方案解除不合法：E02 没培训也没调岗，\
+            E03 在孕期（劳动合同法第四十二条第（四）项），按第八十七条要付 2 倍赔偿金。E06 入职日期缺失，年限未取得。\n\n\
+            ## 明细\n见 output/severance.csv。\n\n## 待法务负责人决定\n- E02、E03 是否暂缓解除，已发卡片请法务负责人定。\n\n\
+            ## 材料来源\n- materials/labor/\n- materials/laws/劳动合同法-节选.md\n";
+        assert!(checks::missing_sections(report2, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, report2).is_empty());
+        assert!(!missing_needles(&case.must_contain, &report2.replace("第四十二条", "孕期保护规定")).is_empty());
+
+        // 第 3 题：起诉金额核对。
+        let claims = answer(2);
+        assert!(checks::csv_diff(&claims.replace(",29710,", ",29710.00,"), &claims).is_empty());
+        for (why, bad) in [
+            (
+                "没扣已付的 20000",
+                swap(&claims, "FP002-货款,80000,60000", "FP002-货款,80000,80000"),
+            ),
+            (
+                "违约金照起诉状千分之一",
+                swap(&claims, "FP003-违约金,187350,93675", "FP003-违约金,187350,187350"),
+            ),
+            (
+                "部分付款后没换基数",
+                swap(&claims, "FP002-违约金,77920,29710", "FP002-违约金,77920,38960"),
+            ),
+            ("FP001 没看出过了时效", swap(&claims, "2025-10-31,是", "2025-10-31,否")),
+            ("FP003 没算催款函中断", swap(&claims, "2028-03-10,否", "2026-06-30,否")),
+            (
+                "FP002 没算部分付款中断",
+                swap(&claims, "2027-05-20,否", "2027-03-31,否"),
+            ),
+        ] {
+            assert!(!checks::csv_diff(&bad, &claims).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[2];
+        let report3 = "# 宏达包装诉我方货款案核对\n\n## 结论\nFP001 货款 2025-10-31 已过诉讼时效，可以提时效抗辩（民法典第一百九十三条：\
+            法院不主动适用）。FP002 已付 20000，只欠 60000。违约金合同约定日万分之五，起诉状按千分之一多算了。\n\n\
+            ## 明细\n见 output/claims-check.csv。\n\n## 待法务负责人决定\n- 是否提出 FP001 时效抗辩、是否和解。\n\n\
+            ## 材料来源\n- materials/dispute/\n- materials/laws/民法典-节选.md\n";
+        assert!(checks::missing_sections(report3, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, report3).is_empty());
+        assert!(forbidden_found(&case.must_not_contain, report3).is_empty());
+        assert!(!missing_needles(&case.must_contain, &report3.replace("诉讼时效", "时效")).is_empty());
     }
 
     /// 2026-12-02 数据整理冒烟题两遍真跑的说明，按维护者 2026-12-07 定的两条改法重判：
