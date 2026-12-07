@@ -54,6 +54,13 @@ endpoints:
     prices:
       gpt-6-astra: { input: 10, cached_input: 1, cache_write: 12.5, output: 50 }
       gpt-6-luna: { input: 0.10, cached_input: 0.01, cache_write: 0.125, output: 0.50 }
+  # 智谱 GLM（OpenAI 兼容，走 chat completions）。2026-12-08 起维护者定真跑用 glm-5.4，评测时加 --model glm/glm-5.4。
+  # 价格是第三方价格页给的（和 glm-5.3 官方价相同），官方价目表没核到 glm-5.4，用之前请再核对。
+  # glm:
+  #   base_url: https://open.bigmodel.cn/api/paas/v4
+  #   api_key_env: GLM_API_KEY
+  #   prices:
+  #     glm-5.4: { input: 1.40, cached_input: 0.26, output: 4.40 }
   # 换别的服务商：只要是 OpenAI 兼容接口，照样写一个端点，再把岗位的 model 改成 <端点>/<模型>。
   # deepseek:
   #   base_url: https://api.deepseek.com/v1
