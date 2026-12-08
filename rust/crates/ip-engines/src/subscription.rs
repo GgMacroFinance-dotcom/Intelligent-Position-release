@@ -79,6 +79,8 @@ pub struct Subscription {
 pub enum CliKind {
     ClaudeCode,
     Codex,
+    /// Google Antigravity 的 `agy`，经 ACP 调（D-65）。
+    Antigravity,
 }
 
 impl CliKind {
@@ -87,6 +89,7 @@ impl CliKind {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -95,6 +98,8 @@ impl CliKind {
         match self {
             Self::ClaudeCode => "CLAUDE_CONFIG_DIR",
             Self::Codex => "CODEX_HOME",
+            // `agy` 没有配置目录的变量，设置和会话记录在 `~/.gemini/antigravity-cli` 下：换掉 HOME。
+            Self::Antigravity => "HOME",
         }
     }
 
@@ -102,6 +107,16 @@ impl CliKind {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
+        }
+    }
+
+    /// 默认的可执行文件。
+    pub fn default_command(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "agy",
         }
     }
 }
@@ -147,6 +162,9 @@ const SHADOWING_ENV: &[&str] = &[
     "CODEX_API_KEY",
     "OPENAI_API_KEY",
     "CODEX_ACCESS_TOKEN",
+    "GEMINI_API_KEY",
+    "GOOGLE_GEMINI_BASE_URL",
+    "AGY_ADC_AUTH",
 ];
 
 /// 调官方 CLI 登录、查状态、登出的命令。保留终端的环境变量（登录要开浏览器、读终端），
@@ -172,6 +190,14 @@ pub fn cli_command(program: &str, kind: CliKind, dir: &Path, action: CliAction) 
                 CliAction::Status => &["login", "status"][..],
                 CliAction::Logout => &["logout"][..],
             });
+        }
+        // `agy` 没有单独的登录、登出命令（官方文档）：登录和登出都打开交互式的 `agy`，
+        // 第一次打开时它自己走登录（没浏览器时给链接、贴回授权码），登出在里面输入 `/logout`。
+        // 查状态不走这里，见 [`crate::antigravity::probe_login`]。
+        CliKind::Antigravity => {
+            if action == CliAction::Status {
+                cmd.arg("--version");
+            }
         }
     }
     cmd

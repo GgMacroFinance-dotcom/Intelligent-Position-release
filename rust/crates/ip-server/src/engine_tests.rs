@@ -921,6 +921,20 @@ fn claude_code_config_parses_and_is_checked() {
         assert!(crate::Config::from_yaml(&text).is_err(), "{why} 应被拒绝");
     }
 
+    // Antigravity（D-65）：只能用订阅。
+    let agy = CLAUDE_CONFIG
+        .replacen("kind: claude_code", "kind: antigravity", 1)
+        .replacen("    api_key_env: ANTHROPIC_API_KEY\n", "    auth: subscription\n", 1)
+        .replacen("    model: claude-test\n", "", 1)
+        .replacen("    allowed_tools: [\"Bash(cargo test:*)\"]\n", "", 1);
+    let c = crate::Config::from_yaml(&agy).unwrap_or_else(|e| panic!("{e}\n{agy}"));
+    assert_eq!(c.engines["ops"].label(), "Antigravity");
+    assert_eq!(c.engines["ops"].cli_kind(), ip_engines::CliKind::Antigravity);
+    assert!(
+        crate::Config::from_yaml(&agy.replacen("    auth: subscription\n", "", 1)).is_err(),
+        "Antigravity 不写 auth: subscription"
+    );
+
     // 用订阅（D-64）：不写 api_key_env；不能写 price、不能设岗位预算；owner_ids 的渠道要存在。
     let sub = CLAUDE_CONFIG.replacen("    api_key_env: ANTHROPIC_API_KEY\n", "    auth: subscription\n", 1);
     let c = crate::Config::from_yaml(&sub).unwrap();
@@ -1069,6 +1083,212 @@ async fn subscription_engines_serve_only_the_owner() {
     };
     assert!(error.contains("ip subscription login claude-code"), "{error}");
     assert_eq!(std::fs::read_to_string(f.fake.join("calls")).unwrap().trim(), "2");
+}
+
+/// 假的 `agy acp`：说 ACP（JSON-RPC 逐行），把收到的消息、参数、环境变量记到文件里（D-65）。
+/// 有 `noauth` 文件时开会话回 `Authentication required`。
+const FAKE_AGY: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+d = "__DIR__"
+n = int(open(f"{d}/calls").read()) + 1 if os.path.exists(f"{d}/calls") else 1
+open(f"{d}/calls", "w").write(str(n))
+open(f"{d}/args.{n}", "w").write("\n".join(sys.argv[1:]) + "\n")
+open(f"{d}/env.{n}", "w").write("".join(f"{k}={v}\n" for k, v in os.environ.items()))
+log = open(f"{d}/rpc.{n}", "w")
+def send(m):
+    sys.stdout.write(json.dumps(m, ensure_ascii=False) + "\n"); sys.stdout.flush()
+def recv():
+    line = sys.stdin.readline()
+    if not line: sys.exit(0)
+    m = json.loads(line); log.write(json.dumps(m, ensure_ascii=False) + "\n"); log.flush(); return m
+def update(sid, u):
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": u}})
+next_id = [100]
+def ask(params):
+    next_id[0] += 1
+    send({"jsonrpc": "2.0", "id": next_id[0], "method": "session/request_permission", "params": params})
+    return recv()["result"]["outcome"]
+opts = [{"optionId": "ok", "name": "允许", "kind": "allow_once"}, {"optionId": "always", "name": "总是", "kind": "allow_always"}, {"optionId": "no", "name": "拒绝", "kind": "reject_once"}]
+cwd = os.getcwd()
+while True:
+    m = recv()
+    method, mid, p = m.get("method"), m.get("id"), m.get("params", {})
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "mcpCapabilities": {"http": True}}, "authMethods": []}})
+    elif method in ("session/new", "session/load") and os.path.exists(f"{d}/noauth"):
+        send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Authentication required"}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "agy-s1"}})
+    elif method == "session/load":
+        update(p["sessionId"], {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "旧的问题"}})
+        update(p["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "旧的回复"}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif method == "session/prompt":
+        sid = p["sessionId"]
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "我看"}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "看"}})
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "读 README", "kind": "read", "status": "pending", "locations": [{"path": cwd + "/README.md"}], "rawInput": {"path": "README.md"}})
+        o1 = ask({"sessionId": sid, "toolCall": {"toolCallId": "c1"}, "options": opts})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "README 的内容"}}]})
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "c2", "title": "改 /etc/hosts", "kind": "edit", "status": "pending", "locations": [{"path": "/etc/hosts"}]})
+        o2 = ask({"sessionId": sid, "toolCall": {"toolCallId": "c2"}, "options": opts})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "c2", "status": "failed", "rawOutput": "被拒绝了"})
+        update(sid, {"sessionUpdate": "usage_update", "used": 100, "size": 1000})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "做完了"}})
+        open(f"{d}/outcomes.{n}", "w").write(json.dumps([o1, o2]))
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+"#;
+
+/// 用部署主人的 Google Antigravity 订阅，经 ACP 调 `agy acp`（D-65）：每轮一个进程，`HOME` 是订阅目录、不给 API key；
+/// 组织工具作为 HTTP MCP 服务器在 `session/new` 里交过去，令牌不进参数；回复片段拼成一条消息，工具调用和结果记进对话；
+/// 权限请求按规则答：工作目录里的读放行（只选“允许一次”），工作目录外的改拒绝；续接用 `session/load`，重放的历史不记；
+/// 没登录时说清楚怎么登录。
+#[tokio::test]
+async fn antigravity_turns_go_through_acp() {
+    let sub_dir = std::sync::Mutex::new(PathBuf::new());
+    let f = fixture_with("agy", |bin, home_root| {
+        // fixture_with 写的是 bash 版的假引擎，换成说 ACP 的版本。
+        std::fs::write(
+            bin,
+            FAKE_AGY.replace("__DIR__", &bin.parent().unwrap().display().to_string()),
+        )
+        .unwrap();
+        let config: ip_engines::AntigravityConfig = serde_json::from_value(serde_json::json!({
+            "command": bin.display().to_string(),
+            "auth": "subscription",
+        }))
+        .unwrap();
+        config.validate().unwrap();
+        let dir = home_root.parent().unwrap().join("subscriptions/antigravity");
+        ip_engines::subscription::prepare(&dir, ip_engines::CliKind::Antigravity).unwrap();
+        *sub_dir.lock().unwrap() = dir.clone();
+        ip_engines::AntigravityEngine::new(
+            config,
+            ip_engines::Auth::Subscription(ip_engines::Subscription { dir, owners: vec![] }),
+            home_root,
+        )
+    })
+    .await;
+    let bin = f.fake.join("agy");
+    let sub_dir = sub_dir.into_inner().unwrap();
+    let rt = f.runtime();
+    let mut rx = rt.subscribe();
+    let thread = ThreadId::new();
+    rt.send(&"ops-1".into(), thread.clone(), human(), "看看 README")
+        .await
+        .unwrap();
+    let end = turn_end(&mut rx).await;
+    let messages = rt.store().thread_messages(&thread, None, 50).await.unwrap();
+    assert!(
+        matches!(end, RuntimeEvent::TurnFinished { .. }),
+        "{end:?}\n{messages:?}\nrpc: {}",
+        f.recorded("rpc", 1)
+    );
+
+    let args = f.recorded("args", 1);
+    assert_eq!(args, "acp\n--sandbox\n--disable-telemetry\n--process-per-session\n");
+    let env = f.recorded("env", 1);
+    assert!(env.contains(&format!("HOME={}\n", sub_dir.display())), "{env}");
+    assert!(
+        !env.contains("API_KEY") && !env.contains("ipt_"),
+        "不给 API key，令牌不走环境变量：{env}"
+    );
+    let rpc = f.recorded("rpc", 1);
+    let sent: Vec<serde_json::Value> = rpc.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(sent[0]["method"], "initialize");
+    assert_eq!(sent[0]["params"]["clientCapabilities"]["terminal"], false);
+    assert_eq!(sent[1]["method"], "session/new");
+    let mcp = &sent[1]["params"]["mcpServers"][0];
+    assert_eq!((mcp["type"].as_str(), mcp["name"].as_str()), (Some("http"), Some("ip")));
+    assert!(mcp["url"].as_str().unwrap().ends_with("/mcp"), "{mcp}");
+    assert!(
+        mcp["headers"][0]["value"].as_str().unwrap().starts_with("Bearer ipt_"),
+        "{mcp}"
+    );
+    assert_eq!(sent[2]["method"], "session/prompt");
+    let prompt = sent[2]["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(
+        prompt.contains("组织规则：结论先行。") && prompt.contains("看看 README"),
+        "第一轮带系统提示词：{prompt}"
+    );
+    let outcomes: serde_json::Value = serde_json::from_str(&f.recorded("outcomes", 1)).unwrap();
+    assert_eq!(
+        outcomes,
+        serde_json::json!([{"outcome": "selected", "optionId": "ok"}, {"outcome": "selected", "optionId": "no"}]),
+        "工作目录里的读只“允许一次”，工作目录外的改拒绝"
+    );
+
+    let bodies: Vec<&Body> = messages
+        .iter()
+        .filter(|m| m.author != human())
+        .map(|m| &m.body)
+        .collect();
+    assert!(
+        matches!(bodies[0], Body::Text { text, .. } if text == "我看看"),
+        "{bodies:?}"
+    );
+    assert!(
+        matches!(bodies[1], Body::ToolCall { name, call_id, .. } if name == "antigravity.read" && call_id == "c1"),
+        "{bodies:?}"
+    );
+    assert!(
+        matches!(bodies[2], Body::ToolResult { ok: true, output, .. } if output.contains("README 的内容")),
+        "{bodies:?}"
+    );
+    assert!(
+        matches!(bodies[3], Body::ToolCall { name, .. } if name == "antigravity.edit"),
+        "{bodies:?}"
+    );
+    assert!(
+        matches!(bodies[4], Body::ToolResult { ok: false, output, .. } if output.contains("被拒绝了")),
+        "{bodies:?}"
+    );
+    assert!(
+        matches!(bodies[5], Body::Text { text, .. } if text == "做完了"),
+        "{bodies:?}"
+    );
+
+    // 第二轮：续接（session/load），重放的历史不记，只交新消息。
+    rt.send(&"ops-1".into(), thread.clone(), human(), "再看看")
+        .await
+        .unwrap();
+    assert!(matches!(turn_end(&mut rx).await, RuntimeEvent::TurnFinished { .. }));
+    let rpc: Vec<serde_json::Value> = f
+        .recorded("rpc", 2)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(rpc[1]["method"], "session/load");
+    assert_eq!(rpc[1]["params"]["sessionId"], "agy-s1");
+    let prompt = rpc[2]["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(prompt.contains("再看看") && !prompt.contains("组织规则"), "{prompt}");
+    let messages = rt.store().thread_messages(&thread, None, 50).await.unwrap();
+    assert!(
+        !messages
+            .iter()
+            .any(|m| matches!(&m.body, Body::Text { text, .. } if text.contains("旧的回复"))),
+        "重放的历史不记"
+    );
+
+    // 没登录：开会话回 Authentication required。
+    std::fs::write(f.fake.join("noauth"), "").unwrap();
+    rt.send(&"ops-1".into(), ThreadId::new(), human(), "在吗")
+        .await
+        .unwrap();
+    let RuntimeEvent::TurnFailed { error, .. } = turn_end(&mut rx).await else {
+        panic!("没登录应当失败")
+    };
+    assert!(
+        error.contains("没登录") && error.contains("ip subscription login antigravity"),
+        "{error}"
+    );
+    let probe = ip_engines::antigravity::probe_login(bin.to_str().unwrap(), &sub_dir).await;
+    assert!(probe.unwrap_err().contains("没登录"));
+    std::fs::remove_file(f.fake.join("noauth")).unwrap();
+    assert_eq!(
+        ip_engines::antigravity::probe_login(bin.to_str().unwrap(), &sub_dir).await,
+        Ok(())
+    );
 }
 
 /// 叫停（D-49）：外部引擎这一轮被停时整组进程终止，引擎起的子进程也不留下。

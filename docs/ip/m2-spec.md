@@ -1,7 +1,7 @@
 # M2 规格：Slack 渠道、MCP 服务端、Codex 引擎
 
 > **这是活文档。** 接口、表结构、行为有变化时，先改这里，再改代码，两者放在同一个 PR 里。
-> 当前版本：v0.53（2026-12-08）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-51（聊天附件，backlog F-23 ⑥ 第一步，v0.38）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-52（补齐推送事件：费用、报告、定时任务，backlog F-23 ⑩，v0.39）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-53（按员工记账、只读的模型槽列表、员工的能力，backlog F-23 ⑭，v0.40）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-54（对话列表分来源、不被小兵淹没，小兵插话，backlog F-23 ⑪ 第二步，v0.41）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-55（按重要度倾斜预算、岗位预算用满的反馈，backlog F-23 ④ 第二步，v0.42）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-56（PDF、Word 附件转成文字，backlog F-23 ⑥ 第二步，v0.43）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-57（暂停、恢复员工，叫停组长时连带小兵，backlog F-23 ⑪ 第三步，v0.44）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-58（附件放进员工的工作目录，backlog F-23 ⑥ 第二步，v0.45）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-59（组长自己派临时小兵，backlog F-23 ⑪ 第四步，v0.46）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-60（小组名和小兵进度，backlog F-23 ⑫ 第 4 条，v0.47）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-61（删除附件，backlog F-23 ⑥ 第二步，v0.49）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-62（限流和退回默认模型的反馈，backlog F-23 ④ 第三步，v0.50）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-63（定时任务失败重试，还失败才通知，backlog D-7，v0.52）是提议，代码和这次修改在同一个 PR 里。D-64（用部署主人自己的订阅跑引擎，backlog E-17，v0.53）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
+> 当前版本：v0.54（2026-12-08）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-51（聊天附件，backlog F-23 ⑥ 第一步，v0.38）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-52（补齐推送事件：费用、报告、定时任务，backlog F-23 ⑩，v0.39）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-53（按员工记账、只读的模型槽列表、员工的能力，backlog F-23 ⑭，v0.40）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-54（对话列表分来源、不被小兵淹没，小兵插话，backlog F-23 ⑪ 第二步，v0.41）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-55（按重要度倾斜预算、岗位预算用满的反馈，backlog F-23 ④ 第二步，v0.42）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-56（PDF、Word 附件转成文字，backlog F-23 ⑥ 第二步，v0.43）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-57（暂停、恢复员工，叫停组长时连带小兵，backlog F-23 ⑪ 第三步，v0.44）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-58（附件放进员工的工作目录，backlog F-23 ⑥ 第二步，v0.45）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-59（组长自己派临时小兵，backlog F-23 ⑪ 第四步，v0.46）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-60（小组名和小兵进度，backlog F-23 ⑫ 第 4 条，v0.47）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-61（删除附件，backlog F-23 ⑥ 第二步，v0.49）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-62（限流和退回默认模型的反馈，backlog F-23 ④ 第三步，v0.50）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-63（定时任务失败重试，还失败才通知，backlog D-7，v0.52）是提议，代码和这次修改在同一个 PR 里。D-64（用部署主人自己的订阅跑引擎，backlog E-17，v0.53）、D-65（Google Antigravity 引擎，经 ACP，backlog E-18，v0.54）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
 
 ## 0. 怎么改这份文档
 
@@ -620,7 +620,7 @@ channels:
 
 ---
 
-## 6. 外部引擎：Codex、Claude Code（`ip-engines`）
+## 6. 外部引擎：Codex、Claude Code、Antigravity（`ip-engines`）
 
 ### D-20 引擎接口 · 已实现（#22）
 
@@ -928,6 +928,57 @@ engines:
 - 多账号（每个人接自己的订阅）要先有账号体系，不在这一步。
 - 不加 `ip bench`：每轮只多查几次存储，和模型调用比可以忽略。
 - 测试：`ip-engines` 单元测试测配置校验、登录命令和环境变量、订阅目录权限、报错提示；`ip-server` 的 `subscription_engines_serve_only_the_owner` 用假 `claude` 测订阅模式的参数和环境变量、控制台和主人的 Slack 身份能跑、别人发起的和派活链上游有别人的直接失败、没登录时的提示。都用假 CLI。`ip subscription status claude-code` 和 `ip check` 在本机 Claude Code 2.1.339 上跑过（没登录，退出码 1、报“没登录”）。没用真的订阅登录跑过一轮，Codex 的登录命令没在真 Codex 上跑过。
+
+### D-65 Google Antigravity 引擎，经 ACP 用部署主人的订阅 · 提议（backlog E-18）
+
+背景：维护者 2026-12-08 提出，把 Google Antigravity 的订阅也接进来，按官方对 ACP 的要求来。范围和 D-64 一样，只做部署主人。
+
+**官方规则（2026-12-08 核对）**
+
+- [Antigravity 附加条款](https://antigravity.google/terms)第 6 条：允许“经支持的接口运行未修改的 Antigravity harness”，包括用第三方界面经 Agent Client Protocol 包装它、从别的 harness 把它当工具或子智能体调、用 CLI 的无界面模式；不允许把 Antigravity 的额度或凭据（如 OAuth 令牌）直接用在官方运行时之外的第三方软件里，不允许改动或绕过运行时、把 harness 改成裸的模型代理给外部的智能体循环用，不允许在多人之间共用、合用或转售个人额度。违反的后果是暂停 Antigravity 使用权，可以申诉。[FAQ](https://antigravity.google/docs/faq) 写法相同。
+- [ACP 文档](https://antigravity.google/docs/ide/extensions/acp/)：`agy acp` 是官方自带的 ACP 服务端，经标准输入输出说 JSON-RPC，协议版本 1；用交互式 `agy` 存下的凭据，没登录时回 `Authentication required`（-32000）；`--sandbox`、`--disable-telemetry`、`--process-per-session`（编辑器配 HTTP MCP 服务器时要）等参数放在 `acp` 后面。
+- [登录文档](https://antigravity.google/docs/install)：凭据存在系统钥匙串（Linux 是 Secret Service/dbus）；远程机器上打开链接、在自己的浏览器里登录、把授权码贴回来；没有单独的登录、登出命令，登出是交互式 `agy` 里的 `/logout`；设置在 `~/.gemini/antigravity-cli/settings.json`。
+
+由此定的：ip 只当 ACP 客户端（相当于编辑器），`agy` 用它自己的智能体循环、模型和工具干活；ip 不碰它的令牌，不把它当模型接口用；订阅只为主人工作（D-64 的规则照用）。
+
+**配置**
+
+```yaml
+engines:
+  researcher:
+    kind: antigravity
+    auth: subscription        # 必填，第一版只支持订阅
+    # command: agy
+    # access: workspace-write # read-only | workspace-write
+    # network: false          # 是否放行联网抓取（fetch）
+    # turn_timeout_secs: 1800
+    # max_concurrency: 1      # 最多 2
+```
+
+没有 `model`、`api_key_env`、`price`（`deny_unknown_fields`）。模型用账号在 Antigravity 里的默认设置。
+
+**登录**
+
+- `ip subscription login antigravity`：`HOME=<data_dir>/subscriptions/antigravity` 打开交互式 `agy`，它第一次打开时自己走登录；登好后退出。`logout` 一样打开 `agy`，在里面输入 `/logout`。去掉 `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`AGY_ADC_AUTH`，免得它改用 API key 或 ADC。
+- `ip subscription status antigravity` 和 `ip check`：`agy` 没有查状态的命令，起 `agy acp`，`initialize` 后在临时目录里 `session/new`，回 -32000 就是没登录。不调模型。
+
+**每轮**
+
+- 起 `agy acp --sandbox --disable-telemetry`，有 `/mcp` 时加 `--process-per-session`。工作目录是员工的工作目录。环境变量清空，只给 `PATH`、`HOME`（订阅目录）、`TMPDIR`（`data_dir/engines/<员工 id>`）和有的话 `DBUS_SESSION_BUS_ADDRESS`、`XDG_RUNTIME_DIR`、`LANG`（钥匙串要用）。
+- `initialize`：协议版本 1，不声明文件和终端能力（`agy` 用自己的工具），回来的版本不是 1 就失败。
+- 第一轮 `session/new {cwd, mcpServers}`；之后有 `sessionCapabilities.resume` 用 `session/resume`，否则有 `loadSession` 用 `session/load`（重放的历史不记），都没有就失败。组织工具是一项 HTTP MCP 服务器：`{type: "http", name: "ip", url, headers: [{name: "Authorization", value: "Bearer <本轮令牌>"}]}`，令牌经标准输入传、不进参数；`agy` 不支持 HTTP MCP 时照样跑、记一条警告。
+- `session/prompt`：第一轮是“系统提示词、分隔线、新消息”，之后只有新消息。`stopReason` 是 `end_turn` 算成功，其余算失败并写明原因。
+- `session/update`：回复片段拼起来，遇到工具调用或一轮结束时写成一条 `Body::Text`；`tool_call` 写成工具调用 `antigravity.<种类>`（输入是标题和 `rawInput`）；状态到 `completed` / `failed` 时写工具结果（内容的文字，没有就用 `rawOutput`，截断到 16 KB）；思考、计划、用量等不记。
+- `session/request_permission`：不等人，按规则答。涉及的路径（相对路径按工作目录算，去掉 `..`，已存在的按真实路径）都得在工作目录里；读、搜索、思考放行；改、删、移动要 `workspace-write` 且要说明路径；执行要 `workspace-write`（命令在 `agy --sandbox` 的终端沙箱里）；联网抓取要 `network: true`；切模式和其他一律拒绝。放行只选“允许一次”，拒绝选“拒绝一次”，没有合适的选项回 `cancelled`。`agy` 反过来要文件、终端能力时回“方法不存在”。
+- 记账：订阅不按 token 计价，花费记 0，用量不记（ACP 的 `usage_update` 是上下文占用，不是计费用量）。会话种类记成 `antigravity:subscription`。
+- 超时、叫停整组终止进程（和 D-22 一样）。没登录时附上 `ip subscription login antigravity` 的提示。
+
+**还没做、要注意的**
+
+- 只照官方文档和 ACP 规格写，本机连不上 antigravity.google，没在真的 `agy` 上跑过；参数、续接、权限请求、MCP 的实际行为要在主机上核对。Linux 服务器没有 Secret Service 时凭据存哪、引擎进程能不能读到，文档没写，要实测。
+- 对外托管：条款第 6 条禁止多人共用个人额度；给客户部署时每个客户在自己的部署里用自己的 Google 账号登录。条款里没有写托管给别人用的情形，商用前先问 Google。
+- 不加 `ip bench`：每轮多起一个进程，和模型调用比可以忽略。
+- 测试：`ip-engines` 单元测试测配置、参数、权限规则、选项挑选、ACP 能力解析；`ip-server` 的 `antigravity_turns_go_through_acp` 用一个说 ACP 的假 `agy`（Python 脚本）测首轮、续接、权限答复、记进对话、令牌不进参数、没登录和登录状态检查。
 
 ---
 
@@ -1665,3 +1716,4 @@ engines:
 | 2026-11-29 | v0.50 | 新增 D-62（提议，backlog F-23 ④ 第三步）：`resource_contention` 多两种：`rate_limited`（端点 429 时员工等着重试，`retrying`；模型客户端新的流事件 `RateLimited`）和 `budget_downgrade`（预算紧张这一轮退回默认模型，`downgraded`）；App 显示。D-55 的“还没做”跟着改。只在假模型、假主机上测过 |
 | 2026-11-30 | v0.51 | D-59 补一条：`spawn_sub_agent` 的说明和派成功后的结果叫组长派完就结束这一轮、不要查进度或等着（真模型评测发现组长派完会用 `list_tasks`、`list_dir`、`sleep` 等着）；`ip eval` 加 `first_turn_no_tools` 检查。改之后用 `gpt-6-luna` 跑过，见 `docs/ip/evals/2026-11-30-sub-agent-turn-end/` |
 | 2026-12-08 | v0.53 | 新增 D-64（提议，backlog E-17）：引擎写 `auth: subscription` 时用部署主人在主机上经 `ip subscription login` 用官方 CLI 登录的订阅，ip 不经手凭据；Claude Code 不加 `--bare`；订阅只为主人工作（`subscriptions.owner_ids`，顺着派活链查发起人）；`Engine` 加 `session_kind`、`owners`。只用假 CLI 测过 |
+| 2026-12-08 | v0.54 | 新增 D-65（提议，backlog E-18）：`kind: antigravity`，ip 当 ACP 客户端调官方 `agy acp`，只用部署主人的订阅；权限请求按工作目录和 `access` 答；`ip subscription login|status|logout antigravity`。只用假 `agy` 测过 |

@@ -414,7 +414,7 @@ router:
 - **MCP 服务器**（`mcp_servers`）：给员工接外部工具，比如 GitHub、浏览器。只接你信任的：它们返回的内容会原样交给模型，用 `command` 启动的不在沙箱里。浏览器的接法和白名单见 [`browser.md`](browser.md)。
 - **自己的数据**（`data_sources`）：一个目录里放 `catalog.yaml` 和每个序列一个 CSV，员工就能只读地查。
 - **团队上下文**：所有岗位共享的规则、事实、术语，由独立的团队上下文系统提供，见 [`team-context.md`](team-context.md)。
-- **外部引擎**：把运维测试岗位的活交给 Codex 或 Claude Code 做，见 [`m2-spec.md`](m2-spec.md) 第 6 节。
+- **外部引擎**：把运维测试岗位的活交给 Codex、Claude Code 或 Google Antigravity 做，见 [`m2-spec.md`](m2-spec.md) 第 6 节。可以用 API 密钥，也可以用部署主人自己的订阅（`ip subscription login <cli>` 登录官方命令行；订阅只能为主人本人干活，Antigravity 只支持订阅，经 ACP 调用）。
 
 ## 11. 安全须知
 
