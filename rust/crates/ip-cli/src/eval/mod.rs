@@ -561,6 +561,11 @@ async fn run_case(
             _ => {}
         }
     }
+    // 超过步数、出错停下的一轮没有 TurnFinished，花费拿不到：按当天已花的钱前后相减补上（2026-12-08 后训练岗位
+    // 两题超步数时记成了 0 美元）。token 数和步数这时仍是 0。
+    if error.is_some() && cost == 0.0 {
+        cost = (total(runtime.spend_today().await?) - before_usd).max(0.0);
+    }
     // 这一轮刚结束、还没被叫回来：库里到现在的就是这一轮的。
     let first_turn_tools = if case.first_turn_no_tools.is_empty() {
         None
