@@ -3,7 +3,7 @@
 // 输出四通道（r/g/b 承载不同星球的高度场、风暴斑、云层、冰盖、月海等，零额外带宽）。
 
 #version 460 core
-precision mediump float;
+precision highp float;
 
 #include <flutter/runtime_effect.glsl>
 

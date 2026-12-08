@@ -15,6 +15,7 @@
 // 着色器读不出来（比如测试环境）时退回一张渐变，不报错。
 
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -40,6 +41,9 @@ class CosmosBackdrop extends StatefulWidget {
   /// 测试里关掉：不开定时器，也不读着色器。
   static bool animate = true;
 
+  /// 离屏截图验证时单开：加载真实天穹与字符画天体着色器，但不启动循环定时器。
+  static bool loadShadersInTests = false;
+
   @override
   State<CosmosBackdrop> createState() => _CosmosBackdropState();
 }
@@ -62,6 +66,12 @@ const glyphCell = _cell;
 /// 白字透明底的小字表，背景和各个天体共用一张（只画一次）。
 ui.Image? _sharedAtlas;
 ui.Image glyphAtlas() => _sharedAtlas ??= _buildAtlas();
+
+@visibleForTesting
+void resetGlyphAtlas() {
+  _sharedAtlas?.dispose();
+  _sharedAtlas = null;
+}
 
 /// 天空明暗和云的布局按这个椭圆排（铺满窗口，不裁切）：半轴是窗口宽高的一半。
 const _domeX = 0.5, _domeY = 0.5;
@@ -141,7 +151,7 @@ class _CosmosBackdropState extends State<CosmosBackdrop> with WidgetsBindingObse
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (CosmosBackdrop.animate && !_loading) {
+    if ((CosmosBackdrop.animate || CosmosBackdrop.loadShadersInTests) && !_loading) {
       _loading = true;
       _load();
     }
@@ -213,26 +223,33 @@ class _CosmosBackdropState extends State<CosmosBackdrop> with WidgetsBindingObse
 /// 云厚的小图：一格字一个像素（R 云厚，G 天空颜料的深浅，B 星成簇的地方）。
 /// 窗口大小变了、或者离上次算过了 [interval] 秒，就重新算一次。
 /// 白字透明底的小字表：一格一个字，画得比实际大，缩小后边缘干净。
+/// 安卓系统没有 macOS 的 Menlo，自带 Droid Sans Mono 缺 `✦` `∙` `≈` `‡` `‖` 等符号（会画出豆腐块或回退成彩色 Emoji），
+/// 因此非 Apple 平台对这几个非 ASCII 符号直接用同字重矢量笔画绘制，其余纯 ASCII 字符走等宽字体，确保与 macOS 字符画星球完全一致。
 ui.Image _buildAtlas() {
   const size = 32.0;
   const cw = 22.0, ch = 40.0;
+  final apple = !kIsWeb && (Platform.isMacOS || Platform.isIOS);
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
   for (final (i, g) in _glyphs.indexed) {
+    final ox = (i % _atlasCols) * cw, oy = (i ~/ _atlasCols) * ch;
+    if (!apple && _paintFallbackSymbol(canvas, g, Offset(ox + cw / 2, oy + ch / 2))) {
+      continue;
+    }
     final tp = TextPainter(
       text: TextSpan(
         text: g,
-        style: const TextStyle(
+        style: TextStyle(
           fontFamily: 'Menlo',
-          fontFamilyFallback: ['SF Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'monospace'],
+          fontFamilyFallback: const ['SF Mono', 'Roboto Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'monospace'],
           fontSize: size,
+          fontWeight: apple ? FontWeight.w400 : FontWeight.w500,
           height: 1,
           color: Colors.white,
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    final ox = (i % _atlasCols) * cw, oy = (i ~/ _atlasCols) * ch;
     tp.paint(canvas, Offset(ox + (cw - tp.width) / 2, oy + (ch - tp.height) / 2));
     tp.dispose();
   }
@@ -240,6 +257,66 @@ ui.Image _buildAtlas() {
   final image = picture.toImageSync((cw * _atlasCols).toInt(), (ch * _atlasRows).toInt());
   picture.dispose();
   return image;
+}
+
+bool _paintFallbackSymbol(Canvas canvas, String g, Offset c) {
+  final stroke = Paint()
+    ..color = Colors.white
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.6
+    ..strokeCap = StrokeCap.round
+    ..isAntiAlias = true;
+  final fill = Paint()
+    ..color = Colors.white
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
+  switch (g) {
+    case '·':
+      canvas.drawCircle(c, 2.2, fill);
+      return true;
+    case '∙':
+      canvas.drawCircle(c, 3.2, fill);
+      return true;
+    case '•':
+      canvas.drawCircle(c, 4.5, fill);
+      return true;
+    case '✦':
+      final path = Path()
+        ..moveTo(c.dx, c.dy - 9.5)
+        ..quadraticBezierTo(c.dx + 1.4, c.dy - 1.4, c.dx + 8.5, c.dy)
+        ..quadraticBezierTo(c.dx + 1.4, c.dy + 1.4, c.dx, c.dy + 9.5)
+        ..quadraticBezierTo(c.dx - 1.4, c.dy + 1.4, c.dx - 8.5, c.dy)
+        ..quadraticBezierTo(c.dx - 1.4, c.dy - 1.4, c.dx, c.dy - 9.5)
+        ..close();
+      canvas.drawPath(path, fill);
+      return true;
+    case '≈':
+      for (final dy in [-3.4, 3.4]) {
+        final p = Path()
+          ..moveTo(c.dx - 6.8, c.dy + dy + 1.2)
+          ..cubicTo(c.dx - 2.5, c.dy + dy - 3.2, c.dx + 2.5, c.dy + dy + 3.2, c.dx + 6.8, c.dy + dy - 1.2);
+        canvas.drawPath(p, stroke);
+      }
+      return true;
+    case '¦':
+      canvas.drawLine(Offset(c.dx, c.dy - 10.5), Offset(c.dx, c.dy - 2.2), stroke);
+      canvas.drawLine(Offset(c.dx, c.dy + 2.2), Offset(c.dx, c.dy + 10.5), stroke);
+      return true;
+    case 'ı':
+      canvas.drawLine(Offset(c.dx, c.dy - 4.5), Offset(c.dx, c.dy + 9.0), stroke);
+      return true;
+    case '‡':
+      canvas.drawLine(Offset(c.dx, c.dy - 10.5), Offset(c.dx, c.dy + 10.5), stroke);
+      canvas.drawLine(Offset(c.dx - 5.2, c.dy - 4.5), Offset(c.dx + 5.2, c.dy - 4.5), stroke);
+      canvas.drawLine(Offset(c.dx - 5.2, c.dy + 4.0), Offset(c.dx + 5.2, c.dy + 4.0), stroke);
+      return true;
+    case '‖':
+      canvas.drawLine(Offset(c.dx - 3.0, c.dy - 10.5), Offset(c.dx - 3.0, c.dy + 10.5), stroke);
+      canvas.drawLine(Offset(c.dx + 3.0, c.dy - 10.5), Offset(c.dx + 3.0, c.dy + 10.5), stroke);
+      return true;
+    default:
+      return false;
+  }
 }
 
 class _CloudMap {

@@ -10,6 +10,99 @@ import '../../l10n/l10n.dart';
 import 'agent_sheet.dart';
 import 'tokens.dart';
 
+/// 分层返回登记：手机侧滑返回或按返回键（及桌面 Esc）时，按优先级从高到低依次剥离最上层打开的抽屉、详情或子视图，
+/// 避免单路由里多处内层状态直接把整个 App 退回桌面。
+class ShellBackRegistry {
+  final _entries = <_ShellBackEntry>[];
+
+  void _add(_ShellBackEntry entry) => _entries.add(entry);
+  void _remove(_ShellBackEntry entry) => _entries.remove(entry);
+
+  /// 触发当前激活、优先级最高的一层返回；有处理返回 true。
+  bool popTop() {
+    _ShellBackEntry? best;
+    for (final e in _entries) {
+      if (!e.enabled) continue;
+      if (best == null || e.priority >= best.priority) best = e;
+    }
+    if (best == null) return false;
+    best.onBack();
+    return true;
+  }
+}
+
+class _ShellBackEntry {
+  _ShellBackEntry({required this.priority, required this.enabled, required this.onBack});
+  int priority;
+  bool enabled;
+  VoidCallback onBack;
+}
+
+class ShellBackScope extends InheritedWidget {
+  const ShellBackScope({super.key, required this.registry, required super.child});
+
+  final ShellBackRegistry registry;
+
+  static ShellBackRegistry? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellBackScope>()?.registry;
+
+  @override
+  bool updateShouldNotify(ShellBackScope old) => old.registry != registry;
+}
+
+/// 在树上声明一层可被返回键收起的内层视图（如左抽屉、底部详情、对话正文）。
+class ShellBackStep extends StatefulWidget {
+  const ShellBackStep({
+    super.key,
+    required this.enabled,
+    required this.priority,
+    required this.onBack,
+    required this.child,
+  });
+
+  final bool enabled;
+  final int priority;
+  final VoidCallback onBack;
+  final Widget child;
+
+  @override
+  State<ShellBackStep> createState() => _ShellBackStepState();
+}
+
+class _ShellBackStepState extends State<ShellBackStep> {
+  ShellBackRegistry? _registry;
+  late final _entry = _ShellBackEntry(priority: widget.priority, enabled: widget.enabled, onBack: widget.onBack);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = ShellBackScope.maybeOf(context);
+    if (!identical(next, _registry)) {
+      _registry?._remove(_entry);
+      _registry = next;
+      _registry?._add(_entry);
+    }
+  }
+
+  @override
+  void didUpdateWidget(ShellBackStep old) {
+    super.didUpdateWidget(old);
+    _entry
+      ..priority = widget.priority
+      ..enabled = widget.enabled
+      ..onBack = widget.onBack;
+  }
+
+  @override
+  void dispose() {
+    _registry?._remove(_entry);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// 中间栏的顶栏用它找到抽屉。
 class SheetColumnsScope extends InheritedWidget {
   const SheetColumnsScope({super.key, required this.compact, required this.openDrawer, required super.child});
@@ -102,102 +195,112 @@ class _SheetColumnsState extends State<SheetColumns> {
     }
 
     final showDetail = widget.detailOpen && widget.detail != null;
-    return SheetColumnsScope(
-      compact: true,
-      openDrawer: _openDrawer,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final drawerW = (widget.sidebarWidth + 24).clamp(0.0, box.maxWidth * 0.86).toDouble();
-          final detailH = box.maxHeight * 0.78;
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: Padding(
-                  padding: const EdgeInsets.only(left: FrostedSheet.innerInset),
-                  child: widget.center,
-                ),
-              ),
-              // 抽屉和底部详情的遮罩：点一下收起。
-              if (_drawer || showDetail)
-                Positioned.fill(
-                  child: GestureDetector(
-                    key: const ValueKey('sheet-scrim'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _drawer ? _closeDrawer : widget.onToggleDetail,
-                    child: const ColoredBox(color: Color(0x290E183A)),
+    return ShellBackStep(
+      enabled: _drawer,
+      priority: 30,
+      onBack: _closeDrawer,
+      child: ShellBackStep(
+        enabled: showDetail && widget.onToggleDetail != null,
+        priority: 20,
+        onBack: () => widget.onToggleDetail?.call(),
+        child: SheetColumnsScope(
+          compact: true,
+          openDrawer: _openDrawer,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final drawerW = (widget.sidebarWidth + 24).clamp(0.0, box.maxWidth * 0.86).toDouble();
+              final detailH = box.maxHeight * 0.78;
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: FrostedSheet.innerInset),
+                      child: widget.center,
+                    ),
                   ),
-                ),
-              AnimatedPositioned(
-                duration: Motion.dialog,
-                curve: Motion.curve,
-                left: _drawer ? 0 : -drawerW - 12,
-                top: 0,
-                bottom: 0,
-                width: drawerW,
-                child: _Pane(
-                  key: const ValueKey('sheet-drawer'),
-                  radius: const BorderRadius.horizontal(right: Radius.circular(FrostedSheet.innerRadius)),
-                  // 抽屉里点了一下（换员工、换入口、开对话）就顺手收起；滑动列表不收，
-                  // 包在 [KeepDrawerOpen] 里的（重要度滑块等）也不收。
-                  child: Listener(
-                    behavior: HitTestBehavior.translucent,
-                    onPointerDown: (e) => _downAt = e.position,
-                    onPointerUp: (e) {
-                      final keep = KeepDrawerOpen._pressed;
-                      KeepDrawerOpen._pressed = false;
-                      final down = _downAt;
-                      _downAt = null;
-                      if (keep || down == null || (e.position - down).distance > 12) return;
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted && _drawer) _closeDrawer();
-                      });
-                    },
-                    child: _drawer ? widget.sidebar : ExcludeFocus(child: widget.sidebar),
-                  ),
-                ),
-              ),
-              AnimatedPositioned(
-                duration: Motion.dialog,
-                curve: Motion.curve,
-                left: 0,
-                right: 0,
-                height: detailH,
-                bottom: showDetail ? 0 : -detailH - 12,
-                child: _Pane(
-                  key: const ValueKey('sheet-detail'),
-                  radius: const BorderRadius.vertical(top: Radius.circular(FrostedSheet.innerRadius)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // 拉手：往下拉或点一下收起。
-                      GestureDetector(
+                  // 抽屉和底部详情的遮罩：点一下收起。
+                  if (_drawer || showDetail)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        key: const ValueKey('sheet-scrim'),
                         behavior: HitTestBehavior.opaque,
-                        onTap: widget.onToggleDetail,
-                        onVerticalDragEnd: (d) {
-                          if ((d.primaryVelocity ?? 0) > 200) widget.onToggleDetail?.call();
+                        onTap: _drawer ? _closeDrawer : widget.onToggleDetail,
+                        child: const ColoredBox(color: Color(0x290E183A)),
+                      ),
+                    ),
+                  AnimatedPositioned(
+                    duration: Motion.dialog,
+                    curve: Motion.curve,
+                    left: _drawer ? 0 : -drawerW - 12,
+                    top: 0,
+                    bottom: 0,
+                    width: drawerW,
+                    child: _Pane(
+                      key: const ValueKey('sheet-drawer'),
+                      radius: const BorderRadius.horizontal(right: Radius.circular(FrostedSheet.innerRadius)),
+                      // 抽屉里点了一下（换员工、换入口、开对话）就顺手收起；滑动列表不收，
+                      // 包在 [KeepDrawerOpen] 里的（重要度滑块等）也不收。
+                      child: Listener(
+                        behavior: HitTestBehavior.translucent,
+                        onPointerDown: (e) => _downAt = e.position,
+                        onPointerUp: (e) {
+                          final keep = KeepDrawerOpen._pressed;
+                          KeepDrawerOpen._pressed = false;
+                          final down = _downAt;
+                          _downAt = null;
+                          if (keep || down == null || (e.position - down).distance > 12) return;
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted && _drawer) _closeDrawer();
+                          });
                         },
-                        child: SizedBox(
-                          height: 18,
-                          child: Center(
-                            child: Container(
-                              width: 36,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: const Color(0x401A1715),
-                                borderRadius: BorderRadius.circular(2),
+                        child: _drawer ? widget.sidebar : ExcludeFocus(child: widget.sidebar),
+                      ),
+                    ),
+                  ),
+                  AnimatedPositioned(
+                    duration: Motion.dialog,
+                    curve: Motion.curve,
+                    left: 0,
+                    right: 0,
+                    height: detailH,
+                    bottom: showDetail ? 0 : -detailH - 12,
+                    child: _Pane(
+                      key: const ValueKey('sheet-detail'),
+                      radius: const BorderRadius.vertical(top: Radius.circular(FrostedSheet.innerRadius)),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // 拉手：往下拉或点一下收起。
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.onToggleDetail,
+                            onVerticalDragEnd: (d) {
+                              if ((d.primaryVelocity ?? 0) > 200) widget.onToggleDetail?.call();
+                            },
+                            child: SizedBox(
+                              height: 18,
+                              child: Center(
+                                child: Container(
+                                  width: 36,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x401A1715),
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
+                          if (widget.detail != null) Expanded(child: widget.detail!),
+                        ],
                       ),
-                      if (widget.detail != null) Expanded(child: widget.detail!),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ],
-          );
-        },
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }

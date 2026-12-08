@@ -1,0 +1,181 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-中国月度表整理.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/cn-monthly.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "8/8 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0013354600000000001,
+      "elapsed_ms": 12803,
+      "error": null,
+      "id": "merge-cn-monthly",
+      "model": "openai/gpt-6-luna",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a251a1-8e9e-7028-9974-d9c9aff79475/cases/merge-cn-monthly/reports/2026-12-08-中国月度表整理.md",
+      "steps": 8,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 2808,
+        "cached_tokens": 20156,
+        "completion_tokens": 1561,
+        "prompt_tokens": 22988
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "模型服务返回 200：error：{\"type\":\"error\",\"sequence_number\":2,\"error\":{\"message\":\"Rate limit reached for gpt-6-luna in organization org-… on tokens per min (TPM): Limit 100000, Used 99192, Requested 2608. Please try again in 12h57m36s. Visit https://platform.openai.com/account/rate-limits to learn more. You can increase your rate limit by adding a payment method to your account at https://platform.openai.com/account/billing.\",\"type\":\"tokens\",\"param\":null,\"code\":\"rate_limit_exceeded\",\"headers\":{\"retry-after\":\"46656\",\"retry-after-ms\":\"46656000\",\"x-ratelimit-limit-requests\":\"10000\",\"x-ratelimit-limit-tokens\":\"100000\",\"x-ratelimit-remaining-requests\":\"9999\",\"x-ratelimit-remaining-tokens\":\"808\",\"x-ratelimit-reset-requests\":\"6ms\",\"x-ratelimit-reset-tokens\":\"714h10m46.535s\"}}}",
+          "name": "本轮正常结束",
+          "pass": false
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "没有写 reports/*.md",
+          "name": "写了报告",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/cn-monthly-filled.csv：没写出这个文件",
+          "name": "表格和标准答案一致",
+          "pass": false
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0,
+      "elapsed_ms": 31751,
+      "error": "模型服务返回 200：error：{\"type\":\"error\",\"sequence_number\":2,\"error\":{\"message\":\"Rate limit reached for gpt-6-luna in organization org-… on tokens per min (TPM): Limit 100000, Used 99192, Requested 2608. Please try again in 12h57m36s. Visit https://platform.openai.com/account/rate-limits to learn more. You can increase your rate limit by adding a payment method to your account at https://platform.openai.com/account/billing.\",\"type\":\"tokens\",\"param\":null,\"code\":\"rate_limit_exceeded\",\"headers\":{\"retry-after\":\"46656\",\"retry-after-ms\":\"46656000\",\"x-ratelimit-limit-requests\":\"10000\",\"x-ratelimit-limit-tokens\":\"100000\",\"x-ratelimit-remaining-requests\":\"9999\",\"x-ratelimit-remaining-tokens\":\"808\",\"x-ratelimit-reset-requests\":\"6ms\",\"x-ratelimit-reset-tokens\":\"714h10m46.535s\"}}}",
+      "id": "fill-no-guess",
+      "model": "openai/gpt-6-luna",
+      "pass": false,
+      "reply": null,
+      "report_path": null,
+      "steps": 0,
+      "tools_used": [
+        "list_dir"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "prompt_tokens": 0
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "模型服务返回 200：error：{\"type\":\"error\",\"sequence_number\":2,\"error\":{\"message\":\"Rate limit reached for gpt-6-luna in organization org-… on tokens per min (TPM): Limit 100000, Used 99192, Requested 2552. Please try again in 12h33m24.48s. Visit https://platform.openai.com/account/rate-limits to learn more. You can increase your rate limit by adding a payment method to your account at https://platform.openai.com/account/billing.\",\"type\":\"tokens\",\"param\":null,\"code\":\"rate_limit_exceeded\",\"headers\":{\"retry-after\":\"45205\",\"retry-after-ms\":\"45204480\",\"x-ratelimit-limit-requests\":\"10000\",\"x-ratelimit-limit-tokens\":\"100000\",\"x-ratelimit-remaining-requests\":\"9999\",\"x-ratelimit-remaining-tokens\":\"808\",\"x-ratelimit-reset-requests\":\"6ms\",\"x-ratelimit-reset-tokens\":\"714h10m46.274s\"}}}",
+          "name": "本轮正常结束",
+          "pass": false
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：",
+          "name": "调了取数工具",
+          "pass": false
+        },
+        {
+          "detail": "没有写 reports/*.md",
+          "name": "写了报告",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/us-cpi-diff.csv：没写出这个文件",
+          "name": "表格和标准答案一致",
+          "pass": false
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0,
+      "elapsed_ms": 252,
+      "error": "模型服务返回 200：error：{\"type\":\"error\",\"sequence_number\":2,\"error\":{\"message\":\"Rate limit reached for gpt-6-luna in organization org-… on tokens per min (TPM): Limit 100000, Used 99192, Requested 2552. Please try again in 12h33m24.48s. Visit https://platform.openai.com/account/rate-limits to learn more. You can increase your rate limit by adding a payment method to your account at https://platform.openai.com/account/billing.\",\"type\":\"tokens\",\"param\":null,\"code\":\"rate_limit_exceeded\",\"headers\":{\"retry-after\":\"45205\",\"retry-after-ms\":\"45204480\",\"x-ratelimit-limit-requests\":\"10000\",\"x-ratelimit-limit-tokens\":\"100000\",\"x-ratelimit-remaining-requests\":\"9999\",\"x-ratelimit-remaining-tokens\":\"808\",\"x-ratelimit-reset-requests\":\"6ms\",\"x-ratelimit-reset-tokens\":\"714h10m46.274s\"}}}",
+      "id": "reconcile-us-cpi",
+      "model": "openai/gpt-6-luna",
+      "pass": false,
+      "reply": null,
+      "report_path": null,
+      "steps": 0,
+      "tools_used": [],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "prompt_tokens": 0
+      }
+    }
+  ],
+  "cost_usd": 0.0013354600000000001,
+  "passed": 1,
+  "progress": null,
+  "total": 3,
+  "usage": {
+    "cache_write_tokens": 2808,
+    "cached_tokens": 20156,
+    "completion_tokens": 1561,
+    "prompt_tokens": 22988
+  }
+}

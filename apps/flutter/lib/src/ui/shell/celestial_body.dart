@@ -310,7 +310,7 @@ class _CelestialBodyState extends State<CelestialBody> with WidgetsBindingObserv
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (CosmosBackdrop.animate && !_loading) {
+    if ((CosmosBackdrop.animate || CosmosBackdrop.loadShadersInTests) && !_loading) {
       _loading = true;
       _load();
     }
@@ -415,6 +415,7 @@ class _CelestialBodyState extends State<CelestialBody> with WidgetsBindingObserv
                         style: w.style,
                         seed: w.seed,
                         dpr: MediaQuery.devicePixelRatioOf(context),
+                        compact: MediaQuery.sizeOf(context).width < Sizes.compactMax,
                       ),
                     ),
                   ),
@@ -518,6 +519,7 @@ class _SurfaceMap {
   ui.Image? prev;
   double _extent = 0;
   double _radius = 0;
+  Size _cell = Size.zero;
   CelestialStyle? _style;
   double _seed = -1;
   double _at = double.negativeInfinity;
@@ -539,6 +541,7 @@ class _SurfaceMap {
     ui.FragmentShader shader,
     double extent,
     double radius,
+    Size cell,
     double t,
     CelestialStyle style,
     double seed, {
@@ -546,7 +549,8 @@ class _SurfaceMap {
   }) {
     final interval = _interval(style, slow: slow);
     final img = image;
-    final sameGeom = img != null && extent == _extent && radius == _radius && style == _style && seed == _seed;
+    final sameGeom =
+        img != null && extent == _extent && radius == _radius && cell == _cell && style == _style && seed == _seed;
     if (sameGeom) {
       final elapsed = (t - _at).abs();
       final wait = _nextDelay > 0 ? _nextDelay : interval;
@@ -560,12 +564,12 @@ class _SurfaceMap {
       cols = (extent / fineStep).ceil() + 1;
       rows = cols;
     } else {
-      cols = (extent / glyphCell.width).ceil() + 1;
-      rows = (extent / glyphCell.height).ceil() + 1;
+      cols = (extent / cell.width).ceil() + 1;
+      rows = (extent / cell.height).ceil() + 1;
     }
     var i = 0;
     for (final v in [
-      cols, rows, glyphCell.width, glyphCell.height, extent, extent, t, radius, style.shaderId, seed, //
+      cols, rows, cell.width, cell.height, extent, extent, t, radius, style.shaderId, seed, //
       fine ? fineStep : 0.0,
     ]) {
       shader.setFloat(i++, v.toDouble());
@@ -586,6 +590,7 @@ class _SurfaceMap {
     image = next;
     _extent = extent;
     _radius = radius;
+    _cell = cell;
     _style = style;
     _seed = seed;
     _at = t;
@@ -626,6 +631,7 @@ class _BodyPainter extends CustomPainter {
     required this.style,
     required this.seed,
     required this.dpr,
+    this.compact = false,
   }) : super(repaint: Listenable.merge([time, selection, hoverLift, ?repaint]));
 
   final ValueListenable<double> time;
@@ -642,6 +648,7 @@ class _BodyPainter extends CustomPainter {
   final CelestialStyle style;
   final double seed;
   final double dpr;
+  final bool compact;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -658,9 +665,13 @@ class _BodyPainter extends CustomPainter {
     final t = time.value;
     final tClock = time;
     final slow = tClock is CelestialClock && tClock.isBackground;
-    final map = surface.refresh(ss, size.width, radius, t, style, seed, slow: slow);
     final fine = style.fine;
-    final cell = fine ? fineGlyphCell : glyphCell;
+    final baseCell = fine ? fineGlyphCell : glyphCell;
+    // 手机竖屏外壳把太阳缩到 0.46x、行星缩到 0.70x，这里按比例反向放大烘焙字符格并同步表面小图网格，
+    // 让缩到屏幕上的 ASCII 字符保持和 macOS 桌面版一样细腻可读，不被压成实心圆，也不在球边产生粗格锯齿。
+    final cellScale = compact ? (style == CelestialStyle.sun ? 1.45 : 1.42) : 1.0;
+    final cell = Size(baseCell.width * cellScale, baseCell.height * cellScale);
+    final map = surface.refresh(ss, size.width, radius, cell, t, style, seed, slow: slow);
     var i = 0;
     for (final v in [
       size.width, size.height, t, dpr, cell.width, cell.height, //
@@ -670,7 +681,7 @@ class _BodyPainter extends CustomPainter {
       s.setFloat(i++, v.toDouble());
     }
     final surfaceFilter = fine ? FilterQuality.low : FilterQuality.none;
-    s.setImageSampler(0, a, filterQuality: FilterQuality.medium);
+    s.setImageSampler(0, a, filterQuality: compact ? FilterQuality.low : FilterQuality.medium);
     s.setImageSampler(1, map, filterQuality: surfaceFilter);
     s.setImageSampler(2, surface.prev ?? map, filterQuality: surfaceFilter);
     canvas.drawRect(Offset.zero & size, Paint()..shader = s);
@@ -686,6 +697,7 @@ class _BodyPainter extends CustomPainter {
       old.style != style ||
       old.seed != seed ||
       old.dpr != dpr ||
+      old.compact != compact ||
       old.time != time ||
       old.selection != selection ||
       old.hoverLift != hoverLift ||

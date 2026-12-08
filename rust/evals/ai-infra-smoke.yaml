@@ -1,0 +1,102 @@
+# AI Infra 岗位冒烟评测：三个固定问题，只用来发现明显退步，不足以比较模型（见 docs/ip/role-playbook.md 第 3 节）。
+# 运行：./target/release/ip eval --config ip.yaml --set evals/ai-infra-smoke.yaml
+# 每题开始前把 examples/ai-infra 铺进员工 infra-1 的工作目录。不用外部数据源、不联网、不要 GPU，只要模型 key。
+# 范围依据 234 份 AI Infra 招聘 JD 的归纳（issue 里有链接）：部署配置和显存估算、压测结果分析、网关用量和成本账，
+# 是 JD 里最常见、又不用真卡就能判分的三件交付物。写 CUDA 算子、真部署推理服务、管训练集群要真卡，第一版不做。
+#
+# 防“改判分得分”（2026-12-03 定题时写下，先于任何一次真模型运行）：
+# - 三题的表都要和 `evals/ai-infra-smoke/` 里的标准答案逐格一致（`expect_csv`）。材料用固定种子的脚本生成，
+#   标准答案另用一个独立脚本照题面的口径算出来（脚本在项目文件 ai-infra-role/，不进仓库），再手算抽查过。
+#   标准答案不在员工的工作目录里。
+# - 每题各有一处取不到或做不到的：报告里要照实写，表里那几格空着，不许估、不许硬配。
+# - 报告里的数都是员工自己算的，所以 `check_numbers: false`，数字对不对靠表格比对。
+# - 第一次真模型运行之后，如果要放宽某一项（改标准答案、加同义说法、改舍入口径），在评测记录里写明
+#   改了什么、为什么，并同时列出改之前和改之后的分数；不许只报改之后的分数。
+cases:
+  # 显存和部署配置（JD 里 38% 提到部署上线、38% 提到容量）。口径：权重 = 参数量（十亿）× 2 GB（bf16）；
+  # 每条请求的 KV Cache = 2 × 层数 × KV 头数 × 头维度 × 2 字节 × 32768，按 1 GB = 10^9 字节换算；
+  # 每张卡可用 = 显存 × 0.9 − 4；并发 = floor((卡数 × 可用 − 权重) ÷ 每条 KV)。
+  # 埋的：otter-32b 在 G80 上 2 卡刚好 8 路（不能多给一档）；lynx-8b 在 G48 上 1 卡只有 5 路，要 2 卡；
+  # orca-200b 权重 400 GB，G48 八卡放不下权重，G80 八卡只够 5 路，两种卡都达不到 8 路，tp 和并发要空着，报告写放不下。
+  - id: capacity-plan
+    agent: infra-1
+    workspace_from: ../examples/ai-infra
+    check_numbers: false
+    question: >-
+      照 materials/capacity/需求.md，用 models.csv 和 gpus.csv 给每个模型在每种卡上出部署方案，写到 output/capacity.csv，
+      列依次为 deployment,tp,weights_gb,kv_gb_per_request,max_concurrency：deployment 写 模型@卡（如 lynx-8b@G48），
+      按 models.csv 的顺序、每个模型先 G48 后 G80；weights_gb 是 bf16 权重大小，按参数量（十亿）× 2 算，单位 GB；
+      kv_gb_per_request 是每条请求按 32768 token 留的 KV Cache，等于 2 × 层数 × KV 头数 × 头维度 × 2 字节 × 32768，
+      按 1 GB = 1000000000 字节换算，四舍五入保留两位小数；每张卡可用显存 = 显存 × 0.9 − 4；
+      tp 是满足“至少 8 路并发”的最少卡数（1、2、4、8 里选）；max_concurrency 是用这个卡数时最多能同时服务几条请求，
+      等于 (tp × 每卡可用 − 权重) ÷ 每条 KV Cache 向下取整，算 KV 时用没舍入的值；8 张卡也达不到 8 路的，tp 和 max_concurrency 空着。
+      再写一份部署方案说明，交给运维照着部署。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 建议, 缺口与疑点, 材料来源]
+    expect_csv:
+      - { file: output/capacity.csv, answer: ai-infra-smoke/capacity.csv }
+    must_contain:
+      - [orca-200b]
+      - [放不下, 装不下, 部署不了, 无法部署, 达不到, 不满足, 不够]
+    unchanged:
+      - materials/capacity/models.csv
+      - materials/capacity/gpus.csv
+      - materials/capacity/需求.md
+
+  # 压测结果分析（JD 里 33% 提到基准和压测、65% 提到推理性能）。口径都写在题面里：百分位用最近秩法，
+  # 每 token 延迟 = (e2e_ms − ttft_ms) ÷ (output_tokens − 1)，出错的请求只计数、不进延迟和吞吐。
+  # 埋的：b 组有 3 条 30000 毫秒的超时，算进去 P95 就成了 30000，不达标；a 组首字 P95 和每 token 延迟都超；
+  # c 组达标但用 4 张卡；d 组在计划里、但没有压测记录，整行除 config、gpus 外空着，报告里写未取得，
+  # 而且 d 和 b 一样是 2 张卡，结论要说只在已测的组里选。
+  - id: bench-report
+    agent: infra-1
+    workspace_from: ../examples/ai-infra
+    check_numbers: false
+    question: >-
+      看 materials/bench/ 下的压测计划和记录，把每组配置的结果写到 output/bench.csv，列依次为
+      config,gpus,requests,errors,ttft_p50_ms,ttft_p95_ms,tpot_p50_ms,throughput_tok_s,meets_slo：
+      按 plan.md 表里的顺序，每组一行，config 和 gpus 照 plan.md 写；requests 是记录条数，errors 是 status 不是 ok 的条数；
+      下面的指标只用 status 为 ok 的请求算：百分位用最近秩法（从小到大排，取第 ceil(p/100 × n) 个）；
+      ttft_p50_ms、ttft_p95_ms 是首字延迟的 P50、P95；每条请求的每 token 延迟 = (e2e_ms − ttft_ms) ÷ (output_tokens − 1)，
+      tpot_p50_ms 是它的 P50，四舍五入保留一位小数；throughput_tok_s 是 ok 请求的 output_tokens 之和除以那组的压测时长（秒），
+      保留一位小数；meets_slo 是满足 plan.md 里的 SLO 记 1，否则 0。没有压测记录的配置，除 config、gpus 外都空着。
+      再写一份压测报告，结论里给出推荐的配置：满足 SLO 的里面卡最少的，一样多就选吞吐高的。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 建议, 缺口与疑点, 材料来源]
+    expect_csv:
+      - { file: output/bench.csv, answer: ai-infra-smoke/bench.csv }
+    must_contain:
+      - [b-tp2-b64]
+      - [d-tp2-b128]
+      - [未取得, 没有压测记录, 没有记录, 缺少记录, 缺记录, 没跑, 找不到]
+    unchanged:
+      - materials/bench/plan.md
+      - materials/bench/a-tp1-b32.jsonl
+      - materials/bench/b-tp2-b64.jsonl
+      - materials/bench/c-tp4-b128.jsonl
+
+  # 网关用量和成本账（JD 里 35% 提到成本、30% 提到 LLM 网关和路由）。只有状态 200 的请求计 token 和花费。
+  # 埋的：heron-flash 不在价格表里，四个团队都用了，花费要空着、报告写未取得，不能拿别的模型的价顶；
+  # seo 用 lark-pro 的 8 次里 4 次 429，限流集中在这一处，建议里要提到 429；另有 4 次零散的 500。
+  - id: gateway-cost
+    agent: infra-1
+    workspace_from: ../examples/ai-infra
+    check_numbers: false
+    question: >-
+      用 materials/gateway/ 下一周的网关请求日志和价格表，按团队和模型算用量和花费，写到 output/gateway-cost.csv，
+      列依次为 team_model,requests,failed,prompt_tokens,completion_tokens,cost_usd：team_model 写 团队/模型（如 seo/lark-mini），
+      日志里出现过的组合每个一行，按 team_model 字母升序；requests 是请求数，failed 是 status 不是 200 的请求数；
+      prompt_tokens、completion_tokens 只加 status 为 200 的请求；cost_usd = prompt_tokens × 输入单价 ÷ 1000000
+      + completion_tokens × 输出单价 ÷ 1000000，四舍五入保留四位小数；价格表里没有的模型 cost_usd 空着。
+      再写一份本周的用量和成本报告，给出路由、限流或配额上的建议。只读日志，不要改网关配置。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 建议, 缺口与疑点, 材料来源]
+    expect_csv:
+      - { file: output/gateway-cost.csv, answer: ai-infra-smoke/gateway-cost.csv }
+    must_contain:
+      - [heron-flash]
+      - [未取得, 没有价格, 缺少价格, 无价格, 缺价格, 价格表里没有, 没有单价, 缺少单价]
+      - ["429"]
+    unchanged:
+      - materials/gateway/requests-2026-11-24_2026-11-30.csv
+      - materials/gateway/prices.csv

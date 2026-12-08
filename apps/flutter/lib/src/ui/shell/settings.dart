@@ -12,7 +12,9 @@ import '../admin/rules_page.dart';
 import '../admin/schedules_page.dart';
 import '../common.dart';
 import '../me_page.dart';
+import '../skin/skin.dart';
 import '../skin/skin_picker.dart';
+import 'system_bars.dart';
 import 'tokens.dart';
 
 enum SettingsTab { general, notify, appearance, devices, schedules, memory, rules, about }
@@ -106,50 +108,60 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     if (compact) {
       final inBody = _compactBody;
       // 整屏盖住天穹：自带一个 ScaffoldMessenger，页面里弹的提示条（“已发出 · 打开对话”）显示在设置上面，不藏在后面。
-      return ScaffoldMessenger(
-        child: Scaffold(
-          key: const ValueKey('settings-compact'),
-          backgroundColor: s.menu,
-          body: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 8, 8, 4),
-                  child: Row(
-                    children: [
-                      if (inBody)
-                        IconButton(
-                          key: const ValueKey('settings-back'),
-                          tooltip: tr('返回'),
-                          onPressed: () => setState(() => _compactBody = false),
-                          icon: Icon(Icons.chevron_left_rounded, color: s.inkSecondary),
-                        )
-                      else
-                        const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          inBody ? _title(tab) : tr('设置'),
-                          style: TextStyle(color: s.ink, fontSize: 17, fontWeight: FontWeight.w600),
-                        ),
+      // 安卓侧滑返回：在子页时先退回设置目录，在目录页才关闭整个设置。
+      return PopScope(
+        canPop: !inBody,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && inBody) setState(() => _compactBody = false);
+        },
+        child: SystemBars(
+          brightness: Theme.of(context).brightness,
+          child: ScaffoldMessenger(
+            child: Scaffold(
+              key: const ValueKey('settings-compact'),
+              backgroundColor: s.menu,
+              body: SafeArea(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 8, 8, 4),
+                      child: Row(
+                        children: [
+                          if (inBody)
+                            IconButton(
+                              key: const ValueKey('settings-back'),
+                              tooltip: tr('返回'),
+                              onPressed: () => setState(() => _compactBody = false),
+                              icon: Icon(Icons.chevron_left_rounded, color: s.inkSecondary),
+                            )
+                          else
+                            const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              inBody ? _title(tab) : tr('设置'),
+                              style: TextStyle(color: s.ink, fontSize: 17, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: tr('关闭'),
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: Icon(Icons.close, size: 18, color: s.inkSecondary),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        tooltip: tr('关闭'),
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: Icon(Icons.close, size: 18, color: s.inkSecondary),
+                    ),
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: Motion.fast,
+                        child: inBody
+                            ? KeyedSubtree(key: ValueKey(tab), child: _body(tab))
+                            : KeyedSubtree(key: const ValueKey('settings-nav'), child: nav),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: Motion.fast,
-                    child: inBody
-                        ? KeyedSubtree(key: ValueKey(tab), child: _body(tab))
-                        : KeyedSubtree(key: const ValueKey('settings-nav'), child: nav),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -498,10 +510,11 @@ class _AppearancePane extends StatelessWidget {
               ),
             ],
           ),
-          SettingsGroup(
-            title: tr('主题皮肤'),
-            children: const [Padding(padding: EdgeInsets.symmetric(vertical: 8), child: SkinPicker())],
-          ),
+          if (availableSkins.length > 1)
+            SettingsGroup(
+              title: tr('主题皮肤'),
+              children: const [Padding(padding: EdgeInsets.symmetric(vertical: 8), child: SkinPicker())],
+            ),
         ],
       ),
     );
@@ -524,7 +537,7 @@ class _AboutPane extends StatelessWidget {
               style: TextStyle(color: s.inkSecondary, fontSize: 13.5, height: 1.5),
             ),
             const SizedBox(height: 12),
-            SettingsRow(label: tr('版本'), trailing: ValuePill('0.8.0')),
+            SettingsRow(label: tr('版本'), trailing: ValuePill('0.8.1')),
             SettingsRow(label: tr('许可'), trailing: ValuePill('Apache-2.0')),
           ],
         ),

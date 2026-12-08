@@ -10,9 +10,31 @@ import 'package:ip_app/src/ui/skin/skin_art.dart';
 import 'harness.dart';
 
 void main() {
-  tearDown(() => appSkin.value = AppSkin.cosmos);
+  tearDown(() {
+    debugEnableAllSkins = false;
+    appSkin.value = AppSkin.cosmos;
+  });
 
-  testWidgets('设置“外观”里选一套皮肤：存到本机，背景和星球换成皮肤的，换回天穹也行', (tester) async {
+  testWidgets('正式版默认只上线天穹：外观页不露出其余 5 套试做皮肤，旧存档自动回退天穹', (tester) async {
+    final h = Harness();
+    await h.savePaired();
+    await h.secrets.write('ui.skin', 'robots');
+    await loadSkin(h.secrets);
+    expect(appSkin.value, AppSkin.cosmos);
+
+    await h.start(tester, size: const Size(1280, 800));
+    await tester.tap(find.byTooltip('我'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('外观'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('主题皮肤'), findsNothing);
+    expect(find.byKey(const ValueKey('skin-robots')), findsNothing);
+    await h.stop(tester);
+  });
+
+  testWidgets('打开试做皮肤开关时：设置“外观”里选一套皮肤存到本机，换回天穹也行', (tester) async {
+    debugEnableAllSkins = true;
     final h = Harness();
     await h.savePaired();
     await loadSkin(h.secrets);
@@ -48,7 +70,8 @@ void main() {
     await h.stop(tester);
   });
 
-  test('启动时读回上次的皮肤；存的值不认识就留在天穹', () async {
+  test('打开试做皮肤开关时启动读回上次的皮肤；存的值不认识就留在天穹', () async {
+    debugEnableAllSkins = true;
     final h = Harness();
     await h.secrets.write('ui.skin', 'tarot');
     await loadSkin(h.secrets);

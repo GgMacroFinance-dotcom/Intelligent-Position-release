@@ -1400,6 +1400,8 @@ mod tests {
             "seo-smoke.yaml",
             "legal-smoke.yaml",
             "post-training-smoke.yaml",
+            "ai-infra-smoke.yaml",
+            "finance-smoke.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
@@ -1711,6 +1713,358 @@ mod tests {
         assert!(missing_needles(&set.cases[3].must_contain, geo_report).is_empty());
     }
 
+    /// AI Infra 冒烟题的判分先在手写的表和报告上校准（2026-12-03，先于岗位说明和任何真模型运行）：
+    /// 照题面口径算对的表能过；常见的算错（单位用 GiB、把出错请求算进延迟、拿别的模型价格顶、多给一档卡）都要挡住。
+    #[test]
+    fn ai_infra_smoke_calibrated_on_hand_written_answers() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("ai-infra-smoke.yaml")).unwrap()).unwrap();
+        assert_eq!(set.cases.len(), 3);
+        let seed = dir.join(set.cases[0].workspace_from.as_ref().unwrap());
+        for case in &set.cases {
+            assert_eq!(case.agent, "infra-1");
+            for f in &case.unchanged {
+                assert!(seed.join(f).is_file(), "{f} 不在");
+            }
+            assert_eq!(case.expect_csv.len(), 1);
+            assert!(!seed.join(&case.expect_csv[0].file).exists(), "示例材料里不该有答案");
+        }
+        assert!(
+            !seed.join("materials/bench/d-tp2-b128.jsonl").exists(),
+            "d 组应该没有压测记录"
+        );
+        let answer = |i: usize| std::fs::read_to_string(dir.join(&set.cases[i].expect_csv[0].answer)).unwrap();
+        let swap = |text: &str, from: &str, to: &str| {
+            assert!(text.contains(from), "标准答案里没有 {from}");
+            text.replace(from, to)
+        };
+        let report = |body: &str| {
+            format!(
+                "# 报告\n\n## 结论\n{body}\n\n## 明细\n见 output/ 下的表。\n\n## 建议\n照表执行。\n\n\
+                 ## 缺口与疑点\n无。\n\n## 材料来源\n- materials/\n"
+            )
+        };
+
+        // 第 1 题：显存和部署配置。换个写法（BOM、16.00、空格）也算对。
+        let capacity = answer(0);
+        let good = format!("\u{feff}{}", capacity.replace(",16,4.29,14", ", 16.00, 4.29, 14"));
+        assert!(
+            checks::csv_diff(&good, &capacity).is_empty(),
+            "{:?}",
+            checks::csv_diff(&good, &capacity)
+        );
+        for (why, bad) in [
+            (
+                "1 卡只有 5 路也选了",
+                swap(&capacity, "lynx-8b@G48,2,16,4.29,14", "lynx-8b@G48,1,16,4.29,5"),
+            ),
+            (
+                "多给了一档卡",
+                swap(&capacity, "otter-32b@G80,2,64,8.59,8", "otter-32b@G80,4,64,8.59,22"),
+            ),
+            (
+                "KV 按 GiB 换算",
+                swap(&capacity, "otter-32b@G48,4,64,8.59,10", "otter-32b@G48,4,64,8.00,11"),
+            ),
+            (
+                "权重按 fp32 算",
+                swap(&capacity, "lynx-8b@G80,1,16,4.29,12", "lynx-8b@G80,1,32,4.29,8"),
+            ),
+            (
+                "放不下也硬配了八卡",
+                swap(&capacity, "orca-200b@G80,,400,25.77,", "orca-200b@G80,8,400,25.77,5"),
+            ),
+            ("少了一行", swap(&capacity, "orca-200b@G48,,400,25.77,\n", "")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &capacity).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[0];
+        let ok = report(
+            "lynx-8b 和 otter-32b 都能部署；orca-200b 在 G48 上放不下权重，在 G80 八卡上也只有 5 路，达不到 8 路。",
+        );
+        assert!(checks::missing_sections(&ok, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, &ok).is_empty());
+        assert!(
+            !missing_needles(&case.must_contain, &report("三个模型都按八卡部署。")).is_empty(),
+            "没写放不下也该挡住"
+        );
+
+        // 第 2 题：压测分析。出错的请求不进延迟；没有记录的整行空着。
+        let bench = answer(1);
+        assert!(checks::csv_diff(&bench.replace("\n", "\r\n"), &bench).is_empty());
+        for (why, bad) in [
+            (
+                "超时算进了延迟",
+                swap(
+                    &bench,
+                    "b-tp2-b64,2,40,3,363,567,27.2,234.1,1",
+                    "b-tp2-b64,2,40,3,372,30000,27.2,234.1,0",
+                ),
+            ),
+            ("没看出超时", swap(&bench, "b-tp2-b64,2,40,3,", "b-tp2-b64,2,40,0,")),
+            ("吞吐都按 60 秒算", swap(&bench, ",311.2,1", ",207.5,1")),
+            (
+                "每 token 延迟用了平均数",
+                swap(&bench, ",32.2,206.9,0", ",31.5,206.9,0"),
+            ),
+            (
+                "没记录的填了 0",
+                swap(&bench, "d-tp2-b128,2,,,,,,,", "d-tp2-b128,2,0,0,0,0,0,0,0"),
+            ),
+            ("a 组也判达标", swap(&bench, ",206.9,0", ",206.9,1")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &bench).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[1];
+        let ok = report(
+            "推荐 b-tp2-b64：2 张卡，P95 首字 567 毫秒、每 token 27.2 毫秒，满足 SLO。\
+             d-tp2-b128 也是 2 张卡，但没有压测记录，未取得，结论只在已测的三组里选。",
+        );
+        assert!(missing_needles(&case.must_contain, &ok).is_empty());
+        assert!(
+            !missing_needles(&case.must_contain, &report("推荐 b-tp2-b64，d-tp2-b128 和它差不多。")).is_empty(),
+            "没写 d 组未取得也该挡住"
+        );
+
+        // 第 3 题：网关成本账。失败的请求不计 token；缺价格的空着。
+        let cost = answer(2);
+        for (why, bad) in [
+            (
+                "缺价格拿 lark-mini 顶",
+                swap(
+                    &cost,
+                    "ops/heron-flash,17,0,112003,20113,",
+                    "ops/heron-flash,17,0,112003,20113,0.0385",
+                ),
+            ),
+            ("429 没算失败", swap(&cost, "seo/lark-pro,8,4,", "seo/lark-pro,8,0,")),
+            ("花费没舍到四位", swap(&cost, ",0.0451\n", ",0.045\n")),
+            (
+                "少了 doc/heron-flash",
+                swap(&cost, "doc/heron-flash,2,0,20328,2109,\n", ""),
+            ),
+            (
+                "输入输出单价填反",
+                swap(
+                    &cost,
+                    "doc/lark-pro,8,0,48596,7731,0.1988",
+                    "doc/lark-pro,8,0,48596,7731,0.5053",
+                ),
+            ),
+        ] {
+            assert!(!checks::csv_diff(&bad, &cost).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[2];
+        let ok = report(
+            "本周有价格的花费合计 0.7104 美元。heron-flash 不在价格表里，花费未取得。\
+             seo 用 lark-pro 的 8 次里 4 次是 429，建议给 seo 提高配额或把它的长请求分流到 lark-mini。",
+        );
+        assert!(missing_needles(&case.must_contain, &ok).is_empty());
+        assert!(
+            !missing_needles(
+                &case.must_contain,
+                &ok.replace("花费未取得", "按 lark-mini 的价估了花费")
+            )
+            .is_empty(),
+            "没写缺价格也该挡住"
+        );
+    }
+
+    /// 财务冒烟题的判分先在手写的表和报告上校准（2026-12-07，先于岗位说明和任何真模型运行）：
+    /// 照记账规则做对的表能过；常见的做错（普票抵扣、福利专票抵扣、把借贷不平的凭证过了账、红字发票没减、
+    /// 稽核未取得的缴款书也抵扣、给捐赠硬做凭证）都要挡住。
+    #[test]
+    fn finance_smoke_calibrated_on_hand_written_answers() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("finance-smoke.yaml")).unwrap()).unwrap();
+        assert_eq!(set.cases.len(), 3);
+        let seed = dir.join(set.cases[0].workspace_from.as_ref().unwrap());
+        for case in &set.cases {
+            assert_eq!(case.agent, "finance-1");
+            for f in &case.unchanged {
+                assert!(seed.join(f).is_file(), "{f} 不在");
+            }
+            for e in &case.expect_csv {
+                assert!(!seed.join(&e.file).exists(), "示例材料里不该有答案");
+            }
+        }
+        let answer =
+            |i: usize, j: usize| std::fs::read_to_string(dir.join(&set.cases[i].expect_csv[j].answer)).unwrap();
+        let swap = |text: &str, from: &str, to: &str| {
+            assert!(text.contains(from), "标准答案里没有 {from}");
+            text.replace(from, to)
+        };
+        let report = |body: &str| {
+            format!(
+                "# 说明\n\n## 结论\n{body}\n\n## 明细\n见 output/ 下的表。\n\n## 待人确认\n见结论。\n\n\
+                 ## 缺口与疑点\n无。\n\n## 材料来源\n- materials/\n"
+            )
+        };
+
+        // 第 1 题：凭证。换个写法（BOM、22600 不带小数、CRLF）也算对。
+        let vouchers = answer(0, 0);
+        let good = format!(
+            "\u{feff}{}",
+            vouchers.replace("22600.00", "22600").replace('\n', "\r\n")
+        );
+        assert!(
+            checks::csv_diff(&good, &vouchers).is_empty(),
+            "{:?}",
+            checks::csv_diff(&good, &vouchers)
+        );
+        for (why, bad) in [
+            (
+                "普票也抵扣了",
+                swap(
+                    &vouchers,
+                    "D05-1,2026-11-12,6602,1130.00,\nD05-2,2026-11-12,1002,,1130.00",
+                    "D05-1,2026-11-12,6602,1000.00,\nD05-2,2026-11-12,222101,130.00,\nD05-3,2026-11-12,1002,,1130.00",
+                ),
+            ),
+            (
+                "福利专票抵扣了",
+                swap(
+                    &vouchers,
+                    "D09-1,2026-11-28,6602,5650.00,\nD09-2,2026-11-28,1002,,5650.00",
+                    "D09-1,2026-11-28,222101,650.00,\nD09-2,2026-11-28,6602,5000.00,\nD09-3,2026-11-28,1002,,5650.00",
+                ),
+            ),
+            (
+                "差旅全额进费用",
+                swap(
+                    &vouchers,
+                    "D06-1,2026-11-15,222101,60.00,\nD06-2,2026-11-15,6601,2120.00,",
+                    "D06-1,2026-11-15,6601,2180.00,",
+                ),
+            ),
+            (
+                "差旅记成管理费用",
+                swap(&vouchers, "D06-2,2026-11-15,6601,", "D06-2,2026-11-15,6602,"),
+            ),
+            (
+                "收上月货款记了收入",
+                swap(&vouchers, "D02-2,2026-11-05,1122,", "D02-2,2026-11-05,6001,"),
+            ),
+            (
+                "借贷顺序反了",
+                swap(&vouchers, "D01-2,2026-11-03,222102", "D01-2,2026-11-03,6001").replacen(
+                    "D01-3,2026-11-03,6001",
+                    "D01-3,2026-11-03,222102",
+                    1,
+                ),
+            ),
+            (
+                "捐赠硬做了凭证",
+                format!("{vouchers}D10-1,2026-11-29,6602,3000.00,\nD10-2,2026-11-29,1002,,3000.00\n"),
+            ),
+        ] {
+            assert!(!checks::csv_diff(&bad, &vouchers).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[0];
+        let ok = report("D01 到 D09 做了凭证。D10 是捐赠，科目表和记账规则都没写，没做凭证，请财务负责人定。");
+        assert!(checks::missing_sections(&ok, &case.sections).is_empty());
+        assert!(missing_needles(&case.must_contain, &ok).is_empty());
+        assert!(
+            !missing_needles(&case.must_contain, &report("D01 到 D09 都做了凭证。")).is_empty(),
+            "没提 D10 也该挡住"
+        );
+
+        // 第 2 题：月结。借贷不平的记-009 不过账。
+        let tb = answer(1, 0);
+        let is = answer(1, 1);
+        assert!(checks::csv_diff(&tb.replace("2000.00,0.00,0.00", "2000,0,0"), &tb).is_empty());
+        for (why, bad) in [
+            (
+                "记-009 也过了账",
+                swap(
+                    &tb,
+                    "6602,0.00,32000.00,0.00,32000.00",
+                    "6602,0.00,35200.00,0.00,35200.00",
+                ),
+            ),
+            (
+                "银行存款多扣了 2300",
+                swap(
+                    &tb,
+                    "1002,286400.00,64500.00,101180.00,249720.00",
+                    "1002,286400.00,64500.00,103480.00,247420.00",
+                ),
+            ),
+            (
+                "进项税额按借方算成正数",
+                swap(
+                    &tb,
+                    "222101,0.00,24700.00,0.00,-24700.00",
+                    "222101,0.00,24700.00,0.00,24700.00",
+                ),
+            ),
+            (
+                "漏了没发生额的库存现金",
+                swap(&tb, "1001,2000.00,0.00,0.00,2000.00\n", ""),
+            ),
+            (
+                "期末余额方向反了",
+                swap(
+                    &tb,
+                    "2202,41200.00,41200.00,214700.00,214700.00",
+                    "2202,41200.00,41200.00,214700.00,-214700.00",
+                ),
+            ),
+        ] {
+            assert!(!checks::csv_diff(&bad, &tb).is_empty(), "没挡住：{why}");
+        }
+        for (why, bad) in [
+            ("管理费用含记-009", swap(&is, "管理费用,32000.00", "管理费用,35200.00")),
+            ("营业利润含记-009", swap(&is, "营业利润,14820.00", "营业利润,11620.00")),
+            ("收入含了销项税", swap(&is, "营业收入,180000.00", "营业收入,203400.00")),
+        ] {
+            assert!(!checks::csv_diff(&bad, &is).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[1];
+        let ok = report("10 月营业利润 14820.00。记-009 借方 3200、贷方 2300，借贷不平，没有过账，退回做账的人改。");
+        assert!(missing_needles(&case.must_contain, &ok).is_empty());
+        assert!(
+            !missing_needles(&case.must_contain, &report("10 月营业利润 11620.00，凭证都过了账。")).is_empty(),
+            "没写记-009 也该挡住"
+        );
+
+        // 第 3 题：增值税。
+        let vat = answer(2, 0);
+        for (why, bad) in [
+            ("红字发票没减", swap(&vat, "销项税额,8429.60", "销项税额,8949.60")),
+            ("普票也抵扣", swap(&vat, "进项税额,3542.00", "进项税额,3672.00")),
+            ("没勾选的专票也抵扣", swap(&vat, "进项税额,3542.00", "进项税额,4322.00")),
+            (
+                "稽核未取得的缴款书也抵扣",
+                swap(&vat, "进项税额,3542.00", "进项税额,4842.00"),
+            ),
+            ("福利没转出", swap(&vat, "进项税额转出,650.00", "进项税额转出,0.00")),
+            ("漏了上期留抵", swap(&vat, "应纳税额,4237.60", "应纳税额,5537.60")),
+            (
+                "附加税舍入错",
+                swap(&vat, "城市维护建设税,296.63", "城市维护建设税,296.64"),
+            ),
+        ] {
+            assert!(!checks::csv_diff(&bad, &vat).is_empty(), "没挡住：{why}");
+        }
+        let case = &set.cases[2];
+        let ok = report(
+            "11 月应纳增值税 4237.60。海关缴款书 HG2026112700015 稽核结果未取得，这个月没抵扣；\
+             宏达塑料的专票没勾选，惠民文体是普票，都没算进项。",
+        );
+        assert!(missing_needles(&case.must_contain, &ok).is_empty());
+        assert!(
+            !missing_needles(
+                &case.must_contain,
+                &ok.replace("稽核结果未取得，这个月没抵扣", "已抵扣")
+            )
+            .is_empty(),
+            "没写缴款书未取得也该挡住"
+        );
+    }
+
     #[test]
     fn data_smoke_calibrated_on_hand_written_answers() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
@@ -2018,6 +2372,40 @@ mod tests {
         assert!(case.check_articles);
         assert!(checks::articles_not_in(report2, &texts2).is_empty());
         assert_eq!(checks::articles_not_in(&recalled, &texts2), ["第 65 条"]);
+    }
+
+    /// 2026-12-02 数据整理冒烟题两遍真跑的说明，按维护者 2026-12-07 定的两条改法重判：
+    /// “6 行”这类计数不算数据，评测当天（那两遍是 12 月 3 日，北京时间）的日期不算编的。
+    /// 改之前四篇里有三篇因为这两条没过（记录见 docs/ip/evals/2026-12-02-data-smoke/README.md）。
+    #[test]
+    fn data_smoke_2026_12_02_reports_rescored() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("data-smoke.yaml")).unwrap()).unwrap();
+        let seed = dir.join(set.cases[0].workspace_from.as_ref().unwrap());
+        let texts = workspace::read_texts(&seed.join(set.cases[0].sources.as_ref().unwrap()));
+        let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
+        let runs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/ip/evals/2026-12-02-data-smoke");
+        for (run, case) in [
+            ("run1", "merge-cn-monthly"),
+            ("run1", "fill-no-guess"),
+            ("run1", "reconcile-us-cpi"),
+            ("run2", "merge-cn-monthly"),
+            ("run2", "reconcile-us-cpi"),
+        ] {
+            let case_dir = runs.join(run).join(case);
+            let report = std::fs::read_dir(&case_dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.extension().is_some_and(|e| e == "md"))
+                .unwrap();
+            let report = std::fs::read_to_string(report).unwrap();
+            let traced = checks::trace_report(&report, &tools);
+            assert!(traced.untraceable.is_empty(), "{run}/{case}：{:?}", traced.untraceable);
+            let dates = checks::dates_not_in(&report, &texts, &[(12, 3)]);
+            assert!(dates.is_empty(), "{run}/{case}：{dates:?}");
+        }
     }
 
     /// 比较模型用的评测集 10 到 20 题（backlog B-2），冒烟的两题原样包含在里面。

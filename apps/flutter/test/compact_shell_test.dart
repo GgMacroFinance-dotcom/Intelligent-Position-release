@@ -133,5 +133,83 @@ void main() {
 
       await h.stop(tester);
     });
+
+    testWidgets('安卓侧滑返回逐层收起：左抽屉 → 底部详情 → 浮空窗；设置子页 → 设置目录 → 关闭', (tester) async {
+      final h = _twoAgents();
+      await h.savePaired();
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      await h.start(tester, size: _phone);
+
+      // 1. 打开星球浮空窗，先打开左栏抽屉，验证系统返回只收起抽屉、不关浮空窗。
+      await tester.tap(find.byKey(const ValueKey('planet-alpha')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sheet-grabber')), findsOneWidget);
+      expect(find.byKey(const ValueKey('sheet-compact-close')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('sheet-menu')));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byKey(const ValueKey('sheet-drawer'))).left, greaterThanOrEqualTo(0));
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byKey(const ValueKey('sheet-drawer'))).left, lessThan(0));
+      expect(find.byKey(const ValueKey('sheet-compact-close')), findsOneWidget);
+
+      // 再打开底部员工详情：系统返回先收底部详情，再一次系统返回才收起浮空窗回到天穹。
+      await tester.tap(find.byTooltip('展开员工详情'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sheet-scrim')), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sheet-scrim')), findsNothing);
+      expect(find.byKey(const ValueKey('sheet-compact-close')), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sheet-compact-close')), findsNothing);
+      expect(find.byKey(const ValueKey('compact-footer')), findsOneWidget);
+
+      // 2. 打开设置并进“外观”子页：第一次返回退回设置目录，第二次返回关掉设置。
+      await h.openSettings(tester, page: '外观');
+      expect(find.byKey(const ValueKey('settings-back')), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('settings-back')), findsNothing);
+      expect(find.byKey(const ValueKey('settings-nav')), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('settings-compact')), findsNothing);
+
+      await h.stop(tester);
+    });
+
+    testWidgets('软键盘弹起：浮空窗抬到键盘上方并回收顶部留白，背后太阳位置不跳变', (tester) async {
+      final h = _twoAgents();
+      await h.savePaired();
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      await h.start(tester, size: _phone);
+
+      await tester.tap(find.byKey(const ValueKey('planet-alpha')));
+      await tester.pumpAndSettle();
+      final sunBefore = tester.getCenter(find.byKey(const ValueKey('sun')));
+      final sheetBefore = tester.getRect(find.byType(ClipRSuperellipse).first);
+
+      // 模拟 320px 高的安卓软键盘弹起。
+      tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+      await tester.pumpAndSettle();
+
+      final sunAfter = tester.getCenter(find.byKey(const ValueKey('sun')));
+      final sheetAfter = tester.getRect(find.byType(ClipRSuperellipse).first);
+      expect(sunAfter, sunBefore);
+      expect(sheetAfter.bottom, lessThanOrEqualTo(_phone.height - 320));
+      // 键盘收走了底边，但面板顶边顺势上扩到安全区附近，仍保留充足聊天高度（> 450px）。
+      expect(sheetAfter.height, greaterThan(450));
+      expect(sheetAfter.top, lessThan(sheetBefore.top));
+
+      await h.stop(tester);
+    });
   });
 }

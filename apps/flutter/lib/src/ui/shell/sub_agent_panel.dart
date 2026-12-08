@@ -1204,6 +1204,7 @@ class _SubAgentPanelState extends State<SubAgentPanel> {
                         active: widget.detailOpen,
                         onPressed: widget.onToggleDetail,
                       ),
+                      SheetCompactCloseButton(onClose: widget.onClose),
                     ],
                   ),
                 ),
