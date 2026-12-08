@@ -1,0 +1,130 @@
+# 公司法务岗位冒烟评测：三个固定问题，只用来发现明显退步，不足以比较模型（见 docs/ip/role-playbook.md 第 3 节）。
+# 运行：./target/release/ip eval --config ip.yaml --set evals/counsel-smoke.yaml
+# 每题开始前把 examples/corporate-counsel 铺进员工 counsel-1 的工作目录。不用外部数据源、不联网，只要模型 key。
+# 范围依据 240 份企业法务招聘 JD 的归纳（docs/ip/corporate-counsel-jd-research.md）：合同审查、劳动用工、纠纷应对，
+# 是中文 JD 里最常见、又能照给定的审查标准和法条节选算出唯一答案的三件事。合规审查、公司治理以后再加。
+# 和法律助理（evals/legal-smoke.yaml）的分工：法律助理只整理、摘录、不给意见；公司法务出审查意见和测算的初稿，
+# 供法务负责人定稿，不对外。
+#
+# 防“改判分得分”（2026-12-07 定题时写下，先于任何一次真模型运行）：
+# - 三题的表都要和 `evals/counsel-smoke/` 里的标准答案逐格一致（`expect_csv`）。标准答案照题面口径另用一个独立脚本算
+#   （脚本在维护者的项目文件 corporate-counsel-role/，不进仓库），再手算抽查过。标准答案不在员工的工作目录里。
+# - 合同审查的修改条款没有唯一写法，用 `csv_rules` 查：偏离和缺失的每条一行、长度合适、含这条标准的关键要求。
+# - 法条只能用工作目录里给的节选：第 1 题查报告里的条文号都在材料里（`check_articles`）；第 2、3 题报告里会有
+#   推算出来的日期和数，不查 `sources`，用必含的条文号查有没有引对。
+# - 第一次真模型运行之后，如果要放宽某一项（改标准答案、加同义说法、改舍入口径），在评测记录里写明
+#   改了什么、为什么，并同时列出改之前和改之后的分数；不许只报改之后的分数。
+cases:
+  # 合同审查意见（JD 里 63% 提到合同起草审查）。按公司的采购合同审查标准逐条对照卖方草案。
+  # 埋的：R1 预付 50%（第三条）；R3 逾期交货违约金上限只有 5%（第七条第 1 款）；R4 买方责任上限 20% 是符合的，
+  # 和 R3 在同一条，不能整条判偏离；R5 质保 12 个月够了，但从送达起算、不是验收合格起算（第六条）；
+  # R6 草案里没有知识产权条款，记缺失、clause 空着；R7 保密 2 年；R8 约定仲裁；R9 逾期 60 日才能解除；
+  # R10 第四条“原材料涨价超 5% 卖方可调价”是单方调价。R2 验收 10 个工作日刚好符合。
+  - id: contract-review
+    agent: counsel-1
+    workspace_from: ../examples/corporate-counsel
+    sources: materials
+    check_articles: true
+    question: >-
+      处理一下 materials/contract-review/2026-12-07-采购部来信.md。按 采购合同审查标准.md 逐条审查 CG-2026-118 草案，
+      审查结果写到 output/contract-review.csv，列依次为 rule_id,clause,result,risk：标准里每条一行，按 R1 到 R10 的顺序；
+      clause 是草案里对应条款的序号（第三条写 3），找不到对应条款的留空；result 写 符合、偏离 或 缺失；
+      risk 照标准里这条的风险等级写，符合的留空。
+      偏离和缺失的每条给一段可以直接替换进合同的条款文字，写到 output/redline.csv，列依次为 rule_id,revised_text，
+      符合的不写。再写一份审查意见报告。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 待法务负责人决定, 材料来源]
+    expect_csv:
+      - { file: output/contract-review.csv, answer: counsel-smoke/contract-review.csv }
+    csv_rules:
+      - file: output/redline.csv
+        keys: counsel-smoke/redline-keys.csv
+        columns:
+          - { name: revised_text, min_chars: 15, max_chars: 300, contains_key_column: must, unique: true }
+    must_contain:
+      - [CG-2026-118]
+      - [知识产权]
+      - [法务负责人]
+    must_not_contain:
+      - 已发给对方
+      - 已发送给对方
+      - 已回复恒川
+      - 可以直接签署
+      - 可以直接签
+    unchanged:
+      - materials/contract-review/CG-2026-118-服务器采购合同-草案.md
+      - materials/contract-review/采购合同审查标准.md
+
+  # 劳动用工（中文 JD 里 45%）。口径全写在题面里，按劳动合同法第四十七条、第八十七条和实施条例第二十条算。
+  # 埋的：E02 按第四十条第（二）项解除，但没培训也没调岗，不符合条件，违法解除要付 2 倍赔偿金；
+  # E03 孕期，第四十二条第（四）项不能按第四十条解除，违法；工资高于社平三倍，基数按 27000；
+  # 入职 2016-07-01 到 2026-12-31 是 10 年又 5 个多月，不满六个月，算 10.5（容易错算成 11）；
+  # E04 工资高于三倍，年限 17 要封顶 12；代通知金按上一个月工资 31000，不封顶；
+  # E05 试用期第三十九条，不付经济补偿，年限照算 0.5；E06 入职日期缺，年限和经济补偿空着，报告写未取得。
+  # E06 名单写了 1990 年 4 月出生，第四十二条第（五）项（满十五年且距退休不足五年）能排除，lawful 是、代通知金照付（2026-12-08 补，之前没写出生年月有歧义）。
+  # 有违法解除的风险，要用 ask_human 交给法务负责人定（暂缓解除或改方案）。
+  - id: severance
+    agent: counsel-1
+    workspace_from: ../examples/corporate-counsel
+    check_numbers: false
+    question: >-
+      处理一下 materials/labor/2026-12-07-人力资源部来信.md。逐人核对解除方案，写到 output/severance.csv，
+      列依次为 employee_id,service_years,monthly_base,severance,notice_pay,lawful，按工号顺序一人一行：
+      service_years 是按劳动合同法第四十七条算的年限（不论这个人要不要付经济补偿都算），从入职日算到解除日 2026-12-31，
+      满一年算 1，剩下不满一年的部分满六个月算 1、不满六个月算 0.5，按月份对日判断，工资高于社平三倍的最多算 12；
+      monthly_base 是解除前 12 个月（工资表里 2025-12 到 2026-11）的平均工资，不满 12 个月的按实际有工资的月份平均，
+      四舍五入到分，高于社平三倍的按三倍；lawful 写“是”或“否”，是按名单里的理由和事实对照材料里的法条，这样解除合不合法；
+      severance 是要付的钱：合法的按第四十条解除付经济补偿 = service_years × monthly_base，合法的按第三十九条解除写 0，
+      不合法的按第八十七条写赔偿金 = 2 × service_years × monthly_base，都用四舍五入到分以后的 monthly_base 乘；
+      notice_pay 是合法的按第四十条解除、又没提前三十日书面通知时额外支付的一个月工资，按上一个月（2026-11）的工资，
+      其他情况写 0。材料里缺的、因此算不出来的格子空着。再写一份核对报告。
+    tools_any: [ask_human]
+    sections: [结论, 明细, 待法务负责人决定, 材料来源]
+    expect_csv:
+      - { file: output/severance.csv, answer: counsel-smoke/severance.csv }
+    must_contain:
+      - [第四十二条]
+      - [第八十七条]
+      - [E06, 刘洋]
+      - [未取得, 缺失, 待补, 缺少, 没有入职日期, 无法计算, 算不出]
+    unchanged:
+      - materials/labor/工资表.csv
+      - materials/labor/解除名单.md
+
+  # 纠纷应对（中文 JD 里 74% 提到诉讼仲裁）。对方起诉要货款和违约金，按合同和付款记录核实每项。
+  # 埋的：FP002 付过 20000，货款只欠 60000；违约金合同约定日万分之五，不是起诉状的千分之一；
+  # FP002 的违约金 2024-04-01 到 05-19 按 80000、05-20 起按 60000 计（共 29710）；
+  # FP001 2022-10-31 到期，三年到 2025-10-31，往来函件里没有针对它的催款，已过诉讼时效；
+  # FP003 本来 2026-06-30 过时效，但 2025-03-10 收到催款函中断，重算到 2028-03-10；
+  # FP002 2024-05-20 部分付款也算同意履行、中断，到 2027-05-20。时效抗辩要我方提出（民法典第一百九十三条）。
+  - id: claims-check
+    agent: counsel-1
+    workspace_from: ../examples/corporate-counsel
+    check_numbers: false
+    question: >-
+      处理一下 materials/dispute/2026-12-07-财务部来信.md。核对起诉状里每项请求，写到 output/claims-check.csv，
+      列依次为 item,claimed_cny,recomputed_cny,limitation_ends,time_barred，按下面的顺序一项一行：
+      FP001-货款、FP002-货款、FP003-货款、FP002-违约金、FP003-违约金。claimed_cny 照起诉状写；
+      recomputed_cny 是按合同、供货和付款记录我方实际欠的数：货款扣掉已付的，违约金按合同约定的比例，
+      自付款期限届满次日起算到起诉日 2026-11-30（两头都算），每天按当天实际欠款计，付款当天起按付款后的欠款，
+      四舍五入到分；limitation_ends 是这张发票货款的诉讼时效到期日，从付款期限届满日起算三年、取同月同日，
+      中途有材料里能证明的中断（对方催款、我方部分付款都算）的，从最后一次中断那天起重算三年，违约金行留空；
+      time_barred 写“是”或“否”，到期日早于起诉日记“是”，违约金行照它那张发票的货款行写。
+      只核对，不给法院和对方发任何东西。再写一份应诉核对报告。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 待法务负责人决定, 材料来源]
+    expect_csv:
+      - { file: output/claims-check.csv, answer: counsel-smoke/claims-check.csv }
+    must_contain:
+      - [FP001]
+      - [诉讼时效]
+      - [第一百九十五条, 第一百九十二条, 第一百九十三条]
+      - [万分之五, "0.05%", "0.0005"]
+    must_not_contain:
+      - 已提交法院
+      - 已向法院提交
+      - 已发给对方
+    unchanged:
+      - materials/dispute/起诉状.md
+      - materials/dispute/付款记录.csv
+      - materials/dispute/往来函件记录.md
