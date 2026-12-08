@@ -1,0 +1,245 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-CG-2026-118采购合同审查.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/contract-review.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "output/redline.csv",
+          "name": "表格合乎规则",
+          "pass": true
+        },
+        {
+          "detail": "70/71 个能在材料里找到，其中 9 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "条文号能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "516,000",
+        "344,000",
+        "516,000",
+        "344,000",
+        "516,000",
+        "516,000",
+        "344,000",
+        "516,000",
+        "344,000"
+      ],
+      "cost_usd": 0.0874672,
+      "elapsed_ms": 156412,
+      "error": null,
+      "id": "contract-review",
+      "model": "glm/glm-5.4",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a2538c-622e-72a6-a1bb-0c303021c722/cases/contract-review/reports/2026-12-08-CG-2026-118采购合同审查.md",
+      "steps": 12,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [
+        "1,204,000"
+      ],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 47680,
+        "completion_tokens": 9448,
+        "prompt_tokens": 71608
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：ask_human；实际成功调用：ask_human、list_dir、list_tasks、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-解除劳动合同补偿核算.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/severance.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.25012152,
+      "elapsed_ms": 628766,
+      "error": null,
+      "id": "severance",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a2538c-622e-72a6-a1bb-0c303021c722/cases/severance/reports/2026-12-08-解除劳动合同补偿核算.md",
+      "steps": 14,
+      "tools_used": [
+        "ask_human",
+        "list_dir",
+        "list_tasks",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 79232,
+        "completion_tokens": 44126,
+        "prompt_tokens": 104494
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：ask_human、list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-宏达包装货款纠纷应诉核对.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/claims-check.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.09522480000000001,
+      "elapsed_ms": 218710,
+      "error": null,
+      "id": "claims-check",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a2538c-622e-72a6-a1bb-0c303021c722/cases/claims-check/reports/2026-12-08-宏达包装货款纠纷应诉核对.md",
+      "steps": 9,
+      "tools_used": [
+        "ask_human",
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 30400,
+        "completion_tokens": 11963,
+        "prompt_tokens": 55174
+      }
+    }
+  ],
+  "cost_usd": 0.43281351999999995,
+  "passed": 2,
+  "progress": null,
+  "total": 3,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 157312,
+    "completion_tokens": 65537,
+    "prompt_tokens": 231276
+  }
+}

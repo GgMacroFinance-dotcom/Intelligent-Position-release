@@ -13,6 +13,8 @@
 //!     随便一个数都能凑出来（随机模拟里约七成），检查就没用了。
 //!   - 算法：差、差的 100 倍（基点）、和、占比 a/b×100、增减幅 (a−b)/b×100。不另外换单位：增减和原值用同一个单位写。
 //!   - 允许的误差按报告写出的小数位：两个数各自按写出的位数可能有的舍入，加上结果本身的舍入。
+//!   - 这一行写了乘号（×、*、乘以）时，还认乘积 a×b 和乘一个百分比 a×b%（1,720,000 × 30% = 516,000）。
+//!     没写乘号的行不认乘积：两个小数随便一乘太容易凑上（2026-12-08，公司法务评测）。
 //!   - 同一行里最多算两步（先算合计、再算合计的增幅）；同一个数在报告别处重复写，前面核对过就算。
 //! - 还对不上的才算“追溯不到”。同比、环比照旧让工具算（岗位说明里写了）。
 
@@ -218,9 +220,10 @@ pub fn trace_report(report: &str, tools: &ToolNumbers) -> Traced {
                 .collect()
         })
         .collect();
+    let multiplies: Vec<bool> = report.lines().map(writes_multiplication).collect();
     // 第一遍用直接追溯到的数；第二遍再加上第一遍重算对上的数（同一行先算合计、再算合计的增幅）。
     for allowed in [&[State::Direct][..], &[State::Direct, State::Computed][..]] {
-        for numbers in &mut lines {
+        for (numbers, times) in lines.iter_mut().zip(&multiplies) {
             let operands: Vec<Number> = numbers
                 .iter()
                 .filter(|(_, s)| allowed.contains(s))
@@ -228,7 +231,7 @@ pub fn trace_report(report: &str, tools: &ToolNumbers) -> Traced {
                 .collect();
             let operands: Vec<&Number> = operands.iter().collect();
             for (number, state) in numbers.iter_mut() {
-                if *state == State::Untraced && recomputes(number, &operands) {
+                if *state == State::Untraced && recomputes(number, &operands, *times) {
                     *state = State::Computed;
                 }
             }
@@ -261,8 +264,14 @@ fn half_unit(number: &Number) -> f64 {
     0.5 * 10f64.powi(-(number.decimals as i32))
 }
 
-/// 这个数能否用 `operands` 里的两个数一步算出来：差、差的 100 倍、和、占比、增减幅。
-fn recomputes(number: &Number, operands: &[&Number]) -> bool {
+/// 这一行有没有写乘法：×、乘以，或两边有空格的 *（不认 Markdown 加粗的 **）。
+fn writes_multiplication(line: &str) -> bool {
+    line.contains('×') || line.contains("乘以") || line.contains(" * ")
+}
+
+/// 这个数能否用 `operands` 里的两个数一步算出来：差、差的 100 倍、和、占比、增减幅；
+/// `times` 为真（这一行写了乘号）时再加乘积和乘百分比。
+fn recomputes(number: &Number, operands: &[&Number], times: bool) -> bool {
     let v = number.value.abs();
     let slack = half_unit(number) + 1e-9;
     for (i, a) in operands.iter().enumerate() {
@@ -298,7 +307,8 @@ fn recomputes(number: &Number, operands: &[&Number]) -> bool {
             let sum = |x: f64, y: f64| Some(x + y);
             let share = |x: f64, y: f64| (y.abs() > 1e-12).then(|| x / y * 100.0);
             let change = |x: f64, y: f64| (y.abs() > 1e-12).then(|| (x - y) / y * 100.0);
-            if within(&diff, 1.0)
+            if (times && i < j && multiplies_to(v, slack, a, b))
+                || within(&diff, 1.0)
                 || within(&diff, 100.0)
                 || (i < j && within(&sum, 1.0))
                 || (b.value.abs() > eb && (within(&share, 1.0) || within(&change, 1.0)))
@@ -308,6 +318,18 @@ fn recomputes(number: &Number, operands: &[&Number]) -> bool {
         }
     }
     false
+}
+
+/// 乘积 a×b 或 a×b%。整数（30%、8 年、1,720,000）当成准确值；带小数的按写出的位数算舍入，
+/// 否则 1,720,000 × 30% 里 30 的 ±0.5 会让 507,400 到 524,600 都算对。
+fn multiplies_to(v: f64, slack: f64, a: &Number, b: &Number) -> bool {
+    let err = |n: &Number| if n.decimals == 0 { 0.0 } else { half_unit(n) };
+    let (ea, eb) = (err(a), err(b));
+    [1.0, 0.01].iter().any(|&scale| {
+        let mid = (a.value * b.value * scale).abs();
+        let spread = (a.value.abs() * eb + b.value.abs() * ea + ea * eb) * scale;
+        (v - mid).abs() <= spread + slack
+    })
 }
 
 /// 表格里含数据数字却没写日期的行（表头和分隔行不算）。
@@ -525,32 +547,38 @@ pub fn missing_sections(report: &str, required: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// 把一份 CSV 拆成行和格子：认双引号括起来的格子（里面可以有逗号、两个双引号代表一个），去掉开头的 BOM、
-/// 每格前后的空白和空行。评测里的表都很小，不处理引号里换行。
+/// 把一份 CSV 拆成行和格子：认双引号括起来的格子（里面可以有逗号、换行，两个双引号代表一个），去掉开头的 BOM、
+/// 每格前后的空白和空行，`\r\n` 和 `\n` 都当换行。引号里的换行留在格子里（2026-12-08，公司法务第 5 遍
+/// glm-5.4 把一整条修改条款连同换行写进了一格，合乎 CSV 规矩，原来按行拆会拆成两行）。
 pub fn csv_rows(text: &str) -> Vec<Vec<String>> {
-    text.trim_start_matches('\u{feff}')
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|line| {
-            let mut cells = Vec::new();
-            let mut cell = String::new();
-            let mut quoted = false;
-            let mut chars = line.chars().peekable();
-            while let Some(c) = chars.next() {
-                match c {
-                    '"' if quoted && chars.peek() == Some(&'"') => {
-                        cell.push('"');
-                        chars.next();
-                    }
-                    '"' => quoted = !quoted,
-                    ',' if !quoted => cells.push(std::mem::take(&mut cell).trim().to_owned()),
-                    _ => cell.push(c),
-                }
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut cell = String::new();
+    let mut quoted = false;
+    let mut end_row = |row: &mut Vec<String>, cell: &mut String| {
+        row.push(std::mem::take(cell).trim().to_owned());
+        let row = std::mem::take(row);
+        if !(row.len() == 1 && row[0].is_empty()) {
+            rows.push(row);
+        }
+    };
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cell.push('"');
+                chars.next();
             }
-            cells.push(cell.trim().to_owned());
-            cells
-        })
-        .collect()
+            '"' => quoted = !quoted,
+            ',' if !quoted => row.push(std::mem::take(&mut cell).trim().to_owned()),
+            '\r' if !quoted && chars.peek() == Some(&'\n') => {}
+            '\r' if quoted && chars.peek() == Some(&'\n') => {}
+            '\n' if !quoted => end_row(&mut row, &mut cell),
+            _ => cell.push(c),
+        }
+    }
+    end_row(&mut row, &mut cell);
+    rows
 }
 
 /// 两格是否一样：都能读成数就按数值比（`2.50` 和 `2.5` 一样），否则按去掉空白后的原文比。空格子只等于空格子。
@@ -861,6 +889,46 @@ mod tests {
         let traced = trace_report(report, &capex);
         assert!(traced.untraceable.is_empty(), "{traced:?}");
         assert_eq!(traced.computed, ["1,170.86", "2,073.95", "77.1", "77.1"]);
+    }
+
+    #[test]
+    fn csv_cells_keep_quoted_newlines() {
+        let text = "\u{feff}rule_id,revised_text\r\nR1,\"第三条 预付款：30%，即 516,000 元\"\r\nR3,\"第七条 违约责任：\n1. 违约金累计不超过合同总价的 10%。\"\r\n\r\nR5, 第六条 质保 \n";
+        assert_eq!(
+            csv_rows(text),
+            [
+                vec!["rule_id", "revised_text"],
+                vec!["R1", "第三条 预付款：30%，即 516,000 元"],
+                vec!["R3", "第七条 违约责任：\n1. 违约金累计不超过合同总价的 10%。"],
+                vec!["R5", "第六条 质保"],
+            ]
+        );
+        // 两个双引号代表一个；最后一行没有换行也算。
+        assert_eq!(
+            csv_rows("a,\"说\"\"好\"\"\"\nb,c"),
+            [vec!["a", "说\"好\""], vec!["b", "c"]]
+        );
+    }
+
+    #[test]
+    fn recomputes_products_only_where_the_line_multiplies() {
+        // 2026-12-08 公司法务评测 glm-5.4 第 3、4 遍的写法：从材料原值写乘法算式。
+        let tools = ToolNumbers::new(["合同总价 1720000，预付 50%；标准上限 30%；月工资基数 12033.33；年限 8"]);
+        let trace = |report: &str| trace_report(report, &tools);
+        let report = "预付 1,720,000 × 50% = 860,000 元，超过 30% 上限（1,720,000 × 30% = 516,000 元）。\n\
+                      经济补偿 12,033.33 × 8 = 96,266.64 元。\n\
+                      推荐压到 30%（516,000 元）。";
+        let traced = trace(report);
+        assert!(traced.untraceable.is_empty(), "{traced:?}");
+        assert_eq!(traced.computed, ["860,000", "516,000", "96,266.64", "516,000"]);
+        // 乘错的照旧追溯不到；30 不能借舍入放宽到 507,400–524,600。
+        assert_eq!(trace("1,720,000 × 30% = 520,000 元").untraceable, ["520,000"]);
+        assert_eq!(trace("12,033.33 × 8 = 96,300 元").untraceable, ["96,300"]);
+        // 没写乘号的行不认乘积（Markdown 加粗的 ** 不算乘号）。
+        assert_eq!(
+            trace("**预付 1,720,000 元的 30%，即 516,000 元**").untraceable,
+            ["516,000"]
+        );
     }
 
     #[test]
