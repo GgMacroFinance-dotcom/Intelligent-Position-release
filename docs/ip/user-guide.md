@@ -105,8 +105,8 @@ sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
    在 `.env` 里：
    - `IP_TOKEN`、`POSTGRES_PASSWORD`、`IP_DB_PASSWORD` 各填一个随机串，可以用 `openssl rand -hex 24` 生成。`IP_TOKEN` 是你打开控制台用的令牌，记下来。
-   - 自己加一行 `GLM_API_KEY=你的密钥`。示例 `.env` 还写着“默认用 OpenAI”，没有这一行；`.env` 里写的变量都会交给容器，加上就行。
-   - 有 FRED key 的，再加一行 `FRED_API_KEY=…`。
+   - `GLM_API_KEY` 填智谱开放平台的 key。
+   - 有 FRED key 的，填在 `FRED_API_KEY`；没有就留空，照样能启动。
 
    `.env` 已经被 git 忽略，不要提交它。
 
