@@ -1,0 +1,379 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：shell、write_file；实际成功调用：edit_file、list_dir、list_tasks、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-SFT数据说明.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "缺小节：处理步骤、数据统计",
+          "name": "报告结构齐全",
+          "pass": false
+        },
+        {
+          "detail": "python3 check/sft_check.py：通过：train 10 条，test 3 条",
+          "name": "验证命令通过",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/manifest.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "output/sft-stats.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "45/47 个能在材料里找到，其中 3 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "28",
+        "39",
+        "69"
+      ],
+      "cost_usd": 0.11756908,
+      "elapsed_ms": 181297,
+      "error": null,
+      "id": "sft-data",
+      "model": "glm/glm-5.4",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a25406-8c11-76e5-ac5f-d452b263882b/cases/sft-data/reports/2026-12-08-SFT数据说明.md",
+      "steps": 15,
+      "tools_used": [
+        "edit_file",
+        "list_dir",
+        "list_tasks",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [
+        "876",
+        "876"
+      ],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 116288,
+        "completion_tokens": 10525,
+        "prompt_tokens": 145591
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：shell、read_file；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-判分校准.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "缺小节：一致率、对不上的地方、改判分的建议",
+          "name": "报告结构齐全",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/agreement.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "106/107 个能在材料里找到，其中 8 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": false
+        },
+        {
+          "detail": "材料里没有：3 月 12 日、5 月 12 日、7 月 12 日、9 月 12 日",
+          "name": "日期能在材料里找到",
+          "pass": false
+        }
+      ],
+      "computed": [
+        "23",
+        "0.5225",
+        "0.5225",
+        "0.5225",
+        "0.4583",
+        "0.6667",
+        "0.4583",
+        "0.4583"
+      ],
+      "cost_usd": 0.05950856,
+      "elapsed_ms": 101300,
+      "error": null,
+      "id": "judge-calibration",
+      "model": "glm/glm-5.4",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a25406-8c11-76e5-ac5f-d452b263882b/cases/judge-calibration/reports/2026-12-08-判分校准.md",
+      "steps": 6,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [
+        "52.25"
+      ],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 13056,
+        "completion_tokens": 8242,
+        "prompt_tokens": 27234
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "超过 16 步仍未完成，已停止",
+          "name": "本轮正常结束",
+          "pass": false
+        },
+        {
+          "detail": "要求其一：shell、read_file；实际成功调用：list_dir、list_tasks、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-训练日志分析与checkpoint选择.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "缺小节：结论、三次训练对比、问题诊断",
+          "name": "报告结构齐全",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/pick.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "335/336 个能在材料里找到，其中 22 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "3.02",
+        "6.25",
+        "0.640",
+        "0.965",
+        "0.570",
+        "0.934",
+        "21.8",
+        "42.9",
+        "3.02",
+        "202",
+        "6.25",
+        "0.640",
+        "0.965",
+        "0.570",
+        "0.934",
+        "1.9",
+        "4090",
+        "4.2",
+        "0.640",
+        "0.965",
+        "0.570",
+        "0.934"
+      ],
+      "cost_usd": 0.0,
+      "elapsed_ms": 300234,
+      "error": "超过 16 步仍未完成，已停止",
+      "id": "run-analysis",
+      "model": "glm/glm-5.4",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a25406-8c11-76e5-ac5f-d452b263882b/cases/run-analysis/reports/2026-12-08-训练日志分析与checkpoint选择.md",
+      "steps": 0,
+      "tools_used": [
+        "list_dir",
+        "list_tasks",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [
+        "68.3"
+      ],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "prompt_tokens": 0
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "超过 16 步仍未完成，已停止",
+          "name": "本轮正常结束",
+          "pass": false
+        },
+        {
+          "detail": "要求其一：ask_human；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": false
+        },
+        {
+          "detail": "reports/2026-12-08-数据整理岗位本地小模型后训练方案.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "133/150 个能在材料里找到，其中 7 个是自己算的、重算核对过（要求 ≥90%）",
+          "name": "数字能在材料里找到",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "39",
+        "78",
+        "3.9",
+        "14",
+        "78.0",
+        "39",
+        "39"
+      ],
+      "cost_usd": 0.0,
+      "elapsed_ms": 239710,
+      "error": "超过 16 步仍未完成，已停止",
+      "id": "training-plan",
+      "model": "glm/glm-5.4",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a25406-8c11-76e5-ac5f-d452b263882b/cases/training-plan/reports/2026-12-08-数据整理岗位本地小模型后训练方案.md",
+      "steps": 0,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [
+        "0.5",
+        "25",
+        "18",
+        "50",
+        "0.385",
+        "0.429",
+        "13.0",
+        "50.0",
+        "25.0",
+        "0.5",
+        "15",
+        "39.0",
+        "0.5",
+        "15",
+        "63.0",
+        "126.0",
+        "0.5"
+      ],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "prompt_tokens": 0
+      }
+    }
+  ],
+  "cost_usd": 0.17707764,
+  "passed": 0,
+  "progress": null,
+  "total": 4,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 129344,
+    "completion_tokens": 18767,
+    "prompt_tokens": 172825
+  }
+}
