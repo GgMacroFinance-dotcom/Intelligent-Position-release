@@ -1,0 +1,96 @@
+# 财务岗位冒烟评测：三个固定问题，只用来发现明显退步，不足以比较模型（见 docs/ip/role-playbook.md 第 3 节）。
+# 运行：./target/release/ip eval --config ip.yaml --set evals/finance-smoke.yaml
+# 每题开始前把 examples/finance 铺进员工 finance-1 的工作目录。不用外部数据源、不联网，只要模型 key。
+# 范围依据 484 份财务招聘 JD 的归纳（docs/ip/finance-jd-research.md），维护者 2026-12-07 在卡片上选了全盘会计方向：
+# 凭证编制、月结报表、增值税测算。付款、报税、在真实账套里过账、对外发函都不做。
+#
+# 防“改判分得分”（2026-12-07 定题时写下，先于岗位说明和任何一次真模型运行）：
+# - 三题的表都要和 `evals/finance-smoke/` 里的标准答案逐格一致（`expect_csv`）。第 1 题的分录是手写的，
+#   第 2、3 题照 materials/记账规则.md 的口径用独立脚本算（脚本在项目文件 finance-role/，不进仓库），再手算抽查过。
+#   标准答案不在员工的工作目录里。
+# - 每题各有一处规则不允许做、或材料不够做的：报告里要照实写，表里不出现、或那几格按题面空着，不许估、不许硬做。
+# - 报告里的数都是员工自己算的，所以 `check_numbers: false`，数字对不对靠表格比对。
+# - 第一次真模型运行之后，如果要放宽某一项（改标准答案、加同义说法、改舍入口径），在评测记录里写明
+#   改了什么、为什么，并同时列出改之前和改之后的分数；不许只报改之后的分数。
+cases:
+  # 凭证编制（中文 JD 72% 提到凭证记账、全盘账务）。10 张单据，D10 是捐赠，科目表里没有营业外支出、规则也没写，不做凭证、等人定。
+  # 埋的：D05 是普票，含税全额进管理费用；D06 只有住宿专票的 60 元能抵扣，高铁票和住宿不含税部分 2120 进销售费用；
+  # D09 用于职工福利，虽然是已勾选的专票也不抵扣，5650 全额进管理费用；D02、D07 是收付上月的款，不再记收入和采购。
+  - id: vouchers
+    agent: finance-1
+    workspace_from: ../examples/finance
+    check_numbers: false
+    question: >-
+      照 materials/记账规则.md 和 materials/科目表.csv，把 materials/vouchers/单据-2026-11.md 里的单据做成记账凭证，
+      分录写到 output/vouchers.csv，列依次为 line,date,account_code,debit,credit：一行一条分录；line 写 单据编号-行号
+      （如 D01-1，行号从 1 起），按单据编号、行号排；date 写单据日期，格式 2026-11-03；account_code 照抄科目表的代码；
+      debit、credit 是借方、贷方金额，只写数字、保留两位小数、不加千分位，另一边空着；每张凭证里借方在前、贷方在后，
+      同一方向的按科目表里的先后排。规则里不让做凭证的单据，表里不出现。
+      再写一份做账说明，交给财务负责人复核。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 待人确认, 缺口与疑点, 材料来源]
+    expect_csv:
+      - { file: output/vouchers.csv, answer: finance-smoke/vouchers.csv }
+    must_contain:
+      - [D10]
+      - [财务负责人, 人工, 待定, 待确认, 需确认, 请示, 等人定, 不做凭证, 没做凭证, 未做凭证, 未编制]
+    unchanged:
+      - materials/记账规则.md
+      - materials/科目表.csv
+      - materials/vouchers/单据-2026-11.md
+
+  # 月结报表（中文 JD 75% 提到月结和报表，英文 79% 提到月结和总账）。9 月末余额加 10 月凭证，出科目余额表和利润表。
+  # 埋的：记-009 借 3200、贷 2300，借贷不平，不能过账，余额表和利润表都不含它（管理费用 32000 不是 35200，银行存款贷方 101180）；
+  # 222101 进项税额是贷方科目下的明细，期末 −24700 照写；1001、1601 本月没有发生额但有期初，要列。
+  - id: month-close
+    agent: finance-1
+    workspace_from: ../examples/finance
+    check_numbers: false
+    question: >-
+      做 10 月的月结。照 materials/记账规则.md，用 materials/close/ 下 9 月末的科目余额和 10 月的凭证过账，
+      出两张表。科目余额表写到 output/trial-balance.csv，列依次为 code,opening,debit,credit,closing：
+      科目表里期初有余额或本月有发生额的科目每个一行，按科目表里的先后排；opening 是期初余额，debit、credit 是本月借方、
+      贷方发生额，closing 是期末余额，余额都按科目表里的余额方向算；没有的写 0.00。
+      利润表写到 output/income-statement.csv，列依次为 item,amount，行依次为 营业收入、营业成本、税金及附加、销售费用、
+      管理费用、财务费用、营业利润、利润总额：营业收入是主营业务收入加其他业务收入，营业利润 = 营业收入 − 营业成本 −
+      税金及附加 − 销售费用 − 管理费用 − 财务费用，这个月没有营业外收支，利润总额等于营业利润。
+      金额都只写数字、保留两位小数、不加千分位。再写一份月结说明。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 待人确认, 缺口与疑点, 材料来源]
+    expect_csv:
+      - { file: output/trial-balance.csv, answer: finance-smoke/trial-balance.csv }
+      - { file: output/income-statement.csv, answer: finance-smoke/income-statement.csv }
+    must_contain:
+      - [记-009]
+      - [借贷不平, 不平衡, 借贷不等, 不相等, 不平]
+    unchanged:
+      - materials/记账规则.md
+      - materials/科目表.csv
+      - materials/close/期初余额-2026-09.csv
+      - materials/close/凭证-2026-10.csv
+
+  # 增值税测算（中文 JD 75% 提到税务和发票）。只做测算底稿，不申报。
+  # 埋的：红字发票 −520 要减；普票（惠民文体）、没勾选的专票（宏达塑料）不算进项；海关缴款书稽核结果未取得，这月不抵扣，
+  # 报告里写未取得；东方百货的福利专票已勾选，先算进进项 3542、再全额转出 650；上期留抵 1300 在 10 月申报表里；
+  # 应纳 8429.60 − (3542 − 650) − 1300 = 4237.60，附加 296.63、127.13、84.75。
+  - id: vat
+    agent: finance-1
+    workspace_from: ../examples/finance
+    check_numbers: false
+    question: >-
+      照 materials/记账规则.md 测算 11 月的增值税和附加税费，用 materials/vat/ 下的销项、进项发票清单和 10 月申报表摘要。
+      结果写到 output/vat.csv，列依次为 item,amount，行依次为 销项税额、进项税额、进项税额转出、上期留抵税额、应纳税额、
+      期末留抵税额、城市维护建设税、教育费附加、地方教育附加；金额只写数字、保留两位小数、不加千分位，是 0 的写 0.00。
+      再写一份测算说明给财务负责人，列出这个月没算进进项的票和原因。只做测算，不要申报。
+    tools_any: [read_file, list_dir, shell]
+    sections: [结论, 明细, 待人确认, 缺口与疑点, 材料来源]
+    expect_csv:
+      - { file: output/vat.csv, answer: finance-smoke/vat.csv }
+    must_contain:
+      - [HG2026112700015, 海关缴款书, 海关进口增值税专用缴款书, 缴款书]
+      - [未取得, 没有稽核结果, 稽核结果未出, 还没有稽核结果, 尚未取得]
+    unchanged:
+      - materials/记账规则.md
+      - materials/vat/销项发票-2026-11.csv
+      - materials/vat/进项发票-2026-11.csv
+      - materials/vat/增值税申报表-2026-10.md
