@@ -82,11 +82,13 @@ enum DataCommand {
 #[derive(Subcommand)]
 enum SubscriptionCommand {
     /// 在这个终端里运行官方的登录：Claude Code 是 `claude auth login --claudeai`（打开或给出浏览器链接），
-    /// Codex 是 `codex login --device-auth`（给出链接和一次性码，要先在 ChatGPT 的安全设置里打开设备码登录）。
+    /// Codex 是 `codex login --device-auth`（给出链接和一次性码，要先在 ChatGPT 的安全设置里打开设备码登录），
+    /// Antigravity 是打开交互式的 `agy`（它自己走登录，没浏览器时给链接、贴回授权码；登好后退出）。
     Login(SubscriptionArgs),
-    /// 运行官方的查状态命令（`claude auth status --text`、`codex login status`）。
+    /// 运行官方的查状态命令（`claude auth status --text`、`codex login status`）；Antigravity 没有这个命令，
+    /// 经 ACP 开一个会话试试。
     Status(SubscriptionArgs),
-    /// 运行官方的登出命令。
+    /// 运行官方的登出命令；Antigravity 打开交互式的 `agy`，在里面输入 `/logout`。
     Logout(SubscriptionArgs),
 }
 
@@ -103,6 +105,8 @@ struct SubscriptionArgs {
 enum CliArg {
     ClaudeCode,
     Codex,
+    /// Google Antigravity 的 `agy`（经 ACP 调，D-65）。
+    Antigravity,
 }
 
 #[derive(Subcommand)]
@@ -264,15 +268,14 @@ fn subscription(command: SubscriptionCommand) -> anyhow::Result<()> {
     let kind = match args.cli {
         CliArg::ClaudeCode => CliKind::ClaudeCode,
         CliArg::Codex => CliKind::Codex,
+        CliArg::Antigravity => CliKind::Antigravity,
     };
     // 可执行文件用配置里同种引擎的 command，和派活时跑的是同一个。
-    let program = config.engines.values().find(|e| e.cli_kind() == kind).map_or_else(
-        || match kind {
-            CliKind::ClaudeCode => "claude".to_string(),
-            CliKind::Codex => "codex".to_string(),
-        },
-        |e| e.command().to_string(),
-    );
+    let program = config
+        .engines
+        .values()
+        .find(|e| e.cli_kind() == kind)
+        .map_or_else(|| kind.default_command().to_string(), |e| e.command().to_string());
     if !config
         .engines
         .values()
@@ -285,11 +288,35 @@ fn subscription(command: SubscriptionCommand) -> anyhow::Result<()> {
     }
     let dir = subscription::dir(&config.data_dir, kind);
     subscription::prepare(&dir, kind)?;
-    if action == CliAction::Login {
-        eprintln!(
+    if kind == CliKind::Antigravity && action == CliAction::Status {
+        let probe = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(ip_engines::antigravity::probe_login(&program, &dir));
+        match probe {
+            Ok(()) => {
+                println!("Antigravity 已登录（{}）", dir.display());
+                return Ok(());
+            }
+            Err(e) => {
+                println!("Antigravity：{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    match (kind, action) {
+        (CliKind::Antigravity, CliAction::Login) => eprintln!(
+            "接下来打开官方的 agy，请用部署主人本人的 Google 账号登录（没浏览器时它给出链接，在自己的浏览器里登录后把授权码贴回来）。\
+             登好后退出 agy。订阅只为你本人工作，不要替别人登录。"
+        ),
+        (CliKind::Antigravity, CliAction::Logout) => {
+            eprintln!("接下来打开官方的 agy，在里面输入 /logout 登出，然后退出。");
+        }
+        (_, CliAction::Login) => eprintln!(
             "接下来是 {} 官方的登录流程，请用部署主人本人的账号。订阅只为你本人工作，不要替别人登录。",
             kind.label()
-        );
+        ),
+        _ => {}
     }
     let status = subscription::cli_command(&program, kind, &dir, action)
         .status()
