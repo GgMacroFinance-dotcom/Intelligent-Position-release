@@ -2601,7 +2601,8 @@ mod tests {
         }
     }
 
-    /// 2026-12-08 公司法务四遍合同审查的报告，判分认了乘法算式以后都能追溯（第 3、4 遍原来卡在 516,000）。
+    /// 2026-12-08 公司法务合同审查的报告，判分认了乘法算式以后前五遍都能追溯（第 1、3、4 遍原来卡在 516,000；
+    /// 第 6 遍条号写成 7.1、7.2，是员工的错，照旧追溯不到）。
     #[test]
     fn counsel_smoke_2026_12_08_reports_rescored() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
@@ -2612,7 +2613,15 @@ mod tests {
         let texts = workspace::read_texts(&seed.join(case.sources.as_ref().unwrap()));
         let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
         let runs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/ip/evals/2026-12-08-counsel-smoke");
-        for run in ["run1", "run2", "run3", "run4"] {
+        // 修改条款：第 5 遍 R3 那格引号里换了行，判分认引号里的换行以后合乎规则（2026-12-08）。
+        let rules = &case.csv_rules[0];
+        let keys = std::fs::read_to_string(dir.join(&rules.keys)).unwrap();
+        for run in ["run1", "run2", "run3", "run4", "run5", "run6"] {
+            let redline = std::fs::read_to_string(runs.join(run).join("contract-review/output/redline.csv")).unwrap();
+            let bad = checks::csv_rule_violations(&redline, &keys, &rules.columns);
+            assert!(bad.is_empty(), "{run}：{bad:?}");
+        }
+        for run in ["run1", "run2", "run3", "run4", "run5"] {
             let reports = runs.join(run).join("contract-review/reports");
             let report = std::fs::read_dir(&reports)
                 .unwrap()

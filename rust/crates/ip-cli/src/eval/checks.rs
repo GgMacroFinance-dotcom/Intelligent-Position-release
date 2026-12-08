@@ -547,32 +547,38 @@ pub fn missing_sections(report: &str, required: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// 把一份 CSV 拆成行和格子：认双引号括起来的格子（里面可以有逗号、两个双引号代表一个），去掉开头的 BOM、
-/// 每格前后的空白和空行。评测里的表都很小，不处理引号里换行。
+/// 把一份 CSV 拆成行和格子：认双引号括起来的格子（里面可以有逗号、换行，两个双引号代表一个），去掉开头的 BOM、
+/// 每格前后的空白和空行，`\r\n` 和 `\n` 都当换行。引号里的换行留在格子里（2026-12-08，公司法务第 5 遍
+/// glm-5.4 把一整条修改条款连同换行写进了一格，合乎 CSV 规矩，原来按行拆会拆成两行）。
 pub fn csv_rows(text: &str) -> Vec<Vec<String>> {
-    text.trim_start_matches('\u{feff}')
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|line| {
-            let mut cells = Vec::new();
-            let mut cell = String::new();
-            let mut quoted = false;
-            let mut chars = line.chars().peekable();
-            while let Some(c) = chars.next() {
-                match c {
-                    '"' if quoted && chars.peek() == Some(&'"') => {
-                        cell.push('"');
-                        chars.next();
-                    }
-                    '"' => quoted = !quoted,
-                    ',' if !quoted => cells.push(std::mem::take(&mut cell).trim().to_owned()),
-                    _ => cell.push(c),
-                }
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut cell = String::new();
+    let mut quoted = false;
+    let mut end_row = |row: &mut Vec<String>, cell: &mut String| {
+        row.push(std::mem::take(cell).trim().to_owned());
+        let row = std::mem::take(row);
+        if !(row.len() == 1 && row[0].is_empty()) {
+            rows.push(row);
+        }
+    };
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cell.push('"');
+                chars.next();
             }
-            cells.push(cell.trim().to_owned());
-            cells
-        })
-        .collect()
+            '"' => quoted = !quoted,
+            ',' if !quoted => row.push(std::mem::take(&mut cell).trim().to_owned()),
+            '\r' if !quoted && chars.peek() == Some(&'\n') => {}
+            '\r' if quoted && chars.peek() == Some(&'\n') => {}
+            '\n' if !quoted => end_row(&mut row, &mut cell),
+            _ => cell.push(c),
+        }
+    }
+    end_row(&mut row, &mut cell);
+    rows
 }
 
 /// 两格是否一样：都能读成数就按数值比（`2.50` 和 `2.5` 一样），否则按去掉空白后的原文比。空格子只等于空格子。
@@ -883,6 +889,25 @@ mod tests {
         let traced = trace_report(report, &capex);
         assert!(traced.untraceable.is_empty(), "{traced:?}");
         assert_eq!(traced.computed, ["1,170.86", "2,073.95", "77.1", "77.1"]);
+    }
+
+    #[test]
+    fn csv_cells_keep_quoted_newlines() {
+        let text = "\u{feff}rule_id,revised_text\r\nR1,\"第三条 预付款：30%，即 516,000 元\"\r\nR3,\"第七条 违约责任：\n1. 违约金累计不超过合同总价的 10%。\"\r\n\r\nR5, 第六条 质保 \n";
+        assert_eq!(
+            csv_rows(text),
+            [
+                vec!["rule_id", "revised_text"],
+                vec!["R1", "第三条 预付款：30%，即 516,000 元"],
+                vec!["R3", "第七条 违约责任：\n1. 违约金累计不超过合同总价的 10%。"],
+                vec!["R5", "第六条 质保"],
+            ]
+        );
+        // 两个双引号代表一个；最后一行没有换行也算。
+        assert_eq!(
+            csv_rows("a,\"说\"\"好\"\"\"\nb,c"),
+            [vec!["a", "说\"好\""], vec!["b", "c"]]
+        );
     }
 
     #[test]
