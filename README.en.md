@@ -35,7 +35,7 @@ What it is **not**: there is no hosted service to sign up for, no published crat
 
 ## Quick start
 
-You need Linux, Rust 1.85+, Node.js 18.17+ (for the data tools in `macro-mcp/`), PostgreSQL 14+ (no extensions) and bubblewrap. To run everything in containers instead, see [Docker deployment](docs/ip/deploy-docker.md) (Chinese).
+You need Linux, Rust 1.85+, Node.js 18.17+ (for the data tools in `macro-mcp/`), PostgreSQL 14+ (no extensions) and bubblewrap. To run everything in containers instead, see [Docker deployment](docs/ip/deploy-docker.md) (Chinese). Once it is running, the [user guide](docs/ip/user-guide.md) (Chinese) covers day-to-day use: the console, decision cards, giving agents files, phones and Slack, and changing roles and rules.
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
