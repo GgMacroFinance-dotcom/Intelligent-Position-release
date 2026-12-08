@@ -3,9 +3,9 @@
 //! 一个对话在一个岗位下提炼一份，结果存进 `memory_thread_summaries`。这里只负责提炼；
 //! 把多份摘要合并成岗位记忆摘要是阶段二。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use ip_core::{AgentId, Author, Body, Message, Role, RoleId};
+use ip_core::{AgentId, Author, Body, Message, Role, RoleId, ThreadId};
 use ip_models::{ChatMessage, ChatRequest, StreamEvent, Usage};
 use ip_store::{MemoryStatus, ThreadMemory, ThreadSummary};
 
@@ -13,7 +13,8 @@ use super::MemoryConfig;
 use super::redact::redact;
 use crate::{RuntimeError, Shared};
 
-/// 一次最多看多少个凉下来的对话（新的在前）。处理完的会记在内存里，下一轮看一眼就跳过。
+/// 一次最多看多少个凉下来的对话（新的在前）。处理完的会记在内存里，下一轮看一眼就跳过；
+/// 内存里也只留最近一轮扫到的这些（见 [`forget_unscanned`]）。
 const SCAN_LIMIT: usize = 1_000;
 /// 读一个对话时最多取最近多少条消息。
 const MESSAGE_LIMIT: usize = 2_000;
@@ -78,6 +79,7 @@ pub(crate) async fn run_pass(shared: &Shared, now_ms: i64) -> Result<PassReport,
         .store
         .threads_last_active_between(from, until, SCAN_LIMIT)
         .await?;
+    forget_unscanned(shared, &threads);
     // 预算不够的岗位这一轮都不用再看。
     let mut out_of_budget: BTreeSet<RoleId> = BTreeSet::new();
 
@@ -168,7 +170,17 @@ pub(crate) async fn run_pass(shared: &Shared, now_ms: i64) -> Result<PassReport,
     Ok(report)
 }
 
-fn seen(shared: &Shared) -> std::sync::MutexGuard<'_, std::collections::HashMap<ip_core::ThreadId, i64>> {
+/// “已看过”表里只留这一轮扫到的对话，表的大小不超过 [`SCAN_LIMIT`]。
+///
+/// 没扫到的对话要么超出了 `max_age_days`、以后不会再扫到；要么又热起来了，凉下来时最后一条消息的
+/// 时间已经变了，旧记录本来就用不上；要么排在 `SCAN_LIMIT` 之外，以后扫到时多读几次存储，
+/// 已经提炼过的仍会被 `due` 拦住，不会重复调模型。所以删掉不改变结果，只省内存。
+fn forget_unscanned(shared: &Shared, threads: &[ThreadSummary]) {
+    let scanned: HashSet<&ThreadId> = threads.iter().map(|t| &t.thread_id).collect();
+    seen(shared).retain(|id, _| scanned.contains(id));
+}
+
+fn seen(shared: &Shared) -> std::sync::MutexGuard<'_, std::collections::HashMap<ThreadId, i64>> {
     shared.memory_seen.lock().unwrap_or_else(|p| p.into_inner())
 }
 
