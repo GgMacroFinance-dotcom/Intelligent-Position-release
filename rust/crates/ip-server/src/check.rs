@@ -476,6 +476,14 @@ async fn check_subscription(role: &str, engine: &ip_engines::EngineConfig, data_
         );
         return;
     }
+    // `agy` 没有查状态的命令：经 ACP 开一个会话试试（D-65）。
+    if kind == ip_engines::CliKind::Antigravity {
+        match ip_engines::antigravity::probe_login(engine.command(), &dir).await {
+            Ok(()) => r.push(Status::Ok, item, "已登录；只为部署主人工作".to_string()),
+            Err(e) => r.push(Status::Fail, item, format!("{e}：{login}")),
+        }
+        return;
+    }
     // 和派活时一样只给 PATH、HOME 和配置目录。
     let mut status = subscription::cli_command(engine.command(), kind, &dir, CliAction::Status);
     status.env_clear().env(kind.dir_env(), &dir);

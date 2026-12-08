@@ -361,6 +361,9 @@ impl App {
                 ip_engines::EngineConfig::ClaudeCode(c) => {
                     ip_engines::ClaudeCodeEngine::new(c.clone(), auth, home_root)
                 }
+                ip_engines::EngineConfig::Antigravity(c) => {
+                    ip_engines::AntigravityEngine::new(c.clone(), auth, home_root)
+                }
             };
             tracing::info!(role = %role, engine = ec.label(), subscription = ec.auth() == ip_engines::AuthMode::Subscription, "岗位使用外部引擎");
             engines.insert(role.clone(), engine);

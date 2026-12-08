@@ -177,7 +177,7 @@ pub(crate) async fn drive(
 }
 
 /// 丢掉时整组终止进程（超时的那条路径自己也会杀，重复杀一次没事）。
-struct GroupGuard(Option<i32>);
+pub(crate) struct GroupGuard(pub(crate) Option<i32>);
 
 impl Drop for GroupGuard {
     fn drop(&mut self) {
@@ -188,7 +188,7 @@ impl Drop for GroupGuard {
 }
 
 /// 读完 stderr，只留末尾。
-async fn tail(mut stderr: tokio::process::ChildStderr) -> String {
+pub(crate) async fn tail(mut stderr: tokio::process::ChildStderr) -> String {
     let mut buf = Vec::new();
     let _ = stderr.read_to_end(&mut buf).await;
     let start = buf.len().saturating_sub(MAX_STDERR);

@@ -632,6 +632,15 @@ data_sources:
 #     auth: subscription
 # subscriptions:
 #   owner_ids: ["slack:U012ABCDEF"]   # 主人在外部渠道里的身份，写法 <渠道>:<用户 id>
+#
+# Google Antigravity（见 docs/ip/m2-spec.md D-65）：ip 经 Agent Client Protocol 调官方的 agy acp，只能用订阅。
+# 先在主机上运行 `ip subscription login antigravity --config ip.yaml`（打开 agy，用你自己的 Google 账号登录后退出）。
+# engines:
+#   researcher:
+#     kind: antigravity
+#     auth: subscription
+#     access: workspace-write        # read-only | workspace-write；agy 的权限请求按它和工作目录自动答
+#     network: false                 # 是否放行联网抓取
 
 # 外部 MCP 服务器：工具以 mcp__<名字>__<工具> 出现在员工的工具列表里。有两种接法：
 #   url      远程服务器（Streamable HTTP）。必须是 https，只有本机地址可以用 http；
