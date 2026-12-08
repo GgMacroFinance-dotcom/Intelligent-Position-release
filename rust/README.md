@@ -11,7 +11,7 @@ cd rust
 docker run -d --name ip-pg -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17
 export IP_DATABASE_URL=postgres://postgres:ip@127.0.0.1:5432/postgres   # 第一次启动时自己建 schema ip 和表
 cp ip.example.yaml ip.yaml                         # 改岗位、员工、模型端点
-export OPENAI_API_KEY=...                          # 模型；密钥只放环境变量
+export GLM_API_KEY=...                             # 模型（默认智谱 glm-5.4，换回 OpenAI 见 ip.example.yaml）；密钥只放环境变量
 export WHICHAPI_API_KEY=...                        # 可选：FRED 数据经 WhichAPI 取，见 ../macro-mcp/README.md
 cargo run --release -p ip-cli -- serve --config ip.yaml   # 默认监听 127.0.0.1:7878
 curl http://127.0.0.1:7878/healthz
