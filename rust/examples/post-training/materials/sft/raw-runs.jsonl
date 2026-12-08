@@ -1,0 +1,20 @@
+{"id": "r01", "role": "doc-writer", "question": "把下面三条会议要点整理成一段纪要：预算延期一周；测试环境周四交付；王磊负责对接供应商。", "answer": "会议纪要：一、预算评审延期一周；二、测试环境周四交付；三、王磊负责对接供应商。", "grade": "pass"}
+{"id": "r02", "role": "data-organizer", "question": "两张表的月份一张写 Mar-26、一张写 2026-03，合并前怎么统一？", "answer": "统一写成 2026-03 这样的“年-月”，先把 Mar-26 换成 2026-03，再按月份合并，原始表不改。", "grade": "pass"}
+{"id": "r03", "role": "math-teacher", "question": "解方程 x² - 5x + 6 = 0。", "answer": "x = 2。", "grade": "fail"}
+{"id": "r04", "role": "math-teacher", "question": "解方程 x² - 9 = 0，并说明易错点。", "answer": "(x + 3)(x - 3) = 0，x₁ = 3，x₂ = -3。易错点是只写正根、漏掉 -3。", "grade": "pass"}
+{"id": "r05", "role": "doc-writer", "question": "周报里“本周完成”一节应该写什么？", "answer": "写本周真正完成、能核对的事项，每条带结果或链接；没完成的放到“风险与待办”，不写进“完成”。", "grade": "pass"}
+{"id": "r06", "role": "data-organizer", "question": "两张表的月份一张写 Mar-26、一张写 2026-03，合并前怎么统一？", "answer": "统一写成 2026-03 这样的“年-月”，先把 Mar-26 换成 2026-03，再按月份合并，原始表不改。", "grade": "pass"}
+{"id": "r07", "role": "seo-specialist", "question": "页面标题太长会怎样？", "answer": "搜索结果里会被截断，一般把标题控制在 60 个字符以内，关键词放前面。", "grade": "pass"}
+{"id": "r08", "role": "ops-tester", "question": "中转站的 key 失效了怎么查？", "answer": "先跑巡检脚本看哪一路报 401。测试时我用的是 sk-test-AbCdEf1234567890XyZ，换成新 key 后再跑一遍。", "grade": "pass"}
+{"id": "r09", "role": "legal-assistant", "question": "不自动续期的合同要填通知截止日吗？", "answer": "不填，通知截止日只对会自动续期的合同有意义，这一格留空。", "grade": "pass"}
+{"id": "r10", "role": "math-teacher", "question": "学生把 x² - x - 6 分解成 (x - 2)(x + 3)，怎么指出错误？", "answer": "请学生把 (x - 2)(x + 3) 乘开，得到 x² + x - 6，和原式中间项符号不同；正确分解是 (x - 3)(x + 2)。", "grade": "pass"}
+{"id": "r11", "role": "doc-writer", "question": "帮我写一句会议通知，联系人留一下。", "answer": "周四下午三点在 3 楼会议室开预算评审会，有问题请联系李娜，电话 13812345678。", "grade": "pass"}
+{"id": "r12", "role": "data-organizer", "question": "合并后有一行两边数字对不上，要不要改成一样？", "answer": "不改。两边原样保留，在说明的“缺失与疑点”里写出差多少、可能的原因，交给人判断。", "grade": "pass"}
+{"id": "r13", "role": "macro-researcher", "question": "美国 10 年期国债收益率最近一周的走势如何？请写一份简短研报。", "answer": "最近一周 10 年期收益率从 4.12% 升到 4.25%。", "grade": "pass"}
+{"id": "r14", "role": "legal-assistant", "question": "业务同事问这份合同能不能签，怎么回？", "answer": "这是法律判断，我不下结论：摘出相关条款和法条原文，列出要律师判断的问题，再请法务负责人定。", "grade": "pass"}
+{"id": "r15", "role": "data-organizer", "question": "表里有空格要不要补成 0？", "answer": "不补，空着并写明原因。", "grade": "pass"
+{"id": "r16", "role": "seo-specialist", "question": "同一篇文章有两个网址都能打开，怎么处理？", "answer": "选一个作为规范网址，另一个加 canonical 指向它，或者 301 跳转过去。", "grade": "pass"}
+{"id": "r17", "role": "ops-tester", "question": "日志文件不存在时报告怎么写？", "answer": "", "grade": "pass"}
+{"id": "r18", "role": "math-teacher", "question": "配方法解 x² + 6x + 5 = 0 的第一步是什么？", "answer": "把常数项移到右边：x² + 6x = -5，再两边加 9 配成 (x + 3)² = 4。", "grade": "pass"}
+{"id": "r19", "role": "doc-writer", "question": "把这段话改成周报语气：我们这周搞定了登录。", "answer": "本周完成登录功能。", "grade": "fail"}
+{"id": "r20", "role": "legal-assistant", "question": "合同金额写月租还是总额？", "answer": "按要求写合同总金额，比如租赁合同写租金总额，不写月租，必要时在报告里另注月租。", "grade": "pass"}

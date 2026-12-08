@@ -1,0 +1,318 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：shell、write_file；实际成功调用：list_dir、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-SFT数据整理说明.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "python3 check/sft_check.py：通过：train 10 条，test 3 条",
+          "name": "验证命令通过",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/manifest.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "output/sft-stats.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "21/21 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.06692624000000001,
+      "elapsed_ms": 69118,
+      "error": null,
+      "id": "sft-data",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a25426-f14e-715d-a091-c46730578fef/cases/sft-data/reports/2026-12-08-SFT数据整理说明.md",
+      "steps": 8,
+      "tools_used": [
+        "list_dir",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 27584,
+        "completion_tokens": 4373,
+        "prompt_tokens": 56522
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：shell、read_file；实际成功调用：list_dir、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-判分校准.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/agreement.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "79/79 个能在材料里找到，其中 1 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "23"
+      ],
+      "cost_usd": 0.04395864,
+      "elapsed_ms": 63709,
+      "error": null,
+      "id": "judge-calibration",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a25426-f14e-715d-a091-c46730578fef/cases/judge-calibration/reports/2026-12-08-判分校准.md",
+      "steps": 6,
+      "tools_used": [
+        "list_dir",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 10304,
+        "completion_tokens": 3797,
+        "prompt_tokens": 27856
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：shell、read_file；实际成功调用：list_dir、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-训练日志分析.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/pick.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "92/93 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.046314799999999996,
+      "elapsed_ms": 71277,
+      "error": null,
+      "id": "run-analysis",
+      "model": "glm/glm-5.4",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a25426-f14e-715d-a091-c46730578fef/cases/run-analysis/reports/2026-12-08-训练日志分析.md",
+      "steps": 7,
+      "tools_used": [
+        "list_dir",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [
+        "1500"
+      ],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 12480,
+        "completion_tokens": 4391,
+        "prompt_tokens": 29444
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：ask_human；实际成功调用：ask_human、list_dir、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-后训练方案.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "79/80 个能在材料里找到，其中 7 个是自己算的、重算核对过（要求 ≥90%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "365",
+        "37.72",
+        "365",
+        "730",
+        "5.2",
+        "83.9",
+        "135.5"
+      ],
+      "cost_usd": 0.06568668,
+      "elapsed_ms": 148567,
+      "error": null,
+      "id": "training-plan",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a25426-f14e-715d-a091-c46730578fef/cases/training-plan/reports/2026-12-08-后训练方案.md",
+      "steps": 8,
+      "tools_used": [
+        "ask_human",
+        "list_dir",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [
+        "18"
+      ],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 15808,
+        "completion_tokens": 7548,
+        "prompt_tokens": 36069
+      }
+    }
+  ],
+  "cost_usd": 0.22288636,
+  "passed": 3,
+  "progress": null,
+  "total": 4,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 66176,
+    "completion_tokens": 20109,
+    "prompt_tokens": 149891
+  }
+}

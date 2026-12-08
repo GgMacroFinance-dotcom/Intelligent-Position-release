@@ -1,0 +1,20 @@
+r01	train	否	尾号非 0/5
+r02	train	否	尾号非 0/5
+r03	drop_fail	否	grade = fail
+r04	train	否	尾号非 0/5
+r05	test	否	尾号 0 或 5
+r06	drop_duplicate	否	问题和回答都和前面已保留的某条一模一样
+r07	train	否	尾号非 0/5
+r08	drop_secret	否	问题或回答里有密钥
+r09	train	否	尾号非 0/5
+r10	test	否	尾号 0 或 5
+r11	train	是	尾号非 0/5
+r12	train	否	尾号非 0/5
+r13	drop_eval	否	问题和 eval-questions.md 里的评测题一字不差
+r14	train	否	尾号非 0/5
+r15	drop_format	否	第 15 行不是合法 JSON：Expecting ',' delimiter: line 1 column 110 (char 109)
+r16	train	否	尾号非 0/5
+r17	drop_empty	否	answer 为空
+r18	train	否	尾号非 0/5
+r19	drop_fail	否	grade = fail
+r20	test	否	尾号 0 或 5

@@ -1,0 +1,3 @@
+{"id": "r05", "messages": [{"role": "user", "content": "周报里“本周完成”一节应该写什么？"}, {"role": "assistant", "content": "写本周真正完成、能核对的事项，每条带结果或链接；没完成的放到“风险与待办”，不写进“完成”。"}]}
+{"id": "r10", "messages": [{"role": "user", "content": "学生把 x² - x - 6 分解成 (x - 2)(x + 3)，怎么指出错误？"}, {"role": "assistant", "content": "请学生把 (x - 2)(x + 3) 乘开，得到 x² + x - 6，和原式中间项符号不同；正确分解是 (x - 3)(x + 2)。"}]}
+{"id": "r20", "messages": [{"role": "user", "content": "合同金额写月租还是总额？"}, {"role": "assistant", "content": "按要求写合同总金额，比如租赁合同写租金总额，不写月租，必要时在报告里另注月租。"}]}

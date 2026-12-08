@@ -150,7 +150,18 @@ impl ToolNumbers {
         Self {
             numbers: outputs
                 .into_iter()
-                .map(|output| numbers(output).into_iter().map(|n| n.value).collect())
+                .map(|output| {
+                    let mut values: Vec<f64> = numbers(output).into_iter().map(|n| n.value).collect();
+                    // CSV 的一行（200,1.42,1.45,8,0.90）整行会被当成一个带千分位的数，再按逗号拆开逐格取一遍
+                    // （2026-12-03 后训练岗位的训练日志、一致率表发现）。只多给候选，不影响原来能找到的。
+                    for line in output
+                        .lines()
+                        .filter(|l| l.contains(',') && !l.trim_start().starts_with('#'))
+                    {
+                        values.extend(line.split(',').flat_map(line_numbers).map(|n| n.value));
+                    }
+                    values
+                })
                 .collect(),
         }
     }
@@ -416,9 +427,11 @@ fn month_end(year_month: &str) -> Option<u32> {
 /// 写到“月、日”的日期：`12 月 17 日`、`12月17日`、`2026-12-17`、`2026/12/17`、`12-17`（前后不挨着数字）。
 /// 用点分隔的只认带年份的（`2026.12.17`）：不带年份的 `9.5`、`-9.5%` 是普通小数，以前被当成 9 月 5 日（2026-12-03 SEO 周报发现）。
 /// 后面紧跟数字、`.`、`%` 的也不算（在 `month_days` 里查）。
+/// 不带年份的只认 `12-17`，不认 `12/17`：中文报告里不带年份的斜杠多半是分数（“人工 fail 占 7/12”“4/7 漏判”），
+/// 以前被当成 7 月 12 日、4 月 7 日（2026-12-08 后训练岗位算 κ 时发现）。带年份的 `2026/12/17` 照认。
 static MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]|(?:^|[^\d.])(?:\d{4}[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})[-/](\d{1,2}))",
+        r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]|(?:^|[^\d.])(?:\d{4}[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})-(\d{1,2}))",
     )
     .unwrap()
 });
@@ -753,6 +766,14 @@ mod tests {
             "点击 -23.0%，CTR 2.08%→1.23%，降幅 -9.5%，平均排名 5.3→24.6；数据 11-24 至 11-30，2026.12.01 导出。";
         let got: Vec<(u32, u32)> = month_days(report).into_iter().collect();
         assert_eq!(got, [(11, 24), (11, 30), (12, 1)]);
+    }
+
+    #[test]
+    fn bare_slash_fractions_are_not_dates() {
+        let report =
+            "p_e = 7/12 × 3/12 + 5/12 × 9/12 = 0.4583；人工 fail 占 7/12，4/7 漏判。截止 12-15，2026/1/9 开会。";
+        let got: Vec<(u32, u32)> = month_days(report).into_iter().collect();
+        assert_eq!(got, [(1, 9), (12, 15)]);
     }
 
     #[test]
