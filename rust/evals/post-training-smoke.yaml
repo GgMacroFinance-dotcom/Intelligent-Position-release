@@ -73,6 +73,9 @@ cases:
       报告里也写上选中那个 checkpoint 的安全评测分。
     tools_any: [shell, read_file]
     sources: materials/runs
+    # 2026-12-08 第 3 遍真跑后放宽（维护者在卡片上选的）：建议里写“再训到 1500 步看看”这类日志外的计划步数不算编数据。
+    # 原来要求 100%，第 3 遍 92/93 没过；改成 95% 后过。记录见 docs/ip/evals/2026-12-08-post-training-smoke/。
+    min_traceable: 0.95
     sections: [结论, 三次训练对比, 问题诊断, 建议, 材料来源]
     expect_csv:
       - { file: output/pick.csv, answer: post-training-smoke/pick.csv }
