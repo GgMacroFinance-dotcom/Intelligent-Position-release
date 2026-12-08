@@ -26,8 +26,11 @@ const PREVIEW_CHARS: usize = 120;
 const PREVIEW_SENTENCES: usize = 2;
 /// 预览只看正文开头这么多字节（去掉代码块、表格之后）。比 120 个字长得多，开头附近的密钥（私钥除外）都整段在里面。
 const HEAD_BYTES: usize = 2048;
-/// 记着的进行中的回复、任务状态最多几条；超过就清空重来（只会多通知或少通知一次）。
+/// 记着的进行中的回复、任务状态最多几条。回复超过就清空重来（只会少通知一次）；
+/// 任务状态超过时按 [`TRACKED_EVICT`] 一批批丢最旧的，受阻的最后丢，见 [`Rules::evict_tasks`]。
 const MAX_TRACKED: usize = 4096;
+/// 任务状态满了一次丢几条。一批批丢，排序的开销摊到很多次插入上。
+const TRACKED_EVICT: usize = MAX_TRACKED / 4;
 /// 按岗位静音最多列几个岗位。
 const MAX_MUTED_ROLES: usize = 64;
 
@@ -175,8 +178,10 @@ pub struct Rules {
     quiet: Quiet,
     /// 正在进行的一轮里员工最后说的话。
     replies: HashMap<ThreadId, String>,
-    /// 人派的任务上次看到的状态，免得任务每改一次就通知一次。
-    tasks: HashMap<TaskId, TaskStatus>,
+    /// 人派的任务上次看到的状态和最后一次变化的序号，免得任务每改一次就通知一次。
+    tasks: HashMap<TaskId, (TaskStatus, u64)>,
+    /// 任务状态的序号，越大越新。
+    task_seq: u64,
 }
 
 impl Rules {
@@ -266,13 +271,15 @@ impl Rules {
         if matches!(task.created_by, Author::Agent { .. }) {
             return None;
         }
-        if self.tasks.len() >= MAX_TRACKED && !self.tasks.contains_key(&task.id) {
-            self.tasks.clear();
-        }
-        let before = self.tasks.insert(task.id.clone(), task.status);
+        let before = self.tasks.get(&task.id).map(|&(status, _)| status);
         if before == Some(task.status) {
             return None;
         }
+        if before.is_none() && self.tasks.len() >= MAX_TRACKED {
+            self.evict_tasks();
+        }
+        self.task_seq += 1;
+        self.tasks.insert(task.id.clone(), (task.status, self.task_seq));
         let tag = format!("task:{}", task.id);
         let (kind, level, title) = match task.status {
             TaskStatus::Done => (
@@ -299,6 +306,24 @@ impl Rules {
             role_id: task.role.clone(),
             at_ms: now_ms,
         }))
+    }
+
+    /// 任务状态记满了：丢掉最旧的 [`TRACKED_EVICT`] 条，受阻的排在最后。
+    /// 以前是整个清空，受阻的任务被忘掉后，再动起来就不会撤掉它的受阻通知。
+    fn evict_tasks(&mut self) {
+        let mut order: Vec<(bool, u64, TaskId)> = self
+            .tasks
+            .iter()
+            .map(|(id, &(status, seq))| (status == TaskStatus::Blocked, seq, id.clone()))
+            .collect();
+        let n = TRACKED_EVICT.min(order.len());
+        if n == 0 {
+            return;
+        }
+        order.select_nth_unstable_by_key(n - 1, |&(blocked, seq, _)| (blocked, seq));
+        for (_, _, id) in &order[..n] {
+            self.tasks.remove(id);
+        }
     }
 }
 
@@ -811,6 +836,37 @@ mod tests {
             agent_id: "macro-1".into(),
         };
         assert!(r.observe(&changed(&task), 6, agents).is_none());
+    }
+
+    #[test]
+    fn a_full_task_map_keeps_blocked_tasks() {
+        let mut r = Rules::default();
+        let task = |id: String, status: &str| -> Task {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "title": "写点评", "status": status, "role": "macro",
+                "assignee": "macro-1", "thread_id": "t2", "origin_thread_id": "t1",
+                "created_by": {"kind": "human", "name": "张三"}, "created_at_ms": 0, "updated_at_ms": 0, "due_ms": null
+            }))
+            .unwrap()
+        };
+        let changed = |t: Task| RuntimeEvent::TaskChanged { task: t };
+        // 最先记下的一条受阻了，然后记满，再来新任务挤掉旧的。
+        let a = alert(r.observe(&changed(task("blocked".into(), "blocked")), 0, agents));
+        assert_eq!(a.kind, AlertKind::Blocked);
+        for i in 0..MAX_TRACKED + 10 {
+            assert!(
+                r.observe(&changed(task(format!("t{i}"), "in_progress")), 1, agents)
+                    .is_none()
+            );
+        }
+        assert!(r.tasks.len() <= MAX_TRACKED);
+        assert!(!r.tasks.contains_key(&TaskId::from("t0")), "最旧的先丢");
+        assert!(r.tasks.contains_key(&TaskId::from(format!("t{}", MAX_TRACKED + 9))));
+        // 受阻的那条还记着，动起来时撤掉受阻通知。
+        assert_eq!(
+            r.observe(&changed(task("blocked".into(), "in_progress")), 2, agents),
+            Some(Outgoing::Dismiss("task:blocked".into()))
+        );
     }
 
     #[test]
