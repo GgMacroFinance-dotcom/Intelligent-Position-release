@@ -404,10 +404,12 @@ fn month_end(year_month: &str) -> Option<u32> {
 /// 标题行里没出现的必需小节。
 /// 写到“月、日”的日期：`12 月 17 日`、`12月17日`、`2026-12-17`、`2026/12/17`、`12-17`（前后不挨着数字）。
 /// 用点分隔的只认带年份的（`2026.12.17`）：不带年份的 `9.5`、`-9.5%` 是普通小数，以前被当成 9 月 5 日（2026-12-03 SEO 周报发现）。
-/// 后面紧跟数字、`.`、`%` 的也不算；不带年份、前后挨着算式符号的（`7/12 × 3/12`）是分数，也不算（都在 `month_days` 里查）。
+/// 后面紧跟数字、`.`、`%` 的也不算（在 `month_days` 里查）。
+/// 不带年份的只认 `12-17`，不认 `12/17`：中文报告里不带年份的斜杠多半是分数（“人工 fail 占 7/12”“4/7 漏判”），
+/// 以前被当成 7 月 12 日、4 月 7 日（2026-12-08 后训练岗位算 κ 时发现）。带年份的 `2026/12/17` 照认。
 static MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]|(?:^|[^\d.])(?:\d{4}[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})[-/](\d{1,2}))",
+        r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]|(?:^|[^\d.])(?:\d{4}[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})-(\d{1,2}))",
     )
     .unwrap()
 });
@@ -419,16 +421,6 @@ fn month_days(text: &str) -> std::collections::BTreeSet<(u32, u32)> {
         let end = c.get(0).map_or(0, |m| m.end());
         if c.get(1).is_none() && text[end..].starts_with(|ch: char| ch.is_ascii_digit() || ch == '.' || ch == '%') {
             continue;
-        }
-        // 不带年份的 `7/12`、`3-12`，前后（隔着空格）挨着算式符号的是分数或算式，不是日期：
-        // `p_e = 7/12 × 3/12 + 5/12 × 9/12`（2026-12-08 后训练岗位算 κ 时发现，以前被当成 7 月 12 日、3 月 12 日）。
-        if let (Some(m), Some(d)) = (c.get(5), c.get(6)) {
-            const OPS: [char; 10] = ['×', '*', '÷', '=', '+', '−', '/', '(', ')', '≈'];
-            let before = text[..m.start()].trim_end().chars().next_back();
-            let after = text[d.end()..].trim_start().chars().next();
-            if before.is_some_and(|ch| OPS.contains(&ch)) || after.is_some_and(|ch| OPS.contains(&ch)) {
-                continue;
-            }
         }
         let pairs = [(1, 2), (3, 4), (5, 6)];
         let Some((m, d)) = pairs
@@ -749,8 +741,9 @@ mod tests {
     }
 
     #[test]
-    fn fractions_next_to_operators_are_not_dates() {
-        let report = "p_e = 7/12 × 3/12 + 5/12 × 9/12 = 0.4583；召回 3 / 7。截止 12/15，会议 1/9 开。";
+    fn bare_slash_fractions_are_not_dates() {
+        let report =
+            "p_e = 7/12 × 3/12 + 5/12 × 9/12 = 0.4583；人工 fail 占 7/12，4/7 漏判。截止 12-15，2026/1/9 开会。";
         let got: Vec<(u32, u32)> = month_days(report).into_iter().collect();
         assert_eq!(got, [(1, 9), (12, 15)]);
     }
