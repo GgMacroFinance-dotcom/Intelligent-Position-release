@@ -35,6 +35,8 @@
    cp deploy/env.example .env
    ```
 
+   至少要填 `IP_TOKEN`、`POSTGRES_PASSWORD`、`IP_DB_PASSWORD`，以及模型的 key：示例配置默认所有岗位用智谱 GLM，填 `GLM_API_KEY`。FRED 的 key（`FRED_API_KEY`）可选，没有也能启动。每一项怎么填见文件里的注释。
+
    要用 Codex 的话，在 `.env` 里写 `INSTALL_CODEX=true`，构建时会把 Codex 装进镜像。
 
 3. **构建**：
@@ -194,7 +196,7 @@ TCMS 的镜像默认从 `main` 构建。`.env` 里的 `TCMS_REF` 可以换成分
 sudo chown -R 10001 /srv/my-project
 ```
 
-**用 stdio 启动的 MCP 服务器**（`mcp_servers` 里写 `command` 的那种）：命令在容器里执行，镜像里要有它的运行环境。镜像里装了 Node.js（Debian trixie 自带的 20），并带着仓库里的 `macro-mcp/`，放在 `/srv/macro-mcp`。示例配置的 `mcp_servers.macro` 写的是 `../macro-mcp/bin/whichapi-macro.js`，容器的工作目录是 `/srv/ip`，正好指到它，不用改，也不用挂东西。FRED 数据要 WhichAPI 的 key：在 `.env` 里填 `WHICHAPI_API_KEY`，再取消 `ip.yaml` 里 `env_from` 那一行的注释。`.env` 里的变量 ip 都能读到，但不会整个交给 MCP 子进程：子进程只带 `PATH`、`HOME` 等几个基本变量，加上 `ip.yaml` 里 `env_inherit`、`env_from` 写明的。
+**用 stdio 启动的 MCP 服务器**（`mcp_servers` 里写 `command` 的那种）：命令在容器里执行，镜像里要有它的运行环境。镜像里装了 Node.js（Debian trixie 自带的 20），并带着仓库里的 `macro-mcp/`，放在 `/srv/macro-mcp`。示例配置的 `mcp_servers.macro` 写的是 `../macro-mcp/bin/whichapi-macro.js`，容器的工作目录是 `/srv/ip`，正好指到它，不用改，也不用挂东西。FRED 数据用你自己的 FRED key：在 `.env` 里填 `FRED_API_KEY`（没有时可选填 `WHICHAPI_API_KEY` 经 WhichAPI 托管服务取），示例配置的 `env_inherit` 已经写了这两个变量，`ip.yaml` 不用改。`.env` 里的变量 ip 都能读到，但不会整个交给 MCP 子进程：子进程只带 `PATH`、`HOME` 等几个基本变量，加上 `ip.yaml` 里 `env_inherit`、`env_from` 写明的。
 
 别的 stdio 服务器要挂代码进来，比如：
 
