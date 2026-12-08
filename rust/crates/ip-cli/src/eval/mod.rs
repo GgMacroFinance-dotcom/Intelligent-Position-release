@@ -2601,6 +2601,30 @@ mod tests {
         }
     }
 
+    /// 2026-12-08 公司法务四遍合同审查的报告，判分认了乘法算式以后都能追溯（第 3、4 遍原来卡在 516,000）。
+    #[test]
+    fn counsel_smoke_2026_12_08_reports_rescored() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals");
+        let set: EvalSet =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("counsel-smoke.yaml")).unwrap()).unwrap();
+        let case = set.cases.iter().find(|c| c.id == "contract-review").unwrap();
+        let seed = dir.join(case.workspace_from.as_ref().unwrap());
+        let texts = workspace::read_texts(&seed.join(case.sources.as_ref().unwrap()));
+        let tools = checks::ToolNumbers::new(texts.iter().map(String::as_str));
+        let runs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/ip/evals/2026-12-08-counsel-smoke");
+        for run in ["run1", "run2", "run3", "run4"] {
+            let reports = runs.join(run).join("contract-review/reports");
+            let report = std::fs::read_dir(&reports)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.extension().is_some_and(|e| e == "md"))
+                .unwrap();
+            let traced = checks::trace_report(&std::fs::read_to_string(report).unwrap(), &tools);
+            assert!(traced.untraceable.is_empty(), "{run}：{:?}", traced.untraceable);
+        }
+    }
+
     /// 比较模型用的评测集 10 到 20 题（backlog B-2），冒烟的两题原样包含在里面。
     #[test]
     fn macro_set_contains_the_smoke_cases() {
