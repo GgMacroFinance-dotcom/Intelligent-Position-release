@@ -1,0 +1,80 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-10月月结说明.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/trial-balance.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "output/income-statement.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.09269252000000001,
+      "elapsed_ms": 150833,
+      "error": null,
+      "id": "month-close",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a253f8-64aa-7262-ba9a-f59b4791c343/cases/month-close/reports/2026-12-08-10月月结说明.md",
+      "steps": 9,
+      "tools_used": [
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 52032,
+        "completion_tokens": 11325,
+        "prompt_tokens": 72985
+      }
+    }
+  ],
+  "cost_usd": 0.09269252000000001,
+  "passed": 1,
+  "progress": null,
+  "total": 1,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 52032,
+    "completion_tokens": 11325,
+    "prompt_tokens": 72985
+  }
+}
