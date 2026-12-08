@@ -46,7 +46,7 @@ WebSocket 接口在 `/ws`。发一条消息：
 `/mcp` 是给 Codex 这类外部引擎用的 MCP 服务端（Streamable HTTP），开放的是组织工具、本岗位的数据工具和外部 MCP 工具，不含 shell 和文件工具。
 它只认运行时为每一轮签发的令牌（`Runtime::grant_turn`），不认上面的访问令牌。另有本机 `Host` 白名单（`localhost`、`127.0.0.1`、`[::1]`），用来挡 DNS rebinding；它查的是请求里写的主机名，不是连接从哪来。`/mcp` 和控制台共用一个监听端口，能不能从别的机器连到它，取决于监听地址、端口发布和反向代理：默认监听 `127.0.0.1`，Docker 部署只把端口发布到宿主机的本机地址。对外监听或加反向代理时，不要把 `/mcp` 转发出去。详见[《M2 规格》](../docs/ip/m2-spec.md) D-17 到 D-19。
 
-启动前可以先检查配置：`ip check --config ip.yaml` 逐项检查模型端点的 key、工具沙箱、数据源、MCP 服务器、外部引擎（Codex、Claude Code）、Slack 令牌和团队上下文能不能用，有失败时退出码为 1。它不发消息、不调模型。用真实账号验收的步骤见[《M2 真实验收手册》](../docs/ip/m2-acceptance.md)。
+启动前可以先检查配置：`ip check --config ip.yaml` 逐项检查模型端点的 key、工具沙箱、数据源、MCP 服务器、外部引擎（Codex、Claude Code，用订阅的还查登录状态）、Slack 令牌和团队上下文能不能用，有失败时退出码为 1。它不发消息、不调模型。用真实账号验收的步骤见[《M2 真实验收手册》](../docs/ip/m2-acceptance.md)。
 
 质量评测：`ip eval --config ip.yaml --set evals/macro-smoke.yaml` 用真实模型跑评测集里的固定问题，每次用一个新的临时数据目录。
 检查项都用程序判定：本轮正常结束、调了取数工具、写了报告、报告里的数字能在工具结果里找到（允许四舍五入、单位换算和两数之差；报告自己算的涨跌幅、基点差、占比，用同一行写出的两个原值重算对上也算）、
@@ -207,6 +207,7 @@ docker compose up -d --build
 - [x] MCP 服务端：组织工具开放给外部引擎，每轮一个令牌
 - [x] 引擎接口和 Codex 引擎（先只给运维测试岗位）：`ip.yaml` 的 `engines` 按岗位配置；每轮起一个 `codex exec --json` 进程，同一对话用 `resume` 续接、只交新消息；超时整组终止；用量计入岗位预算。用假 codex 跑通了；真实 Codex 的验收见下面“真实验收：Codex”一条
 - [x] Claude Code 引擎（backlog E-6，`docs/ip/m2-spec.md` D-36）：`engines` 里写 `kind: claude_code`。每轮起一个 `claude -p --bare --restricted --output-format stream-json` 进程，同一对话用 `--resume` 续接、只交新消息，系统提示词放文件传；文件工具只能动工作目录，要人批准的一律拒绝，`allowed_tools` 预先放行命令；组织工具经 `/mcp` 回调，令牌从环境变量展开、不进参数；按 `usage` 和价格记账（不用续接时累计的 `total_cost_usd`）。和 Codex 共用进程管理。用本机 Claude Code 2.1.330 连假的模型接口核对过参数和输出格式，`ip serve` 里派任务、经 `/mcp` 交回、续接、放行和拒绝命令都走通；没用真的 Claude 模型跑过
+- [x] 用部署主人自己的订阅跑引擎（backlog E-17，`docs/ip/m2-spec.md` D-64）：引擎写 `auth: subscription`，主人在主机上用 `ip subscription login claude-code|codex --config ip.yaml` 走官方 CLI 自己的登录（`claude auth login`、`codex login --device-auth`），凭据由 CLI 存在 `<data_dir>/subscriptions/`，ip 不读不存；Claude Code 这时不加 `--bare`。订阅只为主人工作：控制台的人和 `subscriptions.owner_ids` 里的渠道身份发起的才跑，别人发起的（含派活链上游）直接失败。只用假 CLI 测过，没用真订阅跑过一轮
 - [x] Docker 部署：`rust/Dockerfile`、`docker-compose.yml`、`deploy/env.example`；镜像带 bubblewrap，可选带 Codex；以 uid 10001 运行，数据放命名卷，端口只绑本机。在容器里用假模型跑通了沙箱里的 shell，`ip check`、健康检查、令牌校验都测过；真实模型、Slack、Codex 和其他验收一起做。见[《用 Docker 部署》](../docs/ip/deploy-docker.md)
 - [x] Docker 部署的资源上限（backlog E-15 第一步）：`docker-compose.yml` 给容器整体设 `pids_limit`、`mem_limit`、`cpus`，可用 `.env` 覆盖；只用 `docker compose config` 校验过写法。这是容器整体的兜底
 - [x] 每条 shell 命令的资源上限（backlog E-15 第二步，PR #70）：沙箱里用 `prlimit` 限进程数、每个进程的内存、单个文件大小，`/tmp` 加 `--size`，`ip.yaml` 的 `sandbox.limits` 可调；`ip check` 在沙箱里读实际上限，报告是否生效。在 CI 的 Ubuntu runner 上用真的 bwrap 测过，没在 Docker 容器里跑过

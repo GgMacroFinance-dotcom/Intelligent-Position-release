@@ -615,11 +615,23 @@ data_sources:
 #     kind: claude_code
 #     command: claude                # 可执行文件
 #     # model: <模型名>              # 省略时用 Claude Code 的默认模型
-#     api_key_env: ANTHROPIC_API_KEY # 必填，密钥只放环境变量
+#     api_key_env: ANTHROPIC_API_KEY # 用 API key 时必填，密钥只放环境变量
 #     access: workspace-write        # read-only | workspace-write
 #     allowed_tools: ["Bash(cargo test:*)"]   # 预先放行的权限规则，原样交给 claude --allowedTools
 #     turn_timeout_secs: 1800
 #     # price: { input: 0, cached_input: 0, cache_write: 0, output: 0 }   # 美元 / 百万 token；设了 budget_per_day_usd 时必填
+#
+# 也可以用部署主人自己的 Claude 或 ChatGPT 订阅（见 docs/ip/m2-spec.md D-64）：把 api_key_env 换成 auth: subscription，
+# 再在主机上运行 `ip subscription login claude-code --config ip.yaml`（或 codex），走官方 CLI 自己的登录，ip 不经手凭据。
+# 按官方规定订阅只为主人本人工作：控制台的人和下面 owner_ids 里的渠道身份发起的才用订阅，别人发起的这一轮直接失败。
+# 用订阅时不写 price、岗位不设 budget_per_day_usd，max_concurrency 省略是 1、最多 2。
+# 给客户托管部署时，每个客户用自己的订阅登录，不替客户登录、不代付。
+# engines:
+#   ops-tester:
+#     kind: claude_code
+#     auth: subscription
+# subscriptions:
+#   owner_ids: ["slack:U012ABCDEF"]   # 主人在外部渠道里的身份，写法 <渠道>:<用户 id>
 
 # 外部 MCP 服务器：工具以 mcp__<名字>__<工具> 出现在员工的工具列表里。有两种接法：
 #   url      远程服务器（Streamable HTTP）。必须是 https，只有本机地址可以用 http；

@@ -1276,6 +1276,7 @@ dependencies = [
  "clap",
  "ip-core",
  "ip-data",
+ "ip-engines",
  "ip-mcp",
  "ip-models",
  "ip-relay",

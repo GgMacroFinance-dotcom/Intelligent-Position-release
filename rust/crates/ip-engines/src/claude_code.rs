@@ -6,6 +6,9 @@
 //! `--permission-mode acceptEdits` 自动接受工作目录里的改动；要人批准的一律拒绝（`--permission-prompts none`）；
 //! 配置里 `allowed_tools` 的规则（`--allowedTools`）由部署的人预先放行。
 //!
+//! 用部署主人的订阅时（`auth: subscription`，D-64）不加 `--bare`（它只认 API key），`--restricted` 照样不读设置文件；
+//! 另用环境变量关掉 CLAUDE.md 和自动记忆，`CLAUDE_CONFIG_DIR` 指向订阅目录，不给 API key。
+//!
 //! 参数和输出格式按 2026-11 的 Claude Code 2.1.330 写成，并用它连假的模型接口核对过；换版本时要重新核对。
 
 use std::path::{Path, PathBuf};
@@ -20,6 +23,7 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::process::{self, Action, clip};
+use crate::subscription::{self as sub, Auth, AuthMode, CliKind};
 
 const KIND: process::Kind = process::Kind {
     name: "Claude Code",
@@ -61,9 +65,13 @@ pub struct ClaudeCodeConfig {
     /// 传给 `claude --model` 的模型名；省略时用 Claude Code 的默认模型。
     #[serde(default)]
     pub model: Option<String>,
+    /// 用 API key（默认）还是部署主人的订阅（D-64）。
+    #[serde(default)]
+    pub auth: AuthMode,
     /// 存放 Anthropic API key 的环境变量名，值以 `ANTHROPIC_API_KEY` 交给 Claude Code。
-    /// 必须写：`--bare` 只认 API key，不读登录状态和钥匙串。
-    pub api_key_env: String,
+    /// 用 API key 时必须写（`--bare` 只认 API key）；用订阅时不能写。
+    #[serde(default)]
+    pub api_key_env: Option<String>,
     /// 换一个兼容 Anthropic 接口的地址（以 `ANTHROPIC_BASE_URL` 交给 Claude Code）；省略时连 Anthropic。
     #[serde(default)]
     pub base_url: Option<String>,
@@ -76,9 +84,9 @@ pub struct ClaudeCodeConfig {
     /// 一轮最长多久，到时整组终止进程。
     #[serde(default = "default_timeout")]
     pub turn_timeout_secs: u64,
-    /// 这个岗位同时最多跑几个 Claude Code 进程。
-    #[serde(default = "default_concurrency")]
-    pub max_concurrency: usize,
+    /// 这个岗位同时最多跑几个 Claude Code 进程。省略时用 API key 是 4，用订阅是 1；用订阅时最多 2。
+    #[serde(default)]
+    pub max_concurrency: Option<usize>,
     /// 美元 / 百万 token，用来记账和执行岗位的 `budget_per_day_usd`。
     /// 不用 Claude Code 自己报的 `total_cost_usd`：续接时它是整个会话的累计（2.1.330 核对过），每轮记会重复。
     #[serde(default)]
@@ -93,13 +101,18 @@ fn default_timeout() -> u64 {
     1800
 }
 
-fn default_concurrency() -> usize {
-    4
-}
-
 impl ClaudeCodeConfig {
-    /// 配置里交给命令行的值不能被当成别的参数，也不能跨行。
+    /// 同时最多几个进程。
+    pub fn concurrency(&self) -> usize {
+        sub::concurrency(self.auth, self.max_concurrency)
+    }
+
+    /// 配置里交给命令行的值不能被当成别的参数，也不能跨行；登录方式和其他字段要搭。
     pub fn validate(&self) -> Result<(), String> {
+        sub::validate(self.auth, self.api_key_env.as_deref(), self.max_concurrency, true)?;
+        if self.auth == AuthMode::Subscription && self.base_url.is_some() {
+            return Err("用订阅（auth: subscription）时不能写 base_url：订阅只能直连 Anthropic".into());
+        }
         let arg_ok = |v: &str| !v.trim().is_empty() && !v.starts_with('-') && !v.chars().any(char::is_control);
         if let Some(m) = &self.model
             && !arg_ok(m)
@@ -122,7 +135,7 @@ impl ClaudeCodeConfig {
 
 pub struct ClaudeCodeEngine {
     config: ClaudeCodeConfig,
-    api_key: Option<String>,
+    auth: Auth,
     /// 每个员工的 `HOME` 放在 `<home_root>/<员工 id>`，`CLAUDE_CONFIG_DIR`（会话记录也在里面）放在它下面的 `claude`，
     /// 都不在工作目录里。
     home_root: PathBuf,
@@ -130,12 +143,12 @@ pub struct ClaudeCodeEngine {
 }
 
 impl ClaudeCodeEngine {
-    /// `api_key` 是从 `api_key_env` 读到的值，由调用方在启动时读取。
-    pub fn new(config: ClaudeCodeConfig, api_key: Option<String>, home_root: impl Into<PathBuf>) -> Arc<Self> {
-        let slots = Semaphore::new(config.max_concurrency.max(1));
+    /// `auth` 由调用方在启动时按配置准备：API key 从 `api_key_env` 读，订阅给出目录和主人。
+    pub fn new(config: ClaudeCodeConfig, auth: Auth, home_root: impl Into<PathBuf>) -> Arc<Self> {
+        let slots = Semaphore::new(config.concurrency());
         Arc::new(Self {
             config,
-            api_key,
+            auth,
             home_root: home_root.into(),
             slots,
         })
@@ -143,24 +156,28 @@ impl ClaudeCodeEngine {
 
     /// 一轮的命令行参数。新消息从标准输入传，系统提示词放在 `prompt_file` 里。
     fn args(&self, session: Option<&str>, prompt_file: &Path, mcp: Option<&McpGrant>) -> Vec<String> {
-        let mut a: Vec<String> = [
-            "-p",
-            "--bare",
-            "--restricted",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--permission-mode",
-            "acceptEdits",
-            "--permission-prompts",
-            "none",
-            "--tools",
-            self.config.access.tools(),
-            // 只用这里给的 MCP 服务器，不读工作目录里的 .mcp.json。
-            "--strict-mcp-config",
-        ]
-        .map(String::from)
-        .into();
+        let mut a: Vec<String> = vec!["-p".into()];
+        // `--bare` 只认 API key；用订阅时不加，靠 `--restricted` 和环境变量（见 `run`）挡住设置、钩子、CLAUDE.md。
+        if matches!(self.auth, Auth::ApiKey(_)) {
+            a.push("--bare".into());
+        }
+        a.extend(
+            [
+                "--restricted",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--permission-mode",
+                "acceptEdits",
+                "--permission-prompts",
+                "none",
+                "--tools",
+                self.config.access.tools(),
+                // 只用这里给的 MCP 服务器，不读工作目录里的 .mcp.json。
+                "--strict-mcp-config",
+            ]
+            .map(String::from),
+        );
         // 续接时也给：Claude Code 记下第一轮的系统提示词后沿用，只在压缩上下文后重新生成，那时要用到。
         a.push("--append-system-prompt-file".into());
         a.push(prompt_file.display().to_string());
@@ -211,7 +228,11 @@ impl ClaudeCodeEngine {
             return fail("Claude Code 引擎需要工作目录：这个员工的 tools 不能设为 false".into());
         };
         let home = self.home_root.join(ctx.agent.id.as_str());
-        let config_dir = home.join("claude");
+        // 用订阅时所有员工共用主人登录的那个目录（会话记录也在里面，按会话 id 续接）。
+        let config_dir = match &self.auth {
+            Auth::ApiKey(_) => home.join("claude"),
+            Auth::Subscription(s) => s.dir.clone(),
+        };
         let prompts = home.join("prompts");
         for dir in [&config_dir, &prompts] {
             if let Err(e) = std::fs::create_dir_all(dir) {
@@ -231,8 +252,16 @@ impl ClaudeCodeEngine {
             // 不自动升级，不发遥测和错误报告。
             .env("DISABLE_AUTOUPDATER", "1")
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
-        if let Some(key) = &self.api_key {
-            cmd.env("ANTHROPIC_API_KEY", key);
+        match &self.auth {
+            Auth::ApiKey(Some(key)) => {
+                cmd.env("ANTHROPIC_API_KEY", key);
+            }
+            Auth::ApiKey(None) => {}
+            Auth::Subscription(_) => {
+                // 不加 `--bare` 时这两样会自动读进来：工作目录里的 CLAUDE.md 由员工自己写，记忆由 ip 管。
+                cmd.env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
+                    .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+            }
         }
         if let Some(url) = &self.config.base_url {
             cmd.env("ANTHROPIC_BASE_URL", url);
@@ -247,6 +276,9 @@ impl ClaudeCodeEngine {
         let baseline = if resumed { ctx.session_usage } else { Usage::default() };
         report.session_usage = Some(process::add_usage(baseline, report.usage));
         let _ = std::fs::remove_file(&prompt_file);
+        if matches!(self.auth, Auth::Subscription(_)) {
+            report.error = report.error.map(|e| sub::hint(CliKind::ClaudeCode, e));
+        }
         report
     }
 }
@@ -262,6 +294,20 @@ impl Engine for ClaudeCodeEngine {
 
     fn turn<'a>(&'a self, ctx: TurnContext<'a>) -> BoxFuture<'a, TurnReport> {
         Box::pin(self.run(ctx))
+    }
+
+    fn session_kind(&self) -> &str {
+        match self.auth {
+            Auth::ApiKey(_) => "claude_code",
+            Auth::Subscription(_) => "claude_code:subscription",
+        }
+    }
+
+    fn owners(&self) -> Option<&[String]> {
+        match &self.auth {
+            Auth::ApiKey(_) => None,
+            Auth::Subscription(s) => Some(&s.owners),
+        }
     }
 }
 
@@ -434,16 +480,16 @@ mod tests {
         let c = config(r#"{"api_key_env": "ANTHROPIC_API_KEY"}"#);
         assert_eq!(c.command, "claude");
         assert_eq!(c.access, ClaudeCodeAccess::WorkspaceWrite);
-        assert_eq!((c.turn_timeout_secs, c.max_concurrency), (1800, 4));
+        assert_eq!((c.turn_timeout_secs, c.concurrency()), (1800, 4));
         assert!(c.allowed_tools.is_empty() && c.base_url.is_none() && c.validate().is_ok());
         assert!(serde_json::from_str::<ClaudeCodeConfig>(r#"{"api_key_env": "K", "access": "read-only"}"#).is_ok());
         assert!(serde_json::from_str::<ClaudeCodeConfig>(r#"{"api_key_env": "K", "access": "full"}"#).is_err());
         assert!(serde_json::from_str::<ClaudeCodeConfig>(r#"{"api_key_env": "K", "sandbox": "read-only"}"#).is_err());
-        assert!(
-            serde_json::from_str::<ClaudeCodeConfig>("{}").is_err(),
-            "没有 api_key_env"
-        );
+        assert!(config("{}").validate().is_err(), "用 API key 时要写 api_key_env");
         for bad in [
+            r#"{"auth": "subscription", "api_key_env": "K"}"#,
+            r#"{"auth": "subscription", "base_url": "https://gw.example.com"}"#,
+            r#"{"auth": "subscription", "max_concurrency": 3}"#,
             r#"{"api_key_env": "K", "allowed_tools": ["--dangerously-skip-permissions"]}"#,
             r#"{"api_key_env": "K", "allowed_tools": [""]}"#,
             r#"{"api_key_env": "K", "allowed_tools": ["Bash(ls)\nRead"]}"#,
@@ -459,13 +505,44 @@ mod tests {
             .validate()
             .is_ok()
         );
+        let sub = config(r#"{"auth": "subscription"}"#);
+        assert!(sub.validate().is_ok() && sub.api_key_env.is_none());
+        assert_eq!(sub.concurrency(), 1, "用订阅时默认一次只跑一个");
+        assert!(
+            config(r#"{"auth": "subscription", "max_concurrency": 2}"#)
+                .validate()
+                .is_ok()
+        );
+        assert!(serde_json::from_str::<ClaudeCodeConfig>(r#"{"auth": "oauth"}"#).is_err());
+    }
+
+    #[test]
+    fn subscription_drops_bare_and_serves_only_the_owner() {
+        let e = ClaudeCodeEngine::new(
+            config(r#"{"auth": "subscription"}"#),
+            Auth::Subscription(sub::Subscription {
+                dir: "/d/subscriptions/claude-code".into(),
+                owners: vec!["slack:U1".into()],
+            }),
+            "/tmp/ip-engines",
+        );
+        let line = e.args(None, Path::new("/p"), None).join(" ");
+        assert!(
+            line.starts_with("-p --restricted --output-format stream-json") && !line.contains("--bare"),
+            "{line}"
+        );
+        assert_eq!(e.session_kind(), "claude_code:subscription");
+        assert_eq!(e.kind(), "claude_code", "给前端看的种类不变");
+        assert_eq!(e.owners(), Some(&["slack:U1".to_string()][..]));
+        let keyed = ClaudeCodeEngine::new(config(r#"{"api_key_env": "K"}"#), Auth::ApiKey(None), "/tmp");
+        assert_eq!((keyed.session_kind(), keyed.owners()), ("claude_code", None));
     }
 
     #[test]
     fn first_turn_and_resume_args() {
         let e = ClaudeCodeEngine::new(
             config(r#"{"api_key_env": "K", "model": "claude-test", "allowed_tools": ["Bash(cargo test:*)"]}"#),
-            None,
+            Auth::ApiKey(None),
             "/tmp/ip-engines",
         );
         let grant = McpGrant {
@@ -506,7 +583,11 @@ mod tests {
             "{again}"
         );
 
-        let read_only = ClaudeCodeEngine::new(config(r#"{"api_key_env": "K", "access": "read-only"}"#), None, "/tmp");
+        let read_only = ClaudeCodeEngine::new(
+            config(r#"{"api_key_env": "K", "access": "read-only"}"#),
+            Auth::ApiKey(None),
+            "/tmp",
+        );
         assert!(
             read_only
                 .args(None, Path::new("/p"), None)

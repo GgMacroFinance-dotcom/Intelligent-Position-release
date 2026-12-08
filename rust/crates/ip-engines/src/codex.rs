@@ -1,4 +1,6 @@
 //! Codex 引擎（`docs/ip/m2-spec.md` D-21、D-22、D-24）。
+//!
+//! 用部署主人的 ChatGPT 订阅时（`auth: subscription`，D-64），`CODEX_HOME` 指向订阅目录，不给 API key。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::process::{self, Action, clip};
+use crate::subscription::{self as sub, Auth, AuthMode, CliKind};
 
 const KIND: process::Kind = process::Kind {
     name: "Codex",
@@ -50,7 +53,10 @@ pub struct CodexConfig {
     /// 传给 `codex -m` 的模型名；省略时用 Codex 的默认模型。
     #[serde(default)]
     pub model: Option<String>,
-    /// 存放 API key 的环境变量名，值以 `CODEX_API_KEY` 交给 Codex。
+    /// 用 API key（默认）还是部署主人的订阅（D-64）。
+    #[serde(default)]
+    pub auth: AuthMode,
+    /// 存放 API key 的环境变量名，值以 `CODEX_API_KEY` 交给 Codex。用订阅时不能写。
     #[serde(default)]
     pub api_key_env: Option<String>,
     #[serde(default)]
@@ -61,9 +67,9 @@ pub struct CodexConfig {
     /// 一轮最长多久，到时整组终止进程。
     #[serde(default = "default_timeout")]
     pub turn_timeout_secs: u64,
-    /// 这个岗位同时最多跑几个 Codex 进程。
-    #[serde(default = "default_concurrency")]
-    pub max_concurrency: usize,
+    /// 这个岗位同时最多跑几个 Codex 进程。省略时用 API key 是 4，用订阅是 1；用订阅时最多 2。
+    #[serde(default)]
+    pub max_concurrency: Option<usize>,
     /// 美元 / 百万 token，用来记账和执行岗位的 `budget_per_day_usd`。
     #[serde(default)]
     pub price: Option<Price>,
@@ -77,25 +83,33 @@ fn default_timeout() -> u64 {
     1800
 }
 
-fn default_concurrency() -> usize {
-    4
+impl CodexConfig {
+    /// 同时最多几个进程。
+    pub fn concurrency(&self) -> usize {
+        sub::concurrency(self.auth, self.max_concurrency)
+    }
+
+    /// 登录方式和其他字段搭不搭。用 API key 时 `api_key_env` 可以不写（D-21）。
+    pub fn validate(&self) -> Result<(), String> {
+        sub::validate(self.auth, self.api_key_env.as_deref(), self.max_concurrency, false)
+    }
 }
 
 pub struct CodexEngine {
     config: CodexConfig,
-    api_key: Option<String>,
+    auth: Auth,
     /// 每个员工的 `CODEX_HOME` 放在 `<home_root>/<员工 id>/codex`，不在工作目录里。
     home_root: PathBuf,
     slots: Semaphore,
 }
 
 impl CodexEngine {
-    /// `api_key` 是从 `api_key_env` 读到的值，由调用方在启动时读取。
-    pub fn new(config: CodexConfig, api_key: Option<String>, home_root: impl Into<PathBuf>) -> Arc<Self> {
-        let slots = Semaphore::new(config.max_concurrency.max(1));
+    /// `auth` 由调用方在启动时按配置准备：API key 从 `api_key_env` 读，订阅给出目录和主人。
+    pub fn new(config: CodexConfig, auth: Auth, home_root: impl Into<PathBuf>) -> Arc<Self> {
+        let slots = Semaphore::new(config.concurrency());
         Arc::new(Self {
             config,
-            api_key,
+            auth,
             home_root: home_root.into(),
             slots,
         })
@@ -153,9 +167,15 @@ impl CodexEngine {
             return fail("Codex 引擎需要工作目录：这个员工的 tools 不能设为 false".into());
         };
         let home = self.home_root.join(ctx.agent.id.as_str());
-        let codex_home = home.join("codex");
-        if let Err(e) = std::fs::create_dir_all(&codex_home) {
-            return fail(format!("创建 {} 失败：{e}", codex_home.display()));
+        // 用订阅时所有员工共用主人登录的那个目录（会话记录也在里面，按会话 id 续接）。
+        let codex_home = match &self.auth {
+            Auth::ApiKey(_) => home.join("codex"),
+            Auth::Subscription(s) => s.dir.clone(),
+        };
+        for dir in [&home, &codex_home] {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                return fail(format!("创建 {} 失败：{e}", dir.display()));
+            }
         }
         let prompt = match ctx.session {
             None => format!("{}\n\n---\n\n{}", ctx.system_prompt, ctx.input),
@@ -166,7 +186,7 @@ impl CodexEngine {
         cmd.args(self.args(ctx.session, workspace, ctx.mcp.as_ref()))
             .env("HOME", &home)
             .env("CODEX_HOME", &codex_home);
-        if let Some(key) = &self.api_key {
+        if let Auth::ApiKey(Some(key)) = &self.auth {
             cmd.env("CODEX_API_KEY", key);
         }
         if let Some(grant) = &ctx.mcp {
@@ -181,6 +201,9 @@ impl CodexEngine {
         report.usage = turn_usage;
         report.cost_usd = self.config.price.map_or(0.0, |p| p.cost(&turn_usage));
         report.session_usage = Some(session_usage);
+        if matches!(self.auth, Auth::Subscription(_)) {
+            report.error = report.error.map(|e| sub::hint(CliKind::Codex, e));
+        }
         report
     }
 }
@@ -196,6 +219,20 @@ impl Engine for CodexEngine {
 
     fn turn<'a>(&'a self, ctx: TurnContext<'a>) -> BoxFuture<'a, TurnReport> {
         Box::pin(self.run(ctx))
+    }
+
+    fn session_kind(&self) -> &str {
+        match self.auth {
+            Auth::ApiKey(_) => "codex",
+            Auth::Subscription(_) => "codex:subscription",
+        }
+    }
+
+    fn owners(&self) -> Option<&[String]> {
+        match &self.auth {
+            Auth::ApiKey(_) => None,
+            Auth::Subscription(s) => Some(&s.owners),
+        }
     }
 }
 
@@ -390,7 +427,11 @@ mod tests {
     use super::*;
 
     fn engine(config: &str) -> Arc<CodexEngine> {
-        CodexEngine::new(serde_json::from_str(config).unwrap(), None, "/tmp/ip-engines")
+        CodexEngine::new(
+            serde_json::from_str(config).unwrap(),
+            Auth::ApiKey(None),
+            "/tmp/ip-engines",
+        )
     }
 
     #[test]
@@ -398,10 +439,33 @@ mod tests {
         let c: CodexConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(c.command, "codex");
         assert_eq!(c.sandbox, CodexSandbox::WorkspaceWrite);
-        assert_eq!((c.turn_timeout_secs, c.max_concurrency, c.network), (1800, 4, false));
+        assert_eq!((c.turn_timeout_secs, c.concurrency(), c.network), (1800, 4, false));
+        assert!(c.validate().is_ok(), "Codex 用 API key 时可以不写 api_key_env");
         assert!(serde_json::from_str::<CodexConfig>(r#"{"sandbox": "read-only"}"#).is_ok());
         assert!(serde_json::from_str::<CodexConfig>(r#"{"sandbox": "danger-full-access"}"#).is_err());
         assert!(serde_json::from_str::<CodexConfig>(r#"{"typo": 1}"#).is_err());
+        let sub: CodexConfig = serde_json::from_str(r#"{"auth": "subscription"}"#).unwrap();
+        assert!(sub.validate().is_ok());
+        assert_eq!(sub.concurrency(), 1);
+        for bad in [
+            r#"{"auth": "subscription", "api_key_env": "K"}"#,
+            r#"{"auth": "subscription", "max_concurrency": 4}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<CodexConfig>(bad).unwrap().validate().is_err(),
+                "{bad}"
+            );
+        }
+        let e = CodexEngine::new(
+            sub,
+            Auth::Subscription(sub::Subscription {
+                dir: "/d/subscriptions/codex".into(),
+                owners: vec![],
+            }),
+            "/tmp/ip-engines",
+        );
+        assert_eq!((e.kind(), e.session_kind()), ("codex", "codex:subscription"));
+        assert_eq!(e.owners(), Some(&[][..]));
     }
 
     #[test]

@@ -72,4 +72,14 @@ pub trait Engine: Send + Sync + 'static {
     /// 一轮最长多久；本轮令牌的期限据此确定。
     fn turn_timeout(&self) -> Duration;
     fn turn<'a>(&'a self, ctx: TurnContext<'a>) -> BoxFuture<'a, TurnReport>;
+    /// 写进引擎会话表、续接时比对的种类名。登录方式不同（API key 和订阅）时会话记录存在不同的目录，
+    /// 换了登录方式旧会话就不再续接（D-64）。默认和 [`Engine::kind`] 一样。
+    fn session_kind(&self) -> &str {
+        self.kind()
+    }
+    /// 用部署主人的订阅跑时只能为主人工作（D-64）：返回主人在外部渠道里的身份（`<渠道>:<用户 id>`），
+    /// 控制台的人一律算主人。`None` 表示不限（用 API key 时）。
+    fn owners(&self) -> Option<&[String]> {
+        None
+    }
 }

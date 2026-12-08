@@ -1,5 +1,6 @@
 //! 命令行入口 `ip`：`ip serve` 启动服务，`ip check` 检查配置能不能用，`ip data pull` 拉取公开数据，
-//! `ip context` 查看和修改岗位的决策者笔记和记忆摘要，`ip bench` 跑性能基准，`ip eval` 用真实模型跑评测集。
+//! `ip context` 查看和修改岗位的决策者笔记和记忆摘要，`ip subscription` 用官方 CLI 登录部署主人的订阅，
+//! `ip bench` 跑性能基准，`ip eval` 用真实模型跑评测集。
 
 mod bench;
 mod eval;
@@ -45,6 +46,10 @@ enum Command {
     /// 存储相关操作。
     #[command(subcommand)]
     Store(StoreCommand),
+    /// 部署主人的 Claude / ChatGPT 订阅（docs/ip/m2-spec.md D-64）：登录、查状态、登出都直接交给官方 CLI，
+    /// ip 不经手凭据。订阅只为主人工作。
+    #[command(subcommand)]
+    Subscription(SubscriptionCommand),
     /// 配对手机、电脑（backlog F-7）。改名和吊销在控制台“设备”页做。
     #[command(subcommand)]
     Device(DeviceCommand),
@@ -72,6 +77,32 @@ enum DataCommand {
         #[arg(long)]
         only: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum SubscriptionCommand {
+    /// 在这个终端里运行官方的登录：Claude Code 是 `claude auth login --claudeai`（打开或给出浏览器链接），
+    /// Codex 是 `codex login --device-auth`（给出链接和一次性码，要先在 ChatGPT 的安全设置里打开设备码登录）。
+    Login(SubscriptionArgs),
+    /// 运行官方的查状态命令（`claude auth status --text`、`codex login status`）。
+    Status(SubscriptionArgs),
+    /// 运行官方的登出命令。
+    Logout(SubscriptionArgs),
+}
+
+#[derive(clap::Args)]
+struct SubscriptionArgs {
+    /// 哪一种 CLI。
+    cli: CliArg,
+    /// 组织配置文件，用其中的 data_dir 和引擎的 command。
+    #[arg(long)]
+    config: PathBuf,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum CliArg {
+    ClaudeCode,
+    Codex,
 }
 
 #[derive(Subcommand)]
@@ -202,6 +233,7 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(store(command)),
+        Command::Subscription(command) => subscription(command),
         Command::Device(command) => tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?
@@ -218,6 +250,54 @@ fn main() -> anyhow::Result<()> {
         }
         Command::AttachmentText { mime } => ip_server::attachment_text::run_child(&mime).map_err(anyhow::Error::msg),
     }
+}
+
+/// 把终端交给官方 CLI，退出码照传（D-64）。ip 只建好订阅目录、指好配置目录，不读、不存、不转发任何凭据。
+fn subscription(command: SubscriptionCommand) -> anyhow::Result<()> {
+    use ip_engines::subscription::{self, CliAction, CliKind};
+    let (action, args) = match command {
+        SubscriptionCommand::Login(a) => (CliAction::Login, a),
+        SubscriptionCommand::Status(a) => (CliAction::Status, a),
+        SubscriptionCommand::Logout(a) => (CliAction::Logout, a),
+    };
+    let config = ip_server::Config::load(&args.config)?;
+    let kind = match args.cli {
+        CliArg::ClaudeCode => CliKind::ClaudeCode,
+        CliArg::Codex => CliKind::Codex,
+    };
+    // 可执行文件用配置里同种引擎的 command，和派活时跑的是同一个。
+    let program = config.engines.values().find(|e| e.cli_kind() == kind).map_or_else(
+        || match kind {
+            CliKind::ClaudeCode => "claude".to_string(),
+            CliKind::Codex => "codex".to_string(),
+        },
+        |e| e.command().to_string(),
+    );
+    if !config
+        .engines
+        .values()
+        .any(|e| e.cli_kind() == kind && e.auth() == ip_engines::AuthMode::Subscription)
+    {
+        eprintln!(
+            "提示：配置里还没有岗位用 {} 订阅（engines 里写 auth: subscription）。",
+            kind.label()
+        );
+    }
+    let dir = subscription::dir(&config.data_dir, kind);
+    subscription::prepare(&dir, kind)?;
+    if action == CliAction::Login {
+        eprintln!(
+            "接下来是 {} 官方的登录流程，请用部署主人本人的账号。订阅只为你本人工作，不要替别人登录。",
+            kind.label()
+        );
+    }
+    let status = subscription::cli_command(&program, kind, &dir, action)
+        .status()
+        .map_err(|e| anyhow::anyhow!("运行 {program} 失败：{e}"))?;
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
 }
 
 /// 逐个序列打印结果；有失败时以非零状态退出，方便定时任务报警。

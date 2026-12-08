@@ -85,6 +85,7 @@
 | ~~E-13~~ | 已实现（2026-11-24），外部渠道待工程师审查。员工回复提到的报告随文字发进同一 Slack 线程，每条最多 3 份，同一会话按内容版本去重；缺 `files:write` 时改贴正文。只用假模型和假 Slack 测过，真实工作区的上传和权限提示待验。见 [D-38](m2-spec.md)。 |
 | ~~E-15~~ | 已做（2026-11-24，敏感，等工程师审，PR #70）：shell 沙箱的资源上限。第一步（2026-11-21）：`docker-compose.yml` 给容器整体设了 `pids_limit`、`mem_limit`/`memswap_limit`、`cpus`，默认 1024、2g、1 核，用 `.env` 里的 `IP_PIDS_LIMIT`、`IP_MEM_LIMIT`、`IP_CPUS` 覆盖；只用 `docker compose config` 校验过写法。第二步：每条命令的上限。bwrap 沙箱里先用 `prlimit` 设进程数（RLIMIT_NPROC）、每个进程可写内存（RLIMIT_DATA）、单个文件大小（RLIMIT_FSIZE）并关掉 core dump，再执行命令；`/tmp` 的 tmpfs 加 `--size`。默认 256 个进程、1024 MiB、1024 MiB、`/tmp` 256 MiB，`ip.yaml` 的 `sandbox.limits` 可调。`prlimit` 放在沙箱里面：Linux 5.14 起进程数按用户命名空间计数，只数这条命令自己的进程，不和服务线程、别的员工共用额度（CI 里测了：上限 16 时命令能起 8 个子进程，起 40 个时 fork 失败；当时这个用户在沙箱外有多少进程没记进日志，“不共用额度”这一点还要在服务线程多的主机上确认）。bwrap 不支持 `--size` 或找不到 `prlimit` 时去掉那一项、日志告警；`ip check` 在沙箱里读实际上限核对是否生效。在 CI 的 Ubuntu runner 上用真的 bwrap 测过，没在 Docker 容器里跑过。内存上限是每个进程各算各的，一条命令的总量仍靠容器的 `mem_limit` 兜底；工作目录的总磁盘用量没限 |
 | E-16 | Docker 部署里的浏览器：单独的服务和网络。待做，见 [#136](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/136) |
+| ~~E-17~~ | 已做（2026-12-08，敏感，等工程师审，[#201](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/201)）：部署主人用自己的 Claude、ChatGPT 订阅跑 Claude Code、Codex 引擎（`auth: subscription`），登录、查状态、登出只调官方 CLI（`ip subscription`），ip 不经手凭据；订阅只为主人工作。官方规则和设计见 [m2-spec](m2-spec.md) D-64。只用假 CLI 测过，没用真订阅跑过一轮 |
 
 ## F. 桌面端和手机端 App
 

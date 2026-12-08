@@ -339,18 +339,30 @@ impl App {
         };
         let mut engines: BTreeMap<String, Arc<dyn ip_runtime::engine::Engine>> = BTreeMap::new();
         for (role, ec) in &config.engines {
-            let api_key = match ec.api_key_env() {
-                Some(var) => Some(env(var).with_context(|| format!("岗位 {role} 的引擎 API key"))?),
-                None => None,
+            let auth = match ec.auth() {
+                ip_engines::AuthMode::ApiKey => ip_engines::Auth::ApiKey(match ec.api_key_env() {
+                    Some(var) => Some(env(var).with_context(|| format!("岗位 {role} 的引擎 API key"))?),
+                    None => None,
+                }),
+                // 订阅目录里的凭据由官方 CLI 自己读，这里只建目录、不读（D-64）。没登录时到派活才报错。
+                ip_engines::AuthMode::Subscription => {
+                    let dir = ip_engines::subscription::dir(&config.data_dir, ec.cli_kind());
+                    ip_engines::subscription::prepare(&dir, ec.cli_kind())
+                        .with_context(|| format!("创建订阅目录 {}", dir.display()))?;
+                    ip_engines::Auth::Subscription(ip_engines::Subscription {
+                        dir,
+                        owners: config.subscriptions.owner_ids.clone(),
+                    })
+                }
             };
             let home_root = config.data_dir.join("engines");
             let engine: Arc<dyn ip_runtime::engine::Engine> = match ec {
-                ip_engines::EngineConfig::Codex(c) => ip_engines::CodexEngine::new(c.clone(), api_key, home_root),
+                ip_engines::EngineConfig::Codex(c) => ip_engines::CodexEngine::new(c.clone(), auth, home_root),
                 ip_engines::EngineConfig::ClaudeCode(c) => {
-                    ip_engines::ClaudeCodeEngine::new(c.clone(), api_key, home_root)
+                    ip_engines::ClaudeCodeEngine::new(c.clone(), auth, home_root)
                 }
             };
-            tracing::info!(role = %role, engine = ec.label(), "岗位使用外部引擎");
+            tracing::info!(role = %role, engine = ec.label(), subscription = ec.auth() == ip_engines::AuthMode::Subscription, "岗位使用外部引擎");
             engines.insert(role.clone(), engine);
         }
         // 控制台在线改过的组织（D-42）：合并到 ip.yaml 上，整份校验通过才用。

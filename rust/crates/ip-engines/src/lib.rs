@@ -10,9 +10,11 @@
 mod claude_code;
 mod codex;
 mod process;
+pub mod subscription;
 
 pub use claude_code::{ClaudeCodeAccess, ClaudeCodeConfig, ClaudeCodeEngine};
 pub use codex::{CodexConfig, CodexEngine, CodexSandbox};
+pub use subscription::{Auth, AuthMode, CliKind, Subscription};
 
 use serde::Deserialize;
 
@@ -49,18 +51,34 @@ impl EngineConfig {
         }
     }
 
-    /// 存放 API key 的环境变量名。
+    /// 存放 API key 的环境变量名。用订阅时没有。
     pub fn api_key_env(&self) -> Option<&str> {
         match self {
             Self::Codex(c) => c.api_key_env.as_deref(),
-            Self::ClaudeCode(c) => Some(&c.api_key_env),
+            Self::ClaudeCode(c) => c.api_key_env.as_deref(),
         }
     }
 
-    /// 反序列化之外的检查（交给命令行的值）。
+    /// 用 API key 还是部署主人的订阅（D-64）。
+    pub fn auth(&self) -> AuthMode {
+        match self {
+            Self::Codex(c) => c.auth,
+            Self::ClaudeCode(c) => c.auth,
+        }
+    }
+
+    /// 是哪一种官方 CLI。
+    pub fn cli_kind(&self) -> CliKind {
+        match self {
+            Self::Codex(_) => CliKind::Codex,
+            Self::ClaudeCode(_) => CliKind::ClaudeCode,
+        }
+    }
+
+    /// 反序列化之外的检查（交给命令行的值、登录方式和其他字段搭不搭）。
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Codex(_) => Ok(()),
+            Self::Codex(c) => c.validate(),
             Self::ClaudeCode(c) => c.validate(),
         }
     }
