@@ -1870,6 +1870,40 @@ async fn cooled_threads_are_distilled_once_per_role_and_again_after_new_messages
     assert_eq!(f.model.requests().len(), 4);
 }
 
+/// “已看过”表只留最近一轮扫到的对话：对话超出 `max_age_days` 以后从表里删掉，表不会一直涨。
+#[tokio::test]
+async fn memory_seen_forgets_threads_that_fall_out_of_the_scan_window() {
+    let f = fixture(
+        vec![
+            ScriptedTurn::Text("好的。".into()),
+            ScriptedTurn::Text("标题：小数位\n\n张三这次要求收益率写到小数点后两位。".into()),
+        ],
+        memory_on(),
+    )
+    .await;
+    f.spawn("a1", false);
+    let thread = one_turn(&f, None, "收益率统一写到小数点后两位。").await;
+    let seen = || f.runtime.shared.memory_seen.lock().unwrap().clone();
+    let now = ip_core::now_ms();
+
+    let report = f.runtime.memory_pass(now + 7 * HOUR_MS).await.unwrap();
+    assert_eq!(report.extracted, 1);
+    assert_eq!(seen().keys().collect::<Vec<_>>(), vec![&thread]);
+
+    // 还在窗口里：留着，下一轮直接跳过，不再调模型。
+    assert_eq!(
+        f.runtime.memory_pass(now + 8 * HOUR_MS).await.unwrap(),
+        Default::default()
+    );
+    assert_eq!(seen().len(), 1);
+
+    // 超出 max_age_days（默认 10 天）：扫不到了，从表里删掉。
+    let report = f.runtime.memory_pass(now + 11 * 24 * HOUR_MS).await.unwrap();
+    assert_eq!(report, Default::default());
+    assert!(seen().is_empty());
+    assert_eq!(f.model.requests().len(), 2);
+}
+
 /// 第 `index` 次模型请求里交给模型的用户内容。
 fn user_input(f: &Fixture, index: usize) -> String {
     let ChatMessage::User { content, .. } = &f.model.requests()[index].messages[1] else {

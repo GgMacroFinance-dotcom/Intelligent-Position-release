@@ -307,7 +307,7 @@ pub(crate) struct Shared {
     /// 所以记一条更正不用等正在跑的合并。只管住同一个进程里的写入。
     pub memory_write: tokio::sync::Mutex<()>,
     /// 已经处理完的对话和当时它最后一条消息的时间。没有新消息的对话下一轮直接跳过，不用再读一遍。
-    /// 只在内存里，重启后重新看一遍。
+    /// 只在内存里，重启后重新看一遍；每轮只留这一轮扫到的对话，不会一直涨。
     pub memory_seen: std::sync::Mutex<HashMap<ThreadId, i64>>,
     /// 外部引擎的本轮令牌。
     pub grants: gateway::Grants,
