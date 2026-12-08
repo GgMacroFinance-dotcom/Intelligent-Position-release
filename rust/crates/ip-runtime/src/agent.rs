@@ -28,6 +28,9 @@ pub(crate) struct Worker {
     pending: Arc<AtomicUsize>,
 }
 
+/// 查订阅主人时顺着派活链最多往上找几层（D-64）。
+const MAX_ORIGIN_DEPTH: usize = 16;
+
 /// 一轮失败的原因，写进对话作为系统消息，并通过 `TurnFailed` 通知。
 #[derive(Debug, thiserror::Error)]
 enum TurnError {
@@ -828,8 +831,11 @@ impl Worker {
         let session = store
             .engine_session(&self.agent.id, thread)
             .await?
-            .filter(|s| s.engine == engine.kind());
+            .filter(|s| s.engine == engine.session_kind());
         let history = self.load(thread).await?;
+        if let Some(owners) = engine.owners() {
+            self.check_owner(thread, &history, owners).await?;
+        }
         let start = session
             .as_ref()
             .and_then(|s| history.iter().position(|m| m.id == s.last_message))
@@ -933,7 +939,7 @@ impl Worker {
                 .put_engine_session(ip_store::EngineSession {
                     agent_id: self.agent.id.clone(),
                     thread_id: thread.clone(),
-                    engine: engine.kind().to_string(),
+                    engine: engine.session_kind().to_string(),
                     session_id,
                     last_message: last_seen,
                     updated_at_ms: now_ms(),
@@ -942,6 +948,48 @@ impl Worker {
                 .await?;
         }
         Ok(report.steps.max(1))
+    }
+
+    /// 用部署主人的订阅跑的引擎只为主人工作（D-64）：这个对话，以及顺着任务的 `origin_thread_id`
+    /// 往上找到的派活对话里，人写的消息都得是主人写的。控制台的人一律算主人，外部渠道的人要在 `owners` 里；
+    /// 员工和系统（定时任务）写的不算。只看每个对话最近 `history_limit` 条。
+    async fn check_owner(&self, thread: &ThreadId, history: &[Message], owners: &[String]) -> Result<(), TurnError> {
+        let stranger = |messages: &[Message]| {
+            messages.iter().find_map(|m| match &m.author {
+                Author::Human { name, via: Some(via) } if !owners.contains(&via.key()) => Some(name.clone()),
+                _ => None,
+            })
+        };
+        let refuse = |name: String| {
+            TurnError::Engine(format!(
+                "这位员工用的是部署主人的订阅，按官方规定只能为主人本人工作；这件事有 {name} 参与，不能用订阅来做。\
+                 请改由主人发起，或者给这个岗位换成 API key（auth: api_key）"
+            ))
+        };
+        if let Some(name) = stranger(history) {
+            return Err(refuse(name));
+        }
+        let mut seen = vec![thread.clone()];
+        while seen.len() <= MAX_ORIGIN_DEPTH {
+            let current = seen.last().cloned().unwrap_or_else(|| thread.clone());
+            let Some(origin) = self
+                .shared
+                .store
+                .task_by_thread(&current)
+                .await?
+                .and_then(|t| t.origin_thread_id)
+            else {
+                break;
+            };
+            if seen.contains(&origin) {
+                break;
+            }
+            if let Some(name) = stranger(&self.load(&origin).await?) {
+                return Err(refuse(name));
+            }
+            seen.push(origin);
+        }
+        Ok(())
     }
 
     fn message(&self, thread: &ThreadId, body: Body) -> Message {

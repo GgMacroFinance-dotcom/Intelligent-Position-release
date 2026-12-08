@@ -80,6 +80,9 @@ pub struct Config {
     /// 外部引擎：键是岗位 id，这个岗位的每一轮交给引擎，不走内置循环（`docs/ip/m2-spec.md` D-21）。
     #[serde(default)]
     pub engines: BTreeMap<String, ip_engines::EngineConfig>,
+    /// 部署主人的订阅：引擎写 `auth: subscription` 时用（`docs/ip/m2-spec.md` D-64）。
+    #[serde(default)]
+    pub subscriptions: SubscriptionsConfig,
     #[serde(default)]
     pub agents: Vec<AgentConfig>,
     /// 路由规则：没指定员工的消息按它分派。
@@ -91,6 +94,16 @@ pub struct Config {
     /// Web Push（`docs/ip/m2-spec.md` D-33）。
     #[serde(default)]
     pub push: PushConfig,
+}
+
+/// 部署主人的订阅（D-64）。登录用 `ip subscription login`，凭据由官方 CLI 自己存，不写在这里。
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubscriptionsConfig {
+    /// 主人在外部渠道里的身份，写法 `<渠道>:<用户 id>`，如 `slack:U012ABCDEF`。控制台的人一律算主人；
+    /// 别人发起的工作不能用订阅。
+    #[serde(default)]
+    pub owner_ids: Vec<String>,
 }
 
 /// Web Push 的设置。
@@ -472,6 +485,13 @@ pub enum ConfigError {
     EngineRole(String),
     #[error("岗位 `{0}` 的引擎配置不对：{1}")]
     BadEngine(String, String),
+    #[error("subscriptions.owner_ids 里的 `{0}` 要写成 `<渠道>:<用户 id>`，渠道要在 channels 里")]
+    SubscriptionOwner(String),
+    #[error(
+        "岗位 `{0}` 的引擎用订阅（auth: subscription）：订阅不按 token 计价，不能写 price，\
+         岗位也不能设 budget_per_day_usd"
+    )]
+    SubscriptionPrice(String),
     #[error("memory.roles 里的岗位 `{0}` 不存在")]
     MemoryRole(String),
     #[error("memory 里的模型 `{0}` 的端点没有定义，或缺少 `<端点>/` 前缀")]
@@ -574,6 +594,14 @@ impl Config {
                 .split_once('/')
                 .is_some_and(|(ep, m)| self.endpoints.contains_key(ep) && !m.is_empty())
         };
+        for id in &self.subscriptions.owner_ids {
+            let ok = id
+                .split_once(':')
+                .is_some_and(|(channel, user)| self.channels.contains_key(channel) && !user.trim().is_empty());
+            if !ok {
+                return Err(ConfigError::SubscriptionOwner(id.clone()));
+            }
+        }
         for (name, ep) in &self.endpoints {
             if let Some(model) = ep.prices.iter().find(|(_, p)| !p.valid()).map(|(m, _)| m) {
                 return Err(ConfigError::BadPrice(format!("{name}/{model}")));
@@ -584,6 +612,11 @@ impl Config {
                 return Err(ConfigError::EngineRole(role.clone()));
             };
             engine.validate().map_err(|e| ConfigError::BadEngine(role.clone(), e))?;
+            if engine.auth() == ip_engines::AuthMode::Subscription
+                && (engine.price().is_some() || r.budget_per_day_usd.is_some())
+            {
+                return Err(ConfigError::SubscriptionPrice(role.clone()));
+            }
             match engine.price() {
                 Some(p) if !p.valid() => return Err(ConfigError::BadEnginePrice(role.clone())),
                 None if r.budget_per_day_usd.is_some() => {

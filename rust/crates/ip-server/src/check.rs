@@ -158,7 +158,7 @@ pub async fn check(config: &Config, env: &(dyn Fn(&str) -> Option<String> + Sync
     }
 
     for (role, engine) in &config.engines {
-        check_engine(role, engine, &present, &mut r).await;
+        check_engine(role, engine, &config.data_dir, &present, &mut r).await;
     }
 
     for (name, channel) in &config.channels {
@@ -446,6 +446,63 @@ async fn check_endpoint(
 }
 
 async fn check_engine(
+    role: &str,
+    engine: &ip_engines::EngineConfig,
+    data_dir: &std::path::Path,
+    present: &(dyn Fn(&str) -> Option<String> + Sync),
+    r: &mut Report,
+) {
+    check_engine_binary(role, engine, present, r).await;
+    if engine.auth() == ip_engines::AuthMode::Subscription {
+        check_subscription(role, engine, data_dir, r).await;
+    }
+}
+
+/// 用订阅的引擎：调官方 CLI 的查状态命令，只看退出码，不读也不打印凭据（D-64）。
+async fn check_subscription(role: &str, engine: &ip_engines::EngineConfig, data_dir: &std::path::Path, r: &mut Report) {
+    use ip_engines::subscription::{self, CliAction};
+    let kind = engine.cli_kind();
+    let item = format!("岗位 {role} 用的 {} 订阅", kind.label());
+    let dir = subscription::dir(data_dir, kind);
+    let login = format!(
+        "在主机上运行 `ip subscription login {} --config <ip.yaml>` 登录",
+        kind.name()
+    );
+    if !dir.is_dir() {
+        r.push(
+            Status::Fail,
+            item,
+            format!("还没登录（没有 {}）：{login}", dir.display()),
+        );
+        return;
+    }
+    // 和派活时一样只给 PATH、HOME 和配置目录。
+    let mut status = subscription::cli_command(engine.command(), kind, &dir, CliAction::Status);
+    status.env_clear().env(kind.dir_env(), &dir);
+    for var in ["PATH", "HOME"] {
+        if let Some(value) = std::env::var_os(var) {
+            status.env(var, value);
+        }
+    }
+    status
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut status = tokio::process::Command::from(status);
+    status.kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(20), status.status()).await {
+        Ok(Ok(s)) if s.success() => r.push(
+            Status::Ok,
+            item,
+            "已登录；只为部署主人工作，主人在外部渠道的身份见 subscriptions.owner_ids".to_string(),
+        ),
+        Ok(Ok(_)) => r.push(Status::Fail, item, format!("没登录或登录已过期：{login}")),
+        Ok(Err(e)) => r.push(Status::Fail, item, format!("运行 {} 失败：{e}", engine.command())),
+        Err(_) => r.push(Status::Fail, item, "查登录状态超过 20 秒没有返回".to_string()),
+    }
+}
+
+async fn check_engine_binary(
     role: &str,
     engine: &ip_engines::EngineConfig,
     present: &(dyn Fn(&str) -> Option<String> + Sync),

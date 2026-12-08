@@ -69,7 +69,11 @@ async fn fixture(codex: serde_json::Value) -> Fixture {
     fixture_with("codex", |bin, home_root| {
         let mut config = codex;
         config["command"] = serde_json::Value::String(bin.display().to_string());
-        ip_engines::CodexEngine::new(serde_json::from_value(config).unwrap(), None, home_root)
+        ip_engines::CodexEngine::new(
+            serde_json::from_value(config).unwrap(),
+            ip_engines::Auth::ApiKey(None),
+            home_root,
+        )
     })
     .await
 }
@@ -82,7 +86,7 @@ async fn claude_fixture(claude: serde_json::Value) -> Fixture {
         config["api_key_env"] = "ANTHROPIC_API_KEY".into();
         let config: ip_engines::ClaudeCodeConfig = serde_json::from_value(config).unwrap();
         config.validate().unwrap();
-        ip_engines::ClaudeCodeEngine::new(config, Some("sk-ant-test".into()), home_root)
+        ip_engines::ClaudeCodeEngine::new(config, ip_engines::Auth::ApiKey(Some("sk-ant-test".into())), home_root)
     })
     .await
 }
@@ -916,6 +920,155 @@ fn claude_code_config_parses_and_is_checked() {
         assert_ne!(text, CLAUDE_CONFIG, "{why}：替换没生效");
         assert!(crate::Config::from_yaml(&text).is_err(), "{why} 应被拒绝");
     }
+
+    // 用订阅（D-64）：不写 api_key_env；不能写 price、不能设岗位预算；owner_ids 的渠道要存在。
+    let sub = CLAUDE_CONFIG.replacen("    api_key_env: ANTHROPIC_API_KEY\n", "    auth: subscription\n", 1);
+    let c = crate::Config::from_yaml(&sub).unwrap();
+    assert_eq!(c.engines["ops"].auth(), ip_engines::AuthMode::Subscription);
+    assert_eq!(c.engines["ops"].api_key_env(), None);
+    for (from, to, why) in [
+        (
+            "auth: subscription\n",
+            "auth: subscription\n    api_key_env: K\n",
+            "订阅和 API key 一起写",
+        ),
+        (
+            "auth: subscription\n",
+            "auth: subscription\n    price: { input: 1, output: 1 }\n",
+            "订阅写了价格",
+        ),
+        (
+            "auth: subscription\n",
+            "auth: subscription\n    max_concurrency: 3\n",
+            "订阅并发太多",
+        ),
+        (
+            "description: 修测试。",
+            "description: 修测试。\n    budget_per_day_usd: 5",
+            "订阅岗位设了预算",
+        ),
+        (
+            "agents:",
+            "subscriptions: { owner_ids: [\"slack:U1\"] }\nagents:",
+            "没有 slack 渠道",
+        ),
+        ("agents:", "subscriptions: { owner_ids: [\"U1\"] }\nagents:", "没写渠道"),
+    ] {
+        let text = sub.replacen(from, to, 1);
+        assert_ne!(text, sub, "{why}：替换没生效");
+        assert!(crate::Config::from_yaml(&text).is_err(), "{why} 应被拒绝");
+    }
+}
+
+/// 用部署主人的订阅（D-64）：不给 API key、不加 `--bare`，配置目录指向订阅目录；
+/// 只为主人工作：控制台的人和 `owner_ids` 里的渠道身份可以，别人发起的（含派活链上游）这一轮直接失败、不起进程。
+#[tokio::test]
+async fn subscription_engines_serve_only_the_owner() {
+    let sub_dir = std::sync::Mutex::new(PathBuf::new());
+    let f = fixture_with("claude", |bin, home_root| {
+        let config: ip_engines::ClaudeCodeConfig = serde_json::from_value(serde_json::json!({
+            "command": bin.display().to_string(),
+            "auth": "subscription",
+        }))
+        .unwrap();
+        config.validate().unwrap();
+        let dir = home_root.parent().unwrap().join("subscriptions/claude-code");
+        ip_engines::subscription::prepare(&dir, ip_engines::CliKind::ClaudeCode).unwrap();
+        *sub_dir.lock().unwrap() = dir.clone();
+        ip_engines::ClaudeCodeEngine::new(
+            config,
+            ip_engines::Auth::Subscription(ip_engines::Subscription {
+                dir,
+                owners: vec!["slack:UOWNER".into()],
+            }),
+            home_root,
+        )
+    })
+    .await;
+    let sub_dir = sub_dir.into_inner().unwrap();
+    let rt = f.runtime();
+    let mut rx = rt.subscribe();
+    let ok_turn = |session: &str| {
+        vec![
+            serde_json::json!({"type": "system", "subtype": "init", "session_id": session, "mcp_servers": [{"name": "ip", "status": "connected"}]}),
+            serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": "好", "session_id": session, "usage": {"input_tokens": 1, "output_tokens": 1}}),
+        ]
+    };
+    let slack = |name: &str, user: &str| Author::Human {
+        name: name.into(),
+        via: Some(ip_core::Via {
+            channel: "slack".into(),
+            user_id: user.into(),
+        }),
+    };
+
+    // 控制台的人：照常跑，用订阅目录，不给 API key。
+    f.out(1, &ok_turn("s1"));
+    rt.send(&"ops-1".into(), ThreadId::new(), human(), "在吗")
+        .await
+        .unwrap();
+    assert!(matches!(turn_end(&mut rx).await, RuntimeEvent::TurnFinished { .. }));
+    let env = f.recorded("env", 1);
+    assert!(
+        env.contains(&format!("CLAUDE_CONFIG_DIR={}\n", sub_dir.display())),
+        "{env}"
+    );
+    assert!(
+        !env.contains("ANTHROPIC_API_KEY") && env.contains("CLAUDE_CODE_DISABLE_CLAUDE_MDS=1"),
+        "{env}"
+    );
+    let args = f.recorded("args", 1);
+    assert!(!args.contains("--bare") && args.contains("--restricted"), "{args}");
+
+    // 别人在 Slack 里发起：不起进程，直接失败并说明原因。
+    rt.send(&"ops-1".into(), ThreadId::new(), slack("李四", "UOTHER"), "帮我查")
+        .await
+        .unwrap();
+    let RuntimeEvent::TurnFailed { error, .. } = turn_end(&mut rx).await else {
+        panic!("别人发起的应当失败")
+    };
+    assert!(
+        error.contains("只能为主人本人工作") && error.contains("李四"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(f.fake.join("calls")).unwrap().trim(), "1");
+
+    // 别人在派活的对话里提的需求，转成任务派过来：顺着 origin_thread_id 也认得出来。
+    let origin = ThreadId::new();
+    rt.post(origin.clone(), slack("李四", "UOTHER"), "让小维修一下测试")
+        .await
+        .unwrap();
+    rt.create_task(
+        NewTask {
+            title: "修测试".into(),
+            assignee: Some("ops-1".into()),
+            origin_thread_id: Some(origin),
+            ..Default::default()
+        },
+        human(),
+    )
+    .await
+    .unwrap();
+    let RuntimeEvent::TurnFailed { error, .. } = turn_end(&mut rx).await else {
+        panic!("派活链上游有别人时应当失败")
+    };
+    assert!(error.contains("李四"), "{error}");
+    assert_eq!(std::fs::read_to_string(f.fake.join("calls")).unwrap().trim(), "1");
+
+    // 主人自己在 Slack 里：可以。没登录时报错附上该怎么办。
+    f.out(
+        2,
+        &[serde_json::json!({"type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "session_id": "s2", "usage": {"input_tokens": 0, "output_tokens": 0}})],
+    );
+    f.exit(2, 1);
+    rt.send(&"ops-1".into(), ThreadId::new(), slack("主人", "UOWNER"), "在吗")
+        .await
+        .unwrap();
+    let RuntimeEvent::TurnFailed { error, .. } = turn_end(&mut rx).await else {
+        panic!("没登录应当失败")
+    };
+    assert!(error.contains("ip subscription login claude-code"), "{error}");
+    assert_eq!(std::fs::read_to_string(f.fake.join("calls")).unwrap().trim(), "2");
 }
 
 /// 叫停（D-49）：外部引擎这一轮被停时整组进程终止，引擎起的子进程也不留下。

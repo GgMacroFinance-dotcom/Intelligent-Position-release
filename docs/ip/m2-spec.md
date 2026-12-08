@@ -1,7 +1,7 @@
 # M2 规格：Slack 渠道、MCP 服务端、Codex 引擎
 
 > **这是活文档。** 接口、表结构、行为有变化时，先改这里，再改代码，两者放在同一个 PR 里。
-> 当前版本：v0.52（2026-12-02）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-51（聊天附件，backlog F-23 ⑥ 第一步，v0.38）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-52（补齐推送事件：费用、报告、定时任务，backlog F-23 ⑩，v0.39）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-53（按员工记账、只读的模型槽列表、员工的能力，backlog F-23 ⑭，v0.40）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-54（对话列表分来源、不被小兵淹没，小兵插话，backlog F-23 ⑪ 第二步，v0.41）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-55（按重要度倾斜预算、岗位预算用满的反馈，backlog F-23 ④ 第二步，v0.42）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-56（PDF、Word 附件转成文字，backlog F-23 ⑥ 第二步，v0.43）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-57（暂停、恢复员工，叫停组长时连带小兵，backlog F-23 ⑪ 第三步，v0.44）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-58（附件放进员工的工作目录，backlog F-23 ⑥ 第二步，v0.45）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-59（组长自己派临时小兵，backlog F-23 ⑪ 第四步，v0.46）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-60（小组名和小兵进度，backlog F-23 ⑫ 第 4 条，v0.47）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-61（删除附件，backlog F-23 ⑥ 第二步，v0.49）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-62（限流和退回默认模型的反馈，backlog F-23 ④ 第三步，v0.50）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-63（定时任务失败重试，还失败才通知，backlog D-7，v0.52）是提议，代码和这次修改在同一个 PR 里。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
+> 当前版本：v0.53（2026-12-08）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-51（聊天附件，backlog F-23 ⑥ 第一步，v0.38）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-52（补齐推送事件：费用、报告、定时任务，backlog F-23 ⑩，v0.39）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-53（按员工记账、只读的模型槽列表、员工的能力，backlog F-23 ⑭，v0.40）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-54（对话列表分来源、不被小兵淹没，小兵插话，backlog F-23 ⑪ 第二步，v0.41）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-55（按重要度倾斜预算、岗位预算用满的反馈，backlog F-23 ④ 第二步，v0.42）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-56（PDF、Word 附件转成文字，backlog F-23 ⑥ 第二步，v0.43）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-57（暂停、恢复员工，叫停组长时连带小兵，backlog F-23 ⑪ 第三步，v0.44）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-58（附件放进员工的工作目录，backlog F-23 ⑥ 第二步，v0.45）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-59（组长自己派临时小兵，backlog F-23 ⑪ 第四步，v0.46）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-60（小组名和小兵进度，backlog F-23 ⑫ 第 4 条，v0.47）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-61（删除附件，backlog F-23 ⑥ 第二步，v0.49）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-62（限流和退回默认模型的反馈，backlog F-23 ④ 第三步，v0.50）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-63（定时任务失败重试，还失败才通知，backlog D-7，v0.52）是提议，代码和这次修改在同一个 PR 里。D-64（用部署主人自己的订阅跑引擎，backlog E-17，v0.53）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
 
 ## 0. 怎么改这份文档
 
@@ -783,7 +783,7 @@ engines:
     kind: claude_code
     command: claude                # 可执行文件，默认 claude
     model: <模型名>                # 传给 --model；省略时用 Claude Code 的默认模型
-    api_key_env: ANTHROPIC_API_KEY # 必填：--bare 只认 API key，不读登录状态和钥匙串
+    api_key_env: ANTHROPIC_API_KEY # 用 API key 时必填：--bare 只认 API key，不读登录状态和钥匙串；用订阅见 D-64
     # base_url: https://...        # 兼容 Anthropic 接口的网关，以 ANTHROPIC_BASE_URL 交给 Claude Code
     access: workspace-write        # read-only | workspace-write
     allowed_tools: ["Bash(cargo test:*)"]   # 预先放行的权限规则，原样交给 --allowedTools
@@ -872,6 +872,62 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
   - 按价格计费，不按累计的 `total_cost_usd`；
   - 接口报错、缺少 `result`、找不到会话三种失败的原因；
   - 照 `--mcp-config` 用 curl 调 `/mcp` 的 `update_task` 交回任务。
+
+### D-64 用部署主人自己的订阅跑引擎 · 提议（backlog E-17）
+
+背景：维护者 2026-12-08 提出，让人把自己的 Claude、ChatGPT 订阅接进来，员工调官方 CLI 时用这份订阅，完全按官方规则来。当天定第一版只做“部署主人”一个人（I.P. 还没有账号体系）。
+
+**官方规则（2026-12-08 核对）**
+
+- Anthropic（[Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)、[Authentication](https://code.claude.com/docs/en/authentication)）：允许终端用户用自己的订阅登录未修改的 Claude Code，平台托管 Claude Code 的情形也在内；每个终端用户用自己的凭据，用量记在自己名下。不允许第三方在自己的应用里提供 Claude.ai 登录、代表用户经订阅凭据转发请求、收集、存储或中转 Claude.ai 凭据和会话令牌（登录必须走 Anthropic 自己的流程）、替用户付费或转售、改 Claude Code 或去掉它的登录方式。在自己的产品或服务里预装、运行 Claude Code（比如托管给客户）要先同意 Anthropic 的商业条款。订阅额度按普通的个人使用设计。
+- OpenAI（[Codex Authentication](https://learn.chatgpt.com/codex/auth)、[Terms of Use](https://openai.com/policies/row-terms-of-use/)）：Codex 支持用 ChatGPT 登录，没浏览器的机器用设备码登录（`codex login --device-auth`，要先在 ChatGPT 安全设置里打开）；凭据由 Codex 存在 `CODEX_HOME`；不要分享 `auth.json`；自动化推荐 API key；条款不许分享账号或让别人用你的账号。“第三方平台替用户托管 Codex”文档没有写明，对外托管前先问 OpenAI。
+
+由此定的几条：
+
+1. 只调官方原版 CLI，不改、不包装它的登录。
+2. 登录、查状态、登出都由 CLI 自己完成，ip 不经手、不读取、不存储任何凭据或令牌；不支持粘贴 `claude setup-token` 的令牌或上传 `auth.json`。
+3. 订阅只为它的主人工作。
+4. ip 不替人付费、不转售。
+
+**配置**
+
+```yaml
+subscriptions:
+  owner_ids: ["slack:U012ABCDEF"]   # 主人在外部渠道里的身份；控制台的人一律算主人
+engines:
+  ops-tester:
+    kind: claude_code               # 或 codex
+    auth: subscription              # 默认 api_key
+    # max_concurrency: 1            # 用订阅时省略是 1，最多 2
+```
+
+- `auth: subscription` 时不能写 `api_key_env`、`price`，Claude Code 不能写 `base_url`，岗位不能设 `budget_per_day_usd`（订阅不按 token 计价，花费记 0，用量照记）。`max_concurrency` 省略时是 1，最多 2。
+- `auth: api_key`（默认）时和以前一样；Claude Code 仍要写 `api_key_env`。
+- `owner_ids` 每一项写成 `<渠道>:<用户 id>`，渠道要在 `channels` 里。
+
+**登录**
+
+- `ip subscription login|status|logout <claude-code|codex> --config ip.yaml`，在主机终端里运行。只做一件事：建好 `<data_dir>/subscriptions/<种类>`（权限 0700），把终端交给官方命令，退出码照传。去掉 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`CLAUDE_CODE_OAUTH_TOKEN`、`CODEX_API_KEY`、`OPENAI_API_KEY` 等会挡住订阅的变量。
+  - Claude Code：`CLAUDE_CONFIG_DIR=<目录> claude auth login --claudeai`、`claude auth status --text`、`claude auth logout`。
+  - Codex：`CODEX_HOME=<目录> codex login --device-auth`、`codex login status`、`codex logout`。目录里写一份 `config.toml`：`cli_auth_credentials_store = "file"`，因为引擎进程的环境变量是清空的，连不上系统钥匙串。人改过的不覆盖。
+- `ip check` 对用订阅的引擎多跑一次查状态命令，只看退出码，不读也不打印输出。
+- 第一版不在控制台里登录。以后要做，也只能显示官方 CLI 给的链接和设备码，不能让人把授权码或令牌交给 ip。
+
+**运行**
+
+- Claude Code：不加 `--bare`（它只认 API key），`--restricted` 照样不读用户、项目、本地的设置文件；另给 `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`、`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`。`CLAUDE_CONFIG_DIR` 指向订阅目录，不给 `ANTHROPIC_API_KEY`。其余参数和 D-36 一样。
+- Codex：`CODEX_HOME` 指向订阅目录，不给 `CODEX_API_KEY`。`HOME` 仍按员工分开。
+- 同一种 CLI 的所有员工共用订阅目录，会话记录也在里面，按会话 id 续接。引擎会话表里的种类记成 `claude_code:subscription`、`codex:subscription`（`Engine::session_kind`），换了登录方式旧会话不再续接；给前端看的 `engine_kind` 不变。
+- 只为主人工作：引擎接口加 `Engine::owners()`，用订阅时返回 `owner_ids`。运行时每一轮开始前查这个对话，以及顺着任务的 `origin_thread_id` 往上（最多 16 层）的派活对话：人写的消息都得是主人写的，控制台的人一律算主人，外部渠道的人要在 `owner_ids` 里；员工和系统（定时任务）写的不算。有别人时这一轮直接失败，不起进程，原因写“这位员工用的是部署主人的订阅，按官方规定只能为主人本人工作；这件事有 <名字> 参与……”。不自动退回 API key，免得悄悄花钱。每个对话只看最近 `history_limit` 条。
+- 一轮失败、原因里有登录、鉴权、额度用完一类的字样时，附上“在主机上运行 `ip subscription status …` 查看，`ip subscription login …` 重新登录”。
+
+**还没做、要注意的**
+
+- 控制台配对的设备一律算主人：给别人配对设备，等于让他用主人的订阅。用订阅时只给自己的设备配对。
+- 对外托管（给客户部署）：每个客户在自己的部署里用自己的订阅登录，运营方不替客户登录、不代付；运营方要先同意 Anthropic 商业条款，Codex 订阅用于托管前先问 OpenAI，否则客户改用自己的 API key。不用 Claude Code、Anthropic 的名字和标志做产品名，只能如实写“运行 Claude Code”。
+- 多账号（每个人接自己的订阅）要先有账号体系，不在这一步。
+- 不加 `ip bench`：每轮只多查几次存储，和模型调用比可以忽略。
+- 测试：`ip-engines` 单元测试测配置校验、登录命令和环境变量、订阅目录权限、报错提示；`ip-server` 的 `subscription_engines_serve_only_the_owner` 用假 `claude` 测订阅模式的参数和环境变量、控制台和主人的 Slack 身份能跑、别人发起的和派活链上游有别人的直接失败、没登录时的提示。都用假 CLI。`ip subscription status claude-code` 和 `ip check` 在本机 Claude Code 2.1.339 上跑过（没登录，退出码 1、报“没登录”）。没用真的订阅登录跑过一轮，Codex 的登录命令没在真 Codex 上跑过。
 
 ---
 
@@ -1608,3 +1664,4 @@ Claude Code 没有 Codex 那样的系统沙箱，能做什么全靠它的权限�
 | 2026-11-29 | v0.49 | 新增 D-61（提议，backlog F-23 ⑥ 第二步）：`delete_attachment`（管理权限）和事件 `attachment_deleted`；存储只留说明（迁移 0008），员工工作目录里的副本删掉，给模型的消息写“已经被管理员删除”；App 长按、控制台按钮删。D-51 的“还没做”跟着改。只在假模型、假主机上测过 |
 | 2026-11-29 | v0.50 | 新增 D-62（提议，backlog F-23 ④ 第三步）：`resource_contention` 多两种：`rate_limited`（端点 429 时员工等着重试，`retrying`；模型客户端新的流事件 `RateLimited`）和 `budget_downgrade`（预算紧张这一轮退回默认模型，`downgraded`）；App 显示。D-55 的“还没做”跟着改。只在假模型、假主机上测过 |
 | 2026-11-30 | v0.51 | D-59 补一条：`spawn_sub_agent` 的说明和派成功后的结果叫组长派完就结束这一轮、不要查进度或等着（真模型评测发现组长派完会用 `list_tasks`、`list_dir`、`sleep` 等着）；`ip eval` 加 `first_turn_no_tools` 检查。改之后用 `gpt-6-luna` 跑过，见 `docs/ip/evals/2026-11-30-sub-agent-turn-end/` |
+| 2026-12-08 | v0.53 | 新增 D-64（提议，backlog E-17）：引擎写 `auth: subscription` 时用部署主人在主机上经 `ip subscription login` 用官方 CLI 登录的订阅，ip 不经手凭据；Claude Code 不加 `--bare`；订阅只为主人工作（`subscriptions.owner_ids`，顺着派活链查发起人）；`Engine` 加 `session_kind`、`owners`。只用假 CLI 测过 |
