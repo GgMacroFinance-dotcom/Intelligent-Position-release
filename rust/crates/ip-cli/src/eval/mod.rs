@@ -1398,8 +1398,8 @@ mod tests {
             "data-smoke.yaml",
             "math-smoke.yaml",
             "seo-smoke.yaml",
-            "legal-smoke.yaml",
             "counsel-smoke.yaml",
+            "legal-smoke.yaml",
         ] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             let set: EvalSet = serde_saphyr::from_str(&text).unwrap_or_else(|e| panic!("{name}：{e}"));
