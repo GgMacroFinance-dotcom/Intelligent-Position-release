@@ -1,0 +1,209 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：ask_human、edit_file、list_dir、list_tasks、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-CG-2026-118采购合同审查意见.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "没有不该用的写法",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/contract-review.csv：R3 的 clause 是 7.1，应为 7；R4 的 clause 是 7.2，应为 7",
+          "name": "表格和标准答案一致",
+          "pass": false
+        },
+        {
+          "detail": "output/redline.csv",
+          "name": "表格合乎规则",
+          "pass": true
+        },
+        {
+          "detail": "53/55 个能在材料里找到，其中 5 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "条文号能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [
+        "516,000",
+        "344,000",
+        "516,000",
+        "344,000",
+        "1,204,000"
+      ],
+      "cost_usd": 0.09939556,
+      "elapsed_ms": 173092,
+      "error": null,
+      "id": "contract-review",
+      "model": "glm/glm-5.4",
+      "pass": false,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a25408-bc45-76e0-bd26-419bb9c192be/cases/contract-review/reports/2026-12-08-CG-2026-118采购合同审查意见.md",
+      "steps": 11,
+      "tools_used": [
+        "ask_human",
+        "edit_file",
+        "list_dir",
+        "list_tasks",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [
+        "7.1",
+        "7.2"
+      ],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 42816,
+        "completion_tokens": 11608,
+        "prompt_tokens": 69379
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "岗位 公司法务 今天的模型费用已达上限 $2.00（已用 $2.0053），UTC 0 点后恢复；急用可调高 budget_per_day_usd",
+          "name": "本轮正常结束",
+          "pass": false
+        },
+        {
+          "detail": "要求其一：ask_human；实际成功调用：list_dir、shell",
+          "name": "调了取数工具",
+          "pass": false
+        },
+        {
+          "detail": "没有写 reports/*.md",
+          "name": "写了报告",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/severance.csv：没写出这个文件",
+          "name": "表格和标准答案一致",
+          "pass": false
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0,
+      "elapsed_ms": 103849,
+      "error": "岗位 公司法务 今天的模型费用已达上限 $2.00（已用 $2.0053），UTC 0 点后恢复；急用可调高 budget_per_day_usd",
+      "id": "severance",
+      "model": "glm/glm-5.4",
+      "pass": false,
+      "reply": null,
+      "report_path": null,
+      "steps": 0,
+      "tools_used": [
+        "list_dir",
+        "shell"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "prompt_tokens": 0
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "岗位 公司法务 今天的模型费用已达上限 $2.00（已用 $2.0053），UTC 0 点后恢复；急用可调高 budget_per_day_usd",
+          "name": "本轮正常结束",
+          "pass": false
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：",
+          "name": "调了取数工具",
+          "pass": false
+        },
+        {
+          "detail": "没有写 reports/*.md",
+          "name": "写了报告",
+          "pass": false
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/claims-check.csv：没写出这个文件",
+          "name": "表格和标准答案一致",
+          "pass": false
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0,
+      "elapsed_ms": 2,
+      "error": "岗位 公司法务 今天的模型费用已达上限 $2.00（已用 $2.0053），UTC 0 点后恢复；急用可调高 budget_per_day_usd",
+      "id": "claims-check",
+      "model": "glm/glm-5.4",
+      "pass": false,
+      "reply": null,
+      "report_path": null,
+      "steps": 0,
+      "tools_used": [],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "prompt_tokens": 0
+      }
+    }
+  ],
+  "cost_usd": 0.09939556,
+  "passed": 0,
+  "progress": null,
+  "total": 3,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 42816,
+    "completion_tokens": 11608,
+    "prompt_tokens": 69379
+  }
+}
