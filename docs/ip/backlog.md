@@ -63,7 +63,7 @@
 | D-12 | 第七个岗位“法律助理”（企业法务方向）：合同台账、到期和续约提醒、条款摘录，不给法律意见、判断转人（[JD 调研](legal-assistant-jd-research.md)）。冒烟评测 `evals/legal-smoke.yaml` 2 题和判分先定好，岗位说明已写；`gpt-6-luna` 两遍都 2/2，判分没改，约 0.08 美元（[记录](evals/2026-12-03-legal-smoke/README.md)）；还差完整链路和写进主页 | 进行中，见 [#184](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/184) |
 | D-14 | 第九个岗位“AI Infra”：显存和部署配置估算、压测结果分析、网关用量和成本账，只出方案和表、不动线上（[JD 调研](ai-infra-jd-research.md)，234 份）。冒烟评测 `evals/ai-infra-smoke.yaml` 3 题和判分先定好、在手写答案上校准过，岗位说明 `ai-infra`（员工小框）已写；`glm-5.4` 两遍 2/3、3/3，判分没改，约 0.57 美元（[记录](evals/2026-12-08-ai-infra-smoke/README.md)）；还差完整链路和写进主页 | 进行中，见 [#188](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/188) |
 | D-6 | 存储层改用 PostgreSQL：代码已做完，剩 mobius 生产主机迁移 | 等人，见 [#132](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/132) |
-| D-16 | 第十一个岗位“公司法务”：合同审查意见、解除劳动合同的补偿和风险、起诉金额和诉讼时效核对，初稿供法务负责人定稿、不对外（[JD 调研](corporate-counsel-jd-research.md)，240 份）。冒烟评测 `evals/counsel-smoke.yaml` 3 题和判分先定好、在手写答案上校准过，岗位说明 `corporate-counsel`（员工小法）已写；还没用真模型跑 | 进行中，见 [#195](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/195) |
+| D-16 | 第十一个岗位“公司法务”：合同审查意见、解除劳动合同的补偿和风险、起诉金额和诉讼时效核对，初稿供法务负责人定稿、不对外（[JD 调研](corporate-counsel-jd-research.md)，240 份）。冒烟评测 `evals/counsel-smoke.yaml` 3 题和判分先定好、在手写答案上校准过，岗位说明 `corporate-counsel`（员工小法）已写；`glm-5.4` 两遍 2/3、2/3，6 张表全对，没过的是判分认不出连着算的数、发卡片那步撞上 16 步上限，判分没改，约 0.91 美元（[记录](evals/2026-12-08-counsel-smoke/README.md)）；还差完整链路和写进主页 | 进行中，见 [#195](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/195) |
 
 ## E. 已知的小问题
 
