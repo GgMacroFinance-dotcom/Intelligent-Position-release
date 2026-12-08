@@ -1,0 +1,205 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-2026年11月记账凭证.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/vouchers.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.12827676000000002,
+      "elapsed_ms": 257114,
+      "error": null,
+      "id": "vouchers",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a253cc-2cba-76c1-866b-0123378fb188/cases/vouchers/reports/2026-12-08-2026年11月记账凭证.md",
+      "steps": 15,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 83776,
+        "completion_tokens": 15756,
+        "prompt_tokens": 110325
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：edit_file、list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-10月月结.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/trial-balance.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "output/income-statement.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.10832208,
+      "elapsed_ms": 182621,
+      "error": null,
+      "id": "month-close",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a253cc-2cba-76c1-866b-0123378fb188/cases/month-close/reports/2026-12-08-10月月结.md",
+      "steps": 13,
+      "tools_used": [
+        "edit_file",
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 77888,
+        "completion_tokens": 11060,
+        "prompt_tokens": 106036
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-增值税及附加税费测算（2026年11月）.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/vat.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.06803104,
+      "elapsed_ms": 98463,
+      "error": null,
+      "id": "vat",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a253cc-2cba-76c1-866b-0123378fb188/cases/vat/reports/2026-12-08-增值税及附加税费测算（2026年11月）.md",
+      "steps": 8,
+      "tools_used": [
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 30144,
+        "completion_tokens": 5435,
+        "prompt_tokens": 56058
+      }
+    }
+  ],
+  "cost_usd": 0.30462988,
+  "passed": 3,
+  "progress": null,
+  "total": 3,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 191808,
+    "completion_tokens": 32251,
+    "prompt_tokens": 272419
+  }
+}

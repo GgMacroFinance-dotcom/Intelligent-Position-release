@@ -1,0 +1,76 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：ask_human；实际成功调用：ask_human、list_dir、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-08-解除劳动合同经济补偿核对.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/severance.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.16614392,
+      "elapsed_ms": 399850,
+      "error": null,
+      "id": "severance",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "/tmp/ip-eval-01a2540d-5862-753d-8d1b-5f8328195b1d/cases/severance/reports/2026-12-08-解除劳动合同经济补偿核对.md",
+      "steps": 12,
+      "tools_used": [
+        "ask_human",
+        "list_dir",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 63872,
+        "completion_tokens": 25552,
+        "prompt_tokens": 90378
+      }
+    }
+  ],
+  "cost_usd": 0.16614392,
+  "passed": 1,
+  "progress": null,
+  "total": 1,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 63872,
+    "completion_tokens": 25552,
+    "prompt_tokens": 90378
+  }
+}
