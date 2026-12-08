@@ -125,6 +125,7 @@ export GLM_API_KEY=你的密钥   # 智谱开放平台的 key；换回 OpenAI �
 浏览器打开 `http://127.0.0.1:7878/`，在控制台里给“小宏”发一句话，比如“点评一下本月 CPI”。
 
 `ip check` 逐项打印 ✓、!、✗，有 ✗ 时按提示改。它不发消息，也不调模型；但会连上数据库、需要时建表，不是完全不写的检查。
+起来以后怎么用（控制台各页、决策卡片、给员工材料、手机和 Slack、改配置），见[《使用指南》](docs/ip/user-guide.md)。
 用 Slack、Codex 和真实数据完整走一遍的步骤，见[《M2 真实验收手册》](docs/ip/m2-acceptance.md)。
 
 ### 无隔离模式（只用于调试）
@@ -148,6 +149,7 @@ export GLM_API_KEY=你的密钥   # 智谱开放平台的 key；换回 OpenAI �
 
 | 文档 | 内容 |
 | --- | --- |
+| [`docs/ip/user-guide.md`](docs/ip/user-guide.md) | 使用指南：装起来、和数字员工对话、处理卡片和任务、接手机和 Slack、改岗位和规则、常见问题 |
 | [`docs/ip/project-spec.md`](docs/ip/project-spec.md) | 项目动态规格：已敲定的决定、当前真实状态、先后顺序、开源发布门槛、待定事项 |
 | [`docs/ip/backlog.md`](docs/ip/backlog.md) | 还没做完的事，按先后排好，从这里挑活 |
 | [`docs/ip/release-checklist.md`](docs/ip/release-checklist.md) | 发布前清单：打包发布前还差什么、谁来做（2026-11-15 核对） |
