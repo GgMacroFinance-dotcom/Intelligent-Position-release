@@ -34,7 +34,8 @@ pub struct TurnContext<'a> {
     pub session_usage: Usage,
     /// 组织规则、岗位说明、同事名单，和内置循环用的一样。
     pub system_prompt: &'a str,
-    /// 上一轮之后对话里的新消息（不含员工自己写的），已整理成文字。
+    /// 上一轮之后对话里的新消息（不含引擎自己写的），已整理成文字。引擎没见过员工之前做的事时
+    /// （换了引擎，或中间有内置循环做过），前面有一份交接摘要，员工之前的回复也按先后放在里面（D-66）。
     pub input: &'a str,
     /// 没有挂 MCP 服务端（比如不经 `ip serve` 运行的测试）时为 `None`。
     pub mcp: Option<McpGrant>,
