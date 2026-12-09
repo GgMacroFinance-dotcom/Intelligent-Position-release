@@ -1006,7 +1006,7 @@ engines:
 - 可写的：员工的工作目录、`<data_dir>/engines/<员工 id>`，用订阅时加订阅目录（D-64）。别处只读，`/tmp` 是新的。
 - 引擎的安装目录：在 PATH 里找到的可执行文件和它的真实路径所在的目录，目录叫 `bin` 时取上一级（npm、pip 装的程序代码在 `<前缀>/lib`）；再加上它 `#!` 行里解释器（如 `node`）的。系统目录本来就可见，不单独挂。找不全时写进 `engine_read_paths`。
 - 保留网络：引擎要连模型接口和本服务的 `/mcp`。Codex 的 `network`、Claude Code 的 `allowed_domains` 管的是引擎执行的命令能不能联网，由引擎自己的沙箱管。
-- 引擎自己的沙箱在外层里照常起，是第二层。启动时和 `ip check` 试一次在外层里再起 bwrap，起不来时告警（Codex、Claude Code 执行命令会失败），可以写 `engines: false` 关掉外层。
+- 引擎自己的沙箱在外层里照常起，是第二层。启动时和 `ip check` 试一次在外层里再起 bwrap；起不来时（CI 的 Ubuntu 24.04 runner 上就起不来：`No permissions to create a new namespace`，推测是 Ubuntu 给 bwrap 的 AppArmor 规则不许沙箱里再建用户命名空间，没核实）不包外层、告警：引擎自己的沙箱管的是它执行的命令，比外层要紧，外层里起不来它，Codex、Claude Code 的命令就全都跑不了。
 - 外层起不来时 `ip serve` 不拒绝启动，记一条错误、引擎进程不包外层；`ip check` 报失败。这是后加的一层，不让升级前能跑的部署起不来。内置 shell 的沙箱仍然是起不来就拒绝启动。
 - `ip check` 里引擎的 `--version` 也包在外层里跑，引擎装在被藏起来的目录里时能看出来。
 - 主人登录订阅（`ip subscription login`）和 Antigravity 的登录探测不包外层：那是主人自己在主机上操作。
@@ -1032,12 +1032,12 @@ Seatbelt 不能嵌套：外层包了 `sandbox-exec`，Codex 的 `--sandbox`、Cl
 
 **还没做、要注意的**
 
-- 外层和引擎自己的沙箱嵌套，只在 CI 的 Ubuntu runner 上用 `bwrap` 嵌套 `bwrap` 测过；没用真的 Codex、Claude Code、Antigravity 在外层里跑过一轮。开发容器里挂不了新的 `/proc`（保留网络时），外层的测试在那里跳过。
+- 外层本身在 CI 的 Ubuntu 24.04 runner 上用真 bwrap 测过；那里外层里起不来 bwrap，所以那台机器上实际会退回不包外层。外层和引擎自己的沙箱嵌套能跑通的主机（如 Docker 里的 `apparmor=unconfined`）还没找到实测过，也没用真的 Codex、Claude Code、Antigravity 在外层里跑过一轮。开发容器里挂不了新的 `/proc`（保留网络时），外层的测试在那里跳过。
 - 没在 Docker 容器里跑过外层。`deploy-docker.md` 要求的 `seccomp=unconfined`、`apparmor=unconfined`、`systempaths=unconfined` 应该够，要实测。镜像里没有 socat，Docker 里的 Claude Code 沙箱起不来，`ip check` 会提醒。
 - Seatbelt 规则只在 CI 的 macOS runner 上跑过 `ip-tools` 的测试（写工作目录、读不到数据目录和 `/Users`、断网、不能 `open`），没在真的用户 Mac 上跟 `ip local` 一起跑过。
 - 外层没有限资源（进程数、内存），靠 D-22 的超时和容器的上限。
 - 不加 `ip bench`：每轮多做几次 `stat` 和拼参数，和起进程、调模型比可以忽略。
-- 测试：`ip-tools` 测外层的参数顺序、`#!` 行解析、默认藏的目录，CI 里用真 bwrap 测能写工作目录和给了的目录、读不到数据目录里别人的文件、别处写不了、装在被藏起来的目录里的引擎能跑、外层里能再起 bwrap；Seatbelt 测规则的形状，macOS 的 CI 任务里用真 `sandbox-exec` 测；`ip-engines` 测 Claude Code 的 `--settings`；`ip-cli` 测 `ip local init` 在 macOS 上写 `seatbelt`。
+- 测试：`ip-tools` 测外层的参数顺序、`#!` 行解析、默认藏的目录，CI 里用真 bwrap 测能写工作目录和给了的目录、读不到数据目录里别人的文件、别处写不了、装在被藏起来的目录里的引擎能跑；Seatbelt 测规则的形状，macOS 的 CI 任务里用真 `sandbox-exec` 测；`ip-engines` 测 Claude Code 的 `--settings`；`ip-cli` 测 `ip local init` 在 macOS 上写 `seatbelt`。
 
 ---
 

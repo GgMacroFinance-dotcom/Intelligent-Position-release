@@ -88,7 +88,7 @@
 | E-16 | Docker 部署里的浏览器：单独的服务和网络。待做，见 [#136](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/136) |
 | ~~E-17~~ | 已做（2026-12-08，敏感，等工程师审，[#201](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/201)）：部署主人用自己的 Claude、ChatGPT 订阅跑 Claude Code、Codex 引擎（`auth: subscription`），登录、查状态、登出只调官方 CLI（`ip subscription`），ip 不经手凭据；订阅只为主人工作。官方规则和设计见 [m2-spec](m2-spec.md) D-64。只用假 CLI 测过，没用真订阅跑过一轮 |
 | ~~E-18~~ | 已做（2026-12-08，敏感，等工程师审，[PR #205](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/205)）：Google Antigravity 引擎（`kind: antigravity`），ip 当 ACP 客户端调官方 `agy acp`，只用部署主人的订阅，权限请求按工作目录答，符合 Antigravity 附加条款第 6 条。见 [m2-spec](m2-spec.md) D-65。只用假 `agy` 测过，没在真 `agy` 上跑过 |
-| ~~E-23~~ | 已做（2026-12-09，敏感，等工程师审，[#212](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/212)）：Linux 上外部引擎进程包一层 bubblewrap，macOS 上内置 shell 用 `sandbox-exec`，Claude Code 打开自带的沙箱。见 [m2-spec](m2-spec.md) D-73。外层只在 CI 上用真 bwrap 测过，没用真引擎在外层里跑过 |
+| ~~E-23~~ | 已做（2026-12-09，敏感，等工程师审，[#212](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/212)）：Linux 上外部引擎进程包一层 bubblewrap，macOS 上内置 shell 用 `sandbox-exec`，Claude Code 打开自带的沙箱。见 [m2-spec](m2-spec.md) D-73。外层只在 CI 上用真 bwrap 测过；CI 的 Ubuntu 24.04 上外层里起不来 bwrap，这时退回不包外层（引擎自己的沙箱优先），嵌套能跑通的主机还没实测；没用真引擎在外层里跑过 |
 
 ## F. 桌面端和手机端 App
 

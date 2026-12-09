@@ -607,9 +607,10 @@ async fn check_engine_jail(config: &Config, r: &mut Report) -> ip_tools::EngineJ
                     Status::Warn,
                     ITEM,
                     format!(
-                        "外层里起不来 bubblewrap，Codex、Claude Code 自己的沙箱会失败：{problem}。可以写 sandbox: {{ engines: false }} 关掉外层"
+                        "外层里起不来 bubblewrap（引擎自己的沙箱要用），派活时不包外层、只靠引擎自己的沙箱：{problem}。Ubuntu 24.04 起 bwrap 的 AppArmor 规则可能不许嵌套"
                     ),
                 );
+                return ip_tools::EngineJail::None;
             }
             jail
         }

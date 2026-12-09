@@ -317,9 +317,15 @@ impl App {
                 ip_tools::EngineJail::None
             }
         };
-        if let Some(problem) = jail.nested_problem() {
-            tracing::warn!("外部引擎的外层沙箱里起不来引擎自己的沙箱（bubblewrap）：{problem}");
-        }
+        // 外层里起不来 bwrap 时，Codex、Claude Code 自己的沙箱会失败、引擎执行的命令全都跑不了。
+        // 引擎自己的沙箱管的是命令，比外层要紧，这时不包外层（D-73）。
+        let jail = match jail.nested_problem() {
+            Some(problem) => {
+                tracing::warn!("外部引擎的外层沙箱里起不来引擎自己的沙箱（bubblewrap），这次不包外层：{problem}");
+                ip_tools::EngineJail::None
+            }
+            None => jail,
+        };
         if !config.engines.is_empty() && !jail.is_isolated() {
             tracing::warn!("外部引擎的进程没有外层沙箱，只靠引擎自己的沙箱");
         }
