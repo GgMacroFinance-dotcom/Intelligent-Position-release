@@ -578,6 +578,45 @@ impl Config {
         }
     }
 
+    /// 启动时的配置里真正会调到的端点：岗位（不含用外部引擎的）的默认和升级模型、员工单独换的模型、
+    /// 记忆的提炼与合并模型、语义路由的模型。
+    ///
+    /// 本机运行环境（`docs/ip/local-runtime.md`）用它决定要等哪几个密钥：示例配置同时写了 OpenAI 和智谱两个端点，
+    /// 只用其中一个的人不该因为另一个没 key 就起不来。没用到的端点缺 key 时 [`crate::App::from_config`] 只记一条警告。
+    pub fn endpoints_in_use(&self) -> std::collections::BTreeSet<String> {
+        let roles = self
+            .roles
+            .iter()
+            .filter(|r| !self.engines.contains_key(r.id.as_str()))
+            .flat_map(|r| std::iter::once(&r.model.default).chain(r.model.escalate.as_ref()));
+        let agents = self.agents.iter().filter_map(|a| a.model.as_ref());
+        let memory = [&self.memory.extract_model, &self.memory.consolidation_model]
+            .into_iter()
+            .flatten();
+        let semantic = self.router.semantic.iter().map(|s| &s.model);
+        roles
+            .chain(agents)
+            .chain(memory)
+            .chain(semantic)
+            .filter_map(|m| m.split_once('/').map(|(ep, _)| ep.to_string()))
+            .filter(|ep| self.endpoints.contains_key(ep))
+            .collect()
+    }
+
+    /// 启动时必须有值的环境变量：访问令牌，和用到的端点的 API key（见 [`Config::endpoints_in_use`]）。
+    pub fn required_env(&self) -> Vec<String> {
+        let used = self.endpoints_in_use();
+        let keys = self
+            .endpoints
+            .iter()
+            .filter(|(name, _)| used.contains(*name))
+            .filter_map(|(_, ep)| ep.api_key_env.clone());
+        let mut out: Vec<String> = self.auth_token_env.iter().cloned().chain(keys).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// 解析 `allowed_origins`。
     pub(crate) fn allowed_origins(&self) -> Result<Vec<crate::origin::Origin>, ConfigError> {
         self.allowed_origins
@@ -823,5 +862,40 @@ impl Config {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod required_env_tests {
+    use super::Config;
+
+    /// 只有岗位、员工、记忆、语义路由真正用到的端点要 key；示例里备用的端点没 key 也能启动（本机运行环境）。
+    #[test]
+    fn only_endpoints_in_use_need_keys() {
+        let config = Config::from_yaml(
+            r#"
+auth_token_env: IP_TOKEN
+endpoints:
+  glm: { base_url: "https://glm.example", api_key_env: GLM_API_KEY }
+  openai: { base_url: "https://openai.example", api_key_env: OPENAI_API_KEY }
+  extract: { base_url: "https://x.example", api_key_env: EXTRACT_KEY }
+  local: { base_url: "http://127.0.0.1:8000/v1" }
+memory: { extract_model: extract/m }
+roles:
+  - { id: macro, description: 研报, model: { default: glm/glm-5.4 } }
+  - { id: ops, description: 运维, model: { default: openai/gpt-6-luna } }
+engines:
+  ops: { kind: codex, command: codex, api_key_env: CODEX_KEY }
+agents:
+  - { id: macro-1, role: macro, name: 小宏 }
+  - { id: ops-1, role: ops, name: 小维 }
+"#,
+        )
+        .unwrap();
+        config.validate().unwrap();
+        // ops 用外部引擎，不调 openai 端点。
+        let used: Vec<String> = config.endpoints_in_use().into_iter().collect();
+        assert_eq!(used, ["extract", "glm"]);
+        assert_eq!(config.required_env(), ["EXTRACT_KEY", "GLM_API_KEY", "IP_TOKEN"]);
     }
 }

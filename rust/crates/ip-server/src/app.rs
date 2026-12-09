@@ -258,10 +258,19 @@ impl App {
         let allowed_origins = config.allowed_origins()?;
 
         let mut models = ModelRegistry::new();
+        let in_use = config.endpoints_in_use();
         for (name, ep) in &config.endpoints {
             let mut oc = OpenAiConfig::new(&ep.base_url);
             if let Some(var) = &ep.api_key_env {
-                oc.api_key = Some(env(var).with_context(|| format!("端点 {name} 的 API key"))?);
+                match env(var) {
+                    Ok(key) => oc.api_key = Some(key),
+                    // 启动配置里没有岗位用它（比如示例里备用的 OpenAI 端点）：照样登记，不带 key，
+                    // 以后在控制台把岗位换到它上面时，调用会被服务商以 401 拒绝，错误写进那一轮。
+                    Err(_) if !in_use.contains(name) => {
+                        tracing::warn!("端点 {name} 没有 API key（环境变量 {var} 未设置），现在没有岗位用它");
+                    }
+                    Err(e) => return Err(e.context(format!("端点 {name} 的 API key"))),
+                }
             }
             if let Some(n) = ep.max_concurrency {
                 oc.max_concurrency = n.max(1);
