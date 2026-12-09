@@ -255,6 +255,20 @@ async fn relative_links_inside_the_workspace_still_work_with_openat2() {
     std::fs::create_dir_all(dir.path().join("reports/2026")).unwrap();
     std::fs::write(dir.path().join("reports/2026/r.md"), "s").unwrap();
     std::os::unix::fs::symlink("reports/2026", dir.path().join("latest")).unwrap();
+    // openat2 只有 Linux 有；别的系统（macOS 的 CI 任务）上文件工具本来就逐级 O_NOFOLLOW，只测下面那一半。
+    if cfg!(target_os = "linux") {
+        relative_links_follow(&dir, &tb).await;
+    }
+
+    // 不支持 openat2 的系统上不跟随任何符号链接，给出说明。
+    let tb = tb.without_openat2();
+    let out = tb.call("read_file", &file_call("read_file", "latest/r.md")).await;
+    assert!(!out.ok && out.output.contains("符号链接"), "{}", out.output);
+    let out = tb.call("read_file", &file_call("read_file", "reports/2026/r.md")).await;
+    assert!(out.ok, "{}", out.output);
+}
+
+async fn relative_links_follow(dir: &tempfile::TempDir, tb: &Toolbox) {
     for (tool, path) in [
         ("read_file", "latest/r.md"),
         ("edit_file", "latest/r.md"),
@@ -269,13 +283,6 @@ async fn relative_links_inside_the_workspace_still_work_with_openat2() {
         "x"
     );
     assert!(dir.path().join("reports/2026/new/w.md").exists());
-
-    // 不支持 openat2 的系统上不跟随任何符号链接，给出说明。
-    let tb = tb.without_openat2();
-    let out = tb.call("read_file", &file_call("read_file", "latest/r.md")).await;
-    assert!(!out.ok && out.output.contains("符号链接"), "{}", out.output);
-    let out = tb.call("read_file", &file_call("read_file", "reports/2026/r.md")).await;
-    assert!(out.ok, "{}", out.output);
 }
 
 /// #66：另一个进程反复把工作目录里的子目录换成指向外部的符号链接，同时调文件工具。
