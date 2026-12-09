@@ -47,7 +47,7 @@ pub struct EditArgs {
 const MAX_ENTRIES: usize = 1000;
 
 /// 新建文件的权限，和 `std::fs::write` 一样，再由 umask 收紧。
-const FILE_MODE: u32 = 0o666;
+const FILE_MODE: nix::libc::mode_t = 0o666;
 
 /// 在阻塞线程里打开工作目录，再执行 `f`。`f` 出错时返回给模型的说明。
 async fn with_root(tb: &Toolbox, f: impl FnOnce(&Root) -> Result<ToolOutput, String> + Send + 'static) -> ToolOutput {

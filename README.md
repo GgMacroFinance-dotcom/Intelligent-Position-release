@@ -3,7 +3,7 @@
 中文 · [English](README.en.md)
 
 一套开源的“AI 原生组织架构”：把公司里的岗位做成由数字员工承担的单元，人只在关键节点拍板。
-运行底座是一个 Rust 进程，跑在一台云 Linux 主机上，每个数字员工是进程里的一个异步任务。
+运行底座是一个 Rust 进程，跑在一台云 Linux 主机上，每个数字员工是进程里的一个异步任务。装了内核和团队上下文系统的电脑也是一个运行环境：一条命令装在自己的电脑上，后台运行，见[《本机运行环境》](docs/ip/local-runtime.md)。
 
 > 项目还在开发中，没有正式发布。下面“现在到哪一步”写的是真实状态：哪些用真实模型跑通过，哪些只用假服务测过。
 
@@ -72,7 +72,7 @@ flowchart TB
 
 ## 跑起来
 
-需要 Linux、Rust 1.85 以上、Node.js 18.17 以上（宏观研究员的取数工具 `macro-mcp/` 用 Node 跑）、PostgreSQL 14 以上（不用装扩展），以及 bubblewrap（员工的 shell 命令跑在它的沙箱里）。想用 Docker 一次起齐服务和数据库，见[《Docker 部署》](docs/ip/deploy-docker.md)。第一次编译在 4 核主机上约 5 分钟，之后服务启动只要几毫秒。
+需要 Linux、Rust 1.85 以上、Node.js 18.17 以上（宏观研究员的取数工具 `macro-mcp/` 用 Node 跑）、PostgreSQL 14 以上（不用装扩展），以及 bubblewrap（员工的 shell 命令跑在它的沙箱里）。想用 Docker 一次起齐服务和数据库，见[《Docker 部署》](docs/ip/deploy-docker.md)；装在自己的电脑上（含 macOS，没在真 Mac 上跑过）、开机自启，见[《本机运行环境》](docs/ip/local-runtime.md)。第一次编译在 4 核主机上约 5 分钟，之后服务启动只要几毫秒。
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
