@@ -31,14 +31,15 @@ pub(crate) struct OrgTools {
     pub spawn: Option<u32>,
     /// 不给员工的 MCP 工具（完整的 `mcp__<服务器>__<工具>` 名）：团队上下文的 `context_get` 等由 harness 调。
     pub hidden: Vec<String>,
+    /// 这个岗位接团队上下文（TCMS）的 MCP 服务器名。转发 `context_read`、`context_propose` 时在请求的
+    /// `_meta` 里带上对话 id（`docs/ip/team-context.md` 第 4 节），工具参数不变。
+    pub team_server: Option<String>,
 }
 
 impl OrgTools {
     pub fn new(config: &crate::RuntimeConfig, setup: &crate::AgentSetup) -> Self {
-        let hidden = config
-            .team_context
-            .roles
-            .get(&setup.role.id)
+        let team = config.team_context.roles.get(&setup.role.id);
+        let hidden = team
             .map(|t| {
                 crate::team::HIDDEN_TOOLS
                     .iter()
@@ -53,6 +54,7 @@ impl OrgTools {
             plan: setup.role.report_plan,
             spawn: (setup.role.spawn_sub_agents && !setup.agent.is_sub_agent()).then(|| setup.role.sub_agent_limit()),
             hidden,
+            team_server: team.map(|t| t.server.clone()),
         }
     }
 
@@ -116,10 +118,18 @@ impl OrgTools {
                 "{name} 由系统在每轮开头调用，结果已经在提示词里；要找条目用 context_search"
             )));
         }
-        if let Some(hub) = &self.mcp
-            && let Some(out) = hub.call(&me.role, name, arguments).await
-        {
-            return Some(out);
+        if let Some(hub) = &self.mcp {
+            let team = self.team_server.as_deref();
+            let meta = team
+                .filter(|server| crate::team::wants_conversation_meta(server, name))
+                .map(|_| crate::team::conversation_meta(thread));
+            if let Some(out) = hub.call_with_meta(&me.role, name, arguments, meta).await {
+                // 员工提的提议记下 id，以后每轮取包时问 TCMS 处理了没有（C3b）。
+                if out.ok && team.is_some_and(|server| crate::team::is_propose(server, name)) {
+                    crate::team::record_proposal(&shared.store, me, thread, &out.output).await;
+                }
+                return Some(out);
+            }
         }
         None
     }

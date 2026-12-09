@@ -367,6 +367,32 @@ async fn engine_sessions_upsert_without_events_and_survive_reopen() {
 }
 
 #[tokio::test]
+async fn team_threads_upsert_without_events_and_survive_reopen() {
+    let db = crate::testing::TestDb::new();
+    let (agent, thread) = (ip_core::AgentId::from("a1"), ThreadId::from("t1"));
+    {
+        let store = db.open().await;
+        assert_eq!(store.team_thread(&agent, &thread).await.unwrap(), None);
+        let before = store.last_seq().await.unwrap();
+        let first = serde_json::json!({"seen": [{"id": "ctx_A", "revision": 1}], "updates": []});
+        store.put_team_thread(&agent, &thread, first, 1).await.unwrap();
+        let second = serde_json::json!({
+            "seen": [{"id": "ctx_A", "revision": 2}],
+            "updates": [{"after": "m1", "text": "团队上下文有更新\u{0}"}],
+        });
+        store.put_team_thread(&agent, &thread, second, 2).await.unwrap();
+        // 每轮都可能更新，不写事件日志。
+        assert_eq!(store.last_seq().await.unwrap(), before);
+    }
+    let store = db.open().await;
+    let state = store.team_thread(&agent, &thread).await.unwrap().unwrap();
+    assert_eq!(state["seen"][0]["revision"], 2);
+    assert_eq!(state["updates"][0]["after"], "m1");
+    assert_eq!(store.team_thread(&"a2".into(), &thread).await.unwrap(), None);
+    assert_eq!(store.team_thread(&agent, &"t2".into()).await.unwrap(), None);
+}
+
+#[tokio::test]
 async fn migrations_run_once_and_reopening_is_harmless() {
     let db = crate::testing::TestDb::new();
     // 两个连接同时打开：迁移在 advisory lock 下只跑一次，谁都不报错。
