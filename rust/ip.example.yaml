@@ -506,6 +506,13 @@ router:
   # 把握不低于 min_confidence 就直接分派；否则走 fallback，fallback 是 ask 时把模型的判断标为卡片上的推荐项。
   # semantic: { model: openai/gpt-6-luna, min_confidence: 0.7 }
 
+# 高危操作先问人（docs/ip/m2-spec.md D-67）：对上这里的操作时，员工这一轮停住、发审批卡片，人批准才执行，
+# 拒绝或 timeout_secs 内没人选就不执行。写法是 工具名 或 工具名(主要参数)，两处都能用 * 通配。
+# action_approvals:
+#   timeout_secs: 900
+#   roles:
+#     ops: ["shell(git push*)", "shell(rm -rf *)", "write_file(deploy/*)"]
+
 # 定时任务：到点给岗位或员工发一条消息，每次开一段新对话，署名“定时任务·<id>”。
 # cron 五段：分 时 日 月 周（0 和 7 都是周日）；utc_offset 是时区，北京时间写 +08:00。
 # 不写 to 时按上面的路由规则分派。服务停机期间错过的时刻不补跑。控制台任务页能看到下次运行时间，也能立即运行。

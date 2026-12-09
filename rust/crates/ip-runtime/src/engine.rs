@@ -38,6 +38,9 @@ pub struct TurnContext<'a> {
     pub input: &'a str,
     /// 没有挂 MCP 服务端（比如不经 `ip serve` 运行的测试）时为 `None`。
     pub mcp: Option<McpGrant>,
+    /// 这个岗位配了先问人的操作（D-67）、又有 MCP 入口时是等人的时限：引擎原本要人批准的操作改交给
+    /// `/mcp` 上的 [`crate::action_approval::PROMPT_TOOL`]，由它发卡片等人选。`None` 时照旧一律拒绝。
+    pub approval_prompt: Option<Duration>,
     /// 往对话里写消息。
     pub sink: &'a dyn TurnSink,
 }

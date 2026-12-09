@@ -6,6 +6,9 @@
 //!
 //! 空闲的数字员工只占一个挂起的任务和一个通道，几百个员工常驻一台机器没有压力。
 
+pub mod action_approval;
+#[cfg(test)]
+mod action_approval_tests;
 mod agent;
 #[cfg(test)]
 mod agent_view_tests;
@@ -54,7 +57,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock, Weak};
 
 use ip_core::{
-    Agent, AgentId, AgentImportance, Approval, Author, Message, Notice, OrbitPin, Role, RoleId, Task, TaskId, ThreadId,
+    Agent, AgentId, AgentImportance, Approval, ApprovalSubject, Author, Message, Notice, OrbitPin, Role, RoleId, Task,
+    TaskId, ThreadId,
 };
 use ip_models::{ModelRegistry, Usage};
 use ip_store::Store;
@@ -86,6 +90,8 @@ pub struct RuntimeConfig {
     pub event_capacity: usize,
     /// 员工看到的消息时间按哪个时区显示，相对 UTC 的分钟数（北京时间是 480）。默认 0，即 UTC。
     pub utc_offset_minutes: i64,
+    /// 哪些岗位的哪些操作要先问人（D-67）。
+    pub action_approvals: action_approval::ActionApprovalConfig,
 }
 
 impl Default for RuntimeConfig {
@@ -101,6 +107,7 @@ impl Default for RuntimeConfig {
             inbox_capacity: 64,
             event_capacity: 4096,
             utc_offset_minutes: 0,
+            action_approvals: action_approval::ActionApprovalConfig::default(),
         }
     }
 }
@@ -329,6 +336,8 @@ pub(crate) struct Shared {
     pub(crate) notices: notices::Notices,
     /// 建、删临时小兵的一方（D-59）；不是按 ip.yaml 启动的主机没有。
     pub(crate) sub_agent_host: RwLock<Option<Arc<dyn sub_agents::SubAgentHost>>>,
+    /// 正在等人批准的高危操作（D-67）。
+    pub(crate) action_waiters: action_approval::Waiters,
     agents: Weak<AgentTable>,
 }
 
@@ -511,6 +520,7 @@ impl Runtime {
                 importance,
                 gates,
                 budget_caps: budget_cap::BudgetCaps::default(),
+                action_waiters: action_approval::Waiters::default(),
                 notices: notices::Notices::default(),
                 sub_agent_host: RwLock::default(),
                 agents: Arc::downgrade(&agents),
@@ -1016,6 +1026,36 @@ impl Runtime {
     /// 发一张审批卡片。
     pub async fn open_approval(&self, approval: Approval) -> Result<Approval, RuntimeError> {
         self.shared.open_approval(approval).await
+    }
+
+    /// 人选了一张高危操作卡片（D-67）：叫醒还停在那里等的一轮。那一轮已经不在了时回 false。
+    pub fn answer_action(&self, approval: &Approval) -> bool {
+        self.shared.answer_action(approval)
+    }
+
+    /// 正在等人批准的高危操作有几个。
+    pub fn pending_actions(&self) -> usize {
+        self.shared.action_waiters.len()
+    }
+
+    /// 启动时把上次进程留下的、还没人选的高危操作卡片按拒绝结掉：等它的那一轮已经不在了（D-67）。
+    pub async fn expire_stale_actions(&self) -> Result<usize, RuntimeError> {
+        let mut n = 0;
+        for a in self.shared.store.approvals(true, 1000).await? {
+            if !matches!(a.subject, ApprovalSubject::ActionApproval { .. }) {
+                continue;
+            }
+            if let Ok(approval) = self
+                .shared
+                .store
+                .resolve_approval(&a.id, ip_core::ACTION_DENY, "主机重启，那一轮已经结束")
+                .await
+            {
+                self.shared.emit(RuntimeEvent::ApprovalChanged { approval });
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     /// 停止所有员工：关闭收件箱，等正在进行的一轮做完。

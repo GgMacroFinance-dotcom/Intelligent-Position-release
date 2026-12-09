@@ -769,6 +769,7 @@ class Approval {
       w.ApprovalSubjectRouteMessage s => ('route_message', s.threadId, null),
       w.ApprovalSubjectAgentQuestion s => ('agent_question', s.threadId, s.agentId),
       w.ApprovalSubjectTaskCompletion s => ('task_completion', s.threadId, s.agentId),
+      w.ApprovalSubjectActionApproval s => ('action_approval', s.threadId, s.agentId),
       w.ApprovalSubjectQuestion() => ('question', null, null),
       w.ApprovalSubjectUnknown s => ('${(s.json as Map?)?['kind']}', null, null),
     };
@@ -804,7 +805,8 @@ class Approval {
   final String reason;
 
   /// `route_message`（路由拿不准）、`agent_question`（员工中途提问）、`task_completion`
-  /// （员工交回了要验收的任务，m2-spec D-41：选项 0 通过、1 打回修改）或 `question`。
+  /// （员工交回了要验收的任务，m2-spec D-41：选项 0 通过、1 打回修改）、`action_approval`
+  /// （员工要做高危操作，这一轮停着等你，m2-spec D-67：选项 0 批准、1 拒绝）或 `question`。
   /// 这个版本不认识的种类原样留着，不解析员工和对话。
   final String subjectKind;
   final String? subjectThreadId;
@@ -818,7 +820,12 @@ class Approval {
   final int createdAtMs;
 
   bool get pending => resolution == null;
-  bool get isAgentQuestion => subjectKind == 'agent_question';
+
+  /// 员工在等你答复：中途提问，或高危操作停着等你批准（D-67）。两种都是员工这一轮卡住了，放在一起（红灯、内环）。
+  bool get isAgentQuestion => subjectKind == 'agent_question' || subjectKind == 'action_approval';
+
+  /// 高危操作等你批准（m2-spec D-67）。
+  bool get isActionApproval => subjectKind == 'action_approval';
 
   /// 是否为「任务完成待审批」类型（与 `agent_question` 员工中途提问解耦，供左中下待审批停泊区消费）。
   bool get isTaskCompletion => subjectKind == 'task_completion' || subjectKind == 'task_approval';

@@ -601,7 +601,11 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
     let mut questions_on: HashSet<&ThreadId> = HashSet::new();
     let mut asking_agents: HashSet<&AgentId> = HashSet::new();
     for a in input.approvals {
-        if let ApprovalSubject::AgentQuestion { agent_id, thread_id } = &a.subject {
+        if let ApprovalSubject::AgentQuestion { agent_id, thread_id }
+        | ApprovalSubject::ActionApproval {
+            agent_id, thread_id, ..
+        } = &a.subject
+        {
             questions_on.insert(thread_id);
             asking_agents.insert(agent_id);
         }
@@ -869,6 +873,17 @@ pub fn estimate(input: &Inputs<'_>) -> ProgressBoard {
                 Some(thread_id.clone()),
                 task_by_thread.get(thread_id).map(|t| t.id.clone()),
                 format!("{} 在问你：{}", name_of(agent_id), short(&a.question, 40)),
+            ),
+            ApprovalSubject::ActionApproval {
+                agent_id,
+                thread_id,
+                tool,
+            } => (
+                AttentionKind::Question,
+                Some(agent_id.clone()),
+                Some(thread_id.clone()),
+                task_by_thread.get(thread_id).map(|t| t.id.clone()),
+                format!("{} 要执行 {}，等你批准", name_of(agent_id), short(tool, 40)),
             ),
             ApprovalSubject::TaskCompletion {
                 agent_id,
