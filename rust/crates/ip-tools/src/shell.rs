@@ -72,7 +72,7 @@ pub async fn run(tb: &Toolbox, a: Args) -> ToolOutput {
             (child.wait().await.ok(), true)
         }
     };
-    // 不隔离时，后台子进程（`cmd &`）可能还握着管道，整组清理。bwrap 的 pid 命名空间会随主进程一起结束。
+    // 不隔离或用 Seatbelt 时，后台子进程（`cmd &`）可能还握着管道，整组清理。bwrap 的 pid 命名空间会随主进程一起结束。
     kill_tree(&tb.sandbox, pid);
 
     let drain = async {
@@ -126,7 +126,7 @@ async fn pump(mut r: impl AsyncRead + Unpin, tx: mpsc::Sender<Vec<u8>>) {
 }
 
 fn kill_tree(sandbox: &Sandbox, pid: Option<u32>) {
-    if let (Sandbox::None, Some(pid)) = (sandbox, pid)
+    if let Some(pid) = pid.filter(|_| !sandbox.has_pid_namespace())
         && let Ok(pid) = i32::try_from(pid)
     {
         // 进程组号等于 sh 的 pid（process_group(0)）。组已不存在时返回 ESRCH，忽略。

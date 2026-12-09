@@ -1,10 +1,15 @@
 //! Claude Code 引擎（`docs/ip/m2-spec.md` D-36）。
 //!
 //! 每轮跑一次 `claude -p --output-format stream-json`，跑完进程就退出；同一对话的后续几轮用 `--resume` 续接。
-//! Claude Code 没有 Codex 那样的系统沙箱（它自己的沙箱要 bubblewrap，第一版不用），靠它的权限规则限定能做的事：
+//! 靠 Claude Code 的权限规则限定能做的事：
 //! `--bare --restricted` 不读工作目录和用户目录里的设置、钩子、插件，文件工具只能动工作目录；
 //! `--permission-mode acceptEdits` 自动接受工作目录里的改动；要人批准的一律拒绝（`--permission-prompts none`）；
 //! 配置里 `allowed_tools` 的规则（`--allowedTools`）由部署的人预先放行。
+//!
+//! 能跑命令时（`access: workspace-write`）再用 `--settings` 打开 Claude Code 自带的沙箱（D-73，`sandbox: false` 关掉）：
+//! `Bash` 执行的命令在 macOS 上进 Seatbelt、在 Linux 上进 bubblewrap，只能写工作目录，只能连 `allowed_domains` 里的域名。
+//! 放行规则不变（`autoAllowBashIfSandboxed: false`），也不许命令要求跳出沙箱（`allowUnsandboxedCommands: false`）。
+//! Linux 上缺 bwrap 或 socat 时 Claude Code 不报错、照常不进沙箱地执行，`ip check` 会提醒。
 //!
 //! 用部署主人的订阅时（`auth: subscription`，D-64）不加 `--bare`（它只认 API key），`--restricted` 照样不读设置文件；
 //! 另用环境变量关掉 CLAUDE.md 和自动记忆，`CLAUDE_CONFIG_DIR` 指向订阅目录，不给 API key。
@@ -18,6 +23,7 @@ use std::time::{Duration, Instant};
 use ip_core::Body;
 use ip_models::{Price, Usage};
 use ip_runtime::engine::{BoxFuture, Engine, McpGrant, TurnContext, TurnReport};
+use ip_tools::EngineJail;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -81,6 +87,12 @@ pub struct ClaudeCodeConfig {
     /// 放行的命令不受工作目录限制，能执行工作目录里的代码，只在可信的项目上放行。
     #[serde(default)]
     pub allowed_tools: Vec<String>,
+    /// 打开 Claude Code 自带的沙箱（D-73），默认开。只在 `access: workspace-write`（能跑命令）时有用。
+    #[serde(default = "default_true")]
+    pub sandbox: bool,
+    /// 沙箱里的命令能连的域名，如 `crates.io`、`*.npmjs.org`；默认一个也不能连。
+    #[serde(default)]
+    pub allowed_domains: Vec<String>,
     /// 一轮最长多久，到时整组终止进程。
     #[serde(default = "default_timeout")]
     pub turn_timeout_secs: u64,
@@ -95,6 +107,10 @@ pub struct ClaudeCodeConfig {
 
 fn default_command() -> String {
     "claude".into()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_timeout() -> u64 {
@@ -124,6 +140,15 @@ impl ClaudeCodeConfig {
                 "allowed_tools 里的 `{rule}` 不能为空、不能以 - 开头、不能含控制字符"
             ));
         }
+        if let Some(d) = self
+            .allowed_domains
+            .iter()
+            .find(|d| !arg_ok(d) || d.contains(char::is_whitespace) || d.contains('/'))
+        {
+            return Err(format!(
+                "allowed_domains 里的 `{d}` 要是域名，如 crates.io 或 *.npmjs.org"
+            ));
+        }
         if let Some(url) = &self.base_url
             && !(url.starts_with("https://") || url.starts_with("http://"))
         {
@@ -139,17 +164,25 @@ pub struct ClaudeCodeEngine {
     /// 每个员工的 `HOME` 放在 `<home_root>/<员工 id>`，`CLAUDE_CONFIG_DIR`（会话记录也在里面）放在它下面的 `claude`，
     /// 都不在工作目录里。
     home_root: PathBuf,
+    /// 引擎进程的外层沙箱（D-73）。
+    jail: EngineJail,
     slots: Semaphore,
 }
 
 impl ClaudeCodeEngine {
     /// `auth` 由调用方在启动时按配置准备：API key 从 `api_key_env` 读，订阅给出目录和主人。
     pub fn new(config: ClaudeCodeConfig, auth: Auth, home_root: impl Into<PathBuf>) -> Arc<Self> {
+        Self::jailed(config, auth, home_root, EngineJail::None)
+    }
+
+    /// 同 [`Self::new`]，引擎进程包在 `jail` 里（D-73）。
+    pub fn jailed(config: ClaudeCodeConfig, auth: Auth, home_root: impl Into<PathBuf>, jail: EngineJail) -> Arc<Self> {
         let slots = Semaphore::new(config.concurrency());
         Arc::new(Self {
             config,
             auth,
             home_root: home_root.into(),
+            jail,
             slots,
         })
     }
@@ -178,6 +211,10 @@ impl ClaudeCodeEngine {
             ]
             .map(String::from),
         );
+        if let Some(settings) = self.settings() {
+            a.push("--settings".into());
+            a.push(settings.to_string());
+        }
         // 续接时也给：Claude Code 记下第一轮的系统提示词后沿用，只在压缩上下文后重新生成，那时要用到。
         a.push("--append-system-prompt-file".into());
         a.push(prompt_file.display().to_string());
@@ -213,6 +250,21 @@ impl ClaudeCodeEngine {
         a
     }
 
+    /// `--settings` 的内容：能跑命令且没关沙箱时打开 Claude Code 自带的沙箱（D-73）。
+    fn settings(&self) -> Option<Value> {
+        if !self.config.sandbox || self.config.access != ClaudeCodeAccess::WorkspaceWrite {
+            return None;
+        }
+        Some(json!({
+            "sandbox": {
+                "enabled": true,
+                "autoAllowBashIfSandboxed": false,
+                "allowUnsandboxedCommands": false,
+                "network": { "allowedDomains": self.config.allowed_domains },
+            }
+        }))
+    }
+
     async fn run(&self, ctx: TurnContext<'_>) -> TurnReport {
         let started = Instant::now();
         let timeout = self.turn_timeout();
@@ -245,7 +297,7 @@ impl ClaudeCodeEngine {
             return fail(format!("写 {} 失败：{e}", prompt_file.display()));
         }
 
-        let mut cmd = process::command(&self.config.command, workspace);
+        let mut cmd = process::command(&self.jail, &self.config.command, workspace, &[&home, &config_dir]);
         cmd.args(self.args(ctx.session, &prompt_file, ctx.mcp.as_ref()))
             .env("HOME", &home)
             .env("CLAUDE_CONFIG_DIR", &config_dir)
@@ -553,7 +605,7 @@ mod tests {
         let line = first.join(" ");
         assert!(
             line.starts_with(
-                "-p --bare --restricted --output-format stream-json --verbose --permission-mode acceptEdits --permission-prompts none --tools Bash,Edit,Read --strict-mcp-config --append-system-prompt-file /h/prompts/t1.md --model claude-test --mcp-config "
+                "-p --bare --restricted --output-format stream-json --verbose --permission-mode acceptEdits --permission-prompts none --tools Bash,Edit,Read --strict-mcp-config --settings {\"sandbox\":{\"allowUnsandboxedCommands\":false,\"autoAllowBashIfSandboxed\":false,\"enabled\":true,\"network\":{\"allowedDomains\":[]}}} --append-system-prompt-file /h/prompts/t1.md --model claude-test --mcp-config "
             ),
             "{line}"
         );
@@ -588,13 +640,43 @@ mod tests {
             Auth::ApiKey(None),
             "/tmp",
         );
-        assert!(
-            read_only
-                .args(None, Path::new("/p"), None)
-                .join(" ")
-                .contains("--tools Read --strict-mcp-config"),
-            "只读时只给 Read"
+        let line = read_only.args(None, Path::new("/p"), None).join(" ");
+        assert!(line.contains("--tools Read --strict-mcp-config"), "只读时只给 Read");
+        assert!(!line.contains("--settings"), "不能跑命令时不用开沙箱：{line}");
+    }
+
+    #[test]
+    fn native_sandbox_settings() {
+        let e = ClaudeCodeEngine::new(
+            config(r#"{"api_key_env": "K", "allowed_domains": ["crates.io", "*.npmjs.org"]}"#),
+            Auth::ApiKey(None),
+            "/tmp",
         );
+        let args = e.args(None, Path::new("/p"), None);
+        let settings: Value =
+            serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1]).unwrap();
+        assert_eq!(
+            settings,
+            json!({"sandbox": {
+                "enabled": true,
+                "autoAllowBashIfSandboxed": false,
+                "allowUnsandboxedCommands": false,
+                "network": {"allowedDomains": ["crates.io", "*.npmjs.org"]},
+            }})
+        );
+        let off = ClaudeCodeEngine::new(
+            config(r#"{"api_key_env": "K", "sandbox": false}"#),
+            Auth::ApiKey(None),
+            "/tmp",
+        );
+        assert!(
+            !off.args(None, Path::new("/p"), None)
+                .contains(&"--settings".to_string())
+        );
+        for bad in [r#"["a b"]"#, r#"["https://x.com"]"#, r#"["-x"]"#, r#"[""]"#] {
+            let c = config(&format!(r#"{{"api_key_env": "K", "allowed_domains": {bad}}}"#));
+            assert!(c.validate().is_err(), "{bad}");
+        }
     }
 
     /// 下面的行取自 Claude Code 2.1.330 连假模型接口时的真实输出（2026-11-21），删掉了无关的字段。

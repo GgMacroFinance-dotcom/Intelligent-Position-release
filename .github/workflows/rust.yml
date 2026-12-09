@@ -71,6 +71,20 @@ jobs:
         # 运维测试岗位的中转站巡检脚本：对着假中转站逐个注入故障（examples/ops-gateway/drill.sh）。
         run: sh examples/ops-gateway/drill.sh
 
+  sandbox-macos:
+    # macOS 的 Seatbelt 沙箱（docs/ip/m2-spec.md D-73）只能在 macOS 上测。只跑 ip-tools，不要 PostgreSQL。
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Test tool sandbox
+        env:
+          IP_REQUIRE_SEATBELT: "1"
+        run: cargo test --locked -p ip-tools
+
   bench:
     runs-on: ubuntu-latest
     needs: check

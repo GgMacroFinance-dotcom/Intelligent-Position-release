@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use ip_core::Body;
 use ip_models::{Price, Usage};
 use ip_runtime::engine::{BoxFuture, Engine, McpGrant, TurnContext, TurnReport};
+use ip_tools::EngineJail;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -100,17 +101,25 @@ pub struct CodexEngine {
     auth: Auth,
     /// 每个员工的 `CODEX_HOME` 放在 `<home_root>/<员工 id>/codex`，不在工作目录里。
     home_root: PathBuf,
+    /// 引擎进程的外层沙箱（D-73）。
+    jail: EngineJail,
     slots: Semaphore,
 }
 
 impl CodexEngine {
     /// `auth` 由调用方在启动时按配置准备：API key 从 `api_key_env` 读，订阅给出目录和主人。
     pub fn new(config: CodexConfig, auth: Auth, home_root: impl Into<PathBuf>) -> Arc<Self> {
+        Self::jailed(config, auth, home_root, EngineJail::None)
+    }
+
+    /// 同 [`Self::new`]，引擎进程包在 `jail` 里（D-73）。
+    pub fn jailed(config: CodexConfig, auth: Auth, home_root: impl Into<PathBuf>, jail: EngineJail) -> Arc<Self> {
         let slots = Semaphore::new(config.concurrency());
         Arc::new(Self {
             config,
             auth,
             home_root: home_root.into(),
+            jail,
             slots,
         })
     }
@@ -182,7 +191,7 @@ impl CodexEngine {
             Some(_) => ctx.input.to_string(),
         };
 
-        let mut cmd = process::command(&self.config.command, workspace);
+        let mut cmd = process::command(&self.jail, &self.config.command, workspace, &[&home, &codex_home]);
         cmd.args(self.args(ctx.session, workspace, ctx.mcp.as_ref()))
             .env("HOME", &home)
             .env("CODEX_HOME", &codex_home);

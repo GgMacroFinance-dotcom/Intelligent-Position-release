@@ -202,7 +202,7 @@ fn default_database_max_connections() -> usize {
     ip_store::DbConfig::DEFAULT_MAX_CONNECTIONS
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxConfig {
     #[serde(default)]
@@ -213,6 +213,29 @@ pub struct SandboxConfig {
     /// 每条 shell 命令的资源上限，只在 `mode: bubblewrap` 时生效。
     #[serde(default)]
     pub limits: SandboxLimitsConfig,
+    /// 外部引擎（Codex、Claude Code、Antigravity）的进程是否包一层 bubblewrap（D-73），只在 `mode: bubblewrap` 时生效。
+    /// 默认开；引擎自己的沙箱在外层里起不来、又不想关掉引擎自己的沙箱时，可以写 false。
+    #[serde(default = "default_true")]
+    pub engines: bool,
+    /// 外部引擎沙箱里额外只读可见的路径。引擎装在被藏起来的目录（如 `/home`）下、自动找不全时写在这里。
+    #[serde(default)]
+    pub engine_read_paths: Vec<PathBuf>,
+}
+
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        Self {
+            mode: SandboxMode::default(),
+            network: false,
+            limits: SandboxLimitsConfig::default(),
+            engines: true,
+            engine_read_paths: Vec::new(),
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// `sandbox.limits`：每条 shell 命令的资源上限（backlog E-15 第二步）。省略的项用默认值，写 0 表示不限。
@@ -263,6 +286,8 @@ pub enum SandboxMode {
     /// 默认：bwrap 不可用时拒绝启动，而不是悄悄降级。
     #[default]
     Bubblewrap,
+    /// macOS 上用系统自带的 sandbox-exec（D-73）：只能写工作目录，读不到用户目录和数据目录，默认断网；不限资源。
+    Seatbelt,
     /// 不隔离，仅限开发机。
     None,
 }
