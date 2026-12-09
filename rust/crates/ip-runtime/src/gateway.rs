@@ -119,12 +119,15 @@ impl OrgTools {
             )));
         }
         if let Some(hub) = &self.mcp {
-            let meta = self
-                .team_server
-                .as_deref()
+            let team = self.team_server.as_deref();
+            let meta = team
                 .filter(|server| crate::team::wants_conversation_meta(server, name))
                 .map(|_| crate::team::conversation_meta(thread));
             if let Some(out) = hub.call_with_meta(&me.role, name, arguments, meta).await {
+                // 员工提的提议记下 id，以后每轮取包时问 TCMS 处理了没有（C3b）。
+                if out.ok && team.is_some_and(|server| crate::team::is_propose(server, name)) {
+                    crate::team::record_proposal(&shared.store, me, thread, &out.output).await;
+                }
                 return Some(out);
             }
         }

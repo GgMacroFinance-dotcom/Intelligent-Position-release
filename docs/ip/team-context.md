@@ -1,7 +1,7 @@
 # 接团队上下文系统（TCMS）
 
 > 2026-11-23 写。对应 [`backlog.md`](backlog.md) 的 D-5，也是团队上下文系统（Team Context Management System，简称 TCMS，仓库 `Team-context-management-system`）分步实现的第 6 步。
-> 状态：I.P. 这一侧的代码已合并（release PR #58）。2026-11-23 用真实模型（`gpt-6-luna`、`gpt-6-astra`）和本机起的真实 `tcms serve` 做过一次评测，见第 7 节。2026-11-23 起 Docker 部署可以带上 TCMS（compose 里的 `tcms` 服务，见 [`deploy-docker.md`](deploy-docker.md)“团队上下文”），只用回声假模型在本机 Docker 里跑通过。2026-11-24 起可以把岗位记忆里对整个团队都成立的内容提给 TCMS（第 8 节），只用假模型测过。2026-12-09 接上了 TCMS 的两项新接口（TCMS `docs/spec.md` 4.4 的 C3、第 5 节的 C6）：每个对话记着员工手上有哪些条目（`seen`），对话中途条目变了，追加一段更新说明（第 3 节）；调 `context_get` 和转发 `context_read`、`context_propose` 时在请求的 `_meta` 里带上对话 id（第 4 节）。只用假模型和测试里的假 TCMS 测过。
+> 状态：I.P. 这一侧的代码已合并（release PR #58）。2026-11-23 用真实模型（`gpt-6-luna`、`gpt-6-astra`）和本机起的真实 `tcms serve` 做过一次评测，见第 7 节。2026-11-23 起 Docker 部署可以带上 TCMS（compose 里的 `tcms` 服务，见 [`deploy-docker.md`](deploy-docker.md)“团队上下文”），只用回声假模型在本机 Docker 里跑通过。2026-11-24 起可以把岗位记忆里对整个团队都成立的内容提给 TCMS（第 8 节），只用假模型测过。2026-12-09 接上了 TCMS 的两项新接口（TCMS `docs/spec.md` 4.4 的 C3、第 5 节的 C6）：每个对话记着员工手上有哪些条目（`seen`），对话中途条目变了，追加一段更新说明（第 3 节）；调 `context_get` 和转发 `context_read`、`context_propose` 时在请求的 `_meta` 里带上对话 id（第 4 节）。只用假模型和测试里的假 TCMS 测过。同一天接上了 C3b：员工提的提议后来批了还是拒了，也在更新说明里说（第 3 节）。
 
 ## 1. 是什么
 
@@ -69,6 +69,16 @@ team_context:
 
 `seen` 只在 harness 调 `context_get` 时用，模型不知道这回事：`context_get` 本来就不交给模型。
 
+### 提议批了还是拒了（2026-12-09，C3b）
+
+员工不知道自己提的提议后来怎么样了，可能再提一遍。所以每个对话也记着员工在这个对话里提的、还没看到结果的提议，每轮问 TCMS 处理了没有（TCMS `docs/spec.md` 4.4 最后一条、6.1）：
+
+- **记什么**：转发员工调的 `context_propose` 成功时，从返回里取 `proposal_id`（`prop_` 加 26 位）记下；提重复时返回的是原来那条，也照样记（别人提的那条 TCMS 查不到，下一轮就从单子里去掉）。外部引擎经 `/mcp` 提的也记。只记这个对话里员工自己提的；开了 `share_memory` 时后台提的岗位记忆不在任何对话里，不记。
+- **存在哪**：和 `seen` 一起存在 `team_context_threads` 那一行里，按 id 排，最多 100 个，多了丢最早的。
+- **什么时候带**：单子不空时，每轮调 `context_get` 带上 `seen_proposals`；以后换成返回的 `update.proposals_next`（还没处理的），处理过的就不再带。TCMS 没给 `proposals_next`（还不认这个参数的旧版本会忽略它）时单子照旧。还没取到过包、先记下了提议的（比如第一轮取包失败），下一轮只带 `seen_proposals`、不带 `seen`，`seen` 照第一轮用 `included`。
+- **结果放在哪**：TCMS 把处理过的提议拼进 `update.text`（条目的变化后面接一段“你提的提议有结果了”），和条目的更新说明一样追加成一条新消息，不另做。
+- 外部引擎这一轮里提的，在这一轮做完存状态时留着，不会被取包时的那份盖掉。
+
 ## 4. 员工用的工具
 
 `mcp_servers` 里那一项的工具照常交给员工，名字是 `mcp__<服务器>__<工具>`：
@@ -79,7 +89,7 @@ team_context:
 
 `context_get` 和 `context_changes` 由 harness 调，不交给模型。模型硬要调的话，返回一句说明，让它用 `context_search`。
 
-**请求里带对话 id（2026-12-09）。** TCMS 会记下员工提议时手上有哪些条目（包里的、读过的），抄进提议给审核的人看（TCMS `docs/spec.md` 第 5 节“提议时记下 agent 手上有什么”）。为了按对话分开记，harness 调 `context_get`、转发员工调的 `context_read` 和 `context_propose` 时，在 MCP `tools/call` 请求的 `params._meta` 里写 `{"tcms/conversation": "<对话 id>"}`。对话 id 就是 I.P. 的对话 id（`ThreadId`），不带人的信息。工具参数照模型给的原样转发，模型不用知道；`context_search` 不带。外部引擎经 I.P. 的 `/mcp` 调这两个工具时也带，对话是本轮令牌绑定的那个。不在 `team_context` 里的 MCP 服务器不带。
+**请求里带对话 id（2026-12-09）。** TCMS 会记下员工提议时手上有哪些条目（包里的、读过的），抄进提议给审核的人看（TCMS `docs/spec.md` 第 5 节“提议时记下 agent 手上有什么”）。为了按对话分开记，harness 调 `context_get`、转发员工调的 `context_read` 和 `context_propose` 时，在 MCP `tools/call` 请求的 `params._meta` 里写 `{"tcms/conversation": "<对话 id>"}`。对话 id 就是 I.P. 的对话 id（`ThreadId`），不带人的信息。工具参数照模型给的原样转发，模型不用知道；`context_search` 不带。外部引擎经 I.P. 的 `/mcp` 调这两个工具时也带，对话是本轮令牌绑定的那个。不在 `team_context` 里的 MCP 服务器不带。转发 `context_propose` 以后还记下返回的提议 id（第 3 节“提议批了还是拒了”），返回原样交给模型。
 
 ## 5. 出错时
 
@@ -88,7 +98,7 @@ TCMS 连不上、超时（10 秒）或返回错误时，记一条警告日志，
 ## 6. 检查和基准
 
 - `ip check --config ip.yaml` 会用每个岗位的令牌试取一次包，报前缀和按任务挑的部分各多少 token。令牌和岗位名对不上、服务没连上时报失败。
-- `ip bench team --check` 量 I.P. 这一侧每轮取包的开销：MCP 客户端发请求（带 25 条 `seen` 和 `_meta` 里的对话 id）、收一个约 1 万字的包（带 `included` 和一段更新说明）、解析 JSON，跑 1000 轮。服务端是内存管道上的假服务，不含 TCMS 编包的时间，那部分在 TCMS 自己的 `tcms bench serve` 里量。目标是 p95 不超过 5 毫秒，开发机上约 0.2 毫秒；带上 `seen` 和更新说明以后（2026-12-09）中位数 0.37 毫秒、p95 0.53 毫秒。CI 每个 PR 都跑。
+- `ip bench team --check` 量 I.P. 这一侧每轮取包的开销：MCP 客户端发请求（带 25 条 `seen`、3 个 `seen_proposals` 和 `_meta` 里的对话 id）、收一个约 1 万字的包（带 `included` 和一段更新说明）、解析 JSON，跑 1000 轮。服务端是内存管道上的假服务，不含 TCMS 编包的时间，那部分在 TCMS 自己的 `tcms bench serve` 里量。目标是 p95 不超过 5 毫秒，开发机上约 0.2 毫秒；带上 `seen` 和更新说明以后（2026-12-09）中位数 0.37 毫秒、p95 0.53 毫秒。CI 每个 PR 都跑。
 - 每轮读一次、有变化时写回这个对话的状态（`seen` 和更新说明，第 3 节）要查库，在 `ip bench store --check` 里量：1000 个对话各存一份（30 条 `seen`、5 段更新说明），读一次加写一次算一轮，跑 2000 轮，目标 p95 不超过 5 毫秒。2026-12-09 在开发机（本机 PostgreSQL 16）上中位数 1.3 毫秒、p95 1.9 毫秒。
 
 ## 7. 测了什么，没测什么
@@ -99,7 +109,8 @@ TCMS 连不上、超时（10 秒）或返回错误时，记一条警告日志，
 - 本机起真实的 `tcms serve`（PostgreSQL 16，造的小上下文仓库），I.P. 用假模型对话：前缀进了系统提示词，对话开头是相关条目和目录，工具列表里没有 `context_get`，`context_search` 搜到了条目，`context_propose` 提的修改在 `tcms proposals` 里看得到。`ip check` 报对了正确的令牌，也报出了岗位名对不上。
 - 设了 `IP_TEST_TCMS_URL` 和 `IP_TEST_TCMS_TOKEN` 时，`ip-runtime` 的测试会连真实的 TCMS，搜一次、提一条修改。CI 里不设，跳过。
 - `seen`、更新说明和 `_meta`（2026-12-09），单元测试，TCMS 是测试里的假服务、模型是假的：第一轮不带 `seen`，存下的是 `included`（不带 `section`）；第二轮带上第一轮的；没有变化时什么都不加；条目改了时更新说明追加成一条新消息、放在这一轮人的消息后面，系统提示词和对话开头不变，前面的消息逐条相同，下一轮还在原位、不再说一遍；同一个库上起新的运行时（当作进程重启）以后 `seen` 和更新说明接着用；带 `seen` 报错时这一轮照常做完、不带团队上下文，库里的 `seen` 不变，下一轮还带它；`context_get`、`context_read`、`context_propose` 的请求 `_meta` 里都是这个对话的 id，`context_search` 不带，工具参数不变，外部引擎经 `/mcp` 调的也带；外部引擎续接时更新说明接在新消息后面；更新说明插在工具结果后面、找不到位置的放最前面。
-- 设了 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN` 和 `IP_TEST_TCMS_EDIT`（一句改条目、提交、`tcms reindex` 的 shell）时，另一个测试连真实的 TCMS 走两轮：第一轮存下 `seen`，改完条目第二轮带上它，更新说明追加在人的消息后面，模型（假的）读一条、提一条，提议记下了这个对话。CI 里不设，跳过。2026-12-09 本机起真实的 `tcms serve`（TCMS main 81fe8ef，PostgreSQL 16，`rust/evals/team-context/context` 的拷贝）跑过一次：第一轮存下 6 条，改了“中国 CPI 的写法”以后第二轮的更新说明是 TCMS 拼的那段（r1 → r2 和新全文），`seen` 里这条换成 r2；提议的“提议时 agent 手上的”记着这个对话 id，读过的那条记成 `context_read` 的 r2。模型是假的。
+- 提议批了还是拒了（C3b，2026-12-09），单元测试，模型和 TCMS 都是假的：模型提的提议记下了 id，下一轮作为 `seen_proposals` 带上，还没处理时什么都不加；批了以后更新说明里说一次（追加成新消息，前面的消息不变），以后不再带；外部引擎这一轮里经 `/mcp` 提的，这一轮做完存状态时没被盖掉。
+- 设了 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN` 和 `IP_TEST_TCMS_EDIT`（一句改条目、提交、`tcms reindex` 的 shell）时，另一个测试连真实的 TCMS 走两轮：第一轮存下 `seen`，改完条目第二轮带上它，更新说明追加在人的消息后面，模型（假的）读一条、提一条，提议记下了这个对话。CI 里不设，跳过。2026-12-09 本机起真实的 `tcms serve`（TCMS main 81fe8ef，PostgreSQL 16，`rust/evals/team-context/context` 的拷贝）跑过一次：第一轮存下 6 条，改了“中国 CPI 的写法”以后第二轮的更新说明是 TCMS 拼的那段（r1 → r2 和新全文），`seen` 里这条换成 r2；提议的“提议时 agent 手上的”记着这个对话 id，读过的那条记成 `context_read` 的 r2。模型是假的。设了 `IP_TEST_TCMS_DECIDE`（一句 shell，`$1` 是提议 id）时这个测试再处理这条提议、走第三轮（C3b）：2026-12-09 用 TCMS 分支 `claude/eager-volta-r8d164-c3b`（2c34b1c，PR #83，当时还没合并）起的 `tcms serve` 跑过一次，`tcms reject` 加备注以后，第三轮的更新说明里是“你提的提议有结果了”和这条被拒绝、审核的人的备注，记着的提议清空了。模型是假的。
 - 真实模型评测（TCMS 第 7 步，2026-11-23）：10 道必须用到团队上下文才能答对的题，比较不接、接上（预算 4000 token）、小预算（只列标题，员工要自己查）三种配置。`gpt-6-luna` 每种 3 遍，不接 0/30，接上 30/30，小预算 30/30；`gpt-6-astra` 每种 1 遍，不接 1/10（判分误判），接上 10/10，小预算 10/10。两个模型都照前缀里的规则写了声明、写了“广义美元指数”；小预算时问按任务挑的条目的题都自己调了 `context_search`，有时再 `context_read`。合计约 0.48 美元。题目是专门造的，只说明链路通了，不说明真实工作里帮了多少。记录在 [`evals/2026-11-23-team-context/`](evals/2026-11-23-team-context/README.md)，跑法 `rust/evals/team-context/run.sh`。
 
 没测：
