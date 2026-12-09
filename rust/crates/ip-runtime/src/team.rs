@@ -88,6 +88,8 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CACHED_THREADS: usize = 4096;
 /// 一个对话里最多留多少段更新说明，多了丢最早的。
 const MAX_UPDATES: usize = 20;
+/// 一个对话里最多记多少个还没看到结果的提议（TCMS 的 `seen_proposals` 最多 100 个），多了丢最早的。
+const MAX_PROPOSALS: usize = 100;
 /// 请求 `_meta` 里写对话 id 的键（TCMS `docs/spec.md` 6.1）。
 pub const CONVERSATION_META: &str = "tcms/conversation";
 /// 员工调的工具里，转发时要带上对话 id 的（`context_get` 由 harness 调，也带）。
@@ -106,6 +108,8 @@ pub(crate) struct TeamContext {
     pub update: Option<String>,
     /// 要存回库里的状态；和库里的一样、或者这一轮读不出库里的状态时为 `None`。
     save: Option<ThreadState>,
+    /// 这一轮取包时带上的提议 id。存回库里时，库里多出来的（取包以后员工又提的）要留着。
+    sent_proposals: Vec<String>,
 }
 
 impl TeamContext {
@@ -138,11 +142,17 @@ pub(crate) struct Update {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct ThreadState {
     /// 员工手上的条目：第一轮是包里的 `included`，以后是 `update.seen_next`。下一轮取包时带上。
+    /// 还没取到过包（先记下了提议 id）时为 `None`，下一轮不带 `seen`，照第一轮用 `included`。
     #[serde(default)]
-    seen: Vec<Seen>,
+    seen: Option<Vec<Seen>>,
     /// 追加过的更新说明，最多 [`MAX_UPDATES`] 段。
     #[serde(default)]
     updates: Vec<Update>,
+    /// 员工在这个对话里提的、还没看到结果的提议 id（C3b）：转发 `context_propose` 时记下返回的
+    /// `proposal_id`，以后是 `update.proposals_next`。下一轮取包时作为 `seen_proposals` 带上。按 id 排，
+    /// 最多 [`MAX_PROPOSALS`] 个。
+    #[serde(default)]
+    proposals: Vec<String>,
 }
 
 /// 各对话已经取到的“按任务挑的部分”。`None` 表示取过了，但没有内容。
@@ -223,8 +233,13 @@ pub(crate) async fn fetch(
     let task = task.unwrap_or_else(|| fallback_task.to_string());
     args.insert("task".into(), task.into());
     args.insert("budget_tokens".into(), config.budget_tokens.into());
-    if let Some(state) = state {
-        args.insert("seen".into(), seen_json(&state.seen));
+    let held = state.and_then(|s| s.seen.as_ref());
+    if let Some(held) = held {
+        args.insert("seen".into(), seen_json(held));
+    }
+    let sent_proposals = state.map(|s| s.proposals.clone()).unwrap_or_default();
+    if !sent_proposals.is_empty() {
+        args.insert("seen_proposals".into(), sent_proposals.clone().into());
     }
     let meta = conversation_meta(thread);
     let pack = match hub
@@ -268,16 +283,24 @@ pub(crate) async fn fetch(
         .and_then(|t| t.as_str())
         .filter(|t| !t.trim().is_empty())
         .map(update_block);
-    let seen = match state {
+    let seen = match held {
         None => included,
-        Some(state) => {
+        Some(held) => {
             let next = update.and_then(|u| u.get("seen_next")).and_then(parse_seen);
-            let next = next.unwrap_or_else(|| state.seen.clone());
+            let next = next.unwrap_or_else(|| held.clone());
             Some(match (fresh, included) {
                 (true, Some(included)) => merge_seen(next, included),
                 _ => next,
             })
         }
+    };
+    // 还没看到结果的提议：照 `update.proposals_next` 换掉；没给（TCMS 还不认这个参数）时照旧。
+    let proposals = match update.and_then(|u| u.get("proposals_next")).and_then(|v| v.as_array()) {
+        Some(next) if !sent_proposals.is_empty() => {
+            let next = next.iter().filter_map(|v| v.as_str()).filter(|id| is_proposal_id(id));
+            normalize_proposals(next.map(str::to_string).collect())
+        }
+        _ => sent_proposals.clone(),
     };
     let mut updates = state.map(|s| s.updates.clone()).unwrap_or_default();
     if let (Some(text), Some(after)) = (&update_text, anchor) {
@@ -289,12 +312,14 @@ pub(crate) async fn fetch(
             updates.drain(..updates.len() - MAX_UPDATES);
         }
     }
-    let save = match (&stored, seen) {
-        (Ok(_), Some(seen)) => {
-            let next = ThreadState { seen, updates };
-            (state != Some(&next)).then_some(next)
-        }
-        _ => None,
+    let next = ThreadState {
+        seen,
+        updates,
+        proposals,
+    };
+    let save = match &stored {
+        Ok(_) => (state.unwrap_or(&ThreadState::default()) != &next).then_some(next),
+        Err(()) => None,
     };
     let updates = match &save {
         Some(next) => next.updates.clone(),
@@ -306,6 +331,7 @@ pub(crate) async fn fetch(
         updates,
         update: update_text,
         save,
+        sent_proposals,
     }
 }
 
@@ -313,7 +339,17 @@ pub(crate) async fn fetch(
 /// 存不下时记一条警告：下一轮带的还是上一次存下的 seen，更新说明会再说一遍。
 pub(crate) async fn save(store: &Store, agent: &Agent, thread: &ThreadId, team: &TeamContext) {
     let Some(state) = &team.save else { return };
-    let value = match serde_json::to_value(state) {
+    // 取包以后员工又提了的（外部引擎这一轮做完才存），库里已经记下，别盖掉。
+    let mut state = state.clone();
+    if let Ok(Some(raw)) = store.team_thread(&agent.id, thread).await
+        && let Ok(now) = serde_json::from_value::<ThreadState>(raw)
+    {
+        let added = now.proposals.into_iter().filter(|p| !team.sent_proposals.contains(p));
+        let mut proposals = std::mem::take(&mut state.proposals);
+        proposals.extend(added);
+        state.proposals = normalize_proposals(proposals);
+    }
+    let value = match serde_json::to_value(&state) {
         Ok(v) => v,
         Err(error) => {
             tracing::warn!(agent = %agent.id, %thread, %error, "团队上下文的状态存不下");
@@ -323,6 +359,60 @@ pub(crate) async fn save(store: &Store, agent: &Agent, thread: &ThreadId, team: 
     if let Err(error) = store.put_team_thread(&agent.id, thread, value, ip_core::now_ms()).await {
         tracing::warn!(agent = %agent.id, %thread, %error, "团队上下文的状态存不下");
     }
+}
+
+/// 员工经 `context_propose` 提了一条提议：从 TCMS 的返回里取 `proposal_id`，记进这个对话的状态（C3b），
+/// 下一轮取包时作为 `seen_proposals` 带上，TCMS 处理过了会在更新说明里说。返回看不懂、不是提议 id 时不记。
+/// 记不下时记一条警告：只是这条的结果不会在对话里说。
+pub(crate) async fn record_proposal(store: &Store, agent: &Agent, thread: &ThreadId, output: &str) {
+    let Some(id) = serde_json::from_str::<serde_json::Value>(output)
+        .ok()
+        .and_then(|v| v.get("proposal_id")?.as_str().map(str::to_string))
+        .filter(|id| is_proposal_id(id))
+    else {
+        return;
+    };
+    let mut state = match store.team_thread(&agent.id, thread).await {
+        Ok(None) => ThreadState::default(),
+        Ok(Some(raw)) => serde_json::from_value::<ThreadState>(raw).unwrap_or_default(),
+        Err(error) => {
+            tracing::warn!(agent = %agent.id, %thread, %error, "读团队上下文的状态失败，这条提议的结果不会在对话里说");
+            return;
+        }
+    };
+    if state.proposals.contains(&id) {
+        return;
+    }
+    state.proposals.push(id);
+    state.proposals = normalize_proposals(std::mem::take(&mut state.proposals));
+    let value = match serde_json::to_value(&state) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    if let Err(error) = store.put_team_thread(&agent.id, thread, value, ip_core::now_ms()).await {
+        tracing::warn!(agent = %agent.id, %thread, %error, "记不下提议 id，这条提议的结果不会在对话里说");
+    }
+}
+
+/// TCMS 的提议 id：`prop_` 加 26 位大写 ULID。别的不记，免得下一轮取包时报错。
+fn is_proposal_id(id: &str) -> bool {
+    id.strip_prefix("prop_")
+        .is_some_and(|rest| rest.len() == 26 && rest.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()))
+}
+
+/// 按 id 排、去重，最多留 [`MAX_PROPOSALS`] 个（ULID 按时间排，丢最早的）。
+fn normalize_proposals(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids.dedup();
+    if ids.len() > MAX_PROPOSALS {
+        ids.drain(..ids.len() - MAX_PROPOSALS);
+    }
+    ids
+}
+
+/// 转发员工调的这个工具以后要不要记下提议 id：接 TCMS 的那个服务器上的 `context_propose`。
+pub(crate) fn is_propose(server: &str, name: &str) -> bool {
+    name == tool_name(server, "context_propose")
 }
 
 /// 请求的 `_meta`：对话 id（TCMS 的 `tcms/conversation`），TCMS 按它记这个对话里员工手上有哪些条目，

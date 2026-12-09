@@ -41,6 +41,8 @@ struct FakeTcms {
     revisions: Arc<Mutex<BTreeMap<String, u64>>>,
     /// （工具，`_meta` 里的 `tcms/conversation`）。
     metas: Arc<Mutex<Vec<Called>>>,
+    /// 人处理过的提议：id → 结果的一行（C3b）。
+    decided: Arc<Mutex<BTreeMap<String, String>>>,
 }
 
 impl FakeTcms {
@@ -65,6 +67,11 @@ impl FakeTcms {
 
     /// 照 4.4：手上的和现在的比，拼更新说明和下次该传的。
     fn update(&self, seen: &[Value]) -> Value {
+        self.update_with(seen, None)
+    }
+
+    /// 带了 `seen_proposals` 时，处理过的提议在条目那一段后面接一段，没处理的进 `proposals_next`（C3b）。
+    fn update_with(&self, seen: &[Value], proposals: Option<&[Value]>) -> Value {
         let mut lines = Vec::new();
         let mut full = Vec::new();
         let mut next = Vec::new();
@@ -78,7 +85,7 @@ impl FakeTcms {
             }
             next.push(json!({"id": id, "revision": now}));
         }
-        let text = if lines.is_empty() {
+        let mut text = if lines.is_empty() {
             String::new()
         } else {
             format!(
@@ -87,7 +94,24 @@ impl FakeTcms {
                 full.join("\n")
             )
         };
-        json!({"changed": [], "superseded": [], "gone": [], "text": text, "tokens": 0, "full": [], "seen_next": next})
+        let mut update =
+            json!({"changed": [], "superseded": [], "gone": [], "tokens": 0, "full": [], "seen_next": next});
+        if let Some(asked) = proposals {
+            let decided = self.decided.lock().unwrap();
+            let mut ids: Vec<&str> = asked.iter().filter_map(|v| v.as_str()).collect();
+            ids.sort();
+            ids.dedup();
+            let done: Vec<&str> = ids.iter().copied().filter(|id| decided.contains_key(*id)).collect();
+            let pending: Vec<&str> = ids.iter().copied().filter(|id| !decided.contains_key(*id)).collect();
+            if !done.is_empty() {
+                let lines: Vec<String> = done.iter().map(|id| format!("- {id}：{}", decided[*id])).collect();
+                text.push_str(&format!("\n\n## 你提的提议有结果了\n{}", lines.join("\n")));
+            }
+            update["proposals"] = json!(done.iter().map(|id| json!({"id": id})).collect::<Vec<_>>());
+            update["proposals_next"] = json!(pending);
+        }
+        update["text"] = json!(text.trim_start());
+        update
     }
 }
 
@@ -158,8 +182,10 @@ impl ServerHandler for FakeTcms {
                     "cursor": 7,
                     "warnings": [],
                 });
-                if let Some(seen) = seen {
-                    pack["update"] = self.update(seen);
+                let asked = args.get("seen_proposals").and_then(|s| s.as_array());
+                if seen.is_some() || asked.is_some() {
+                    pack["update"] =
+                        self.update_with(seen.map_or(&[][..], |s| s.as_slice()), asked.map(|a| a.as_slice()));
                 }
                 Ok(CallToolResult::structured(pack).into())
             }
@@ -181,7 +207,7 @@ impl ServerHandler for FakeTcms {
                     return Ok(CallToolResult::error(vec![ContentBlock::text("没处理的提议已经有 20 条")]).into());
                 }
                 Ok(CallToolResult::structured(json!({
-                    "proposal_id": format!("prop_{}", proposes.len()),
+                    "proposal_id": format!("prop_01JFAKE{:019}", proposes.len()),
                     "status": "open",
                     "duplicate": false,
                     "conflicts": [],
@@ -1138,7 +1164,8 @@ fn notes_go_after_their_message_and_after_its_tool_results() {
 /// 连真的 `tcms serve` 走两轮（和上面一样只在设了 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN` 时跑）：
 /// 第一轮存下 `included`；然后跑 `IP_TEST_TCMS_EDIT`（一句 shell，改一条 `role:macro` 看得到的条目、
 /// 提交、`tcms reindex`），第二轮带上 `seen`，更新说明追加在这一轮人的消息后面；模型读一条、提一条，
-/// 请求的 `_meta` 里带着对话 id。读哪一条写在 `IP_TEST_TCMS_READ_ID`（有默认值）。打出对话 id 和提议，用 `tcms proposals <id>` 看“提议时 agent 手上的”。
+/// 请求的 `_meta` 里带着对话 id。读哪一条写在 `IP_TEST_TCMS_READ_ID`（有默认值）。设了 `IP_TEST_TCMS_DECIDE` 时
+/// 再处理这条提议、走第三轮（C3b，要 TCMS 认得 `seen_proposals`）。打出对话 id 和提议，用 `tcms proposals <id>` 看“提议时 agent 手上的”。
 #[tokio::test]
 async fn real_tcms_tracks_seen_and_the_conversation_when_configured() {
     let (Ok(url), Ok(token), Ok(edit)) = (
@@ -1185,6 +1212,7 @@ async fn real_tcms_tracks_seen_and_the_conversation_when_configured() {
     let model = Arc::new(ScriptedModel::new(vec![
         ScriptedTurn::Text("好".into()),
         ScriptedTurn::ToolCalls(vec![read, propose]),
+        ScriptedTurn::Text("好".into()),
         ScriptedTurn::Text("好".into()),
     ]));
     let mut models = ModelRegistry::new();
@@ -1237,4 +1265,146 @@ async fn real_tcms_tracks_seen_and_the_conversation_when_configured() {
         .collect();
     eprintln!("---- context_read、context_propose 的结果 ----\n{}", results.join("\n"));
     assert!(results[1].contains("proposal_id"), "{results:?}");
+
+    // 提议批了还是拒了（C3b）：设了 `IP_TEST_TCMS_DECIDE`（一句 shell，`$1` 是提议 id，比如 `tcms reject "$1" --note ...`）
+    // 时，处理完再走一轮，更新说明里说这条提议的结果，以后不再带它。
+    let Ok(decide) = std::env::var("IP_TEST_TCMS_DECIDE") else {
+        return;
+    };
+    let proposals = stored_proposals(&runtime, &thread).await;
+    eprintln!("---- 记下的提议 ----\n{proposals}");
+    let id = proposals[0].as_str().unwrap().to_string();
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&decide)
+        .arg("decide")
+        .arg(&id)
+        .status()
+        .unwrap();
+    assert!(status.success(), "IP_TEST_TCMS_DECIDE 失败");
+    say_to(&runtime, &thread, "提议处理了吗").await;
+    let requests = model.requests();
+    let users = user_texts(&requests.last().unwrap().messages);
+    let last = *users.last().unwrap();
+    eprintln!("---- 提议有结果以后的更新说明 ----\n{last}");
+    assert!(last.contains("你提的提议有结果了") && last.contains(&id), "{last}");
+    assert_eq!(stored_proposals(&runtime, &thread).await, json!([]));
+}
+
+/// 状态里记着的还没看到结果的提议。
+async fn stored_proposals(runtime: &Runtime, thread: &ThreadId) -> Value {
+    runtime
+        .store()
+        .team_thread(&"a1".into(), thread)
+        .await
+        .unwrap()
+        .expect("存下了这个对话的状态")["proposals"]
+        .clone()
+}
+
+#[tokio::test]
+async fn proposal_results_come_back_as_an_update() {
+    let propose = ToolCall {
+        id: "c1".into(),
+        name: "mcp__tcms__context_propose".into(),
+        arguments:
+            json!({"action": "create", "draft": {"title": "PPI", "body": "PPI 也用统计局的数。"}, "reason": "核对过"})
+                .to_string(),
+    };
+    let f = fixture(
+        vec![ScriptedTurn::ToolCalls(vec![propose]), ScriptedTurn::Text("好".into())],
+        None,
+    )
+    .await;
+    let thread = ThreadId::new();
+    say(&f, &thread, "写一份 CPI 点评").await;
+    // 模型提的提议，记下 TCMS 返回的 proposal_id。
+    let id = "prop_01JFAKE0000000000000000001";
+    assert_eq!(stored_proposals(&f.runtime, &thread).await, json!([id]));
+    assert!(f.tcms.gets.lock().unwrap()[0].get("seen_proposals").is_none());
+
+    // 下一轮作为 seen_proposals 带上；还没处理，什么都不加，照旧记着。
+    say(&f, &thread, "再加上 PPI").await;
+    let gets = f.tcms.gets.lock().unwrap().clone();
+    assert_eq!(gets[1]["seen_proposals"], json!([id]));
+    let requests = f.model.requests();
+    assert!(
+        !user_texts(&requests.last().unwrap().messages)
+            .iter()
+            .any(|u| u.contains("提议有结果"))
+    );
+    assert_eq!(stored_proposals(&f.runtime, &thread).await, json!([id]));
+
+    // 人批了：更新说明里说一次（追加成新消息，系统提示词和对话开头不变），以后不再带它。
+    f.tcms
+        .decided
+        .lock()
+        .unwrap()
+        .insert(id.into(), "批准了，写成了 ctx_P r1".into());
+    say(&f, &thread, "看一下 PMI").await;
+    let gets = f.tcms.gets.lock().unwrap().clone();
+    assert_eq!(gets[2]["seen_proposals"], json!([id]));
+    let requests = f.model.requests();
+    let (before, after) = (&requests[requests.len() - 2], requests.last().unwrap());
+    assert_eq!(after.messages[..before.messages.len()], before.messages[..]);
+    let last = *user_texts(&after.messages).last().unwrap();
+    assert!(last.starts_with("[团队上下文：对话中途条目有更新"), "{last}");
+    assert!(
+        last.contains("你提的提议有结果了") && last.contains(&format!("{id}：批准了")),
+        "{last}"
+    );
+    assert_eq!(stored_proposals(&f.runtime, &thread).await, json!([]));
+    say(&f, &thread, "好的").await;
+    assert!(f.tcms.gets.lock().unwrap()[3].get("seen_proposals").is_none());
+}
+
+/// 这一轮里经 I.P. 的 `/mcp` 提一条提议的假引擎（外部引擎这一轮做完才存状态，不能把它盖掉）。
+struct ProposingEngine(std::sync::OnceLock<Runtime>);
+
+impl Engine for ProposingEngine {
+    fn kind(&self) -> &str {
+        "fake"
+    }
+
+    fn turn_timeout(&self) -> Duration {
+        Duration::from_secs(10)
+    }
+
+    fn turn<'a>(&'a self, ctx: TurnContext<'a>) -> BoxFuture<'a, TurnReport> {
+        Box::pin(async move {
+            let (Some(runtime), Some(grant)) = (self.0.get(), &ctx.mcp) else {
+                panic!("测试没设好");
+            };
+            let args = json!({"action": "create", "draft": {"title": "PPI", "body": "PPI 也用统计局的数。"}, "reason": "核对过"});
+            let out =
+                ip_mcp::server::TurnTools::call(runtime, &grant.token, "mcp__tcms__context_propose", args.to_string())
+                    .await
+                    .unwrap();
+            assert!(out.ok, "{}", out.output);
+            let _ = ctx.sink.append(ip_core::Body::text("好")).await;
+            TurnReport {
+                steps: 1,
+                usage: Usage::default(),
+                session_id: Some("s1".into()),
+                ..TurnReport::default()
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn proposals_made_during_an_engine_turn_are_kept() {
+    let engine = Arc::new(ProposingEngine(std::sync::OnceLock::new()));
+    let f = fixture(Vec::new(), Some(engine.clone())).await;
+    f.runtime.set_mcp_url("http://127.0.0.1:1/mcp");
+    let _ = engine.0.set(f.runtime.clone());
+    let thread = ThreadId::new();
+    say(&f, &thread, "修一下 CPI 图表").await;
+    // 取包在提议之前，存状态在提议之后：两样都在。
+    assert_eq!(
+        stored_proposals(&f.runtime, &thread).await,
+        json!(["prop_01JFAKE0000000000000000001"])
+    );
+    assert_eq!(stored_seen(&f.runtime, &thread).await[0]["id"], "ctx_A");
+    assert_eq!(f.tcms.metas_of("context_propose"), vec![Some(thread.to_string())]);
 }

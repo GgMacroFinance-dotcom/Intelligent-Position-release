@@ -1,7 +1,8 @@
 //! 团队上下文基准（`docs/ip/team-context.md`）：接了团队上下文的岗位每轮开头经 MCP 取一次上下文包，
 //! 这一步在每一轮的热路径上。这里量 I.P. 这一侧的开销：MCP 客户端发请求、收一个约 1 万字的包、解析 JSON。
 //! 服务端用内存管道上的假服务，不含 TCMS 编包的时间（那部分在 TCMS 自己的 `tcms bench serve` 里量）。
-//! 请求照真实的样子带上手上的条目（`seen`，25 条）和请求 `_meta` 里的对话 id，包里有 `included` 和更新说明。
+//! 请求照真实的样子带上手上的条目（`seen`，25 条）、还没看到结果的提议（`seen_proposals`，3 个）和请求 `_meta`
+//! 里的对话 id，包里有 `included` 和更新说明。
 //! 每轮读写这个对话的状态（库里的 `team_context_threads`）在 `ip bench store` 里量。
 
 use std::sync::Arc;
@@ -57,6 +58,11 @@ impl ServerHandler for FakeTcms {
     }
 }
 
+/// 还没看到结果的提议 id。
+fn proposals() -> Vec<String> {
+    (0..3).map(|i| format!("prop_01JDX4M6Q8BENCH{i:010}")).collect()
+}
+
 fn pack() -> Value {
     let item = |i: usize, len: usize| {
         format!(
@@ -78,6 +84,7 @@ fn pack() -> Value {
         "superseded": [], "gone": [],
         "text": format!("## 团队上下文有更新\n{}", item(7, 15)),
         "tokens": 300, "full": [ids[7]["id"]], "seen_next": ids,
+        "proposals": [], "proposals_next": proposals(),
     });
     json!({"prefix": prefix, "task": task, "included": included, "update": update, "cursor": 42, "warnings": []})
 }
@@ -125,8 +132,7 @@ async fn measure() -> anyhow::Result<Report> {
         .map(|i| json!({"id": format!("ctx_01JDX4M6Q8{i:016}"), "revision": if i == 7 { 2 } else { 3 }}))
         .collect();
     let args = || {
-        let Value::Object(m) =
-            json!({"role": "macro", "task": "写一份 CPI 点评", "budget_tokens": 4000, "seen": seen.clone()})
+        let Value::Object(m) = json!({"role": "macro", "task": "写一份 CPI 点评", "budget_tokens": 4000, "seen": seen.clone(), "seen_proposals": proposals()})
         else {
             unreachable!()
         };
