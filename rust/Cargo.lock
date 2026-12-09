@@ -1284,13 +1284,16 @@ dependencies = [
  "ip-server",
  "ip-store",
  "mimalloc",
+ "nix 0.30.1",
  "regex",
  "rmcp",
  "serde",
  "serde-saphyr",
  "serde_json",
  "tokio",
+ "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
