@@ -16,6 +16,7 @@
 | 工具和沙箱 | `crates/ip-tools/` |
 | 令牌与鉴权 | `crates/ip-server/src/ws.rs`、`crates/ip-server/src/origin.rs`、`crates/ip-server/src/mcp.rs`、`crates/ip-runtime/src/gateway.rs`，以及 `crates/ip-server/src/app.rs`、`config.rs` 里读密钥和校验令牌的部分；Flutter App 配对、存令牌、带令牌连主机的 `apps/flutter/lib/src/pairing.dart`、`storage.dart`、`host.dart`、`protocol/client.dart` |
 | MCP | `crates/ip-mcp/` |
+| 本机运行环境 | `crates/ip-cli/src/local/`（生成数据库密码和令牌、写密钥文件、起 PostgreSQL 和 tcms）、`deploy/local/install.sh`（下载并校验安装包）、`.github/workflows/runtime-release.yml` |
 | 外部渠道 | `crates/ip-connectors/`、`crates/ip-server/src/channels.rs` |
 | 外部引擎 | `crates/ip-engines/`、`crates/ip-runtime/src/engine.rs` |
 | 推送 | `crates/ip-server/src/webpush.rs`（推送密钥、只往已知推送服务发）；推送中转 `crates/ip-relay/`（持有 APNs、FCM 凭据）；Flutter App 存推送私钥、解密的 `apps/flutter/android/app/src/main/kotlin/dev/intelligent_position/ip_app/`（`IpPush.kt`、`WebPushCrypto.kt`）、`apps/flutter/ios/Shared/`（`WebPushCrypto.swift`、`PushKeychain.swift`、`PushNotice.swift`）、`apps/flutter/ios/NotificationService/`、`apps/flutter/ios/Runner/IpPush.swift` 和两个 `.entitlements`（钥匙串共享分组、推送权利），以及 `apps/flutter/lib/src/push/` |

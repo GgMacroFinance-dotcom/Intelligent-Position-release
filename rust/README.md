@@ -94,6 +94,19 @@ docker compose run --rm ip check --config /srv/ip/ip.yaml
 docker compose up -d --build
 ```
 
+## 装在自己的电脑上（本机运行环境）
+
+装了内核（`ip`）和团队上下文系统（`tcms`）的电脑就是一个运行环境：PostgreSQL、tcms、ip 都在本机，只监听 `127.0.0.1`，装成登录后自动起的后台服务，不要 Docker、不要 root。Linux 和 macOS（macOS 没在真机上跑过），Windows 用 WSL2。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
+# 把模型的 key 填进 ~/.ip/secrets.env，几秒后自动起来
+ip local status
+```
+
+从源码试：`cargo build --release -p ip-cli`，再 `./target/release/ip local init --share . --tcms <tcms 可执行文件> --pg-bin <PostgreSQL 的 bin 目录>`、`./target/release/ip local run`。
+命令、目录、安全上的取舍、测过什么见[《本机运行环境》](../docs/ip/local-runtime.md)。
+
 ## 目录
 
 | crate | 职责 | 阶段 |
@@ -104,7 +117,7 @@ docker compose up -d --build
 | `ip-models` | 云端模型与可配置推理端点（本地 / 外接 GPU） | M0 |
 | `ip-tools` | shell、文件工具（含 `edit_file`）与 bubblewrap 沙箱 | M0 |
 | `ip-server` | `/healthz`、`/ws` 接口，`ip.yaml` 配置 | M0 |
-| `ip-cli` | 命令行 `ip`：`serve`、`bench` | M0 |
+| `ip-cli` | 命令行 `ip`：`serve`、`bench`；`ip local` 把一台电脑变成完整的运行环境（[`docs/ip/local-runtime.md`](../docs/ip/local-runtime.md)） | M0 |
 | `ip-router` | 消息 → 岗位 → 员工 / 模型的自动路由（规则 v1） | M1 |
 | `ip-mcp` | MCP 客户端（rmcp，stdio 子进程或远程 Streamable HTTP，按岗位授权，可按服务器限定交出哪些工具）；浏览器也走这里（Playwright MCP，见 [`docs/ip/browser.md`](../docs/ip/browser.md)）；服务端 `/mcp` 把组织工具开放给外部引擎（M2） | M1 |
 | `ip-data` | 数据源与只读取数工具（`data_catalog`、`data_series`，同比 / 环比），按岗位授权 | M1 |

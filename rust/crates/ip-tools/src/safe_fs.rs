@@ -25,7 +25,8 @@ use nix::sys::stat::{Mode, mkdirat};
 /// 解析的起点：工作目录的文件描述符，以及用哪种办法往下打开。
 pub(crate) struct Root {
     fd: OwnedFd,
-    /// 用 `openat2(RESOLVE_BENEATH)`；否则逐级 `O_NOFOLLOW`。
+    /// 用 `openat2(RESOLVE_BENEATH)`；否则逐级 `O_NOFOLLOW`。只有 Linux 有 `openat2`，别的系统（macOS）上总是逐级打开。
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     beneath: bool,
 }
 

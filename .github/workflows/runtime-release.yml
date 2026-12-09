@@ -1,0 +1,116 @@
+name: runtime-release
+
+# 本机运行环境的安装包（docs/ip/local-runtime.md 第 7 节）：ip 和 tcms 的预编译程序、示例配置、macro-mcp、安装脚本。
+# 打 v* 标签时把四个平台的包和校验和挂到 GitHub Release 上，install.sh 从那里下载；手动触发时只留成 Actions 的产物。
+# 每个平台打完包后，用包里的 install.sh 在同一台机器上真装一遍、起三个进程、看健康检查，再停掉（模型的 key 是假的，不调模型）。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tcms_ref:
+        description: 团队上下文系统（TCMS）用哪个分支或 tag
+        default: main
+
+concurrency:
+  group: runtime-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TCMS_REPO: GgMacroFinance-dotcom/Team-context-management-system
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 的 glibc 较旧，编出来的程序在更多 Linux 发行版上能跑。
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, smoke: true }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, smoke: true }
+          - { target: aarch64-apple-darwin, os: macos-latest, smoke: true }
+          # Intel Mac：在 Apple 芯片的机器上交叉编译，跑不了冒烟测试。
+          - { target: x86_64-apple-darwin, os: macos-latest, smoke: false }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.TCMS_REPO }}
+          ref: ${{ inputs.tcms_ref || 'main' }}
+          path: tcms-src
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust
+            tcms-src
+          key: ${{ matrix.target }}
+      - name: Build ip
+        working-directory: rust
+        run: cargo build --release --locked -p ip-cli --target ${{ matrix.target }}
+      - name: Build tcms
+        working-directory: tcms-src
+        run: cargo build --release --locked -p tcms-cli --target ${{ matrix.target }}
+      - name: Package
+        env:
+          TCMS_LICENSE: tcms-src/LICENSE
+        run: |
+          rust/deploy/local/package.sh ${{ matrix.target }} \
+            rust/target/${{ matrix.target }}/release/ip \
+            tcms-src/target/${{ matrix.target }}/release/tcms \
+            dist
+      - name: Smoke test (install, start, health check, stop)
+        if: matrix.smoke
+        shell: bash
+        run: |
+          set -euxo pipefail
+          # 用机器上现成的 PostgreSQL（GitHub 的镜像里都有），不下载。
+          if [ "$(uname -s)" = Darwin ]; then
+            brew list postgresql@17 >/dev/null 2>&1 || brew install postgresql@17
+            pg_bin="$(brew --prefix postgresql@17)/bin"
+          else
+            ls -d /usr/lib/postgresql/*/bin >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql; }
+            pg_bin="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1)"
+          fi
+          export IP_HOME="$RUNNER_TEMP/ip-home"
+          IP_DOWNLOAD_BASE="file://$PWD/dist" IP_PG_BIN="$pg_bin" IP_NO_SERVICE=1 sh rust/deploy/local/install.sh
+          sed -i.bak 's/^# GLM_API_KEY=$/GLM_API_KEY=fake-key-for-smoke-test/' "$IP_HOME/secrets.env"
+          "$IP_HOME/app/bin/ip" local run > "$RUNNER_TEMP/run.log" 2>&1 &
+          sup=$!
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:7878/healthz && break || sleep 2
+          done
+          "$IP_HOME/app/bin/ip" local status
+          curl -fsS http://127.0.0.1:7878/healthz
+          curl -fsS http://127.0.0.1:7341/healthz
+          "$IP_HOME/app/bin/ip" local exec ip -- check --config "$IP_HOME/ip.yaml" | grep '团队上下文 macro-researcher' | grep '✓'
+          kill -TERM "$sup"
+          wait "$sup"
+          tail -n 20 "$RUNNER_TEMP/run.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ip-runtime-${{ matrix.target }}
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "本机运行环境安装说明见 docs/ip/local-runtime.md"
+          gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
