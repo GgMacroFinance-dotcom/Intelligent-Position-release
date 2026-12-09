@@ -1088,6 +1088,35 @@ impl Store {
             .collect())
     }
 
+    /// 写入或覆盖某员工在某对话里的团队上下文状态（`docs/ip/team-context.md` 第 3 节）：手上有哪些条目、
+    /// 追加过哪些更新说明。内容由运行时定，这里只存 JSON。不写事件日志。
+    pub async fn put_team_thread(
+        &self,
+        agent: &AgentId,
+        thread: &ThreadId,
+        state: serde_json::Value,
+        at_ms: i64,
+    ) -> Result<()> {
+        let (reply, receive) = oneshot::channel();
+        self.inner.writer.send(writer::Op::PutTeamThread {
+            agent: agent.clone(),
+            thread: thread.clone(),
+            state,
+            at_ms,
+            reply,
+        })?;
+        receive.await.map_err(|_| StoreError::Closed)?
+    }
+
+    /// 某员工在某对话里的团队上下文状态；还没有时为 `None`。
+    pub async fn team_thread(&self, agent: &AgentId, thread: &ThreadId) -> Result<Option<serde_json::Value>> {
+        self.json_opt(
+            "SELECT state::text FROM team_context_threads WHERE agent_id = $1 AND thread_id = $2",
+            &[&agent.as_str(), &thread.as_str()],
+        )
+        .await
+    }
+
     /// 写入或更新某员工在某对话里的引擎会话。
     pub async fn put_engine_session(&self, session: EngineSession) -> Result<()> {
         let (reply, receive) = oneshot::channel();

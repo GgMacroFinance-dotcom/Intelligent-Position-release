@@ -159,6 +159,7 @@ FRED 数据只留 Finance Macro Data API 这一个来源，`examples/public-data
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-09 | 接上 TCMS 2026-12-08 的两项新接口（backlog D-5，`team-context.md` 第 3、4 节）：每个对话记着员工手上有哪些条目（`seen`，存在库里），条目在对话中途变了时追加一段更新说明，不动系统提示词和对话开头；调 `context_get`、转发 `context_read`、`context_propose` 时在请求的 `_meta` 里带对话 id。只用假模型测过，没有新决定 |
 | 2026-12-02 | 删掉 Tauri 桌面 App（`apps/desktop`、`desktop` 工作流、控制台里给壳的代码）：Flutter 桌面版在 macOS、Windows 上真装过（apps-plan Q-10）。`origin.rs` 里放行 Tauri 来源的那条随后也删了（敏感路径，工程师读过再合并） |
 | 2026-11-30 | 按 issue #111 第 8 条：写明 App 和验收、评测并行；加“下一次发布还差什么”一张有限的清单 |
 | 2026-11-30 | 按 issue #111 第 6 条更新现状：存储写成已用 PostgreSQL，仓库已公开（门槛打勾），代码规模和 PR 数这类数字带上日期和口径 |

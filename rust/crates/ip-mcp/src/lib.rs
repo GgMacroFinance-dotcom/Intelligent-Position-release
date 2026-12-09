@@ -32,13 +32,16 @@ use std::time::Duration;
 use ip_core::RoleId;
 use ip_models::ToolSpec;
 use ip_tools::{ToolOutput, truncate_output};
-use rmcp::model::{CallToolRequestParams, ContentBlock};
+use rmcp::model::{CallToolRequestParams, ContentBlock, RequestMetaObject};
 use rmcp::service::{RoleClient, RunningService};
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::transport::{IntoTransport, StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{Peer, ServiceExt};
 use serde::Deserialize;
 use tokio::sync::Mutex;
+
+/// 请求的 `_meta`（键到值），写进 `tools/call` 请求的 `params._meta`。
+pub type Meta = serde_json::Map<String, serde_json::Value>;
 
 /// 工具名前缀。OpenAI 兼容端点要求函数名匹配 `^[a-zA-Z0-9_-]{1,64}$`。
 const PREFIX: &str = "mcp__";
@@ -513,6 +516,19 @@ impl McpHub {
 
     /// 执行一个 MCP 工具；名字不是 MCP 工具时返回 `None`。
     pub async fn call(&self, role: &RoleId, name: &str, arguments: &str) -> Option<ToolOutput> {
+        self.call_with_meta(role, name, arguments, None).await
+    }
+
+    /// 和 [`call`](Self::call) 一样，另外把 `meta` 写进 `tools/call` 请求的 `params._meta`。
+    /// 工具参数不变，模型看不到。用于团队上下文：转发 `context_read`、`context_propose` 时带上对话 id
+    /// （`docs/ip/team-context.md`）。
+    pub async fn call_with_meta(
+        &self,
+        role: &RoleId,
+        name: &str,
+        arguments: &str,
+        meta: Option<Meta>,
+    ) -> Option<ToolOutput> {
         if !name.starts_with(PREFIX) {
             return None;
         }
@@ -535,6 +551,7 @@ impl McpHub {
         if let Some(a) = args {
             params = params.with_arguments(a);
         }
+        params.meta = meta.map(RequestMetaObject::from);
         let out = match tokio::time::timeout(server.timeout, server.peer.call_tool(params)).await {
             Err(_) => ToolOutput::err(format!("{} 超过 {} 秒没有返回", name, server.timeout.as_secs())),
             Ok(Err(e)) => ToolOutput::err(format!("MCP 服务器 {} 出错：{e}", server.name)),
@@ -563,6 +580,18 @@ impl McpHub {
         arguments: serde_json::Map<String, serde_json::Value>,
         timeout: Duration,
     ) -> Result<serde_json::Value, String> {
+        self.call_json_with_meta(server, tool, arguments, None, timeout).await
+    }
+
+    /// 和 [`call_json`](Self::call_json) 一样，另外把 `meta` 写进请求的 `params._meta`。
+    pub async fn call_json_with_meta(
+        &self,
+        server: &str,
+        tool: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+        meta: Option<Meta>,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, String> {
         let found = {
             let state = self.read();
             match state.servers.iter().find(|s| s.name == server) {
@@ -574,7 +603,8 @@ impl McpHub {
             }
         };
         let server = found?;
-        let params = CallToolRequestParams::new(tool.to_string()).with_arguments(arguments);
+        let mut params = CallToolRequestParams::new(tool.to_string()).with_arguments(arguments);
+        params.meta = meta.map(RequestMetaObject::from);
         let wait = timeout.min(server.timeout);
         let result = tokio::time::timeout(wait, server.peer.call_tool(params))
             .await

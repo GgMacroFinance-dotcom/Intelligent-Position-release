@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use ip_core::{Approval, ApprovalId, ApprovalState, Author, Message, Task};
+use ip_core::{AgentId, Approval, ApprovalId, ApprovalState, Author, Message, Task, ThreadId};
 use tokio::sync::{mpsc, oneshot};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::ToSql;
@@ -51,6 +51,13 @@ pub enum Op {
     },
     PutEngineSession {
         session: EngineSession,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    PutTeamThread {
+        agent: AgentId,
+        thread: ThreadId,
+        state: serde_json::Value,
+        at_ms: i64,
         reply: oneshot::Sender<Result<()>>,
     },
     RecordTurn {
@@ -331,6 +338,17 @@ async fn run_batch(
             Op::PutEngineSession { session, reply } => {
                 step!(transaction, cache, finishes, reply, |c| put_engine_session(
                     &c, &session
+                ))
+            }
+            Op::PutTeamThread {
+                agent,
+                thread,
+                state,
+                at_ms,
+                reply,
+            } => {
+                step!(transaction, cache, finishes, reply, |c| put_team_thread(
+                    &c, &agent, &thread, &state, at_ms
                 ))
             }
             Op::RecordTurn { turn, reply } => {
@@ -836,6 +854,29 @@ async fn record_turn(c: &Tx<'_, '_>, t: &TurnRecord) -> Result<()> {
             &t.ok,
             &(if t.cost_usd.is_finite() { t.cost_usd } else { 0.0 }),
             &error,
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn put_team_thread(
+    c: &Tx<'_, '_>,
+    agent: &AgentId,
+    thread: &ThreadId,
+    state: &serde_json::Value,
+    at_ms: i64,
+) -> Result<()> {
+    c.execute(
+        "INSERT INTO team_context_threads (agent_id, thread_id, state, updated_at_ms)
+         VALUES ($1, $2, $3::text::jsonb, $4)
+         ON CONFLICT (agent_id, thread_id) DO UPDATE SET
+             state = excluded.state, updated_at_ms = excluded.updated_at_ms",
+        &[
+            &clean_text(agent.as_str()),
+            &clean_text(thread.as_str()),
+            &to_jsonb(state)?,
+            &at_ms,
         ],
     )
     .await?;

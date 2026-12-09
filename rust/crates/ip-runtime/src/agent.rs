@@ -363,7 +363,7 @@ impl Worker {
             ..prompt::Files::default()
         };
         // 团队上下文要看对话里的任务描述，第一步读出历史以后再拼系统提示词；一轮之内不变。
-        let mut prompt_parts: Option<(String, Option<String>)> = None;
+        let mut prompt_parts: Option<(String, team::TeamContext)> = None;
 
         for step in 1..=max_steps {
             self.shared.live.step(&self.agent.id, step);
@@ -374,7 +374,12 @@ impl Worker {
             }
             self.fetch_files(&history, &mut files).await;
             if prompt_parts.is_none() {
-                let team = self.team_context(thread, team::task_text(&self.agent, &history)).await;
+                // 这一轮的更新说明（有的话）放在对话里现在最后一条消息后面，以后每轮都插在那里。
+                let anchor = history.last().map(|m| m.id.clone());
+                let team = self
+                    .team_context(thread, team::task_text(&self.agent, &history), anchor.as_ref())
+                    .await;
+                team::save(&self.shared.store, &self.agent, thread, &team).await;
                 let system = prompt::system_prompt(
                     &self.shared.config.org_prompt,
                     team.system.as_deref(),
@@ -383,12 +388,12 @@ impl Worker {
                     &roster,
                     &extras,
                 );
-                prompt_parts = Some((system, team.opening));
+                prompt_parts = Some((system, team));
             }
-            let Some((system, opening)) = &prompt_parts else {
+            let Some((system, team)) = &prompt_parts else {
                 unreachable!("上面刚拼好")
             };
-            let mut messages = self.build(system, opening.as_deref(), &history, &files);
+            let mut messages = self.build(system, team, &history, &files);
             self.check_budget().await?;
             let budget = self.shared.config.context_budget_chars;
             if budget > 0 && prompt::size_chars(&messages) > budget {
@@ -402,7 +407,7 @@ impl Worker {
                 match compacted {
                     Ok(true) => {
                         history = self.load(thread).await?;
-                        messages = self.build(system, opening.as_deref(), &history, &files);
+                        messages = self.build(system, team, &history, &files);
                     }
                     Ok(false) => {}
                     // 压缩失败不影响这一轮，照原样发；端点若拒绝过长的请求，会作为模型错误报出来。
@@ -550,40 +555,48 @@ impl Worker {
         }
     }
 
-    /// 系统提示词、对话开头的团队上下文（有的话），然后是历史。
+    /// 系统提示词、对话开头的团队上下文（有的话），然后是历史；团队上下文的更新说明插在历史里各自的位置。
     fn build(
         &self,
         system: &str,
-        opening: Option<&str>,
+        team: &team::TeamContext,
         history: &[Message],
         files: &prompt::Files,
     ) -> Vec<ChatMessage> {
-        let mut messages = Vec::with_capacity(history.len() + 2);
+        let mut messages = Vec::with_capacity(history.len() + team.updates.len() + 2);
         messages.push(ChatMessage::System {
             content: system.to_string(),
         });
-        if let Some(opening) = opening {
-            messages.push(ChatMessage::user(opening.to_string()));
+        if let Some(opening) = &team.opening {
+            messages.push(ChatMessage::user(opening.clone()));
         }
-        messages.extend(prompt::history_with(
+        messages.extend(prompt::history_with_notes(
             &self.agent,
             history,
             self.shared.config.utc_offset_minutes,
             files,
+            &team.notes(),
         ));
         messages
     }
 
-    /// 这一轮的团队上下文；岗位没接时是空的。
-    async fn team_context(&self, thread: &ThreadId, task: Option<String>) -> team::TeamContext {
+    /// 这一轮的团队上下文；岗位没接时是空的。`anchor` 见 [`team::fetch`]。
+    async fn team_context(
+        &self,
+        thread: &ThreadId,
+        task: Option<String>,
+        anchor: Option<&MessageId>,
+    ) -> team::TeamContext {
         team::fetch(
             self.org.mcp.as_deref(),
+            &self.shared.store,
             &self.shared.config.team_context,
             &self.shared.team_openings,
             &self.agent,
             thread,
             task,
             &self.role.description,
+            anchor,
         )
         .await
     }
@@ -861,12 +874,18 @@ impl Worker {
         input.push_str(&prompt::placed_note(&fresh, &placed));
         let roster = self.shared.roster(&self.agent.id);
         let extras = self.extras().await;
-        let team = self.team_context(thread, team::task_text(&self.agent, &history)).await;
-        // 引擎靠自己的会话记住之前的内容：团队上下文的开头只在第一轮交给它，放在新消息前面。
+        let team = self
+            .team_context(thread, team::task_text(&self.agent, &history), None)
+            .await;
+        // 引擎靠自己的会话记住之前的内容：团队上下文的开头只在第一轮交给它，放在新消息前面；
+        // 对话中途的更新说明接在这一轮的新消息后面。
         if session.is_none()
             && let Some(opening) = &team.opening
         {
             input = format!("{opening}\n\n{input}");
+        }
+        if let Some(update) = &team.update {
+            input = format!("{input}\n\n{update}");
         }
         let system = prompt::system_prompt(
             &self.shared.config.org_prompt,
@@ -934,6 +953,8 @@ impl Worker {
             }
             return Err(TurnError::Engine(error));
         }
+        // 这一轮交给引擎成功了，手上的条目才算数；失败的一轮下次重新取，更新说明再说一遍。
+        team::save(store, &self.agent, thread, &team).await;
         if let Some(session_id) = report.session_id.or(session.map(|s| s.session_id)) {
             store
                 .put_engine_session(ip_store::EngineSession {

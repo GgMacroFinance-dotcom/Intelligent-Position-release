@@ -19,6 +19,12 @@ const CONTEXT_READS: usize = 2_000;
 /// 每轮对话开头读一次决策者笔记和岗位记忆摘要（各放满上限），p95 的目标上限。
 /// 一轮对话至少有一次模型调用（秒级），5 毫秒以内可以忽略。开发机上实测 p50 约 0.3 毫秒，p95 约 1 毫秒。
 const TARGET_CONTEXT_READ_P95_MS: f64 = 5.0;
+/// 团队上下文的状态（`docs/ip/team-context.md` 第 3 节）：接了 TCMS 的员工每轮开头读一次这个对话的状态，
+/// 手上的条目变了、或者追加了更新说明时写回。放多少个对话、量多少轮（每轮读一次、写一次），p95 的目标上限。
+/// 和读岗位上下文一样，一轮至少有一次模型调用（秒级），5 毫秒以内可以忽略。
+const TEAM_THREADS: usize = 1_000;
+const TEAM_ROUNDS: usize = 2_000;
+const TARGET_TEAM_STATE_P95_MS: f64 = 5.0;
 /// 按对话找任务的基准里放多少个任务、每个派活对话派出几个。
 const TASKS: usize = 20_000;
 const TASKS_PER_ORIGIN: usize = 10;
@@ -74,6 +80,11 @@ struct Report {
     context_read_p50_ms: f64,
     context_read_p95_ms: f64,
     target_context_read_p95_ms: f64,
+    /// 读一次、写回一次一个对话的团队上下文状态（30 条手上的条目、5 段更新说明）。
+    team_state_rounds: usize,
+    team_state_p50_ms: f64,
+    team_state_p95_ms: f64,
+    target_team_state_p95_ms: f64,
     tasks: usize,
     task_lookups: usize,
     task_lookup_p50_ms: f64,
@@ -142,6 +153,8 @@ async fn measure() -> anyhow::Result<Report> {
     let memory_search_samples = memory_searches(&store).await?;
     let context_samples = context_reads(&store).await?;
     let context_p95 = p95_of(&context_samples);
+    let team_samples = team_states(&store).await?;
+    let team_p95 = p95_of(&team_samples);
     let task_samples = task_lookups(&store).await?;
     let task_p95 = p95_of(&task_samples);
     let db_bytes = u64::try_from(store.size_bytes().await?).unwrap_or(0);
@@ -167,6 +180,10 @@ async fn measure() -> anyhow::Result<Report> {
         context_read_p50_ms: round3(median(&context_samples)),
         context_read_p95_ms: round3(context_p95),
         target_context_read_p95_ms: TARGET_CONTEXT_READ_P95_MS,
+        team_state_rounds: team_samples.len(),
+        team_state_p50_ms: round3(median(&team_samples)),
+        team_state_p95_ms: round3(team_p95),
+        target_team_state_p95_ms: TARGET_TEAM_STATE_P95_MS,
         tasks: TASKS,
         task_lookups: task_samples.len(),
         task_lookup_p50_ms: round3(median(&task_samples)),
@@ -174,6 +191,7 @@ async fn measure() -> anyhow::Result<Report> {
         target_task_lookup_p95_ms: TARGET_TASK_LOOKUP_P95_MS,
         pass: p95 <= TARGET_SEARCH_P95_MS
             && context_p95 <= TARGET_CONTEXT_READ_P95_MS
+            && team_p95 <= TARGET_TEAM_STATE_P95_MS
             && task_p95 <= TARGET_TASK_LOOKUP_P95_MS,
     })
 }
@@ -240,6 +258,34 @@ async fn context_reads(store: &Store) -> anyhow::Result<Vec<f64>> {
         let extras = memory::load(store, &config, &role).await?;
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
         anyhow::ensure!(extras.notes.is_some() && extras.summary.is_some(), "没读到岗位上下文");
+    }
+    Ok(samples)
+}
+
+/// 1000 个对话各存一份团队上下文状态，然后轮流读一个、改一下写回去（员工每轮开头做的事）。
+async fn team_states(store: &Store) -> anyhow::Result<Vec<f64>> {
+    let agent: ip_core::AgentId = "bench-team".into();
+    let state = |round: usize| {
+        let seen: Vec<_> = (0..30)
+            .map(|i| serde_json::json!({"id": format!("ctx_01JDX4M6Q8{i:016}"), "revision": 1 + round % 3}))
+            .collect();
+        let updates: Vec<_> = (0..5)
+            .map(|i| serde_json::json!({"after": format!("m{i}"), "text": "条目改了，新的全文。".repeat(200)}))
+            .collect();
+        serde_json::json!({"seen": seen, "updates": updates})
+    };
+    let thread = |i: usize| ThreadId::from(format!("bench-team-{i}"));
+    for i in 0..TEAM_THREADS {
+        store.put_team_thread(&agent, &thread(i), state(0), 1).await?;
+    }
+    let mut samples = Vec::with_capacity(TEAM_ROUNDS);
+    for round in 0..TEAM_ROUNDS {
+        let t = thread(round * 7 % TEAM_THREADS);
+        let started = Instant::now();
+        let got = store.team_thread(&agent, &t).await?;
+        anyhow::ensure!(got.is_some_and(|v| v["seen"].is_array()), "没读到团队上下文状态");
+        store.put_team_thread(&agent, &t, state(round + 1), 2).await?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     Ok(samples)
 }

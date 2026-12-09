@@ -203,6 +203,12 @@ pub fn history(me: &Agent, messages: &[Message], utc_offset_minutes: i64) -> Vec
     history_with(me, messages, utc_offset_minutes, &Files::default())
 }
 
+/// 不插更新说明的 [`history_with_notes`]。
+#[cfg(test)]
+pub fn history_with(me: &Agent, messages: &[Message], utc_offset_minutes: i64, files: &Files) -> Vec<ChatMessage> {
+    history_with_notes(me, messages, utc_offset_minutes, files, &[])
+}
+
 /// 历史消息 → 模型消息。
 ///
 /// - 本员工的文字和工具调用合并成 assistant 消息（相邻的合并成一条，符合 OpenAI 的格式要求）；
@@ -210,8 +216,20 @@ pub fn history(me: &Agent, messages: &[Message], utc_offset_minutes: i64) -> Vec
 /// - 人类、其他员工、系统的消息都作为 user 消息，开头标上发送时间（[`sent_at`]），非人类的再加上来源前缀；
 /// - 人发的附件（D-51）：文字附件的内容接在消息后面；图片在端点能看图时附在这条消息上（最近的几张），
 ///   否则和别的文件一样只写一句说明。
-pub fn history_with(me: &Agent, messages: &[Message], utc_offset_minutes: i64, files: &Files) -> Vec<ChatMessage> {
-    let mut out: Vec<ChatMessage> = Vec::with_capacity(messages.len() + 1);
+///
+/// `notes` 作为 user 消息原样插进去，一项是（放在哪条消息后面，文字）。用于团队上下文对话中途的更新说明
+/// （`docs/ip/team-context.md` 第 3 节）：它们不存进对话，每轮按位置插回去，对话前面的内容不变，提示词缓存能命中。
+///
+/// - 那条消息后面紧跟着本员工的工具结果时，插在这些工具结果后面（工具调用和结果之间不能夹别的消息）；
+/// - 那条消息不在这一段里（被摘要盖住了，或者早于取出的历史）的，放在最前面（摘要后面），按原来的先后。
+pub fn history_with_notes(
+    me: &Agent,
+    messages: &[Message],
+    utc_offset_minutes: i64,
+    files: &Files,
+    notes: &[(&str, &str)],
+) -> Vec<ChatMessage> {
+    let mut out: Vec<ChatMessage> = Vec::with_capacity(messages.len() + notes.len() + 1);
     let mut start = 0;
     // 最近一段摘要之前的内容由摘要代替。
     if let Some((text, covers_through)) = latest_summary(messages) {
@@ -220,16 +238,35 @@ pub fn history_with(me: &Agent, messages: &[Message], utc_offset_minutes: i64, f
             start = pos + 1;
         }
     }
+    if !notes.is_empty() {
+        let shown: HashSet<&str> = messages[start..].iter().map(|m| m.id.as_str()).collect();
+        out.extend(
+            notes
+                .iter()
+                .filter(|(after, _)| !shown.contains(after))
+                .map(|(_, text)| ChatMessage::user(text.to_string())),
+        );
+    }
     let picks = if files.images {
         image_picks(&messages[start..])
     } else {
         HashSet::new()
     };
+    let mut pending: Vec<&str> = Vec::new();
     for m in &messages[start..] {
         if matches!(m.body, Body::Summary { .. }) {
             continue;
         }
         let mine = matches!(&m.author, Author::Agent { agent_id } if *agent_id == me.id);
+        if !pending.is_empty() && !(mine && matches!(m.body, Body::ToolResult { .. })) {
+            out.extend(pending.drain(..).map(|text| ChatMessage::user(text.to_string())));
+        }
+        pending.extend(
+            notes
+                .iter()
+                .filter(|(after, _)| *after == m.id.as_str())
+                .map(|(_, text)| *text),
+        );
         match (&m.body, mine) {
             (Body::Text { text, .. }, true) => match out.last_mut() {
                 Some(ChatMessage::Assistant { content, tool_calls }) if tool_calls.is_empty() => {
@@ -287,6 +324,7 @@ pub fn history_with(me: &Agent, messages: &[Message], utc_offset_minutes: i64, f
             (Body::Summary { .. }, _) => {}
         }
     }
+    out.extend(pending.into_iter().map(|text| ChatMessage::user(text.to_string())));
     drop_dangling_tool_calls(&mut out);
     out
 }
