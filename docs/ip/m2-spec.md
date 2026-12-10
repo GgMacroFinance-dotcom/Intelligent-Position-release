@@ -799,7 +799,7 @@ engines:
 - `-p --bare --restricted --output-format stream-json --verbose`。
   - `--bare`：不读 CLAUDE.md、钩子、插件、自动记忆，认证只认 `ANTHROPIC_API_KEY`。
   - `--restricted`：不读用户、项目、本地的设置文件，文件工具只能动工作目录，Bash 要在 `--tools` 里点名才有。
-- `--permission-mode acceptEdits --permission-prompts none`：工作目录里的改动自动接受；要人批准的一律拒绝，因为没有人能回答。
+- `--permission-mode acceptEdits --permission-prompts none`：工作目录里的改动自动接受；要人批准的一律拒绝，因为没有人能回答。岗位在 `action_approvals` 里配了规则时（D-67），`--permission-prompts none` 换成 `--permission-prompt-tool mcp__ip__approve_action`，对上规则的发卡片问人。
 - `--tools Bash,Edit,Read`，`access: read-only` 时只有 `Read`。`--bare` 下内置工具只有这三个，`--tools` 写别的也不会有。
 - `--strict-mcp-config`：不读工作目录里的 `.mcp.json`。有 `/mcp` 时再加：
   - `--mcp-config '{"mcpServers":{"ip":{"type":"http","url":"<地址>","headers":{"Authorization":"Bearer ${IP_MCP_TOKEN}"}}}}'`。令牌不写进参数（`ps` 看得到），由 Claude Code 从环境变量展开。
@@ -1014,6 +1014,37 @@ engines:
 **测试**：`handoff.rs` 的单元测试测各引擎工具名的文件和命令认法、同一命令只留最后一次、失败输出取尾、压缩摘要、上限；`handoff_tests.rs` 用假引擎测换了引擎、中间有内置循环做过事时都交接（摘要在前、员工之前的回复在人的新消息之前），续接自己的会话和第一轮都不交。只用假引擎测过，没在真的 Codex、Claude Code、Antigravity 之间换过。
 
 ---
+
+### D-67 高危操作先问人：审批卡片 · 提议（backlog E-20）
+
+背景：员工要做的操作原来只有两种结局：放行（内置工具、经 `/mcp` 的组织工具）或一律拒绝（Claude Code `--permission-prompts none`、Codex `approval_policy="never"`）。没有“停下来问人，人批准才做”。维护者 2026-12-09 要做高危操作的审批卡片。
+
+- **配置**：ip.yaml 顶层 `action_approvals`：
+  ```yaml
+  action_approvals:
+    timeout_secs: 900          # 等人选多久，到时按拒绝结掉；省略时 15 分钟，不能是 0
+    roles:
+      ops: ["shell(git push*)", "write_file(deploy/*)", "mcp__pay__*", "Bash(rm *)"]
+  ```
+  每条写成 `工具名` 或 `工具名(参数)`，两处都能用 `*` 通配，整串对上才算。括号里比对主要参数：`command`、`cmd`、`path`、`file_path`、`url` 里第一个有的，都没有时比对整串 JSON 参数。工具名用员工看到的名字（内置循环：`shell`、`write_file`、`mcp__<服务器>__<工具>`、`create_task` 等；Claude Code：`Bash`、`Edit` 等）。岗位不存在、括号不配对、工具名有空白、`timeout_secs: 0` 时启动拒绝；在线删岗位时还被这里指着也拒绝（整份校验）。不在 `Role` 里、不进协议，App 改岗位时不会把它丢掉。
+- **新卡片类型** `ApprovalSubject::ActionApproval { agent_id, thread_id, tool }`（`action_approval`）。问题“<员工> 要执行 <工具>，批准吗？”，选项固定：0「批准」（执行这一次）、1「拒绝」（不执行）；没有推荐项；`reason` 写要做的操作、参数（最多 1500 字）和时限。
+- **停下等人**：对上规则时，这一轮在执行这个操作前停住（模型端点的位置已经还掉，不占并发），发卡片，等人选：
+  - 批准：照常执行，结果交给员工；
+  - 拒绝：不执行，工具结果是“<人> 拒绝了这个操作，没有执行”，并提示员工不要换个写法再试同一件事，要么用 `ask_human` 问，要么换做法；
+  - 超时：卡片按拒绝结掉（`by` 是“N 分钟没人选，自动拒绝”），员工收到“N 分钟内没人批准”。正好有人在那一刻选了的，以人选的为准。
+  卡片和等着的一轮只在内存里配对（`Runtime::answer_action`）。那一轮已经不在了（被叫停、进程重启）时再选，`resolve_approval` 不叫员工，只在对话里记一句“<人> 对「<工具>」选了「…」，但等它的那一轮已经结束，这个操作没有执行”。启动时把上次进程留下的还没选的这类卡片按拒绝结掉（`by` 是“主机重启，那一轮已经结束”）。
+- **管到哪里**：
+  - 内置循环：每次工具调用（工作目录工具、组织工具、数据工具、MCP 工具）执行前；
+  - 外部引擎经 `/mcp` 调组织工具和 MCP 工具时（Codex、Claude Code、Antigravity 都一样）；
+  - Claude Code 自己原本要人批准的操作：配了规则的岗位不再加 `--permission-prompts none`，改加 `--permission-prompt-tool mcp__ip__approve_action`，再设 `MCP_TOOL_TIMEOUT` 为时限加一分钟。`/mcp` 上的 `approve_action` 只给配了规则的岗位列出，参数 `{tool_name, input, tool_use_id?}`；对上规则的发卡片等人，回 `{"behavior":"allow","updatedInput":<原参数>}` 或 `{"behavior":"deny","message":…}`；对不上的照旧拒绝，不发卡片。`--allowedTools` 放行的、`acceptEdits` 自动接受的不会来问。
+- **通知和渠道**：算“要我处理”（`approval`），标题“<员工> 要执行 <工具>，等你批准”，正文是 `reason` 的预览（照常脱敏），点开去员工的对话；选定后撤掉。外部渠道按 `thread_id` 沿派活关系找绑定的会话，和员工提问的卡片一样发出去。进度表把它算成员工在等人（和员工提问一样，`question`）。App 把它和员工提问放在一起（红灯）。
+- **基准**：`ip bench approvals`：一个岗位 20 条规则，每次工具调用取规则加比对（没对上时）的中位数，上限 20 微秒，进 CI。
+- **没做的**：
+  - Codex 自己的命令：`codex exec` 下没人能答它的审批，`approval_policy` 还是 `never`，靠它的沙箱（D-21）。要做得换成 Codex 的 app-server 协议，见 backlog E-20（[#214](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/214)）。
+  - Antigravity 自己的操作：ACP 的 `session/request_permission` 现在是同步答的（D-65），要改成能等人的异步回答，见 backlog E-20（[#214](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/214)）。
+  - 卡片只批准这一次，没有“以后都批准”。
+  - 进程重启后不能接着那一轮做：那一轮已经没了，操作没执行。
+- **测试**（都在假模型、假主机上，没有用真的 Claude Code 跑过 `--permission-prompt-tool`）：内置循环的 `shell` 对上规则时停住、人没选时命令没跑，批准后跑、拒绝后不跑、1 秒超时按拒绝结掉卡片；没对上的不发卡片；经 `/mcp` 的 `approve_action` 批准回 allow 并带回原参数、对不上规则回 deny 不发卡片；经 `/mcp` 调 `create_task` 被拒绝时不建任务；没配规则的岗位没有 `approve_action`；启动时只结掉这类卡片；那一轮不在了再选只记一句；通知标题；配置校验；Claude Code 的参数。Claude Code 权限提示工具的参数和回复格式照官方文档（`code.claude.com/docs/en/agent-sdk/user-input`、CLI 参考的 `--permission-prompt-tool`）写，没在真的 Claude Code 上核对过。
 
 ## 7. 待定问题
 
@@ -1751,3 +1782,4 @@ engines:
 | 2026-12-08 | v0.53 | 新增 D-64（提议，backlog E-17）：引擎写 `auth: subscription` 时用部署主人在主机上经 `ip subscription login` 用官方 CLI 登录的订阅，ip 不经手凭据；Claude Code 不加 `--bare`；订阅只为主人工作（`subscriptions.owner_ids`，顺着派活链查发起人）；`Engine` 加 `session_kind`、`owners`。只用假 CLI 测过 |
 | 2026-12-08 | v0.54 | 新增 D-65（提议，backlog E-18）：`kind: antigravity`，ip 当 ACP 客户端调官方 `agy acp`，只用部署主人的订阅；权限请求按工作目录和 `access` 答；`ip subscription login|status|logout antigravity`。只用假 `agy` 测过 |
 | 2026-12-09 | v0.55 | 新增 D-66（提议，backlog E-19）：换了引擎、或两轮引擎之间有内置循环做过事时，引擎这一轮的输入前面放一份按对话记录整理的交接摘要（计划、改过的文件、测试和检查、最近的工具步骤、压缩摘要），员工之前的回复按先后放进对话记录；同一引擎续接自己的会话不交。`TurnContext::input` 的说明补一句。只用假引擎测过 |
+| 2026-12-09 | v0.56 | 新增 D-67（提议，backlog E-20）：高危操作先问人。ip.yaml `action_approvals`（按岗位的工具规则、时限）；`ApprovalSubject` 加 `action_approval`；对上规则时这一轮停住发卡片，批准才执行，拒绝、超时不执行；管内置循环、经 `/mcp` 的调用、Claude Code 的权限提示（`--permission-prompt-tool mcp__ip__approve_action`）；`ip bench approvals`。只在假模型、假主机上测过 |

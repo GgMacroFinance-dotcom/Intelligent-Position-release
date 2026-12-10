@@ -462,6 +462,14 @@ impl Worker {
     /// 依次交给组织工具、数据工具、MCP、工作目录工具；谁认得这个名字谁执行。
     async fn call_tool(&self, thread: &ThreadId, call: &ToolCall) -> ToolOutput {
         let (name, args) = (call.name.as_str(), call.arguments.as_str());
+        // 配成要先问人的操作（D-67）：停在这里等人批准，拒绝或超时就不执行。
+        if let crate::action_approval::Decision::Denied { reason } = self
+            .shared
+            .check_action(&self.agent, thread, name, &prompt::arguments_value(args))
+            .await
+        {
+            return crate::action_approval::denied(&reason);
+        }
         if let Some(out) = self.org.call(&self.shared, &self.agent, thread, name, args).await {
             return out;
         }
@@ -945,6 +953,9 @@ impl Worker {
                 }),
                 system_prompt: &system,
                 input: &input,
+                approval_prompt: (mcp.is_some()
+                    && !self.shared.config.action_approvals.rules_for(&self.role.id).is_empty())
+                .then(|| self.shared.config.action_approvals.timeout()),
                 mcp: mcp.clone(),
                 sink: &sink,
             })

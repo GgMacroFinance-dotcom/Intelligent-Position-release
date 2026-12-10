@@ -124,9 +124,9 @@ async fn binding_for(store: &Store, channel: &str, thread: &ThreadId) -> Result<
 
 fn card_thread(approval: &Approval) -> Option<&ThreadId> {
     match &approval.subject {
-        ApprovalSubject::RouteMessage { thread_id, .. } | ApprovalSubject::AgentQuestion { thread_id, .. } => {
-            Some(thread_id)
-        }
+        ApprovalSubject::RouteMessage { thread_id, .. }
+        | ApprovalSubject::AgentQuestion { thread_id, .. }
+        | ApprovalSubject::ActionApproval { thread_id, .. } => Some(thread_id),
         ApprovalSubject::TaskCompletion { thread_id, .. } => thread_id.as_ref(),
         ApprovalSubject::Question => None,
     }

@@ -69,6 +69,15 @@ void main() {
       }).subjectThreadId,
       isNull,
     );
+    // 高危操作等人批准（m2-spec D-67）：和员工提问一样算员工在等你。
+    final action = Approval.fromJson({
+      ...fake.approval('a4'),
+      'subject': {'kind': 'action_approval', 'agent_id': 'ops-1', 'thread_id': 't9', 'tool': 'shell'},
+    });
+    expect(action.isActionApproval, isTrue);
+    expect(action.isAgentQuestion, isTrue);
+    expect(action.subjectAgentId, 'ops-1');
+    expect(action.subjectThreadId, 't9');
   });
 
   test('任务、设备和 who_am_i', () {

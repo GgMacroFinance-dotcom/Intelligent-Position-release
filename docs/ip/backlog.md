@@ -89,6 +89,7 @@
 | ~~E-17~~ | 已做（2026-12-08，敏感，等工程师审，[#201](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/201)）：部署主人用自己的 Claude、ChatGPT 订阅跑 Claude Code、Codex 引擎（`auth: subscription`），登录、查状态、登出只调官方 CLI（`ip subscription`），ip 不经手凭据；订阅只为主人工作。官方规则和设计见 [m2-spec](m2-spec.md) D-64。只用假 CLI 测过，没用真订阅跑过一轮 |
 | ~~E-18~~ | 已做（2026-12-08，敏感，等工程师审，[PR #205](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/205)）：Google Antigravity 引擎（`kind: antigravity`），ip 当 ACP 客户端调官方 `agy acp`，只用部署主人的订阅，权限请求按工作目录答，符合 Antigravity 附加条款第 6 条。见 [m2-spec](m2-spec.md) D-65。只用假 `agy` 测过，没在真 `agy` 上跑过 |
 | ~~E-19~~ | 已做（2026-12-09，敏感，等工程师审，[#210](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/210)）：换引擎、或中间有内置循环做过事时，引擎拿到一份交接摘要（计划、改过的文件、测试结果、最近的工具步骤）和员工之前的回复。见 [m2-spec](m2-spec.md) D-66。只用假引擎测过 |
+| E-20 | 高危操作先问人：内置工具、经 `/mcp` 的调用、Claude Code 已做（m2-spec D-67，只用假模型测过）；Codex 和 Antigravity 自己的操作还没管到，见 [#214](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/214) |
 
 ## F. 桌面端和手机端 App
 

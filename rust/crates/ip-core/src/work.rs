@@ -106,9 +106,23 @@ pub enum ApprovalSubject {
         #[ts(optional)]
         thread_id: Option<ThreadId>,
     },
+    /// 员工这一轮要做一件配成“先问人”的操作（`docs/ip/m2-spec.md` D-67）：内置工具、经 `/mcp` 调的组织工具，
+    /// 或外部引擎（Claude Code）原本要人批准的操作。这一轮停在那里等人选：
+    /// 0 批准（执行这一次），1 拒绝（不执行，员工被告知人拒绝了）。超时没人选按拒绝结掉。
+    /// 要做的操作和参数在卡片的 `reason` 里。
+    ActionApproval {
+        agent_id: AgentId,
+        thread_id: ThreadId,
+        /// 工具名，内置循环里是员工看到的名字（如 `shell`、`mcp__pay__refund`），Claude Code 里是它自己的（如 `Bash`）。
+        tool: String,
+    },
     /// 一般问题，选中后只记录结果。
     Question,
 }
+
+/// 高危操作审批卡片的两个选项的序号（D-67）。
+pub const ACTION_APPROVE: u32 = 0;
+pub const ACTION_DENY: u32 = 1;
 
 /// 验收卡片的两个选项的序号。
 pub const COMPLETION_APPROVE: u32 = 0;
