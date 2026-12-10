@@ -416,14 +416,17 @@ fn no_hub() -> Response {
     error(StatusCode::NOT_FOUND, "这台主机没有打开总控")
 }
 
-/// 按节点令牌找节点：找到返回记录，否则返回该回的错误。
-async fn authorized(hub: &Hub, headers: &HeaderMap) -> Result<NodeRecord, Response> {
+/// 按节点令牌找节点：找到返回记录，否则返回该回的错误（装箱，`Response` 太大）。
+async fn authorized(hub: &Hub, headers: &HeaderMap) -> Result<NodeRecord, Box<Response>> {
     match hub.authenticate(bearer(headers)).await {
         Ok(Some(record)) => Ok(record),
-        Ok(None) => Err(error(StatusCode::UNAUTHORIZED, "节点令牌无效或已吊销")),
+        Ok(None) => Err(Box::new(error(StatusCode::UNAUTHORIZED, "节点令牌无效或已吊销"))),
         Err(e) => {
             tracing::warn!("读节点表失败：{e}");
-            Err(error(StatusCode::INTERNAL_SERVER_ERROR, format!("读节点表失败：{e}")))
+            Err(Box::new(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("读节点表失败：{e}"),
+            )))
         }
     }
 }
@@ -455,7 +458,7 @@ pub async fn node_socket(State(app): State<App>, headers: HeaderMap, upgrade: We
     }
     let record = match authorized(&hub, &headers).await {
         Ok(record) => record,
-        Err(denied) => return denied,
+        Err(denied) => return *denied,
     };
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
@@ -477,7 +480,7 @@ pub async fn check(State(app): State<App>, headers: HeaderMap) -> Response {
             protocol: NODE_PROTOCOL,
         })
         .into_response(),
-        Err(denied) => denied,
+        Err(denied) => *denied,
     }
 }
 
