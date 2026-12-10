@@ -255,6 +255,20 @@ async fn relative_links_inside_the_workspace_still_work_with_openat2() {
     std::fs::create_dir_all(dir.path().join("reports/2026")).unwrap();
     std::fs::write(dir.path().join("reports/2026/r.md"), "s").unwrap();
     std::os::unix::fs::symlink("reports/2026", dir.path().join("latest")).unwrap();
+    // openat2 只有 Linux 有；别的系统（macOS 的 CI 任务）上文件工具本来就逐级 O_NOFOLLOW，只测下面那一半。
+    if cfg!(target_os = "linux") {
+        relative_links_follow(&dir, &tb).await;
+    }
+
+    // 不支持 openat2 的系统上不跟随任何符号链接，给出说明。
+    let tb = tb.without_openat2();
+    let out = tb.call("read_file", &file_call("read_file", "latest/r.md")).await;
+    assert!(!out.ok && out.output.contains("符号链接"), "{}", out.output);
+    let out = tb.call("read_file", &file_call("read_file", "reports/2026/r.md")).await;
+    assert!(out.ok, "{}", out.output);
+}
+
+async fn relative_links_follow(dir: &tempfile::TempDir, tb: &Toolbox) {
     for (tool, path) in [
         ("read_file", "latest/r.md"),
         ("edit_file", "latest/r.md"),
@@ -269,13 +283,6 @@ async fn relative_links_inside_the_workspace_still_work_with_openat2() {
         "x"
     );
     assert!(dir.path().join("reports/2026/new/w.md").exists());
-
-    // 不支持 openat2 的系统上不跟随任何符号链接，给出说明。
-    let tb = tb.without_openat2();
-    let out = tb.call("read_file", &file_call("read_file", "latest/r.md")).await;
-    assert!(!out.ok && out.output.contains("符号链接"), "{}", out.output);
-    let out = tb.call("read_file", &file_call("read_file", "reports/2026/r.md")).await;
-    assert!(out.ok, "{}", out.output);
 }
 
 /// #66：另一个进程反复把工作目录里的子目录换成指向外部的符号链接，同时调文件工具。
@@ -611,4 +618,230 @@ fn describes_limits() {
     assert_eq!(Sandbox::None.limits(), CommandLimits::NONE);
     let (_d, tb) = toolbox(Sandbox::None, Limits::default());
     assert!(!tb.specs()[0].description.contains("资源上限"));
+}
+
+// ---- 外部引擎的外层沙箱（D-73） ----
+
+/// 起外层沙箱。CI（`IP_REQUIRE_BWRAP=1`）要求外层可用；本机没有可用的 bwrap 时跳过。
+/// 外层里能不能再起 bwrap 看主机（CI 的 Ubuntu 24.04 runner 上不行），这里只打印出来。
+async fn jail_with(hidden: Vec<std::path::PathBuf>) -> Option<crate::EngineJail> {
+    let required = std::env::var("IP_REQUIRE_BWRAP").is_ok();
+    match crate::EngineJail::bubblewrap(hidden, Vec::new()).await {
+        Ok(j) => {
+            eprintln!("外层里再起 bwrap：{}", j.nested_problem().unwrap_or("可以"));
+            Some(j)
+        }
+        Err(e) => {
+            assert!(!required, "要求 bwrap 但不可用：{e}");
+            eprintln!("跳过外层沙箱测试：{e}");
+            None
+        }
+    }
+}
+
+async fn jail_sh(
+    jail: &crate::EngineJail,
+    ws: &std::path::Path,
+    writable: &[&std::path::Path],
+    script: &str,
+) -> (bool, String) {
+    let mut cmd = jail.command("sh", ws, writable);
+    cmd.args(["-c", script])
+        .env("SECRET_FROM_ENGINE", "passed")
+        .stdin(std::process::Stdio::null());
+    let out = cmd.output().await.unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
+#[tokio::test]
+async fn engine_jail_confines_writes_and_hides_data_dir() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let ws = data.join("workspaces/a1");
+    let home = data.join("engines/a1");
+    let other = data.join("workspaces/a2");
+    for d in [&ws, &home, &other] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(other.join("secret.txt"), "别的员工的文件").unwrap();
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let Some(jail) = jail_with(vec![data.clone()]).await else {
+        return;
+    };
+
+    // 工作目录和给了的目录能写，环境变量照样传进去，当前目录是工作目录。
+    let (ok, text) = jail_sh(
+        &jail,
+        &ws,
+        &[&home],
+        &format!(
+            "echo hi > f && echo x > {}/g && pwd && echo $SECRET_FROM_ENGINE",
+            home.display()
+        ),
+    )
+    .await;
+    assert!(ok, "{text}");
+    assert!(text.contains("passed"), "{text}");
+    assert!(
+        text.contains(&std::fs::canonicalize(&ws).unwrap().display().to_string()),
+        "{text}"
+    );
+    assert!(ws.join("f").is_file() && home.join("g").is_file());
+
+    // 数据目录里别的员工的东西看不到。
+    let (ok, text) = jail_sh(&jail, &ws, &[], &format!("cat {}/secret.txt", other.display())).await;
+    assert!(!ok, "不该读到：{text}");
+    // 别处只读。
+    let (ok, text) = jail_sh(&jail, &ws, &[], &format!("echo x > {}/h", outside.display())).await;
+    assert!(!ok && !outside.join("h").exists(), "不该写成：{text}");
+    // 没给的引擎目录也写不了（被藏起来了）。
+    let (ok, _) = jail_sh(&jail, &ws, &[], &format!("echo x > {}/i", home.display())).await;
+    assert!(!ok && !home.join("i").exists());
+}
+
+#[tokio::test]
+async fn engine_jail_keeps_program_installed_under_hidden_dir() {
+    // 引擎装在被藏起来的目录下（比如 ~/.local/bin）时，安装目录要只读挂回来。
+    let root = tempfile::tempdir().unwrap();
+    let prefix = root.path().join("home/u/.local");
+    std::fs::create_dir_all(prefix.join("bin")).unwrap();
+    std::fs::create_dir_all(prefix.join("lib/engine")).unwrap();
+    std::fs::write(prefix.join("lib/engine/version"), "1.2.3").unwrap();
+    let bin = prefix.join("bin/fake-engine");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\ncat \"$(dirname \"$0\")/../lib/engine/version\"; echo \" $*\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ws = root.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let Some(jail) = jail_with(vec![root.path().join("home")]).await else {
+        return;
+    };
+    let mut cmd = jail.command(&bin.display().to_string(), &ws, &[]);
+    cmd.args(["--version"]).stdin(std::process::Stdio::null());
+    let out = cmd.output().await.unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(text.trim(), "1.2.3 --version");
+}
+
+#[test]
+fn engine_jail_args_order() {
+    let root = tempfile::tempdir().unwrap();
+    let hidden = root.path().join("data");
+    let ws = hidden.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let ws = std::fs::canonicalize(&ws).unwrap();
+    let hidden = std::fs::canonicalize(&hidden).unwrap();
+    let file = root.path().join(".env");
+    std::fs::write(&file, "K=V").unwrap();
+    let file = std::fs::canonicalize(&file).unwrap();
+    let a = crate::jail::bwrap_args(&[hidden.clone(), file.clone()], &[], "true", &ws, &[]).join(" ");
+    let tmpfs = a.find(&format!("--tmpfs {}", hidden.display())).unwrap();
+    let bind = a.find(&format!("--bind {0} {0}", ws.display())).unwrap();
+    assert!(tmpfs < bind, "先藏再挂回：{a}");
+    assert!(a.contains(&format!("--ro-bind /dev/null {}", file.display())), "{a}");
+    assert!(
+        a.starts_with("--ro-bind / / --proc /proc --dev /dev --tmpfs /tmp"),
+        "{a}"
+    );
+    assert!(
+        a.ends_with("--unshare-all --share-net --die-with-parent --new-session --"),
+        "{a}"
+    );
+}
+
+#[test]
+fn engine_jail_default_hidden_skips_system_dirs() {
+    let h = crate::EngineJail::default_hidden(
+        std::path::Path::new("/srv/ip/data"),
+        Some(std::path::Path::new("/")),
+        Some(std::path::Path::new("/home/ip")),
+    );
+    assert!(h.contains(&"/srv/ip/data".into()) && h.contains(&"/home/ip".into()));
+    assert!(!h.contains(&"/".into()), "根目录不能藏");
+    let none = crate::EngineJail::None;
+    assert!(!none.is_isolated() && none.nested_problem().is_none());
+}
+
+#[test]
+fn reads_shebang_interpreter() {
+    let d = tempfile::tempdir().unwrap();
+    let cases = [
+        ("#!/usr/bin/env node\n", Some("node")),
+        ("#!/usr/bin/env -S node --flag\n", Some("node")),
+        ("#!/opt/py/bin/python3 -u\n", Some("/opt/py/bin/python3")),
+        ("\x7fELF", None),
+    ];
+    for (i, (text, want)) in cases.iter().enumerate() {
+        let p = d.path().join(format!("s{i}"));
+        std::fs::write(&p, text).unwrap();
+        assert_eq!(crate::jail::shebang(&p).as_deref(), *want, "{text:?}");
+    }
+}
+
+// ---- macOS 的 Seatbelt 沙箱（D-73） ----
+
+#[test]
+fn seatbelt_profile_shape() {
+    let p = crate::sandbox::seatbelt_profile(false, 2);
+    assert!(p.starts_with("(version 1)\n(allow default)\n(deny file-write*)"), "{p}");
+    assert!(p.contains("(subpath (param \"HIDDEN_0\"))") && p.contains("(subpath (param \"HIDDEN_1\"))"));
+    assert!(p.trim_end().ends_with("(deny network*)"));
+    // 括号成对。
+    assert_eq!(p.matches('(').count(), p.matches(')').count(), "{p}");
+    assert!(!crate::sandbox::seatbelt_profile(true, 0).contains("network"));
+}
+
+/// macOS 上真的跑 sandbox-exec。CI 的 macOS 任务设 `IP_REQUIRE_SEATBELT=1`。
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn seatbelt_confines_shell() {
+    let root = tempfile::tempdir().unwrap();
+    let hidden = root.path().join("data");
+    let ws = hidden.join("ws");
+    let other = hidden.join("other");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("secret.txt"), "别的员工的文件").unwrap();
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let sb = match Sandbox::seatbelt(false, &CommandLimits::NONE, vec![hidden.clone()]).await {
+        Ok(sb) => sb,
+        Err(e) => {
+            assert!(
+                std::env::var("IP_REQUIRE_SEATBELT").is_err(),
+                "要求 Seatbelt 但不可用：{e}"
+            );
+            eprintln!("跳过 Seatbelt 测试：{e}");
+            return;
+        }
+    };
+    assert!(sb.is_isolated());
+    let tb = Toolbox::new(&ws, sb, Limits::default()).unwrap();
+    let run = |cmd: String| {
+        let tb = &tb;
+        async move { tb.call("shell", &shell(&cmd, 20)).await }
+    };
+    let out = run("echo hi > f && cat f && ls /usr/bin > /dev/null".into()).await;
+    assert!(out.ok, "{}", out.output);
+    let out = run(format!("cat {}/secret.txt", other.display())).await;
+    assert!(!out.ok, "不该读到：{}", out.output);
+    let out = run(format!("echo x > {}/h", outside.display())).await;
+    assert!(!out.ok && !outside.join("h").exists(), "不该写成：{}", out.output);
+    let out = run("ls /Users".into()).await;
+    assert!(!out.ok, "/Users 的内容看不到：{}", out.output);
+    let out = run("curl -sS -m 5 https://example.com > /dev/null".into()).await;
+    assert!(!out.ok, "默认断网：{}", out.output);
+    let out = run("open -a Calculator".into()).await;
+    assert!(!out.ok, "不能拉起沙箱外的程序：{}", out.output);
 }

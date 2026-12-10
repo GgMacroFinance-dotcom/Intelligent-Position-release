@@ -8,6 +8,7 @@
 //! 设计参考 codex 的 linux-sandbox（Apache-2.0），没有复制代码。
 
 mod fs;
+mod jail;
 mod paths;
 mod safe_fs;
 mod sandbox;
@@ -22,8 +23,9 @@ use ip_models::ToolSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+pub use jail::EngineJail;
 pub use paths::PathError;
-pub use sandbox::{CommandLimits, Sandbox};
+pub use sandbox::{CommandLimits, Sandbox, SandboxError};
 
 /// 单次工具调用的资源上限。
 #[derive(Clone, Debug)]

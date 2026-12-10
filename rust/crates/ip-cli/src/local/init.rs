@@ -91,7 +91,7 @@ pub async fn run(args: InitArgs) -> Result<()> {
     let example = std::fs::read_to_string(&example_path).with_context(|| format!("读 {}", example_path.display()))?;
     let example_config = ip_server::Config::from_yaml(&example).map_err(|e| anyhow::anyhow!("{e}"))?;
     let roles: Vec<String> = example_config.roles.iter().map(|r| r.id.to_string()).collect();
-    let sandbox_none = which("bwrap").is_none();
+    let sandbox = config_gen::LocalSandbox::detect(which("bwrap").is_some());
     let pg_port = match args.pg_port {
         Some(p) => p,
         None => free_port(54329..54400).context("54329 到 54399 都被占了，用 --pg-port 指定一个空端口")?,
@@ -180,7 +180,7 @@ pub async fn run(args: InitArgs) -> Result<()> {
             data_dir: &home.data_dir(),
             share: &share,
             macro_mcp: macro_mcp.as_deref(),
-            sandbox_none,
+            sandbox,
             tcms_url: &tcms_url,
             tcms_roles: &tcms_roles,
         },
@@ -195,7 +195,7 @@ pub async fn run(args: InitArgs) -> Result<()> {
     home.save_state(&state)?;
 
     println!("✓ 初始化完成");
-    if sandbox_none {
+    if sandbox == config_gen::LocalSandbox::None {
         println!();
         println!("注意：这台电脑上没有 bubblewrap，员工的 shell 命令不隔离，以你的身份直接运行。");
         println!(

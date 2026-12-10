@@ -11,7 +11,7 @@ use ip_runtime::{Runtime, RuntimeConfig};
 use ip_store::Store;
 use ip_tools::Sandbox;
 
-use crate::config::{Config, SandboxMode};
+use crate::config::Config;
 
 /// 服务的共享状态，克隆开销很小。
 #[derive(Clone)]
@@ -320,24 +320,42 @@ impl App {
             .map_err(anyhow::Error::msg)?;
         let store = Store::connect(&db).await.context("连接数据库")?;
 
-        let sandbox = match config.sandbox.mode {
-            SandboxMode::Bubblewrap => {
-                let sandbox = Sandbox::bubblewrap(config.sandbox.network, &config.sandbox.limits.resolve())
-                    .await
-                    .context("工具沙箱不可用；开发机上可在配置里写 sandbox: { mode: none }")?;
+        let sandbox = crate::sandbox_setup::tool_sandbox(config)
+            .await
+            .context("工具沙箱不可用；开发机上可在配置里写 sandbox: { mode: none }（macOS 上写 mode: seatbelt）")?;
+        match &sandbox {
+            Sandbox::None => tracing::warn!("工具沙箱已关闭：数字员工的 shell 命令直接在本机执行"),
+            _ => {
                 for missing in sandbox.missing_limits() {
                     tracing::warn!("工具沙箱：{missing}");
                 }
                 if let Some(limits) = sandbox.limits().describe() {
                     tracing::info!("工具沙箱每条命令的资源上限：{limits}");
                 }
-                sandbox
             }
-            SandboxMode::None => {
-                tracing::warn!("工具沙箱已关闭：数字员工的 shell 命令直接在本机执行");
-                Sandbox::None
+        }
+        // 外层是后加的一层（D-73）：起不来时不拒绝启动（升级前能跑的部署照样能跑），只记错误，`ip check` 报失败。
+        let jail = match crate::sandbox_setup::engine_jail(config).await {
+            Ok(jail) => jail,
+            Err(e) => {
+                tracing::error!(
+                    "外部引擎的外层沙箱起不来，引擎进程不包外层：{e}。确认后可在配置里写 sandbox: {{ engines: false }}"
+                );
+                ip_tools::EngineJail::None
             }
         };
+        // 外层里起不来 bwrap 时，Codex、Claude Code 自己的沙箱会失败、引擎执行的命令全都跑不了。
+        // 引擎自己的沙箱管的是命令，比外层要紧，这时不包外层（D-73）。
+        let jail = match jail.nested_problem() {
+            Some(problem) => {
+                tracing::warn!("外部引擎的外层沙箱里起不来引擎自己的沙箱（bubblewrap），这次不包外层：{problem}");
+                ip_tools::EngineJail::None
+            }
+            None => jail,
+        };
+        if !config.engines.is_empty() && !jail.is_isolated() {
+            tracing::warn!("外部引擎的进程没有外层沙箱，只靠引擎自己的沙箱");
+        }
 
         let mut rc = RuntimeConfig {
             org_prompt: config.org_prompt.clone(),
@@ -394,12 +412,14 @@ impl App {
             };
             let home_root = config.data_dir.join("engines");
             let engine: Arc<dyn ip_runtime::engine::Engine> = match ec {
-                ip_engines::EngineConfig::Codex(c) => ip_engines::CodexEngine::new(c.clone(), auth, home_root),
+                ip_engines::EngineConfig::Codex(c) => {
+                    ip_engines::CodexEngine::jailed(c.clone(), auth, home_root, jail.clone())
+                }
                 ip_engines::EngineConfig::ClaudeCode(c) => {
-                    ip_engines::ClaudeCodeEngine::new(c.clone(), auth, home_root)
+                    ip_engines::ClaudeCodeEngine::jailed(c.clone(), auth, home_root, jail.clone())
                 }
                 ip_engines::EngineConfig::Antigravity(c) => {
-                    ip_engines::AntigravityEngine::new(c.clone(), auth, home_root)
+                    ip_engines::AntigravityEngine::jailed(c.clone(), auth, home_root, jail.clone())
                 }
             };
             tracing::info!(role = %role, engine = ec.label(), subscription = ec.auth() == ip_engines::AuthMode::Subscription, "岗位使用外部引擎");

@@ -1,7 +1,7 @@
 # M2 规格：Slack 渠道、MCP 服务端、Codex 引擎
 
 > **这是活文档。** 接口、表结构、行为有变化时，先改这里，再改代码，两者放在同一个 PR 里。
-> 当前版本：v0.57（2026-12-10）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-51（聊天附件，backlog F-23 ⑥ 第一步，v0.38）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-52（补齐推送事件：费用、报告、定时任务，backlog F-23 ⑩，v0.39）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-53（按员工记账、只读的模型槽列表、员工的能力，backlog F-23 ⑭，v0.40）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-54（对话列表分来源、不被小兵淹没，小兵插话，backlog F-23 ⑪ 第二步，v0.41）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-55（按重要度倾斜预算、岗位预算用满的反馈，backlog F-23 ④ 第二步，v0.42）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-56（PDF、Word 附件转成文字，backlog F-23 ⑥ 第二步，v0.43）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-57（暂停、恢复员工，叫停组长时连带小兵，backlog F-23 ⑪ 第三步，v0.44）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-58（附件放进员工的工作目录，backlog F-23 ⑥ 第二步，v0.45）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-59（组长自己派临时小兵，backlog F-23 ⑪ 第四步，v0.46）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-60（小组名和小兵进度，backlog F-23 ⑫ 第 4 条，v0.47）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-61（删除附件，backlog F-23 ⑥ 第二步，v0.49）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-62（限流和退回默认模型的反馈，backlog F-23 ④ 第三步，v0.50）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-63（定时任务失败重试，还失败才通知，backlog D-7，v0.52）是提议，代码和这次修改在同一个 PR 里。D-64（用部署主人自己的订阅跑引擎，backlog E-17，v0.53）、D-65（Google Antigravity 引擎，经 ACP，backlog E-18，v0.54）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-66（换执行方时的交接摘要，backlog E-19，v0.55）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-68（多节点：总控和节点，backlog D-18，v0.57）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
+> 当前版本：v0.58（2026-12-10）。第 3 到 6 节（D-01 到 D-25）和 D-26、D-27 都已实现；D-28（确认前持久化、处理成功后才记去重，#69）是提议，代码和这次修改在同一个 PR 里，等工程师审查。M2-6（真实 Codex 验收）2026-11-14 通过。D-20、D-23 加了会话累计用量（修 backlog E-10 的重复记账，v0.20），是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-37（Socket Mode 经 HTTP 代理连接，backlog E-12，v0.22）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-35 的 iPhone 实现（F-21 之五，v0.23）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-38（回复里提到的报告作为文件发进线程，backlog E-13，v0.24）是提议，代码和这次修改放在同一个 PR 里，等工程师审查。D-39（浏览器走 Playwright MCP、`mcp_servers` 的 `tools` 白名单，backlog E-5，v0.25）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-40（App 桌面外壳的协议补充：对话的最后回复员工、协调岗位标记、星图轨道表，backlog F-23，v0.26）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-41（任务完成待验收，backlog F-23 ②，v0.27）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-42（在线改组织，backlog F-23 ③，v0.28）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-43（员工的任务进度和“要人看”的时间点，第一步主机按历史推算，backlog F-24，v0.29）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-44（在线改岗位、删岗位，backlog F-23 ⑦，v0.30）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-45（员工自报计划，backlog F-24 ④，v0.32）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-46（在线改定时任务，backlog F-23 ⑧，v0.33）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-47（星球重要度和模型端点排队，backlog F-23 ④ 第一步，v0.34）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-48（小组进程卷帘的日程和任务补全，backlog F-23 ⑫⑯，v0.35）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-49（叫停员工手上的工作，backlog F-23 ⑬，v0.36）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-50（组长麾下的执行小兵第一步：组织字段和隔离，backlog F-23 ⑪，v0.37）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-51（聊天附件，backlog F-23 ⑥ 第一步，v0.38）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-52（补齐推送事件：费用、报告、定时任务，backlog F-23 ⑩，v0.39）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-53（按员工记账、只读的模型槽列表、员工的能力，backlog F-23 ⑭，v0.40）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-54（对话列表分来源、不被小兵淹没，小兵插话，backlog F-23 ⑪ 第二步，v0.41）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-55（按重要度倾斜预算、岗位预算用满的反馈，backlog F-23 ④ 第二步，v0.42）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-56（PDF、Word 附件转成文字，backlog F-23 ⑥ 第二步，v0.43）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-57（暂停、恢复员工，叫停组长时连带小兵，backlog F-23 ⑪ 第三步，v0.44）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-58（附件放进员工的工作目录，backlog F-23 ⑥ 第二步，v0.45）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-59（组长自己派临时小兵，backlog F-23 ⑪ 第四步，v0.46）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-60（小组名和小兵进度，backlog F-23 ⑫ 第 4 条，v0.47）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-61（删除附件，backlog F-23 ⑥ 第二步，v0.49）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-62（限流和退回默认模型的反馈，backlog F-23 ④ 第三步，v0.50）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-63（定时任务失败重试，还失败才通知，backlog D-7，v0.52）是提议，代码和这次修改在同一个 PR 里。D-64（用部署主人自己的订阅跑引擎，backlog E-17，v0.53）、D-65（Google Antigravity 引擎，经 ACP，backlog E-18，v0.54）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-66（换执行方时的交接摘要，backlog E-19，v0.55）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-67（高危操作先问人：审批卡片，backlog E-20，v0.56）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-73（外部引擎的外层沙箱、macOS 的 Seatbelt 沙箱、Claude Code 自带的沙箱，backlog E-23，v0.57）是提议，代码和这次修改在同一个 PR 里，等工程师审查。D-68（多节点：总控和节点，backlog D-18，v0.58）是提议，代码和这次修改在同一个 PR 里，等工程师审查。剩下的是 Slack 真实验收（M2-5，按 `docs/ip/m2-acceptance.md` 第 4 节做），以及第 7 节的待定问题。
 
 ## 0. 怎么改这份文档
 
@@ -1012,6 +1012,64 @@ engines:
 **性能**：只在换执行方后的第一轮整理一次，是对内存里已取出历史的一遍扫描，不算热路径，不加 `ip bench`。每轮多出的只是按时刻过滤一遍消息。
 
 **测试**：`handoff.rs` 的单元测试测各引擎工具名的文件和命令认法、同一命令只留最后一次、失败输出取尾、压缩摘要、上限；`handoff_tests.rs` 用假引擎测换了引擎、中间有内置循环做过事时都交接（摘要在前、员工之前的回复在人的新消息之前），续接自己的会话和第一轮都不交。只用假引擎测过，没在真的 Codex、Claude Code、Antigravity 之间换过。
+### D-73 外部引擎的外层沙箱、macOS 的 Seatbelt 沙箱、Claude Code 自带的沙箱 · 提议（backlog E-23）
+
+背景：维护者 2026-12-09 要求给外部引擎和 Mac 加沙箱。之前（Q-04、D-22、D-36）外部引擎只靠它们自己的沙箱，那只管它们执行的命令；引擎进程本身（读文件、改文件的工具）跑在服务的权限下，能读别的员工的工作目录、数据目录、本机 PostgreSQL 的套接字和用户目录里的凭据。macOS 没有 bubblewrap，`ip local init` 写 `sandbox.mode: none`，员工的 shell 命令不隔离。Claude Code 自带的沙箱一直没开。D-73 的编号空出 D-66 到 D-72 给同时在做的几件事。
+
+**配置**
+
+```yaml
+sandbox:
+  mode: bubblewrap        # bubblewrap | seatbelt | none；seatbelt 只在 macOS 上有
+  network: false
+  engines: true           # 外部引擎进程包外层，只在 mode: bubblewrap 时生效；默认 true
+  engine_read_paths: []   # 外层里额外只读可见的路径（引擎装在被藏起来的目录里、自动找不全时）
+engines:
+  ops-tester:
+    kind: claude_code
+    sandbox: true         # 打开 Claude Code 自带的沙箱，默认 true
+    allowed_domains: []   # 沙箱里的命令能连的域名，如 crates.io、*.npmjs.org
+```
+
+**Linux：外部引擎包一层 bubblewrap**（`ip_tools::EngineJail`）
+
+- 每轮的引擎进程（Codex、Claude Code、Antigravity）都这样起：`bwrap --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp`，再把要藏的目录换成空的 tmpfs（要藏的文件换成 `/dev/null`），再把引擎的安装目录只读挂回来，再把这一轮要写的目录可写挂回来（路径和宿主机上一样，命令行参数不用改），`--chdir <工作目录> --unshare-all --share-net --die-with-parent --new-session -- <引擎> <参数>`。环境变量照旧只给 D-22、D-36、D-65 说的那几个，由 bwrap 原样传进去。
+- 藏起来的：服务的数据目录（别的员工的工作目录、引擎目录、订阅目录、`ip local` 的数据库文件）、服务的工作目录（常放着 `ip.yaml` 和 `.env`，是 `/` 或系统目录时不藏）、服务的 `HOME`、`/home`、`/root`、`/mnt`、`/media`、`/srv`、`/run/postgresql`、`/run/containerd`、Docker 的套接字。
+- 可写的：员工的工作目录、`<data_dir>/engines/<员工 id>`，用订阅时加订阅目录（D-64）。别处只读，`/tmp` 是新的。
+- 引擎的安装目录：在 PATH 里找到的可执行文件和它的真实路径所在的目录，目录叫 `bin` 时取上一级（npm、pip 装的程序代码在 `<前缀>/lib`）；再加上它 `#!` 行里解释器（如 `node`）的。系统目录本来就可见，不单独挂。找不全时写进 `engine_read_paths`。
+- 保留网络：引擎要连模型接口和本服务的 `/mcp`。Codex 的 `network`、Claude Code 的 `allowed_domains` 管的是引擎执行的命令能不能联网，由引擎自己的沙箱管。
+- 引擎自己的沙箱在外层里照常起，是第二层。启动时和 `ip check` 试一次在外层里再起 bwrap；起不来时（CI 的 Ubuntu 24.04 runner 上就起不来：`No permissions to create a new namespace`，推测是 Ubuntu 给 bwrap 的 AppArmor 规则不许沙箱里再建用户命名空间，没核实）不包外层、告警：引擎自己的沙箱管的是它执行的命令，比外层要紧，外层里起不来它，Codex、Claude Code 的命令就全都跑不了。
+- 外层起不来时 `ip serve` 不拒绝启动，记一条错误、引擎进程不包外层；`ip check` 报失败。这是后加的一层，不让升级前能跑的部署起不来。内置 shell 的沙箱仍然是起不来就拒绝启动。
+- `ip check` 里引擎的 `--version` 也包在外层里跑，引擎装在被藏起来的目录里时能看出来。
+- 主人登录订阅（`ip subscription login`）和 Antigravity 的登录探测不包外层：那是主人自己在主机上操作。
+
+**macOS：不包外层，靠引擎自己的沙箱**
+
+Seatbelt 不能嵌套：外层包了 `sandbox-exec`，Codex 的 `--sandbox`、Claude Code 的沙箱就都起不来。macOS 上三种引擎都有自己的 Seatbelt 沙箱（Codex 的 `--sandbox workspace-write`、Claude Code 的 `sandbox.enabled`、`agy --sandbox`），外部引擎靠它们。`mode: seatbelt` 时 `engines` 不起作用，`ip check` 报“要注意”。
+
+**macOS：内置 shell 用 Seatbelt**（`Sandbox::Seatbelt`）
+
+- `mode: seatbelt`：每条命令 `/usr/bin/sandbox-exec -p <规则> -D WORKSPACE=<工作目录> -D HIDDEN_0=<数据目录> /bin/sh -c <命令>`，路径用 `-D` 传参数、不拼进规则文本。规则先整体放行，再收紧：只能写工作目录、`/private/tmp` 和几个设备文件；读不到 `/Users`、`/Volumes`、`/private/var/root` 和数据目录里的文件内容（只挡内容，不挡元数据，否则工作目录上层的路径都解析不了），工作目录除外；不能执行 `open`、`osascript`，不能找 LaunchServices（免得拉起沙箱外的程序）；`network: false` 时断网。
+- 比 bubblewrap 弱：没有新的命名空间，进程和别的系统目录照样看得到，`/tmp` 是共用的；不限资源（`sandbox.limits` 不生效，`ip check` 报“要注意”）。没有 pid 命名空间，超时时和 `mode: none` 一样整组杀进程。
+- `ip local init`：有 bwrap 写 `bubblewrap`，没有 bwrap 而有 `/usr/bin/sandbox-exec`（macOS）写 `seatbelt`，都没有写 `none`。
+- `sandbox-exec` 苹果标为不推荐使用，但 Codex、Claude Code 至今都靠它；苹果哪天去掉了，这里和它们一起换。
+
+**Claude Code 自带的沙箱**
+
+- `access: workspace-write` 且 `sandbox: true`（默认）时加 `--settings '{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":false,"allowUnsandboxedCommands":false,"network":{"allowedDomains":[...]}}}'`。`--bare`、`--restricted` 下 `--settings` 照样生效（帮助文本这么写；用本机 Claude Code 2.1.341 起过一次，`system/init` 里 `sandbox_enabled: true`）。
+- `Bash` 执行的命令进沙箱：macOS 上是 Seatbelt，Linux 上是 bubblewrap 加 socat；只能写工作目录，只能连 `allowed_domains`。
+- `autoAllowBashIfSandboxed: false`：放行规则不变，还是 Claude Code 认为安全的命令和 `allowed_tools`；不因为进了沙箱就放行所有命令。`allowUnsandboxedCommands: false`：命令不能要求跳出沙箱。
+- Linux 上缺 bwrap 或 socat 时 Claude Code 不报错，照常不进沙箱地执行；`ip check` 对每个开着沙箱的 Claude Code 岗位查 PATH 里有没有这两个，没有报“要注意”。
+- 打开以后，之前靠 `allowed_tools` 放行、要联网的命令（如 `Bash(cargo test:*)` 第一次下载依赖）会连不上，要把域名写进 `allowed_domains`，或写 `sandbox: false`。
+
+**还没做、要注意的**
+
+- 外层本身在 CI 的 Ubuntu 24.04 runner 上用真 bwrap 测过；那里外层里起不来 bwrap，所以那台机器上实际会退回不包外层。外层和引擎自己的沙箱嵌套能跑通的主机（如 Docker 里的 `apparmor=unconfined`）还没找到实测过，也没用真的 Codex、Claude Code、Antigravity 在外层里跑过一轮。开发容器里挂不了新的 `/proc`（保留网络时），外层的测试在那里跳过。
+- 没在 Docker 容器里跑过外层。`deploy-docker.md` 要求的 `seccomp=unconfined`、`apparmor=unconfined`、`systempaths=unconfined` 应该够，要实测。镜像里没有 socat，Docker 里的 Claude Code 沙箱起不来，`ip check` 会提醒。
+- Seatbelt 规则只在 CI 的 macOS runner 上跑过 `ip-tools` 的测试（写工作目录、读不到数据目录和 `/Users`、断网、不能 `open`），没在真的用户 Mac 上跟 `ip local` 一起跑过。
+- 外层没有限资源（进程数、内存），靠 D-22 的超时和容器的上限。
+- 不加 `ip bench`：每轮多做几次 `stat` 和拼参数，和起进程、调模型比可以忽略。
+- 测试：`ip-tools` 测外层的参数顺序、`#!` 行解析、默认藏的目录，CI 里用真 bwrap 测能写工作目录和给了的目录、读不到数据目录里别人的文件、别处写不了、装在被藏起来的目录里的引擎能跑；Seatbelt 测规则的形状，macOS 的 CI 任务里用真 `sandbox-exec` 测；`ip-engines` 测 Claude Code 的 `--settings`；`ip-cli` 测 `ip local init` 在 macOS 上写 `seatbelt`。
 
 ---
 
@@ -1053,7 +1111,7 @@ engines:
 | Q-01 | Slack 私信：每条顶层私信开一段新会话，还是一个人一段长会话？ | 结论：和频道统一，按线程划分，每条顶层私信开一段新会话，回复在线程里（D-12） | 已关闭 |
 | Q-02 | 系统消息要不要发到渠道？比如“这轮工作失败”。可是任务结果也是系统消息，协调员对话里会很吵 | 结论：给系统消息加类型，渠道只发 `turn_failed`，见 D-26 | 已关闭 |
 | Q-03 | Slack 用户名写进 `Author::Human` 时，要不要加前缀和控制台用户区分？路由规则的 `from` 条件按名字匹配 | 结论：名字不加前缀，另记来源渠道和用户 id；`from` 对渠道用户只按 id 匹配，见 D-27 | 已关闭 |
-| Q-04 | Codex 进程要不要再套一层 bubblewrap？ | 结论：第一版不套，依靠 Codex 自带的沙箱、清空的环境变量和独立的 `CODEX_HOME`（D-22）。两层沙箱嵌套能否正常工作，等用真实 Codex 实测后再看 | 已关闭 |
+| Q-04 | Codex 进程要不要再套一层 bubblewrap？ | 结论：第一版不套，依靠 Codex 自带的沙箱、清空的环境变量和独立的 `CODEX_HOME`（D-22）。2026-12-09 改为 Linux 上套（D-73），所有外部引擎都套，`sandbox.engines: false` 关掉 | 已关闭 |
 | Q-05 | 系统提示词用标准输入传，还是用 Codex 的指令配置项传？ | 结论：用标准输入传，放在第一轮输入的最前面，续接时不再重复（D-22） | 已关闭 |
 | Q-06 | 什么时候做 HTTP Events API？超出一轮的预算要不要中途终止？ | 都等第一个真实客户的需求再定 | 待定 |
 | Q-07 | Slack 逐字输出：Slack 新出了流式发消息接口（`chat.startStream` / `appendStream` / `stopStream`） | 第二版再考虑，开工前核对接口和限流 | 待定 |
@@ -1806,4 +1864,5 @@ engines:
 | 2026-12-08 | v0.54 | 新增 D-65（提议，backlog E-18）：`kind: antigravity`，ip 当 ACP 客户端调官方 `agy acp`，只用部署主人的订阅；权限请求按工作目录和 `access` 答；`ip subscription login|status|logout antigravity`。只用假 `agy` 测过 |
 | 2026-12-09 | v0.55 | 新增 D-66（提议，backlog E-19）：换了引擎、或两轮引擎之间有内置循环做过事时，引擎这一轮的输入前面放一份按对话记录整理的交接摘要（计划、改过的文件、测试和检查、最近的工具步骤、压缩摘要），员工之前的回复按先后放进对话记录；同一引擎续接自己的会话不交。`TurnContext::input` 的说明补一句。只用假引擎测过 |
 | 2026-12-09 | v0.56 | 新增 D-67（提议，backlog E-20）：高危操作先问人。ip.yaml `action_approvals`（按岗位的工具规则、时限）；`ApprovalSubject` 加 `action_approval`；对上规则时这一轮停住发卡片，批准才执行，拒绝、超时不执行；管内置循环、经 `/mcp` 的调用、Claude Code 的权限提示（`--permission-prompt-tool mcp__ip__approve_action`）；`ip bench approvals`。只在假模型、假主机上测过 |
-| 2026-12-10 | v0.57 | 新增 D-68（提议，backlog D-18）：多节点。`ip.yaml` 的 `hub:`、`node:`；加入码、节点令牌、`POST /node/join`、`GET /node/check`、`/node` 协议（`node_hello`、`welcome`、`call`、`result`、事件、`lagged`）；`/ws` 请求外层加可选的 `node`，新请求 `list_nodes`、`create_node_invite`、`rename_node`、`set_node_labels`、`revoke_node`，事件帧加 `node`，新帧 `node_changed`、`node_resync`，新类型 `NodeInfo`、`NodeInvite`、`NodeState`；`ip node`、`ip bench hub`。规格见 multi-node.md。只在一台机器上用假模型、假节点测过 |
+| 2026-12-09 | v0.57 | 新增 D-73（提议，backlog E-23）：Linux 上外部引擎进程包一层 bubblewrap（`sandbox.engines`、`sandbox.engine_read_paths`）；macOS 上内置 shell 用 `sandbox-exec`（`sandbox.mode: seatbelt`，`ip local init` 在 Mac 上写它）；Claude Code 打开自带的沙箱（`sandbox`、`allowed_domains`）；Q-04 的结论跟着改。v0.55、v0.56 留给同时在做的几个 PR。外层只在 CI 上用真 bwrap 测过，没用真引擎在外层里跑过 |
+| 2026-12-10 | v0.58 | 新增 D-68（提议，backlog D-18）：多节点。`ip.yaml` 的 `hub:`、`node:`；加入码、节点令牌、`POST /node/join`、`GET /node/check`、`/node` 协议（`node_hello`、`welcome`、`call`、`result`、事件、`lagged`）；`/ws` 请求外层加可选的 `node`，新请求 `list_nodes`、`create_node_invite`、`rename_node`、`set_node_labels`、`revoke_node`，事件帧加 `node`，新帧 `node_changed`、`node_resync`，新类型 `NodeInfo`、`NodeInvite`、`NodeState`；`ip node`、`ip bench hub`。规格见 multi-node.md。只在一台机器上用假模型、假节点测过 |

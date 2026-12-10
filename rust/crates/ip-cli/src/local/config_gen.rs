@@ -7,6 +7,30 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
+/// 本机用哪种工具沙箱（D-73）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalSandbox {
+    /// Linux 上有 bwrap。
+    Bubblewrap,
+    /// macOS 上有 /usr/bin/sandbox-exec。
+    Seatbelt,
+    /// 都没有：不隔离。
+    None,
+}
+
+impl LocalSandbox {
+    /// 看这台电脑上有什么。
+    pub fn detect(has_bwrap: bool) -> Self {
+        if has_bwrap {
+            Self::Bubblewrap
+        } else if cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/sandbox-exec").is_file() {
+            Self::Seatbelt
+        } else {
+            Self::None
+        }
+    }
+}
+
 pub struct Params<'a> {
     /// 员工工作目录等，写成绝对路径。
     pub data_dir: &'a Path,
@@ -14,8 +38,8 @@ pub struct Params<'a> {
     pub share: &'a Path,
     /// `macro-mcp` 目录；没有时宏观取数的 MCP 服务器照示例写，启动时连不上只是这几个工具用不了。
     pub macro_mcp: Option<&'a Path>,
-    /// 这台电脑上没有 bubblewrap（比如 macOS）：沙箱改成 none。
-    pub sandbox_none: bool,
+    /// 工具沙箱：没有 bubblewrap 时 macOS 上改成 seatbelt，别的改成 none。
+    pub sandbox: LocalSandbox,
     /// tcms serve 的 MCP 地址。
     pub tcms_url: &'a str,
     /// 每个岗位：I.P. 的岗位 id 和放 TCMS 令牌的环境变量。
@@ -60,17 +84,21 @@ pub fn render(example: &str, p: &Params) -> Result<String> {
         )?;
     }
 
-    if p.sandbox_none {
+    let replacement = match p.sandbox {
+        LocalSandbox::Bubblewrap => None,
+        LocalSandbox::Seatbelt => Some(
+            "mode: seatbelt                  # macOS：员工的 shell 命令在系统自带的 sandbox-exec 里跑，只能写工作目录（docs/ip/local-runtime.md 第 6 节）",
+        ),
+        LocalSandbox::None => Some(
+            "mode: none                      # 这台电脑上没有 bubblewrap：员工的 shell 命令不隔离，以你的身份直接运行（docs/ip/local-runtime.md 第 6 节）",
+        ),
+    };
+    if let Some(text) = replacement {
         replace_one(
             &mut lines,
             "sandbox.mode: bubblewrap",
             |l| l.trim_start().starts_with("mode: bubblewrap"),
-            |l| {
-                format!(
-                    "{}mode: none                      # 这台电脑上没有 bubblewrap：员工的 shell 命令不隔离，以你的身份直接运行（docs/ip/local-runtime.md 第 6 节）",
-                    indent(l)
-                )
-            },
+            |l| format!("{}{text}", indent(l)),
         )?;
     }
 
@@ -210,7 +238,7 @@ mod tests {
                 data_dir: &dir.join("data"),
                 share: &share,
                 macro_mcp: Some(&mcp),
-                sandbox_none: true,
+                sandbox: LocalSandbox::None,
                 tcms_url: "http://127.0.0.1:7341/mcp",
                 tcms_roles: &roles,
             },
@@ -245,7 +273,7 @@ mod tests {
                 data_dir: &dir,
                 share: &dir,
                 macro_mcp: None,
-                sandbox_none: false,
+                sandbox: LocalSandbox::Bubblewrap,
                 tcms_url: "http://127.0.0.1:7341/mcp",
                 tcms_roles: &[],
             },
@@ -260,13 +288,34 @@ mod tests {
     }
 
     #[test]
+    fn seatbelt_on_macos() {
+        let dir = tempfile_dir();
+        let text = render(
+            EXAMPLE,
+            &Params {
+                data_dir: &dir,
+                share: &dir,
+                macro_mcp: None,
+                sandbox: LocalSandbox::Seatbelt,
+                tcms_url: "http://127.0.0.1:7341/mcp",
+                tcms_roles: &[],
+            },
+        )
+        .unwrap();
+        let config = ip_server::Config::from_yaml(&text).unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.sandbox.mode, ip_server::config::SandboxMode::Seatbelt);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn drifted_example_is_an_error() {
         let dir = tempfile_dir();
         let p = Params {
             data_dir: &dir,
             share: &dir,
             macro_mcp: None,
-            sandbox_none: false,
+            sandbox: LocalSandbox::Bubblewrap,
             tcms_url: "http://127.0.0.1:7341/mcp",
             tcms_roles: &[],
         };

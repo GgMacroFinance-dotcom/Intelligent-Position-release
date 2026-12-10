@@ -26,6 +26,7 @@ pub mod protocol;
 mod reports;
 mod routing;
 mod rules;
+pub mod sandbox_setup;
 pub mod schedule;
 mod star_map;
 mod threads;

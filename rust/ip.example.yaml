@@ -12,8 +12,10 @@ utc_offset: "+08:00"              # 员工看到的消息时间按这个时区�
 org_prompt: |
   你在一家 AI 原生的研究机构工作。结论先行；引用数据注明来源和日期；不确定时直接说明。
 sandbox:
-  mode: bubblewrap                # 开发机没有 bwrap 时可改为 none（不隔离）
+  mode: bubblewrap                # macOS 上写 seatbelt（系统自带的 sandbox-exec）；开发机没有 bwrap 时可改为 none（不隔离）
   network: false                  # 员工的 shell 命令能否联网
+  # engines: true                 # 外部引擎的进程也包一层 bubblewrap（只在 mode: bubblewrap 时），见 docs/ip/m2-spec.md D-73
+  # engine_read_paths: []         # 引擎装在 /home 等被藏起来的目录里、自动找不全时，把安装目录写在这里
   # 每条 shell 命令的资源上限（省略的项用这里写的默认值，写 0 不限）。调法见 docs/ip/deploy-docker.md“资源上限”
   # limits: { processes: 256, memory_mib: 1024, file_size_mib: 1024, tmp_mib: 256 }
 max_steps: 16                     # 一轮里最多调用模型的次数
@@ -615,9 +617,9 @@ data_sources:
 #     # price: { input: 2, cached_input: 0.1, cache_write: 2.5, output: 10 }   # 美元 / 百万 token；设了 budget_per_day_usd 时必填。
 #     #   这是 Codex 默认模型 gpt-6.1-sol 的官方价（2026-11-14 核对）；换了 model 就换成那个模型的价
 #
-# 也可以交给 Claude Code（见 docs/ip/m2-spec.md D-36）。它没有 Codex 那样的系统沙箱，靠权限规则限定：
+# 也可以交给 Claude Code（见 docs/ip/m2-spec.md D-36）。靠权限规则限定：
 # 文件工具只能动工作目录，Claude Code 认为安全的简单命令自动放行，别的命令要写进 allowed_tools 才能跑。
-# 放行的命令不受工作目录限制，能执行项目里的代码，只在可信的项目上放行。
+# 命令跑在 Claude Code 自带的沙箱里（D-73；Linux 上要装 bubblewrap 和 socat），只能写工作目录，只能连 allowed_domains。
 #   ops-tester:
 #     kind: claude_code
 #     command: claude                # 可执行文件
@@ -625,6 +627,8 @@ data_sources:
 #     api_key_env: ANTHROPIC_API_KEY # 用 API key 时必填，密钥只放环境变量
 #     access: workspace-write        # read-only | workspace-write
 #     allowed_tools: ["Bash(cargo test:*)"]   # 预先放行的权限规则，原样交给 claude --allowedTools
+#     allowed_domains: ["crates.io", "static.crates.io", "index.crates.io"]   # 沙箱里的命令能连的域名；默认都不能连
+#     # sandbox: false               # 关掉 Claude Code 自带的沙箱
 #     turn_timeout_secs: 1800
 #     # price: { input: 0, cached_input: 0, cache_write: 0, output: 0 }   # 美元 / 百万 token；设了 budget_per_day_usd 时必填
 #

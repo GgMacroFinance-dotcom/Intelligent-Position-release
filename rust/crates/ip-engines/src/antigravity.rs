@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use ip_core::Body;
 use ip_models::Usage;
 use ip_runtime::engine::{BoxFuture, Engine, McpGrant, TurnContext, TurnReport};
+use ip_tools::EngineJail;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -91,16 +92,24 @@ pub struct AntigravityEngine {
     auth: Auth,
     /// 每个员工的临时文件放在 `<home_root>/<员工 id>`；`HOME` 用订阅目录（`agy` 的设置和会话记录在它下面的 `.gemini`）。
     home_root: PathBuf,
+    /// 引擎进程的外层沙箱（D-73）。
+    jail: EngineJail,
     slots: Semaphore,
 }
 
 impl AntigravityEngine {
     pub fn new(config: AntigravityConfig, auth: Auth, home_root: impl Into<PathBuf>) -> Arc<Self> {
+        Self::jailed(config, auth, home_root, EngineJail::None)
+    }
+
+    /// 同 [`Self::new`]，引擎进程包在 `jail` 里（D-73）。
+    pub fn jailed(config: AntigravityConfig, auth: Auth, home_root: impl Into<PathBuf>, jail: EngineJail) -> Arc<Self> {
         let slots = Semaphore::new(config.concurrency());
         Arc::new(Self {
             config,
             auth,
             home_root: home_root.into(),
+            jail,
             slots,
         })
     }
@@ -138,7 +147,12 @@ impl AntigravityEngine {
             return fail(format!("创建 {} 失败：{e}", scratch.display()));
         }
 
-        let mut cmd = process::command(&self.config.command, &workspace);
+        let mut cmd = process::command(
+            &self.jail,
+            &self.config.command,
+            &workspace,
+            &[&subscription.dir, &scratch],
+        );
         cmd.args(self.args(ctx.mcp.is_some()))
             .env("HOME", &subscription.dir)
             .env("TMPDIR", &scratch);
@@ -562,7 +576,8 @@ pub async fn probe_login(program: &str, dir: &Path) -> Result<(), String> {
     }
     let cwd = std::env::temp_dir().join(format!("ip-agy-probe-{}", std::process::id()));
     std::fs::create_dir_all(&cwd).map_err(|e| format!("创建 {} 失败：{e}", cwd.display()))?;
-    let mut cmd = process::command(program, &cwd);
+    // 主人登录用的探测，不包外层沙箱。
+    let mut cmd = process::command(&EngineJail::None, program, &cwd, &[]);
     cmd.args(["acp", "--disable-telemetry"]).env("HOME", dir);
     for var in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "LANG"] {
         if let Some(v) = std::env::var_os(var) {
