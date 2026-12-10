@@ -24,6 +24,9 @@ pub mod gate;
 #[cfg(test)]
 mod gate_tests;
 mod gateway;
+mod handoff;
+#[cfg(test)]
+mod handoff_tests;
 pub mod memory;
 mod memory_tools;
 #[cfg(test)]
