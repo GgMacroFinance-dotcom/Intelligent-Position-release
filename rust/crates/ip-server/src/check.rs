@@ -181,7 +181,81 @@ pub async fn check(config: &Config, env: &(dyn Fn(&str) -> Option<String> + Sync
             Err(e) => r.push(Status::Fail, item, e.to_string()),
         }
     }
+
+    if let Some(node) = &config.node {
+        check_node(node, &http, &present, &mut r).await;
+    }
     r
+}
+
+/// 节点（D-68）：令牌在不在，用它问一下总控（`GET /node/check`）令牌还有效没有、协议版本对不对。不连 `/node`，
+/// 不影响正连着的节点。
+async fn check_node(
+    node: &crate::config::NodeConfig,
+    http: &reqwest::Client,
+    present: &(dyn Fn(&str) -> Option<String> + Sync),
+    r: &mut Report,
+) {
+    const ITEM: &str = "总控";
+    let var = &node.token_env;
+    let Some(token) = present(var) else {
+        r.push(
+            Status::Fail,
+            ITEM,
+            format!("环境变量 {var} 没有设置：节点令牌在 ip node join 时给出，写进密钥文件后重启服务"),
+        );
+        return;
+    };
+    let base = match crate::node_wire::base_url(&node.hub_url) {
+        Ok(base) => base,
+        Err(e) => {
+            r.push(Status::Fail, ITEM, e);
+            return;
+        }
+    };
+    let url = format!("{base}/node/check");
+    let resp = match http.get(&url).bearer_auth(token).send().await {
+        Ok(resp) => resp,
+        Err(e) => {
+            r.push(Status::Fail, ITEM, format!("连不上 {url}：{e}"));
+            return;
+        }
+    };
+    match resp.status().as_u16() {
+        200 => match resp.json::<crate::node_wire::NodeCheck>().await {
+            Ok(c) if c.protocol != crate::node_wire::NODE_PROTOCOL => r.push(
+                Status::Fail,
+                ITEM,
+                format!(
+                    "总控「{}」的节点协议版本是 {}，这台节点是 {}，总控不会转发请求：把版本旧的一边（ip 程序）升级到一样新",
+                    c.hub_name,
+                    c.protocol,
+                    crate::node_wire::NODE_PROTOCOL
+                ),
+            ),
+            Ok(c) => r.push(
+                Status::Ok,
+                ITEM,
+                format!("已连上总控「{}」，节点名「{}」", c.hub_name, c.name),
+            ),
+            Err(e) => r.push(
+                Status::Fail,
+                ITEM,
+                format!("{url} 的回复看不懂（{e}）；总控的 ip 程序可能太旧，升级总控"),
+            ),
+        },
+        401 => r.push(
+            Status::Fail,
+            ITEM,
+            "节点令牌无效或已被吊销：在总控上重新生成加入码，再在这台主机上运行 ip node leave、ip node join",
+        ),
+        status @ (404 | 405) => r.push(
+            Status::Fail,
+            ITEM,
+            format!("{url} 回 HTTP {status}：总控没有打开 hub:，或者 node.hub_url 写错了"),
+        ),
+        status => r.push(Status::Fail, ITEM, format!("{url} 回 HTTP {status}")),
+    }
 }
 
 /// 接了团队上下文的岗位：用这个岗位的令牌取一次包，看令牌和岗位名对不对得上。
@@ -769,6 +843,72 @@ channels:
         );
         assert!(status_of(&r, "岗位 ops 的 Codex 引擎").detail.contains("CODEX_KEY"));
         assert!(status_of(&r, "渠道 slack").detail.contains("invalid_auth"));
+    }
+
+    /// 假总控的 `/node/check`：只认 `Bearer ipn_good`，回的协议版本由 `protocol` 定。
+    async fn fake_hub_check(protocol: u32) -> String {
+        let app = axum::Router::new().route(
+            "/node/check",
+            axum::routing::get(move |headers: HeaderMap| async move {
+                let auth = headers.get("authorization").and_then(|v| v.to_str().ok());
+                if auth != Some("Bearer ipn_good") {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                axum::Json(json!({"node_id": "node_1", "name": "北京一号", "hub_name": "总部", "protocol": protocol}))
+                    .into_response()
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}/")
+    }
+
+    /// 节点（D-68）：令牌没设、令牌被吊销、连不上、协议版本不同都算失败。
+    #[tokio::test]
+    async fn check_node_asks_the_hub() {
+        let node = |url: &str| -> crate::config::NodeConfig {
+            serde_json::from_value(json!({"hub_url": url, "token_env": "IP_NODE_TOKEN"})).unwrap()
+        };
+        let http = reqwest::Client::new();
+        let run = |url: String, token: Option<&'static str>| {
+            let http = http.clone();
+            async move {
+                let mut r = Report::default();
+                let env = move |var: &str| (var == "IP_NODE_TOKEN").then(|| token.map(String::from)).flatten();
+                check_node(&node(&url), &http, &env, &mut r).await;
+                r.findings.into_iter().next().unwrap()
+            }
+        };
+        let hub = fake_hub_check(crate::node_wire::NODE_PROTOCOL).await;
+        let ok = run(hub.clone(), Some("ipn_good")).await;
+        assert_eq!(ok.status, Status::Ok, "{}", ok.detail);
+        assert_eq!(ok.detail, "已连上总控「总部」，节点名「北京一号」");
+        let revoked = run(hub.clone(), Some("ipn_old")).await;
+        assert_eq!(revoked.status, Status::Fail);
+        assert!(revoked.detail.contains("无效或已被吊销"), "{}", revoked.detail);
+        let unset = run(hub, None).await;
+        assert!(
+            unset.status == Status::Fail && unset.detail.contains("IP_NODE_TOKEN"),
+            "{}",
+            unset.detail
+        );
+        let newer = run(
+            fake_hub_check(crate::node_wire::NODE_PROTOCOL + 1).await,
+            Some("ipn_good"),
+        )
+        .await;
+        assert!(
+            newer.status == Status::Fail && newer.detail.contains("升级"),
+            "{}",
+            newer.detail
+        );
+        let down = run("http://127.0.0.1:1".into(), Some("ipn_good")).await;
+        assert!(
+            down.status == Status::Fail && down.detail.contains("连不上"),
+            "{}",
+            down.detail
+        );
     }
 
     /// 连不上的 MCP 服务器逐个列为失败，写明服务仍会启动、哪些岗位用不了它。

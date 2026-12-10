@@ -22,7 +22,7 @@ pub const NODE_PROTOCOL: u32 = 1;
 pub const LOCAL_NODE: &str = "local";
 /// 节点令牌的前缀，和设备令牌（`ipd_`）区分开。
 pub const NODE_TOKEN_PREFIX: &str = "ipn_";
-/// 加入码的前缀。加入码是 128 位随机数，不是 6 位数字：要 ssh 到另一台机器上粘贴，不靠人记。
+/// 加入码的前缀。加入码是 uuid v4（约 122 位随机），不是 6 位数字：要 ssh 到另一台机器上粘贴，不靠人记。
 pub const JOIN_CODE_PREFIX: &str = "ipj_";
 /// 加入码多久后失效。
 pub const JOIN_TTL_MS: i64 = 10 * 60 * 1000;
@@ -77,7 +77,7 @@ pub struct NodeInfo {
 pub enum NodeState {
     Online,
     Offline,
-    /// 连着，但 `/node` 协议版本和总控不同，不转发请求。
+    /// 最近一次来连时 `/node` 协议版本和总控不同：总控用 [`CLOSE_INCOMPATIBLE`] 关掉连接，不转发请求。
     Incompatible,
 }
 

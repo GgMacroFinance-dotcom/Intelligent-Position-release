@@ -92,19 +92,40 @@ impl EventLog {
         self.tx.subscribe()
     }
 
-    /// 编号、序列化、留下，再广播出去。只由转发任务调用，所以广播的顺序就是序号的顺序。
+    /// 编号、序列化、留下，再广播出去。由转发任务调用。
     pub fn push(&self, event: RuntimeEvent) -> u64 {
-        let mut ring = self.lock();
-        let seq = ring.next;
-        ring.next += 1;
-        let frame = Utf8Bytes::from(
+        self.push_frame(|seq| {
             ServerFrame::Event {
                 seq,
                 node: None,
                 event: Box::new(event),
             }
-            .to_json(),
-        );
+            .to_json()
+        })
+    }
+
+    /// 总控收到的节点事件（D-68）：和 [`EventLog::push`] 一样编号、留下、广播，帧里多一个 `node`。
+    /// `event` 是节点发来的事件原文，不解析成 [`RuntimeEvent`]，原样放进帧里。
+    /// 各节点的连接会同时调用；编号和广播都在同一把锁里做，广播的顺序仍是序号的顺序。
+    pub fn push_node(&self, node: &str, event: &serde_json::value::RawValue) -> u64 {
+        self.push_frame(|seq| {
+            let frame = NodeEventFrame {
+                kind: "event",
+                seq,
+                node,
+                event,
+            };
+            // 只有字符串、数字和已校验过的 JSON 原文，序列化不会失败。
+            serde_json::to_string(&frame).unwrap_or_else(|e| format!(r#"{{"type":"error","error":"{e}"}}"#))
+        })
+    }
+
+    /// 在锁里编号、生成帧文字、留下，再广播。锁一直拿到广播完，所以广播的顺序就是序号的顺序。
+    fn push_frame(&self, frame: impl FnOnce(u64) -> String) -> u64 {
+        let mut ring = self.lock();
+        let seq = ring.next;
+        ring.next += 1;
+        let frame = Utf8Bytes::from(frame(seq));
         ring.bytes += frame.len();
         ring.buf.push_back(Stamped {
             seq,
@@ -175,6 +196,16 @@ impl EventLog {
     fn lock(&self) -> std::sync::MutexGuard<'_, Ring> {
         self.ring.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+/// 节点事件帧（D-68），字段顺序和 [`ServerFrame::Event`] 序列化出来的一样。
+#[derive(serde::Serialize)]
+struct NodeEventFrame<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    seq: u64,
+    node: &'a str,
+    event: &'a serde_json::value::RawValue,
 }
 
 /// 本次启动的标识：启动时间、进程号，再加一个进程内计数（测试里一个进程会建好几个）。
@@ -261,6 +292,35 @@ mod tests {
         assert_eq!(log.push(event(8)), 8);
         assert_eq!(log.since(3).unwrap_err(), Gap { skipped: 4 });
         assert_eq!(log.since(7).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn node_events_look_like_server_frames_with_a_node() {
+        let log = EventLog::new(10, usize::MAX, 16);
+        let mut rx = log.subscribe();
+        assert_eq!(log.push(event(1)), 1);
+        let ev = event(2);
+        let raw = serde_json::value::to_raw_value(&ev).unwrap();
+        assert_eq!(log.push_node("node_1", &raw), 2);
+        let expected = ServerFrame::Event {
+            seq: 2,
+            node: Some("node_1".into()),
+            event: Box::new(ev),
+        }
+        .to_json();
+        let kept = log.since(1).unwrap();
+        assert_eq!(kept[0].frame.as_str(), expected);
+        // 广播的顺序和序号一样
+        assert_eq!(rx.try_recv().unwrap().seq, 1);
+        assert_eq!(rx.try_recv().unwrap().frame.as_str(), expected);
+
+        // 要转义的字符：节点 id 不该有，但有也得是合法 JSON
+        let raw: Box<serde_json::value::RawValue> =
+            serde_json::from_str(r#"{"type":"delta","agent_id":"a","thread_id":"t","text":"引号\"和\n换行"}"#).unwrap();
+        log.push_node("n\"x", &raw);
+        let frame: serde_json::Value = serde_json::from_str(log.since(2).unwrap()[0].frame.as_str()).unwrap();
+        assert_eq!(frame["node"], "n\"x");
+        assert_eq!(frame["event"]["text"], "引号\"和\n换行");
     }
 
     #[test]

@@ -157,5 +157,5 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 - macOS 的员工沙箱（`sandbox-exec`）。
 - 控制台里的“设置”引导：第一次打开时填模型的 key，不用手改 `secrets.env`。
 - Windows 原生支持。
-- 多台运行环境之间协作（一台电脑上的员工给另一台派活）。
+- 多台运行环境之间协作。接同一个控制台见 [multi-node.md](multi-node.md)：本机运行环境可以作为节点加入一个总控，只往外连，控制台照旧只监听 `127.0.0.1`。一台上的员工给另一台派活（跨节点派活）以后再做。
 - 程序签名和公证（macOS 用 app-release 工作流里已有的 Developer ID）。

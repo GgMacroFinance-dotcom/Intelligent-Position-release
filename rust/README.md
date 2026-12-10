@@ -66,6 +66,7 @@ cargo run --release -p ip-cli -- bench deliver --check   # 发往渠道的回复
 cargo run --release -p ip-cli -- bench progress --check  # 估一张员工进度表（list_progress）
 cargo run --release -p ip-cli -- bench gate --check      # 模型端点排队：没满时过一次，满了时按重要度放行一位
 cargo run --release -p ip-cli -- bench approvals --check # 高危操作先问人：每次工具调用比对岗位规则（开发机约 3.2 微秒，上限 20）
+cargo run --release -p ip-cli -- bench hub --check       # 多节点：请求经总控转给节点多出来的耗时（开发机约 0.03 毫秒，上限 5），节点事件经总控转给控制台的吞吐
 ```
 
 `--check` 时未达标即失败。CI 每个 PR 都跑这几项，还有下面各条里提到的 `events`、`notify`、`relay`。
@@ -108,6 +109,12 @@ ip local status
 从源码试：`cargo build --release -p ip-cli`，再 `./target/release/ip local init --share . --tcms <tcms 可执行文件> --pg-bin <PostgreSQL 的 bin 目录>`、`./target/release/ip local run`。
 命令、目录、安全上的取舍、测过什么见[《本机运行环境》](../docs/ip/local-runtime.md)。
 
+## 多台主机接同一个控制台（多节点）
+
+一台 `ip serve` 在 `ip.yaml` 里打开 `hub:` 就成了总控，自己也是一个节点；别的主机用总控给的一次性加入码 `ip node join <总控地址> <加入码>` 换一个节点令牌，之后主动连总控，不开入站端口。控制台和 App 只连总控，按节点切换。
+只有总控要公网 HTTPS。员工、数据库、团队上下文都留在各自的节点上；这一版由人选节点，不自动分配，也不跨节点派活。
+第 1 步（注册和转发：配置、加入码和节点令牌、`/node` 协议、`/ws` 的 `node` 字段、`ip node`、`ip check` 一项）做完了，只在一台机器上用假模型、假节点测过；控制台的节点切换在第 2 步。`ip bench hub` 在本进程里起一个总控和一个节点（本机回环上的真 WebSocket），量转发多出来的耗时和事件吞吐，接入 CI。配置、协议、安全、分步见[《多节点》](../docs/ip/multi-node.md)。
+
 ## 目录
 
 | crate | 职责 | 阶段 |
@@ -117,8 +124,8 @@ ip local status
 | `ip-runtime` | 数字员工循环（M0）；上下文压缩、定时任务（M1）；决策者笔记、岗位记忆（提炼、合并、查记忆、更正）；接团队上下文系统 | M0 |
 | `ip-models` | 云端模型与可配置推理端点（本地 / 外接 GPU） | M0 |
 | `ip-tools` | shell、文件工具（含 `edit_file`）与 bubblewrap 沙箱 | M0 |
-| `ip-server` | `/healthz`、`/ws` 接口，`ip.yaml` 配置 | M0 |
-| `ip-cli` | 命令行 `ip`：`serve`、`bench`；`ip local` 把一台电脑变成完整的运行环境（[`docs/ip/local-runtime.md`](../docs/ip/local-runtime.md)） | M0 |
+| `ip-server` | `/healthz`、`/ws` 接口，`ip.yaml` 配置；多节点的总控（`src/hub/`）、节点连总控（`src/node_link.rs`）和两边共用的帧（`src/node_wire.rs`，[`docs/ip/multi-node.md`](../docs/ip/multi-node.md)） | M0 |
+| `ip-cli` | 命令行 `ip`：`serve`、`bench`；`ip local` 把一台电脑变成完整的运行环境（[`docs/ip/local-runtime.md`](../docs/ip/local-runtime.md)）；`ip node` 生成加入码、加入总控、离开（`src/node.rs`） | M0 |
 | `ip-router` | 消息 → 岗位 → 员工 / 模型的自动路由（规则 v1） | M1 |
 | `ip-mcp` | MCP 客户端（rmcp，stdio 子进程或远程 Streamable HTTP，按岗位授权，可按服务器限定交出哪些工具）；浏览器也走这里（Playwright MCP，见 [`docs/ip/browser.md`](../docs/ip/browser.md)）；服务端 `/mcp` 把组织工具开放给外部引擎（M2） | M1 |
 | `ip-data` | 数据源与只读取数工具（`data_catalog`、`data_series`，同比 / 环比），按岗位授权 | M1 |
