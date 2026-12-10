@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::engine::{BoxFuture, Engine, McpGrant, TurnContext, TurnSink};
 use crate::gateway::{OrgTools, TURN_TOKEN_GRACE};
-use crate::{AgentSetup, RuntimeEvent, Shared, StopRequest, Work, budget, memory, prompt, team};
+use crate::{AgentSetup, RuntimeEvent, Shared, StopRequest, Work, budget, handoff, memory, prompt, team};
 
 pub(crate) struct Worker {
     shared: Arc<Shared>,
@@ -830,7 +830,8 @@ impl Worker {
 
     /// 把这一轮交给外部引擎（`docs/ip/m2-spec.md` D-20 到 D-25）。返回引擎报告的步数。
     ///
-    /// 只把上一轮之后的新消息交给引擎（不含员工自己写的），引擎靠自己的会话记住之前的内容。
+    /// 只把上一轮之后的新消息交给引擎（不含引擎自己写的），引擎靠自己的会话记住之前的内容。
+    /// 引擎没见过员工之前做的事（换了引擎，或中间有内置循环做过）时，先交一份交接摘要（D-66）。
     /// 已交给引擎的位置记在引擎会话表里，只在这一轮成功后前移：失败的一轮下次会重新交一遍。
     async fn engine_turn(
         &self,
@@ -856,9 +857,18 @@ impl Worker {
         let me = Author::Agent {
             agent_id: self.agent.id.clone(),
         };
+        // 引擎没见过的员工自己的消息（D-66）：没有会话时是全部；有会话时是会话上次保存之后写的，
+        // 那些是别的执行方（内置循环）替这位员工做的。引擎自己上一轮写的都早于会话的保存时刻。
+        let since = session.as_ref().map(|s| s.updated_at_ms);
+        let unseen = |m: &Message| since.is_none_or(|t| m.at_ms > t);
+        let earlier: Vec<&Message> = history[start..]
+            .iter()
+            .filter(|m| (m.author == me || matches!(m.body, Body::Summary { .. })) && unseen(m))
+            .collect();
+        // 新消息：别人写的文字，加上引擎没见过的员工自己的回复，按原来的先后。
         let fresh: Vec<Message> = history[start..]
             .iter()
-            .filter(|m| m.author != me && matches!(m.body, Body::Text { .. }))
+            .filter(|m| matches!(m.body, Body::Text { .. }) && (m.author != me || unseen(m)))
             .cloned()
             .collect();
         let Some(last_seen) = history.last().map(|m| m.id.clone()) else {
@@ -868,6 +878,22 @@ impl Worker {
             return Ok(0);
         }
         let mut input = prompt::transcript(None, &fresh, self.shared.config.utc_offset_minutes);
+        if handoff::needed(&self.agent.id, &earlier) {
+            let plan = store
+                .plans_for_threads(std::slice::from_ref(thread))
+                .await?
+                .remove(thread);
+            if let Some(summary) = handoff::summary(&self.agent.id, &earlier, plan.as_ref()) {
+                tracing::info!(
+                    agent = %self.agent.id,
+                    thread = %thread,
+                    engine = engine.session_kind(),
+                    chars = summary.chars().count(),
+                    "换了执行方，交给引擎一份交接摘要"
+                );
+                input = format!("{summary}\n{input}");
+            }
+        }
         // 人发的附件放进工作目录，告诉引擎在哪（D-58）。
         let deleted = self.deleted_attachments(&history).await;
         let placed = self.place_attachments(&history, &deleted).await;
