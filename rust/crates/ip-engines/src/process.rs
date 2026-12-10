@@ -3,12 +3,12 @@
 //! 各引擎只管命令行参数、环境变量和怎么解析一行输出。
 
 use std::path::Path;
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use ip_core::Body;
 use ip_models::Usage;
 use ip_runtime::engine::{TurnContext, TurnReport};
+use ip_tools::EngineJail;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -60,19 +60,9 @@ pub(crate) async fn acquire<'s>(
 }
 
 /// 起一个在工作目录里运行、环境变量清空（只留 `PATH`）、单独成一个进程组的命令。调用方再加参数和环境变量。
-pub(crate) fn command(program: &str, workspace: &Path) -> Command {
-    let mut cmd = Command::new(program);
-    cmd.current_dir(workspace)
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
-    if let Some(path) = std::env::var_os("PATH") {
-        cmd.env("PATH", path);
-    }
-    cmd
+/// `jail` 是外层沙箱（D-73），`writable` 是除工作目录外这一轮还要写的目录（员工的引擎目录、订阅目录等）。
+pub(crate) fn command(jail: &EngineJail, program: &str, workspace: &Path, writable: &[&Path]) -> Command {
+    jail.command(program, workspace, writable)
 }
 
 /// 跑这一轮的进程：`prompt` 写进标准输入，输出逐行交给 `kind.parse`，到 `started + timeout` 还没结束就整组终止。

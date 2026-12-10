@@ -84,7 +84,7 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 `ip.yaml` 由示例配置 `ip.example.yaml` 按行改出来，注释都留着（`config_gen.rs`）：
 
 - `data_dir`、示例数据、`macro-mcp` 的路径换成绝对路径；
-- 这台电脑没有 bubblewrap 时（macOS 都没有）`sandbox.mode` 改成 `none`，见第 6 节；
+- 这台电脑没有 bubblewrap 时，macOS 上 `sandbox.mode` 改成 `seatbelt`（系统自带的 `sandbox-exec`），别的系统改成 `none`，见第 6 节；
 - `mcp_servers` 里每个岗位加一项本机 tcms（服务器名 `tcms-<岗位>`，长的截短加序号，MCP 服务器名最长 24 个字符），`team_context` 给每个岗位接上。
 
 每一处改动都要求在示例里恰好出现一次，示例改了格式时 `ip local init` 和单元测试都会报错，不会悄悄生成不对的配置。生成后用和 `ip serve` 一样的校验检查一遍。
@@ -134,8 +134,8 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 - **想让手机连**：先在 `ip.yaml` 里配 `auth_token_env`、把令牌写进 `secrets.env`，再把 `local.json` 的 `ip_addr` 改成局域网地址，手机用 `ip local exec ip -- device pair` 配对。这样控制台就暴露在局域网里了，只在信任的网络里这么做。经公网访问要另加 HTTPS 反向代理，这一版不管。
 - **密钥**：数据库密码都是随机生成的 64 位十六进制，只存在 `secrets.env`（0600）和 PostgreSQL 里；`secrets.env` 不进 git、不发给别人。TCMS 只存令牌的哈希。
 - **数据库角色**：`ip_app`、`tcms_app` 各管自己的 schema，互不授权；超级用户密码只在 `secrets.env` 里，看护进程不用它。
-- **员工的 shell 命令**：Linux 上装了 bubblewrap 时照旧在沙箱里跑（[deploy-docker.md](deploy-docker.md)“资源上限”）。**macOS 没有 bubblewrap，`sandbox.mode` 是 `none`：员工的 shell 命令不隔离，以你的身份直接运行，能读写你能读写的所有文件。** `ip local init` 会提示。在意这一点的，把不需要 shell 的员工改成 `tools: false`，或只在专门的用户账号下装。macOS 的沙箱（`sandbox-exec`）以后再做。
-- **MCP 服务器**（`macro-mcp`、tcms 以外的）和外部引擎照旧以子进程运行、权限等同本服务，和云主机上一样。
+- **员工的 shell 命令**：Linux 上装了 bubblewrap 时照旧在沙箱里跑（[deploy-docker.md](deploy-docker.md)“资源上限”）。macOS 没有 bubblewrap，`sandbox.mode` 是 `seatbelt`：员工的 shell 命令在系统自带的 `sandbox-exec` 里跑，只能写工作目录和 `/tmp`，读不到 `/Users`、外接卷和数据目录里的文件内容，默认断网（[m2-spec](m2-spec.md) D-73）。**它比 bubblewrap 弱：进程和别的系统目录照样看得到，也不限资源。** 都没有的系统上是 `none`：不隔离，以你的身份直接运行，`ip local init` 会提示。
+- **MCP 服务器**（`macro-mcp`、tcms 以外的）照旧以子进程运行、权限等同本服务，和云主机上一样。外部引擎在 Linux 上包一层 bubblewrap，在 macOS 上靠它们自己的 Seatbelt 沙箱（D-73）。
 - **下载**：安装包和 PostgreSQL 都用发布方给的 `.sha256` 校验；校验和和安装包来自同一个地方，只能防传坏，防不了发布地址本身被换掉。程序还没有签名（macOS 用 curl 下载不会带隔离标记，能直接运行）。
 
 ## 7. 打包和发布
@@ -154,7 +154,6 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 ## 9. 以后
 
-- macOS 的员工沙箱（`sandbox-exec`）。
 - 控制台里的“设置”引导：第一次打开时填模型的 key，不用手改 `secrets.env`。
 - Windows 原生支持。
 - 多台运行环境之间协作（一台电脑上的员工给另一台派活）。

@@ -114,6 +114,16 @@ pub enum Sandbox {
         /// 要求了但加不上的上限，每条说明原因。
         missing: Vec<String>,
     },
+    /// macOS 上用系统自带的 `sandbox-exec`（Seatbelt，D-73）：只能写工作目录和 `/tmp`，读不到 `/Users`、
+    /// `/Volumes` 和 `hidden` 里的文件内容，默认断网，不能用 `open`、`osascript` 拉起沙箱外的程序。
+    /// 比 bubblewrap 弱：没有新的命名空间，进程、`/tmp` 和别的系统目录照样看得到；不限资源。
+    Seatbelt {
+        sandbox_exec: PathBuf,
+        network: bool,
+        /// 除 `/Users`、`/Volumes` 之外还要藏起来的目录（服务的数据目录等），已解析成真实路径。
+        hidden: Vec<PathBuf>,
+        missing: Vec<String>,
+    },
     /// 不隔离，只清空环境变量并限制工作目录。仅用于开发机或没有 bwrap 的环境，需要显式选择。
     /// 不限资源。
     None,
@@ -123,6 +133,10 @@ pub enum Sandbox {
 pub enum SandboxError {
     #[error("PATH 里找不到 bwrap，请安装 bubblewrap")]
     NotFound,
+    #[error("找不到 /usr/bin/sandbox-exec：Seatbelt 沙箱只在 macOS 上有")]
+    SeatbeltNotFound,
+    #[error("sandbox-exec 起不来：{0}")]
+    SeatbeltUnusable(String),
     #[error(
         "bwrap 无法创建命名空间（{0}）。Ubuntu 24.04+ 需要 sysctl kernel.apparmor_restrict_unprivileged_userns=0 或为 bwrap 配置 AppArmor 规则；在 Docker 里运行时，容器要加 --security-opt seccomp=unconfined、apparmor=unconfined、systempaths=unconfined（见 docs/ip/deploy-docker.md）"
     )]
@@ -178,22 +192,66 @@ impl Sandbox {
         })
     }
 
+    /// 找到 `sandbox-exec`，实际在 Seatbelt 里跑一次 `true` 确认可用。`hidden` 里不存在的目录跳过。
+    /// 要求了资源上限时记进 `missing`：Seatbelt 加不了。
+    pub async fn seatbelt(network: bool, limits: &CommandLimits, hidden: Vec<PathBuf>) -> Result<Self, SandboxError> {
+        let sandbox_exec = PathBuf::from(SANDBOX_EXEC);
+        if !sandbox_exec.is_file() {
+            return Err(SandboxError::SeatbeltNotFound);
+        }
+        let mut missing = Vec::new();
+        if let Some(l) = limits.describe() {
+            missing.push(format!("macOS 的 Seatbelt 沙箱不限资源，配置的上限（{l}）不生效"));
+        }
+        let hidden = hidden
+            .into_iter()
+            .filter_map(|p| std::fs::canonicalize(p).ok())
+            .collect();
+        let sb = Self::Seatbelt {
+            sandbox_exec,
+            network,
+            hidden,
+            missing,
+        };
+        let dir = std::env::temp_dir().join(format!("ip-seatbelt-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| SandboxError::SeatbeltUnusable(format!("创建 {} 失败：{e}", dir.display())))?;
+        let out = sb
+            .command(&dir, "true")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .await;
+        let _ = std::fs::remove_dir_all(&dir);
+        match out {
+            Ok(o) if o.status.success() => Ok(sb),
+            Ok(o) => Err(SandboxError::SeatbeltUnusable(
+                String::from_utf8_lossy(&o.stderr).trim().to_string(),
+            )),
+            Err(e) => Err(SandboxError::SeatbeltUnusable(e.to_string())),
+        }
+    }
+
     pub fn is_isolated(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    /// 命令有没有自己的 pid 命名空间（主进程退出时整个沙箱一起结束）。没有时由调用方整组杀进程。
+    pub(crate) fn has_pid_namespace(&self) -> bool {
         matches!(self, Self::Bubblewrap { .. })
     }
 
-    /// 每条命令实际加上的上限。不隔离时全都不限。
+    /// 每条命令实际加上的上限。不隔离或用 Seatbelt 时全都不限。
     pub fn limits(&self) -> CommandLimits {
         match self {
             Self::Bubblewrap { limits, .. } => *limits,
-            Self::None => CommandLimits::NONE,
+            Self::Seatbelt { .. } | Self::None => CommandLimits::NONE,
         }
     }
 
     /// 要求了但加不上的上限，每条说明原因。
     pub fn missing_limits(&self) -> &[String] {
         match self {
-            Self::Bubblewrap { missing, .. } => missing,
+            Self::Bubblewrap { missing, .. } | Self::Seatbelt { missing, .. } => missing,
             Self::None => &[],
         }
     }
@@ -258,6 +316,29 @@ impl Sandbox {
                 cmd.env_clear();
                 cmd
             }
+            Self::Seatbelt {
+                sandbox_exec,
+                network,
+                hidden,
+                ..
+            } => {
+                // sandbox-exec 要真实路径：/tmp、/var 在 macOS 上是指向 /private 的链接。
+                let real = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+                let mut cmd = Command::new(sandbox_exec);
+                cmd.arg("-p").arg(seatbelt_profile(*network, hidden.len()));
+                cmd.arg("-D").arg(format!("WORKSPACE={}", real.display()));
+                for (i, h) in hidden.iter().enumerate() {
+                    cmd.arg("-D").arg(format!("HIDDEN_{i}={}", h.display()));
+                }
+                cmd.args(["/bin/sh", "-c", script])
+                    .current_dir(&real)
+                    .env_clear()
+                    .env("PATH", SANDBOX_PATH)
+                    .env("HOME", &real)
+                    .env("LANG", "C.UTF-8")
+                    .process_group(0);
+                cmd
+            }
             Self::None => {
                 let mut cmd = Command::new("/bin/sh");
                 cmd.args(["-c", script])
@@ -272,6 +353,46 @@ impl Sandbox {
             }
         }
     }
+}
+
+/// macOS 自带的 sandbox-exec。
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// Seatbelt 规则（SBPL）。路径都用 `-D` 传参数，不拼进规则文本，不怕路径里有引号。
+/// SBPL 里后写的规则优先：先整体放行，再收紧写、读和网络，最后把工作目录放回来。
+/// 读只挡文件内容（`file-read-data`），不挡元数据，否则工作目录上层的路径都解析不了。
+pub(crate) fn seatbelt_profile(network: bool, hidden: usize) -> String {
+    let mut p = String::from(
+        r#"(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+  (subpath (param "WORKSPACE"))
+  (subpath "/private/tmp")
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/dtracehelper")
+  (regex #"^/dev/fd/")
+  (regex #"^/dev/tty"))
+(deny file-read-data
+  (subpath "/Users")
+  (subpath "/Volumes")
+  (subpath "/private/var/root")"#,
+    );
+    for i in 0..hidden {
+        p.push_str(&format!("\n  (subpath (param \"HIDDEN_{i}\"))"));
+    }
+    p.push_str(
+        r#")
+(allow file-read-data (subpath (param "WORKSPACE")))
+(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript"))
+(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd"))"#,
+    );
+    if !network {
+        p.push_str("\n(deny network*)");
+    }
+    p.push('\n');
+    p
 }
 
 /// 起一个空沙箱跑 `true`。`tmp_size`、`prlimit` 用的参数和真正执行命令时是同一份（`tmpfs_args`、`prlimit_args`）。
@@ -361,7 +482,7 @@ fn parse_size(s: &str) -> Option<u64> {
     num.parse::<u64>().ok()?.checked_mul(mul)
 }
 
-fn find_in_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
 }

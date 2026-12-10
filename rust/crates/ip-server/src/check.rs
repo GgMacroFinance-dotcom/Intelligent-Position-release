@@ -82,6 +82,7 @@ pub async fn check(config: &Config, env: &(dyn Fn(&str) -> Option<String> + Sync
     check_data_dir(config, &mut r);
     check_database(config, &present, &mut r).await;
     check_sandbox(config, &mut r).await;
+    let jail = check_engine_jail(config, &mut r).await;
 
     let http = reqwest::Client::builder()
         .timeout(HTTP_TIMEOUT)
@@ -158,7 +159,7 @@ pub async fn check(config: &Config, env: &(dyn Fn(&str) -> Option<String> + Sync
     }
 
     for (role, engine) in &config.engines {
-        check_engine(role, engine, &config.data_dir, &present, &mut r).await;
+        check_engine(role, engine, &config.data_dir, &jail, &present, &mut r).await;
     }
 
     for (name, channel) in &config.channels {
@@ -224,13 +225,32 @@ async fn check_team_context(config: &Config, hub: &ip_mcp::McpHub, r: &mut Repor
 
 /// 工具沙箱能不能用，每条命令的资源上限是否生效：在沙箱里读一次实际的 rlimit 和 `/tmp` 大小，和配置的比。
 async fn check_sandbox(config: &Config, r: &mut Report) {
-    if config.sandbox.mode == SandboxMode::None {
-        r.push(
-            Status::Warn,
-            "工具沙箱",
-            "已关闭：员工的 shell 命令直接在本机执行，也没有每条命令的资源上限",
-        );
-        return;
+    match config.sandbox.mode {
+        SandboxMode::None => {
+            r.push(
+                Status::Warn,
+                "工具沙箱",
+                "已关闭：员工的 shell 命令直接在本机执行，也没有每条命令的资源上限",
+            );
+            return;
+        }
+        SandboxMode::Seatbelt => {
+            match crate::sandbox_setup::tool_sandbox(config).await {
+                Ok(sb) => {
+                    r.push(
+                        Status::Ok,
+                        "工具沙箱",
+                        "sandbox-exec 可用：只能写工作目录，读不到用户目录和数据目录",
+                    );
+                    for missing in sb.missing_limits() {
+                        r.push(Status::Warn, "命令资源上限", missing.clone());
+                    }
+                }
+                Err(e) => r.push(Status::Fail, "工具沙箱", e.to_string()),
+            }
+            return;
+        }
+        SandboxMode::Bubblewrap => {}
     }
     let wanted = config.sandbox.limits.resolve();
     let sandbox = match ip_tools::Sandbox::bubblewrap(config.sandbox.network, &wanted).await {
@@ -449,10 +469,12 @@ async fn check_engine(
     role: &str,
     engine: &ip_engines::EngineConfig,
     data_dir: &std::path::Path,
+    jail: &ip_tools::EngineJail,
     present: &(dyn Fn(&str) -> Option<String> + Sync),
     r: &mut Report,
 ) {
-    check_engine_binary(role, engine, present, r).await;
+    check_engine_binary(role, engine, jail, present, r).await;
+    check_native_sandbox(role, engine, r);
     if engine.auth() == ip_engines::AuthMode::Subscription {
         check_subscription(role, engine, data_dir, r).await;
     }
@@ -513,6 +535,7 @@ async fn check_subscription(role: &str, engine: &ip_engines::EngineConfig, data_
 async fn check_engine_binary(
     role: &str,
     engine: &ip_engines::EngineConfig,
+    jail: &ip_tools::EngineJail,
     present: &(dyn Fn(&str) -> Option<String> + Sync),
     r: &mut Report,
 ) {
@@ -524,16 +547,17 @@ async fn check_engine_binary(
         r.push(Status::Fail, item, format!("环境变量 {var} 没有设置"));
         return;
     }
-    // 和真正派活时一样不带 harness 的环境变量（里面有模型和渠道的密钥），只给 PATH 和 HOME。
-    let mut run = tokio::process::Command::new(command);
-    run.arg("--version")
-        .env_clear()
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
-    for var in ["PATH", "HOME"] {
-        if let Some(value) = std::env::var_os(var) {
-            run.env(var, value);
-        }
+    // 和真正派活时一样不带 harness 的环境变量（里面有模型和渠道的密钥），只给 PATH 和 HOME；
+    // 也和派活时一样包在外层沙箱里（D-73），引擎装在被藏起来的目录里时这里就能发现。
+    let dir = std::env::temp_dir().join(format!("ip-check-engine-{}", std::process::id()));
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        r.push(Status::Fail, item, format!("创建临时目录 {} 失败：{e}", dir.display()));
+        return;
+    }
+    let mut run = jail.command(command, &dir, &[]);
+    run.arg("--version").stdin(std::process::Stdio::null());
+    if let Some(value) = std::env::var_os("HOME") {
+        run.env("HOME", value);
     }
     let run = run.output();
     match tokio::time::timeout(Duration::from_secs(20), run).await {
@@ -554,6 +578,77 @@ async fn check_engine_binary(
         Ok(Err(e)) => r.push(Status::Fail, item, format!("找不到或运行不了 {}：{e}", command)),
         Err(_) => r.push(Status::Fail, item, format!("{} --version 超过 20 秒没有返回", command)),
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 外部引擎的外层沙箱（D-73）：能不能起，引擎自己的沙箱在里面能不能起。返回派活时用的那个，给后面核对引擎用。
+async fn check_engine_jail(config: &Config, r: &mut Report) -> ip_tools::EngineJail {
+    const ITEM: &str = "外部引擎沙箱";
+    if config.engines.is_empty() {
+        return ip_tools::EngineJail::None;
+    }
+    if !crate::sandbox_setup::wants_engine_jail(config) {
+        let detail = match config.sandbox.mode {
+            SandboxMode::Seatbelt => "macOS 上不包外层（Seatbelt 不能嵌套），只靠各引擎自己的沙箱",
+            _ => "没有外层沙箱：引擎进程能读写服务能读写的所有文件，只靠各引擎自己的沙箱",
+        };
+        r.push(Status::Warn, ITEM, detail);
+        return ip_tools::EngineJail::None;
+    }
+    match crate::sandbox_setup::engine_jail(config).await {
+        Ok(jail) => {
+            r.push(
+                Status::Ok,
+                ITEM,
+                "bubblewrap 可用：引擎进程只能写本员工的目录，看不到数据目录里别人的东西和用户目录",
+            );
+            if let Some(problem) = jail.nested_problem() {
+                r.push(
+                    Status::Warn,
+                    ITEM,
+                    format!(
+                        "外层里起不来 bubblewrap（引擎自己的沙箱要用），派活时不包外层、只靠引擎自己的沙箱：{problem}。Ubuntu 24.04 起 bwrap 的 AppArmor 规则可能不许嵌套"
+                    ),
+                );
+                return ip_tools::EngineJail::None;
+            }
+            jail
+        }
+        Err(e) => {
+            r.push(
+                Status::Fail,
+                ITEM,
+                format!("{e}。可以写 sandbox: {{ engines: false }} 关掉外层，只靠引擎自己的沙箱"),
+            );
+            ip_tools::EngineJail::None
+        }
+    }
+}
+
+/// Claude Code 自带的沙箱（D-73）在 Linux 上要 bwrap 和 socat，缺了不报错、照常不进沙箱地执行命令。
+fn check_native_sandbox(role: &str, engine: &ip_engines::EngineConfig, r: &mut Report) {
+    let ip_engines::EngineConfig::ClaudeCode(c) = engine else {
+        return;
+    };
+    if !c.sandbox || c.access != ip_engines::ClaudeCodeAccess::WorkspaceWrite || !cfg!(target_os = "linux") {
+        return;
+    }
+    let missing: Vec<&str> = ["bwrap", "socat"].into_iter().filter(|b| which(b).is_none()).collect();
+    if !missing.is_empty() {
+        r.push(
+            Status::Warn,
+            format!("岗位 {role} 的 Claude Code 沙箱"),
+            format!(
+                "PATH 里找不到 {}，Claude Code 执行命令时不会进它自己的沙箱（如 sudo apt install bubblewrap socat）",
+                missing.join("、")
+            ),
+        );
+    }
+}
+
+fn which(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
 #[cfg(test)]
