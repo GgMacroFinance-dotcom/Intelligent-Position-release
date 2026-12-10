@@ -334,6 +334,7 @@ impl App {
             org_prompt: config.org_prompt.clone(),
             memory: config.memory.clone(),
             team_context: config.team_context.clone(),
+            action_approvals: config.action_approvals.clone(),
             utc_offset_minutes: config.utc_offset_minutes()?,
             ..RuntimeConfig::default()
         };
@@ -409,6 +410,12 @@ impl App {
         };
         let org = effective.org();
         let runtime = Runtime::new(store, models, rc);
+        // 上次进程留下的高危操作卡片：等它的那一轮已经不在了，按拒绝结掉（D-67）。
+        match runtime.expire_stale_actions().await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(n, "上次留下的高危操作卡片已按拒绝结掉"),
+            Err(e) => tracing::warn!(error = %e, "没能结掉上次留下的高危操作卡片"),
+        }
         for role in &org.roles {
             runtime.add_role(role.clone());
         }

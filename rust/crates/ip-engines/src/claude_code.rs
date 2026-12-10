@@ -5,6 +5,8 @@
 //! `--bare --restricted` 不读工作目录和用户目录里的设置、钩子、插件，文件工具只能动工作目录；
 //! `--permission-mode acceptEdits` 自动接受工作目录里的改动；要人批准的一律拒绝（`--permission-prompts none`）；
 //! 配置里 `allowed_tools` 的规则（`--allowedTools`）由部署的人预先放行。
+//! 岗位在 `action_approvals` 里配了先问人的操作时（D-67），要人批准的改交给 `/mcp` 上的权限提示工具
+//! （`--permission-prompt-tool mcp__ip__approve_action`）：对上规则的发卡片等人选，对不上的照旧拒绝。
 //!
 //! 能跑命令时（`access: workspace-write`）再用 `--settings` 打开 Claude Code 自带的沙箱（D-73，`sandbox: false` 关掉）：
 //! `Bash` 执行的命令在 macOS 上进 Seatbelt、在 Linux 上进 bubblewrap，只能写工作目录，只能连 `allowed_domains` 里的域名。
@@ -22,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use ip_core::Body;
 use ip_models::{Price, Usage};
+use ip_runtime::action_approval::PROMPT_TOOL;
 use ip_runtime::engine::{BoxFuture, Engine, McpGrant, TurnContext, TurnReport};
 use ip_tools::EngineJail;
 use serde::Deserialize;
@@ -188,7 +191,9 @@ impl ClaudeCodeEngine {
     }
 
     /// 一轮的命令行参数。新消息从标准输入传，系统提示词放在 `prompt_file` 里。
-    fn args(&self, session: Option<&str>, prompt_file: &Path, mcp: Option<&McpGrant>) -> Vec<String> {
+    /// `ask_human` 为真时（岗位配了先问人的操作，D-67），Claude Code 原本要人批准的操作交给 `/mcp` 上的
+    /// 权限提示工具发卡片，而不是一律拒绝；没有 MCP 入口时照旧拒绝。
+    fn args(&self, session: Option<&str>, prompt_file: &Path, mcp: Option<&McpGrant>, ask_human: bool) -> Vec<String> {
         let mut a: Vec<String> = vec!["-p".into()];
         // `--bare` 只认 API key；用订阅时不加，靠 `--restricted` 和环境变量（见 `run`）挡住设置、钩子、CLAUDE.md。
         if matches!(self.auth, Auth::ApiKey(_)) {
@@ -202,8 +207,18 @@ impl ClaudeCodeEngine {
                 "--verbose",
                 "--permission-mode",
                 "acceptEdits",
-                "--permission-prompts",
-                "none",
+            ]
+            .map(String::from),
+        );
+        if ask_human && mcp.is_some() {
+            a.push("--permission-prompt-tool".into());
+            a.push(format!("mcp__{MCP_NAME}__{PROMPT_TOOL}"));
+        } else {
+            a.push("--permission-prompts".into());
+            a.push("none".into());
+        }
+        a.extend(
+            [
                 "--tools",
                 self.config.access.tools(),
                 // 只用这里给的 MCP 服务器，不读工作目录里的 .mcp.json。
@@ -298,12 +313,17 @@ impl ClaudeCodeEngine {
         }
 
         let mut cmd = process::command(&self.jail, &self.config.command, workspace, &[&home, &config_dir]);
-        cmd.args(self.args(ctx.session, &prompt_file, ctx.mcp.as_ref()))
-            .env("HOME", &home)
-            .env("CLAUDE_CONFIG_DIR", &config_dir)
-            // 不自动升级，不发遥测和错误报告。
-            .env("DISABLE_AUTOUPDATER", "1")
-            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+        cmd.args(self.args(
+            ctx.session,
+            &prompt_file,
+            ctx.mcp.as_ref(),
+            ctx.approval_prompt.is_some(),
+        ))
+        .env("HOME", &home)
+        .env("CLAUDE_CONFIG_DIR", &config_dir)
+        // 不自动升级，不发遥测和错误报告。
+        .env("DISABLE_AUTOUPDATER", "1")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         match &self.auth {
             Auth::ApiKey(Some(key)) => {
                 cmd.env("ANTHROPIC_API_KEY", key);
@@ -320,6 +340,13 @@ impl ClaudeCodeEngine {
         }
         if let Some(grant) = &ctx.mcp {
             cmd.env("IP_MCP_TOKEN", &grant.token);
+        }
+        // 权限提示工具要等人选，MCP 工具调用的时限放到等人的时限再加一分钟，免得 Claude Code 先放弃。
+        if let Some(wait) = ctx.approval_prompt {
+            cmd.env(
+                "MCP_TOOL_TIMEOUT",
+                (wait + Duration::from_secs(60)).as_millis().to_string(),
+            );
         }
         let mut report = process::drive(&KIND, cmd, ctx.input.to_string(), started, timeout, &ctx).await;
         // `usage` 只算这一次进程，直接计费；会话累计值（存进引擎会话表）在上一轮的基础上往上加。
@@ -578,7 +605,7 @@ mod tests {
             }),
             "/tmp/ip-engines",
         );
-        let line = e.args(None, Path::new("/p"), None).join(" ");
+        let line = e.args(None, Path::new("/p"), None, false).join(" ");
         assert!(
             line.starts_with("-p --restricted --output-format stream-json") && !line.contains("--bare"),
             "{line}"
@@ -601,7 +628,7 @@ mod tests {
             url: "http://127.0.0.1:7878/mcp".into(),
             token: "ipt_secret".into(),
         };
-        let first = e.args(None, Path::new("/h/prompts/t1.md"), Some(&grant));
+        let first = e.args(None, Path::new("/h/prompts/t1.md"), Some(&grant), false);
         let line = first.join(" ");
         assert!(
             line.starts_with(
@@ -625,7 +652,9 @@ mod tests {
             "Bearer ${IP_MCP_TOKEN}"
         );
 
-        let again = e.args(Some("sess-1"), Path::new("/h/prompts/t1.md"), None).join(" ");
+        let again = e
+            .args(Some("sess-1"), Path::new("/h/prompts/t1.md"), None, false)
+            .join(" ");
         assert!(
             again.ends_with("--allowedTools Bash(cargo test:*) --resume sess-1"),
             "{again}"
@@ -640,8 +669,27 @@ mod tests {
             Auth::ApiKey(None),
             "/tmp",
         );
-        let line = read_only.args(None, Path::new("/p"), None).join(" ");
-        assert!(line.contains("--tools Read --strict-mcp-config"), "只读时只给 Read");
+        assert!(
+            read_only
+                .args(None, Path::new("/p"), None, false)
+                .join(" ")
+                .contains("--tools Read --strict-mcp-config"),
+            "只读时只给 Read"
+        );
+
+        // 岗位配了先问人的操作（D-67）：要人批准的交给权限提示工具，不再一律拒绝；没有 MCP 入口时照旧拒绝。
+        let ask = e.args(None, Path::new("/p"), Some(&grant), true).join(" ");
+        assert!(
+            ask.contains("--permission-mode acceptEdits --permission-prompt-tool mcp__ip__approve_action --tools")
+                && !ask.contains("--permission-prompts"),
+            "{ask}"
+        );
+        let no_mcp = e.args(None, Path::new("/p"), None, true).join(" ");
+        assert!(
+            no_mcp.contains("--permission-prompts none") && !no_mcp.contains("--permission-prompt-tool"),
+            "{no_mcp}"
+        );
+        let line = read_only.args(None, Path::new("/p"), None, false).join(" ");
         assert!(!line.contains("--settings"), "不能跑命令时不用开沙箱：{line}");
     }
 
@@ -652,7 +700,7 @@ mod tests {
             Auth::ApiKey(None),
             "/tmp",
         );
-        let args = e.args(None, Path::new("/p"), None);
+        let args = e.args(None, Path::new("/p"), None, false);
         let settings: Value =
             serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1]).unwrap();
         assert_eq!(
@@ -670,7 +718,7 @@ mod tests {
             "/tmp",
         );
         assert!(
-            !off.args(None, Path::new("/p"), None)
+            !off.args(None, Path::new("/p"), None, false)
                 .contains(&"--settings".to_string())
         );
         for bad in [r#"["a b"]"#, r#"["https://x.com"]"#, r#"["-x"]"#, r#"[""]"#] {

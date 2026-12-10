@@ -772,3 +772,46 @@ async fn t14_concurrent_redeliveries_dispatch_once() {
     let threads = o.app.runtime().store().recent_threads(10).await.unwrap();
     assert_eq!(threads.len(), 1, "只开了一个对话");
 }
+
+/// 高危操作卡片（D-67）等它的那一轮已经不在了（叫停、重启）时再选：不叫员工，只在对话里记一句没有执行。
+#[tokio::test]
+async fn action_card_answered_after_the_turn_ended_only_leaves_a_note() {
+    let o = org(vec![], vec![], 1).await;
+    let thread = ThreadId::new();
+    let card = Approval {
+        id: ip_core::ApprovalId::new(),
+        question: "小宏 要执行 shell，批准吗？".into(),
+        options: ["批准", "拒绝"]
+            .map(|l| ip_core::ApprovalOption {
+                label: l.into(),
+                consequence: String::new(),
+            })
+            .to_vec(),
+        recommended: None,
+        reason: String::new(),
+        subject: ip_core::ApprovalSubject::ActionApproval {
+            agent_id: "macro-1".into(),
+            thread_id: thread.clone(),
+            tool: "shell".into(),
+        },
+        state: ip_core::ApprovalState::Pending,
+        created_at_ms: 0,
+    };
+    o.app.runtime().open_approval(card.clone()).await.unwrap();
+    crate::work::resolve_approval(&o.app, &card.id, ip_core::ACTION_APPROVE, "李四".into(), None)
+        .await
+        .unwrap();
+    let all = o
+        .app
+        .runtime()
+        .store()
+        .thread_messages(&thread, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 1, "{all:?}");
+    let body = format!("{:?}", all[0].body);
+    assert!(
+        body.contains("李四 对「shell」选了「批准」，但等它的那一轮已经结束，这个操作没有执行"),
+        "{body}"
+    );
+}

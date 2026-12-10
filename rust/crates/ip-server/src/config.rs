@@ -69,6 +69,9 @@ pub struct Config {
     /// 团队上下文：哪些岗位接团队上下文系统，各用 `mcp_servers` 里的哪一项（`docs/ip/team-context.md`）。
     #[serde(default)]
     pub team_context: ip_runtime::team::TeamContextConfig,
+    /// 高危操作先问人（`docs/ip/m2-spec.md` D-67）：哪些岗位的哪些操作要人批准才执行，等多久。
+    #[serde(default)]
+    pub action_approvals: ip_runtime::action_approval::ActionApprovalConfig,
     /// 数据源：员工用 `data_catalog`、`data_series` 查数据。
     #[serde(default)]
     pub data_sources: BTreeMap<String, ip_data::SourceConfig>,
@@ -487,6 +490,10 @@ pub enum ConfigError {
     UnknownSemanticEndpoint(String),
     #[error("数据源 `{0}` 限定的岗位 `{1}` 不存在")]
     DataRole(String, String),
+    #[error("action_approvals.roles 里的岗位 `{0}` 不存在")]
+    ActionApprovalRole(String),
+    #[error("{0}")]
+    ActionApproval(String),
     #[error("team_context.roles 里的岗位 `{0}` 不存在")]
     TeamContextRole(String),
     #[error("岗位 `{0}` 的团队上下文用的 MCP 服务器 `{1}` 不在 mcp_servers 里")]
@@ -776,6 +783,10 @@ impl Config {
             }
         }
         self.validate_team_context()?;
+        self.action_approvals.validate().map_err(ConfigError::ActionApproval)?;
+        if let Some(r) = self.action_approvals.roles.keys().find(|r| org.role(r).is_none()) {
+            return Err(ConfigError::ActionApprovalRole(r.to_string()));
+        }
         self.router()?;
         Ok(())
     }
@@ -922,5 +933,40 @@ agents:
         let used: Vec<String> = config.endpoints_in_use().into_iter().collect();
         assert_eq!(used, ["extract", "glm"]);
         assert_eq!(config.required_env(), ["EXTRACT_KEY", "GLM_API_KEY", "IP_TOKEN"]);
+    }
+}
+
+#[cfg(test)]
+mod action_approval_tests {
+    use super::Config;
+
+    fn config(extra: &str) -> Result<Config, String> {
+        Config::from_yaml(&format!(
+            r#"
+endpoints:
+  glm: {{ base_url: "https://glm.example" }}
+memory: {{ enabled: false }}
+roles:
+  - {{ id: ops, description: 运维, model: {{ default: glm/m }} }}
+agents:
+  - {{ id: ops-1, role: ops, name: 小维 }}
+{extra}"#
+        ))
+        .and_then(|c| c.validate().map(|()| c))
+        .map_err(|e| e.to_string())
+    }
+
+    /// 高危操作先问人（D-67）：岗位要存在，规则要写对，时限不能是 0。
+    #[test]
+    fn action_approvals_are_checked() {
+        let ok = config("action_approvals: { timeout_secs: 600, roles: { ops: [\"shell(git push*)\", \"Bash\"] } }")
+            .unwrap();
+        assert_eq!(ok.action_approvals.timeout().as_secs(), 600);
+        let e = config("action_approvals: { roles: { nobody: [shell] } }").unwrap_err();
+        assert!(e.contains("nobody"), "{e}");
+        let e = config("action_approvals: { roles: { ops: [\"shell(rm *\"] } }").unwrap_err();
+        assert!(e.contains("括号"), "{e}");
+        let e = config("action_approvals: { timeout_secs: 0 }").unwrap_err();
+        assert!(e.contains("timeout_secs"), "{e}");
     }
 }

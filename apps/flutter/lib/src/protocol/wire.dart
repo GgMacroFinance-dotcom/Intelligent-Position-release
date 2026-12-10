@@ -389,6 +389,7 @@ sealed class ApprovalSubject {
       'route_message' => ApprovalSubjectRouteMessage.fromJson(j),
       'agent_question' => ApprovalSubjectAgentQuestion.fromJson(j),
       'task_completion' => ApprovalSubjectTaskCompletion.fromJson(j),
+      'action_approval' => ApprovalSubjectActionApproval.fromJson(j),
       'question' => ApprovalSubjectQuestion.fromJson(j),
       _ => ApprovalSubjectUnknown(j),
     };
@@ -466,6 +467,31 @@ final class ApprovalSubjectTaskCompletion extends ApprovalSubject {
     'agent_id': agentId,
     'task_id': taskId,
     'thread_id': ?threadId,
+  };
+}
+
+final class ApprovalSubjectActionApproval extends ApprovalSubject {
+  const ApprovalSubjectActionApproval({required this.agentId, required this.threadId, required this.tool});
+
+  factory ApprovalSubjectActionApproval.fromJson(Map<String, Object?> j) => ApprovalSubjectActionApproval(
+    agentId: j['agent_id'] as String,
+    threadId: j['thread_id'] as String,
+    tool: j['tool'] as String,
+  );
+
+  final AgentId agentId;
+
+  final ThreadId threadId;
+
+  /// 工具名，内置循环里是员工看到的名字（如 `shell`、`mcp__pay__refund`），Claude Code 里是它自己的（如 `Bash`）。
+  final String tool;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'action_approval',
+    'agent_id': agentId,
+    'thread_id': threadId,
+    'tool': tool,
   };
 }
 

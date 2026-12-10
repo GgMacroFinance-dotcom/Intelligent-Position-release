@@ -344,6 +344,20 @@ fn approval_alert(approval: &Approval, now_ms: i64, agent: impl Fn(&AgentId) -> 
                 who.map(|a| a.role),
             )
         }
+        ApprovalSubject::ActionApproval {
+            agent_id,
+            thread_id,
+            tool,
+        } => {
+            let who = agent(agent_id);
+            (
+                AlertKind::Approval,
+                format!("{} 要执行 {tool}，等你批准", name_of(who.as_ref(), agent_id)),
+                preview(&approval.reason),
+                Some(thread_id.clone()),
+                who.map(|a| a.role),
+            )
+        }
         ApprovalSubject::RouteMessage { thread_id, text, .. } => (
             AlertKind::Approval,
             "这条消息该交给谁？".to_string(),
@@ -797,6 +811,27 @@ mod tests {
         assert_eq!((a.kind, a.level), (AlertKind::Approval, AlertLevel::NeedsMe));
         assert_eq!(a.title, "宏观研究员 交了任务，等你验收");
         assert_eq!(a.thread_id.as_ref().map(|t| t.as_str()), Some("tw"));
+
+        // 高危操作等人批准（D-67）：要我处理，正文是要做的操作，点开去员工的对话。
+        let action = Approval {
+            id: "ap3".into(),
+            question: "宏观研究员 要执行 shell，批准吗？".into(),
+            options: vec![],
+            recommended: None,
+            reason: "要做的操作：shell\n参数：git push origin main".into(),
+            subject: ApprovalSubject::ActionApproval {
+                agent_id: "macro-1".into(),
+                thread_id: "t".into(),
+                tool: "shell".into(),
+            },
+            state: ApprovalState::Pending,
+            created_at_ms: 0,
+        };
+        let a = alert(r.observe(&RuntimeEvent::ApprovalChanged { approval: action }, 5, agents));
+        assert_eq!((a.kind, a.level), (AlertKind::Approval, AlertLevel::NeedsMe));
+        assert_eq!(a.title, "宏观研究员 要执行 shell，等你批准");
+        assert!(a.body.contains("git push"), "{}", a.body);
+        assert_eq!(a.thread_id.as_ref().map(|t| t.as_str()), Some("t"));
     }
 
     #[test]

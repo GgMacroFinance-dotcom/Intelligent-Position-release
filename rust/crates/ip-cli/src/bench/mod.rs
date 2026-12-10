@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use clap::{Args, ValueEnum};
 
 mod agents;
+mod approvals;
 mod events;
 mod gate;
 mod notify;
@@ -62,6 +63,8 @@ enum Which {
     Progress,
     /// 模型端点排队：没满时拿位置、还位置的开销，和满了时按重要度放行一位的开销。
     Gate,
+    /// 高危操作先问人：每次工具调用比对岗位规则的开销（D-67）。
+    Approvals,
 }
 
 #[derive(Serialize)]
@@ -107,6 +110,7 @@ pub fn run(args: BenchArgs) -> anyhow::Result<()> {
         Which::Team => team::run(args.check),
         Which::Progress => progress::run(args.check),
         Which::Gate => gate::run(args.check),
+        Which::Approvals => approvals::run(args.check),
     }
 }
 

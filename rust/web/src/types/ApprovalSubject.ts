@@ -12,4 +12,8 @@ export type ApprovalSubject = { "kind": "route_message", message_id: MessageId, 
 /**
  * 负责人做这件事的对话。
  */
-thread_id?: ThreadId, } | { "kind": "question" };
+thread_id?: ThreadId, } | { "kind": "action_approval", agent_id: AgentId, thread_id: ThreadId, 
+/**
+ * 工具名，内置循环里是员工看到的名字（如 `shell`、`mcp__pay__refund`），Claude Code 里是它自己的（如 `Bash`）。
+ */
+tool: string, } | { "kind": "question" };

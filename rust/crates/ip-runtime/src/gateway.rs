@@ -12,7 +12,7 @@ use ip_core::{Agent, AgentId, RoleId, ThreadId};
 use ip_models::ToolSpec;
 use ip_tools::ToolOutput;
 
-use crate::{Runtime, RuntimeError, Shared, memory_tools, plan_tools, sub_agents, work_tools};
+use crate::{Runtime, RuntimeError, Shared, action_approval, memory_tools, plan_tools, sub_agents, work_tools};
 
 /// 一轮结束后令牌还能用多久：引擎收尾时可能还有正在路上的调用。
 pub const TURN_TOKEN_GRACE: Duration = Duration::from_secs(60);
@@ -222,7 +222,12 @@ impl Runtime {
 impl ip_mcp::server::TurnTools for Runtime {
     fn specs(&self, token: &str) -> Option<Vec<ToolSpec>> {
         let (agent, _, tools) = self.granted(token)?;
-        Some(tools.specs(&agent.role))
+        let mut specs = tools.specs(&agent.role);
+        // 配了先问人的岗位多一个权限提示工具，给 Claude Code 的 `--permission-prompt-tool` 用（D-67）。
+        if !self.shared.config.action_approvals.rules_for(&agent.role).is_empty() {
+            specs.push(action_approval::prompt_spec());
+        }
+        Some(specs)
     }
 
     fn call<'a>(
@@ -233,7 +238,19 @@ impl ip_mcp::server::TurnTools for Runtime {
     ) -> ip_mcp::server::BoxFuture<'a, Option<ToolOutput>> {
         Box::pin(async move {
             let (agent, thread, tools) = self.granted(token)?;
-            let out = tools.call(&self.shared, &agent, &thread, name, &arguments).await;
+            let shared = &self.shared;
+            if name == action_approval::PROMPT_TOOL && !shared.config.action_approvals.rules_for(&agent.role).is_empty()
+            {
+                return Some(shared.permission_prompt(&agent, &thread, &arguments).await);
+            }
+            // 外部引擎经 `/mcp` 调的组织工具和 MCP 工具，和内置循环一样先过一遍（D-67）。
+            let args = crate::prompt::arguments_value(&arguments);
+            if let action_approval::Decision::Denied { reason } =
+                shared.check_action(&agent, &thread, name, &args).await
+            {
+                return Some(action_approval::denied(&reason));
+            }
+            let out = tools.call(shared, &agent, &thread, name, &arguments).await;
             Some(out.unwrap_or_else(|| ToolOutput::err(format!("没有工具 {name}，或你的岗位不能用它"))))
         })
     }

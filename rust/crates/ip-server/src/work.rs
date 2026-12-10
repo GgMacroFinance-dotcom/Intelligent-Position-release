@@ -289,6 +289,18 @@ pub async fn resolve_approval(
             review(app, task_id, Some(agent_id), choice == COMPLETION_APPROVE, &by, note).await?;
             return Ok(approval);
         }
+        // 高危操作（D-67）：叫醒停在那里等的一轮，它自己执行或不执行。那一轮已经不在了（叫停、超时、
+        // 重启）时只在对话里记一句，不叫员工：操作没做，要做得重新发起，再问一次人。
+        ApprovalSubject::ActionApproval { thread_id, tool, .. } => {
+            if !rt.answer_action(&approval) {
+                let label = approval.options.get(choice as usize).map_or("", |o| o.label.as_str());
+                let text = format!("{by} 对「{tool}」选了「{label}」，但等它的那一轮已经结束，这个操作没有执行");
+                rt.post_notice(thread_id.clone(), Notice::ApprovalAnswer, text)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            return Ok(approval);
+        }
         ApprovalSubject::Question => return Ok(approval),
     };
     rt.post_notice(thread_id.clone(), Notice::ApprovalAnswer, note)
