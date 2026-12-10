@@ -97,6 +97,62 @@ pub struct Config {
     /// Web Push（`docs/ip/m2-spec.md` D-33）。
     #[serde(default)]
     pub push: PushConfig,
+    /// 总控（`docs/ip/multi-node.md`，D-68）：这台主机让别的主机作为节点连上来，控制台在这里切换节点。
+    #[serde(default)]
+    pub hub: Option<HubConfig>,
+    /// 节点（D-68）：这台主机连到哪个总控。和 `hub` 不能同时写（不做级联）。
+    #[serde(default)]
+    pub node: Option<NodeConfig>,
+}
+
+/// 总控的设置（D-68）。写了这一段（且 `enabled` 不是 false）就打开总控：多出 `POST /node/join` 和 `/node`。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HubConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 节点加入时显示的名字；总控自己作为节点（`local`）时也叫这个。
+    #[serde(default = "default_hub_name")]
+    pub name: String,
+    /// 总控对外的地址（`https://...`），用来拼节点要运行的加入命令。不写时加入命令里的地址要人自己填。
+    #[serde(default)]
+    pub public_url: Option<String>,
+    /// 转发给节点的请求多少秒没回就算超时，默认 30。上传附件固定 120 秒。
+    #[serde(default)]
+    pub call_timeout_secs: Option<u64>,
+}
+
+/// 节点的设置（D-68）。`ip node join` 会写这一段。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeConfig {
+    /// 总控的地址，只接受 https（本机和 `*.ts.net` 也可以用 http）。
+    pub hub_url: String,
+    /// 节点令牌在哪个环境变量里（令牌本身放密钥文件，不写进 ip.yaml）。
+    pub token_env: String,
+    /// 总控转来的请求最多按哪档权限用：`admin`（默认）或 `daily`。设成 `daily` 时，改岗位、记忆、路由规则
+    /// 只能在节点本机做，总控被攻破时损失小一些。
+    #[serde(default = "default_node_scope")]
+    pub max_scope: crate::devices::Scope,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_hub_name() -> String {
+    "总控".into()
+}
+
+fn default_node_scope() -> crate::devices::Scope {
+    crate::devices::Scope::Admin
+}
+
+impl Config {
+    /// 打开了的总控设置。
+    pub fn hub(&self) -> Option<&HubConfig> {
+        self.hub.as_ref().filter(|h| h.enabled)
+    }
 }
 
 /// 部署主人的订阅（D-64）。登录用 `ip subscription login`，凭据由官方 CLI 自己存，不写在这里。
@@ -517,6 +573,16 @@ pub enum ConfigError {
     ChannelAgent(String, String),
     #[error(transparent)]
     Schedule(#[from] crate::schedule::ScheduleError),
+    #[error("hub 和 node 不能同时写：一台主机要么是总控，要么是节点（不做级联）")]
+    HubAndNode,
+    #[error("node.hub_url：{0}")]
+    BadHubUrl(String),
+    #[error("hub.public_url：{0}")]
+    BadHubPublicUrl(String),
+    #[error("hub.name 不能为空，最多 40 个字")]
+    BadHubName,
+    #[error("hub.call_timeout_secs 要在 1 到 600 之间")]
+    BadHubTimeout,
 }
 
 impl Config {
@@ -610,7 +676,7 @@ impl Config {
             .collect()
     }
 
-    /// 启动时必须有值的环境变量：访问令牌，和用到的端点的 API key（见 [`Config::endpoints_in_use`]）。
+    /// 启动时必须有值的环境变量：访问令牌、用到的端点的 API key（见 [`Config::endpoints_in_use`]），以及节点令牌（D-68）。
     pub fn required_env(&self) -> Vec<String> {
         let used = self.endpoints_in_use();
         let keys = self
@@ -618,7 +684,8 @@ impl Config {
             .iter()
             .filter(|(name, _)| used.contains(*name))
             .filter_map(|(_, ep)| ep.api_key_env.clone());
-        let mut out: Vec<String> = self.auth_token_env.iter().cloned().chain(keys).collect();
+        let node = self.node.iter().map(|n| n.token_env.clone());
+        let mut out: Vec<String> = self.auth_token_env.iter().cloned().chain(keys).chain(node).collect();
         out.sort();
         out.dedup();
         out
@@ -763,6 +830,30 @@ impl Config {
             return Err(ConfigError::ActionApprovalRole(r.to_string()));
         }
         self.router()?;
+        self.validate_nodes()?;
+        Ok(())
+    }
+
+    /// 总控和节点的设置（D-68）。
+    fn validate_nodes(&self) -> Result<(), ConfigError> {
+        if self.hub().is_some() && self.node.is_some() {
+            return Err(ConfigError::HubAndNode);
+        }
+        if let Some(hub) = self.hub() {
+            let name = hub.name.trim();
+            if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+                return Err(ConfigError::BadHubName);
+            }
+            if let Some(url) = &hub.public_url {
+                crate::node_wire::base_url(url).map_err(ConfigError::BadHubPublicUrl)?;
+            }
+            if hub.call_timeout_secs.is_some_and(|s| !(1..=600).contains(&s)) {
+                return Err(ConfigError::BadHubTimeout);
+            }
+        }
+        if let Some(node) = &self.node {
+            crate::node_wire::base_url(&node.hub_url).map_err(ConfigError::BadHubUrl)?;
+        }
         Ok(())
     }
 

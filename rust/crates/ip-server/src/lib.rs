@@ -13,9 +13,12 @@ pub mod config;
 mod console;
 pub mod devices;
 pub mod events;
+pub mod hub;
 mod mcp;
 mod memory_admin;
 mod model_slots;
+pub mod node_link;
+pub mod node_wire;
 pub mod notify;
 mod org_admin;
 mod origin;
@@ -61,6 +64,7 @@ pub fn router(app: Option<App>) -> Router {
             .route("/manifest.webmanifest", get(console::manifest))
             .route("/sw.js", get(console::service_worker))
             .merge(mcp::routes(&app))
+            .merge(node_routes(&app))
             .merge(
                 Router::new()
                     .route("/ws", get(ws::handler))
@@ -68,6 +72,18 @@ pub fn router(app: Option<App>) -> Router {
                     .with_state(app),
             ),
         None => base,
+    }
+}
+
+/// 总控的节点入口（D-68）：只在打开了总控时有。
+fn node_routes(app: &App) -> Router {
+    match &app.hub {
+        Some(_) => Router::new()
+            .route("/node/join", axum::routing::post(hub::join))
+            .route("/node", get(hub::node_socket))
+            .route("/node/check", get(hub::check))
+            .with_state(app.clone()),
+        None => Router::new(),
     }
 }
 
@@ -102,6 +118,7 @@ pub async fn serve(addr: SocketAddr, app: Option<App>) -> anyhow::Result<()> {
         app.start_schedules();
         app.start_memory();
         app.start_notifications();
+        app.start_node_link();
     }
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {

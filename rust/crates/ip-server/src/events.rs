@@ -100,6 +100,7 @@ impl EventLog {
         let frame = Utf8Bytes::from(
             ServerFrame::Event {
                 seq,
+                node: None,
                 event: Box::new(event),
             }
             .to_json(),
@@ -233,6 +234,7 @@ mod tests {
     fn keeps_within_the_byte_budget() {
         let one = ServerFrame::Event {
             seq: 1,
+            node: None,
             event: Box::new(event(1)),
         }
         .to_json()
