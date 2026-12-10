@@ -69,7 +69,7 @@ pub async fn handler(
     {
         return (StatusCode::UNAUTHORIZED, "需要访问令牌").into_response();
     }
-    let caller = Caller { device };
+    let caller = Caller { device, hub: None };
     let resume = match (q.since, q.epoch) {
         (Some(since), Some(epoch)) => Some(Resume { since, epoch }),
         _ => None,
@@ -77,10 +77,11 @@ pub async fn handler(
     upgrade.on_upgrade(move |socket| session(app, socket, resume, caller))
 }
 
-/// 这个连接是谁：共用令牌（或本机不设令牌）时 `device` 为空。
+/// 这个连接是谁：共用令牌（或本机不设令牌）时 `device` 为空。经总控转来的请求（D-68）`hub` 有值、`device` 为空。
 #[derive(Clone)]
 pub(crate) struct Caller {
     device: Option<Device>,
+    hub: Option<crate::node_wire::HubCaller>,
 }
 
 /// “日常”权限能用的请求（`docs/ip/apps-plan.md` 4.3，backlog F-8）。没列在这里的只给“管理”，
@@ -138,6 +139,8 @@ fn daily_allows(request: &Request) -> bool {
             | Request::PauseAgent { .. }
             | Request::ResumeAgent { .. }
             | Request::ListPausedAgents
+            // 节点列表（D-68）：切换节点要用；加节点、改名、吊销只给管理
+            | Request::ListNodes
     )
 }
 
@@ -148,6 +151,8 @@ async fn session(app: App, mut socket: WebSocket, resume: Option<Resume>, caller
         None => None,
     };
     let mut revoked = app.devices.subscribe_revoked();
+    // 总控上节点上线、下线、要重新拉（D-68）。没打开总控时这一路永远不来。
+    let mut node_frames = app.hub.as_ref().map(|hub| hub.subscribe());
     app.start_notifications();
     let mut alerts = app.notifier.subscribe();
     let log = app.events.clone();
@@ -198,6 +203,12 @@ async fn session(app: App, mut socket: WebSocket, resume: Option<Resume>, caller
                     break;
                 }
             }
+            // 节点的状态变化：丢几条不要紧，控制台重连或下次拉 `list_nodes` 时补上。
+            Some(Ok(frame)) = recv_node_frame(&mut node_frames) => {
+                if socket.send(WsMessage::Text(frame.to_json().into())).await.is_err() {
+                    break;
+                }
+            }
             // 丢几条通知不要紧（Lagged）；发送端跟着 App 一直在，不会关。
             Ok(out) = alerts.recv() => {
                 if let Some(frame) = alert_frame(&app, &caller, &out)
@@ -245,6 +256,16 @@ async fn session(app: App, mut socket: WebSocket, resume: Option<Resume>, caller
     }
 }
 
+/// 收一帧节点状态；没打开总控时一直等着。
+async fn recv_node_frame(
+    rx: &mut Option<broadcast::Receiver<ServerFrame>>,
+) -> Option<Result<ServerFrame, broadcast::error::RecvError>> {
+    match rx {
+        Some(rx) => Some(rx.recv().await),
+        None => std::future::pending().await,
+    }
+}
+
 /// 按这个连接的通知设置筛一条通知；撤通知的一律发。
 fn alert_frame(app: &App, caller: &Caller, out: &crate::notify::Outgoing) -> Option<ServerFrame> {
     match out {
@@ -258,8 +279,9 @@ fn alert_frame(app: &App, caller: &Caller, out: &crate::notify::Outgoing) -> Opt
 }
 
 /// 设备连上的请求，署名换成设备名，忽略自填的 `author`（`docs/ip/apps-plan.md` 4.4）。
-fn sign(mut request: Request, device: Option<&Device>) -> Request {
-    let Some(device) = device else { return request };
+/// 经总控转来的请求（D-68），署名换成总控那边的设备名。
+fn sign(mut request: Request, signer: Option<&str>) -> Request {
+    let Some(signer) = signer else { return request };
     match &mut request {
         Request::Route { author, .. }
         | Request::Send { author, .. }
@@ -269,7 +291,7 @@ fn sign(mut request: Request, device: Option<&Device>) -> Request {
         | Request::UpdateTask { author, .. }
         | Request::StopAgent { author, .. }
         | Request::PauseAgent { author, .. }
-        | Request::ResolveApproval { author, .. } => *author = Some(device.name.clone()),
+        | Request::ResolveApproval { author, .. } => *author = Some(signer.to_string()),
         _ => {}
     }
     request
@@ -334,20 +356,80 @@ async fn handle(app: &App, caller: &Caller, text: &str) -> ServerFrame {
             return ServerFrame::reply(id, Err(format!("请求格式错误：{e}")));
         }
     };
-    ServerFrame::reply(envelope.id, dispatch(app, caller, envelope.request).await)
+    let remote = envelope
+        .node
+        .filter(|n| n != crate::node_wire::LOCAL_NODE && !crate::node_wire::hub_local(&envelope.request));
+    let result = match remote {
+        Some(node) => forward(app, caller, &node, envelope.request).await,
+        None => dispatch(app, caller, envelope.request).await,
+    };
+    ServerFrame::reply(envelope.id, result)
 }
 
-async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value, String> {
-    // 设备的名字和权限按现在的算，连着时改过的下一个请求就生效。吊销和断开之间的请求一律拒绝。
+/// 这个连接现在的设备（名字和权限按现在的算，连着时改过的下一个请求就生效）和权限。
+/// 吊销和断开之间的请求一律拒绝。
+fn current(app: &App, caller: &Caller) -> Result<(Option<Device>, Scope), String> {
+    if let Some(hub) = &caller.hub {
+        return Ok((None, hub.scope));
+    }
     let device = match &caller.device {
         Some(d) => Some(app.devices.current(&d.id).ok_or("这台设备已吊销")?),
         None => None,
     };
     let scope = device.as_ref().map_or(Scope::Admin, |d| d.scope);
+    Ok((device, scope))
+}
+
+const DAILY_DENIED: &str = "这台设备是“日常”权限，做不了这件事；要在“设备”页给它“管理”权限";
+
+/// 总控把请求转给节点（D-68）：先按调用方的权限查一遍、换好署名，节点那边再查一遍。
+async fn forward(app: &App, caller: &Caller, node: &str, request: Request) -> Result<Value, String> {
+    let Some(hub) = &app.hub else {
+        return Err(format!(
+            "这台主机没有打开总控（ip.yaml 的 hub），不能把请求发给节点 {node}"
+        ));
+    };
+    let (device, scope) = current(app, caller)?;
     if scope != Scope::Admin && !daily_allows(&request) {
-        return Err("这台设备是“日常”权限，做不了这件事；要在“设备”页给它“管理”权限".into());
+        return Err(DAILY_DENIED.into());
     }
-    let request = sign(request, device.as_ref());
+    let name = device.as_ref().map(|d| d.name.clone());
+    let request = sign(request, name.as_deref());
+    hub.call(node, crate::node_wire::HubCaller { name, scope }, request)
+        .await
+}
+
+/// 节点执行总控转来的请求（D-68）。权限取总控给的和 `node.max_scope` 里低的那个（节点连接那边已取好）；
+/// 设备、通知、推送和节点管理是总控的事，一律拒绝。
+pub(crate) async fn dispatch_from_hub(
+    app: &App,
+    caller: crate::node_wire::HubCaller,
+    request: Request,
+) -> Result<Value, String> {
+    if crate::node_wire::hub_local(&request) {
+        return Err("设备、通知、推送和节点管理要在总控上做，不转给节点".into());
+    }
+    dispatch(
+        app,
+        &Caller {
+            device: None,
+            hub: Some(caller),
+        },
+        request,
+    )
+    .await
+}
+
+async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value, String> {
+    let (device, scope) = current(app, caller)?;
+    if scope != Scope::Admin && !daily_allows(&request) {
+        return Err(DAILY_DENIED.into());
+    }
+    let signer = match &caller.hub {
+        Some(hub) => hub.name.clone(),
+        None => device.as_ref().map(|d| d.name.clone()),
+    };
+    let request = sign(request, signer.as_deref());
     let rt = &app.runtime;
     let limit = |l: Option<usize>, default: usize| l.unwrap_or(default).clamp(1, MAX_LIMIT);
     let to_json = |v: serde_json::Result<Value>| v.map_err(|e| e.to_string());
@@ -713,6 +795,24 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
         Request::ReadReport { agent_id, path } => {
             to_json(serde_json::to_value(crate::reports::read(app, &agent_id, &path).await?))
         }
+        Request::ListNodes => match &app.hub {
+            Some(hub) => to_json(serde_json::to_value(hub.list(rt.agents().len()).await?)),
+            None => Ok(Value::Array(Vec::new())),
+        },
+        Request::CreateNodeInvite { name, labels } => to_json(serde_json::to_value(
+            hub(app)?
+                .invite(&name, labels.unwrap_or_default(), ip_core::now_ms())
+                .await?,
+        )),
+        Request::RenameNode { node_id, name } => to_json(serde_json::to_value(
+            hub(app)?.rename(&node_id, &name, rt.agents().len()).await?,
+        )),
+        Request::SetNodeLabels { node_id, labels } => to_json(serde_json::to_value(
+            hub(app)?.set_labels(&node_id, labels, rt.agents().len()).await?,
+        )),
+        Request::RevokeNode { node_id } => to_json(serde_json::to_value(
+            hub(app)?.revoke(&node_id, rt.agents().len()).await?,
+        )),
         Request::ResolveApproval {
             approval_id,
             choice,
@@ -727,8 +827,14 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
     }
 }
 
+fn hub(app: &App) -> Result<&crate::hub::Hub, String> {
+    app.hub
+        .as_deref()
+        .ok_or_else(|| "这台主机没有打开总控（ip.yaml 的 hub）".to_string())
+}
+
 /// 比较令牌时不因第一个不同字节提前返回，避免按耗时猜令牌。
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

@@ -52,6 +52,10 @@ pub struct App {
     pub(crate) notifier: Arc<crate::notify::Notifier>,
     /// Web Push 的密钥和订阅（backlog F-10）。
     pub(crate) push: Arc<crate::webpush::WebPush>,
+    /// 总控（D-68）：打开了 `hub:` 时才有。
+    pub(crate) hub: Option<Arc<crate::hub::Hub>>,
+    /// 节点连总控（D-68）：写了 `node:` 时才有，服务启动时（[`App::start_node_link`]）开始连。
+    pub(crate) node_link: Option<Arc<crate::node_link::NodeLink>>,
 }
 
 impl App {
@@ -82,6 +86,29 @@ impl App {
             devices: Arc::new(crate::devices::Devices::new(store.clone())),
             notifier: Arc::new(crate::notify::Notifier::new(store.clone())),
             push: Arc::new(crate::webpush::WebPush::new(store, None)),
+            hub: None,
+            node_link: None,
+        }
+    }
+
+    /// 打开总控（D-68）。测试和嵌入使用；按配置启动时由 [`App::from_config`] 打开。
+    #[must_use]
+    pub fn with_hub(mut self, hub: crate::hub::Hub) -> Self {
+        self.hub = Some(Arc::new(hub));
+        self
+    }
+
+    /// 作为节点连到总控（D-68）。还要调用 [`App::start_node_link`] 才会开始连。
+    #[must_use]
+    pub fn with_node_link(mut self, link: crate::node_link::NodeLink) -> Self {
+        self.node_link = Some(Arc::new(link));
+        self
+    }
+
+    /// 写了 `node:` 时开始连总控，服务关闭时停下。
+    pub fn start_node_link(&self) {
+        if let Some(link) = &self.node_link {
+            crate::node_link::spawn(self.clone(), link.clone());
         }
     }
 
@@ -478,6 +505,19 @@ impl App {
             app.channels.lock().await.push(handle);
         }
         crate::schedule::load_last(&app).await;
+        // 多节点（D-68）：总控读节点表；节点读令牌，服务启动后再连总控。
+        if let Some(hub) = config.hub() {
+            let hub = crate::hub::Hub::new(app.runtime.store().clone(), hub);
+            hub.load().await.map_err(anyhow::Error::msg).context("读节点表")?;
+            app.hub = Some(Arc::new(hub));
+        }
+        if let Some(node) = &config.node {
+            let token = env(&node.token_env).with_context(|| "node.token_env 指定的节点令牌")?;
+            app.node_link = Some(Arc::new(crate::node_link::NodeLink {
+                config: node.clone(),
+                token,
+            }));
+        }
         // 组长派的临时小兵（D-59）走在线改组织；运行时关停时放掉这份。
         app.runtime
             .set_sub_agent_host(Some(Arc::new(crate::org_admin::SubAgentHost(app.clone()))));

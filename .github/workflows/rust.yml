@@ -136,3 +136,5 @@ jobs:
         run: ./target/release/ip bench gate --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Action approval rule targets
         run: ./target/release/ip bench approvals --check | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Multi-node hub targets
+        run: ./target/release/ip bench hub --check | tee -a "$GITHUB_STEP_SUMMARY"

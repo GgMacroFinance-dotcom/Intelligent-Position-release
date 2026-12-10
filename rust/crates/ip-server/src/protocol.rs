@@ -17,6 +17,12 @@ pub struct Envelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub id: Option<Value>,
+    /// 发给哪个节点（`docs/ip/m2-spec.md` D-68）。只在打开了总控（`hub:`）的主机上有意义：
+    /// 省略或 `local` 是总控自己，其他值由总控转给那个节点。设备、通知、推送和节点管理的请求总在总控上处理，
+    /// 带了也忽略（`node_wire::hub_local`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub node: Option<String>,
     #[serde(flatten)]
     pub request: Request,
 }
@@ -436,6 +442,21 @@ pub enum Request {
     /// 回复 `ModelEndpoint[]`（D-53）：ip.yaml 里配的模型端点和能填的模型，新建 Bot、改岗位的表单从这里挑。
     /// 只读；不带端点地址、读 API key 的环境变量名和 key 本身。管理权限。
     ListModelSlots,
+    /// 回复 `NodeInfo[]`（D-68）：总控自己（`local`，排第一）和加入过的节点。没打开总控时是空列表。日常权限也能看。
+    ListNodes,
+    /// 回复 `NodeInvite`（D-68，管理权限）：生成一个 10 分钟内有效、只能用一次的加入码。
+    CreateNodeInvite {
+        name: String,
+        #[serde(default)]
+        #[ts(optional)]
+        labels: Option<Vec<String>>,
+    },
+    /// 回复 `NodeInfo[]`（管理权限）：改名后的节点列表。
+    RenameNode { node_id: String, name: String },
+    /// 回复 `NodeInfo[]`（管理权限）：整份换掉一个节点的标签。
+    SetNodeLabels { node_id: String, labels: Vec<String> },
+    /// 回复 `NodeInfo[]`（管理权限）：吊销一个节点，它的连接立即断开，令牌作废。
+    RevokeNode { node_id: String },
 }
 
 /// `list_model_slots` 的一项：一个模型端点（D-53）。
@@ -645,6 +666,10 @@ pub enum ServerFrame {
         /// 事件序号，从 1 起、连续，每次启动重新编号。
         #[ts(type = "number")]
         seq: u64,
+        /// 哪个节点的事件（D-68）：总控转来的节点事件才有，总控自己的和单台主机的没有。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        node: Option<String>,
         event: Box<RuntimeEvent>,
     },
     /// 本连接跳过了 `skipped` 个事件，留着的事件里也补不上；客户端应重新拉取。不知道跳过几个时为 0。
@@ -656,6 +681,14 @@ pub enum ServerFrame {
     Alert { alert: crate::notify::Alert },
     /// 撤掉这个标签的通知：审批卡在别处处理过了，或者受阻的任务又动起来了。
     Dismiss { tag: String },
+    /// 一个节点上线、下线、改名、改标签或被吊销（D-68）。不编号，断开期间的不补发，重连后重新拉 `list_nodes`。
+    /// 吊销时 `removed` 为 true。
+    NodeChanged {
+        node: crate::node_wire::NodeInfo,
+        removed: bool,
+    },
+    /// 这个节点断开期间的事件总控没收全（D-68）：客户端要重新拉这个节点的列表。
+    NodeResync { node: String },
 }
 
 impl ServerFrame {

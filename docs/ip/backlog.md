@@ -67,6 +67,7 @@
 | D-6 | 存储层改用 PostgreSQL：代码已做完，剩 mobius 生产主机迁移 | 等人，见 [#132](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/132) |
 | D-16 | 第十一个岗位“公司法务”：合同审查意见、解除劳动合同的补偿和风险、起诉金额和诉讼时效核对，初稿供法务负责人定稿、不对外（[JD 调研](corporate-counsel-jd-research.md)，240 份）。冒烟评测 `evals/counsel-smoke.yaml` 3 题和判分先定好、在手写答案上校准过，岗位说明 `corporate-counsel`（员工小法）已写；`glm-5.4` 六遍：前四遍 2/3、2/3、1/3、1/3，之后判分认了乘法算式、材料补了 E06 出生年月（前四遍重算 3/3、2/3、2/3、2/3），再跑两遍 2/3、2/3，判分再认引号里换行的 CSV 后第 5 遍重算 3/3（第 6 遍条号写成 7.1），约 2.29 美元（[记录](evals/2026-12-08-counsel-smoke/README.md)）；还差完整链路和写进主页 | 进行中，见 [#195](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/195) |
 | D-17 | 本机运行环境：装了内核和团队上下文系统的电脑就是运行环境（维护者 2026-12-09 定），`ip local` 初始化、看护、装成后台服务，安装脚本和四个平台的预编译包，规格见 [local-runtime.md](local-runtime.md)；还差真 Mac、真 systemd、第一次发版和真实模型对话 | 进行中，见 [#206](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/206) |
+| D-18 | 多节点控制面板：多台云 Linux 接同一个控制台，一台打开总控、其余作为节点主动连上来，规格见 [multi-node.md](multi-node.md)；第 1 步（注册和转发）做完，只在一台机器上用假模型测过，第 2 到 5 步没做 | 进行中，见 [#216](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/216) |
 
 ## E. 已知的小问题
 
