@@ -12,7 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+# ip bench hub 在本进程里起总控，控制台用 WebSocket 连它。
+axum.workspace = true
 clap.workspace = true
+futures-util.workspace = true
 ip-core.workspace = true
 ip-data.workspace = true
 ip-mcp.workspace = true
@@ -32,6 +35,7 @@ serde.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tokio-tungstenite.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true

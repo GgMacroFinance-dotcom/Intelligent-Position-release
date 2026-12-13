@@ -1273,7 +1273,9 @@ name = "ip-cli"
 version = "0.8.0"
 dependencies = [
  "anyhow",
+ "axum",
  "clap",
+ "futures-util",
  "ip-core",
  "ip-data",
  "ip-engines",
@@ -1291,6 +1293,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
  "uuid",

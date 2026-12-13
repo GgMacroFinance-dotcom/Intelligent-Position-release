@@ -79,4 +79,4 @@ name: string, data_base64: string,
 /**
  * 上传的人；设备连上时换成设备名。
  */
-author?: string, } | { "type": "read_attachment", attachment_id: AttachmentId, } | { "type": "delete_attachment", attachment_id: AttachmentId, author?: string, } | { "type": "list_model_slots" };
+author?: string, } | { "type": "read_attachment", attachment_id: AttachmentId, } | { "type": "delete_attachment", attachment_id: AttachmentId, author?: string, } | { "type": "list_model_slots" } | { "type": "list_nodes" } | { "type": "create_node_invite", name: string, labels?: Array<string>, } | { "type": "rename_node", node_id: string, name: string, } | { "type": "set_node_labels", node_id: string, labels: Array<string>, } | { "type": "revoke_node", node_id: string, };

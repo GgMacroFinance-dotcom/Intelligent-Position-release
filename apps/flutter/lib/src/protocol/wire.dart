@@ -1592,6 +1592,134 @@ final class NewPairing {
   Map<String, Object?> toJson() => {'code': code, 'name': name, 'expires_ms': expiresMs, 'link': ?link, 'qr': ?qr};
 }
 
+/// 控制台“节点”页看到的一个节点。
+final class NodeInfo {
+  const NodeInfo({
+    required this.id,
+    required this.name,
+    required this.labels,
+    required this.state,
+    required this.isHub,
+    required this.joinedAtMs,
+    required this.lastSeenMs,
+    this.version,
+    this.hostname,
+    this.agents,
+  });
+
+  factory NodeInfo.fromJson(Map<String, Object?> j) => NodeInfo(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    labels: [for (final x in j['labels'] as List<Object?>) x as String],
+    state: NodeState.fromJson(j['state']),
+    isHub: j['is_hub'] as bool,
+    joinedAtMs: j['joined_at_ms'] as num,
+    lastSeenMs: j['last_seen_ms'] as num,
+    version: j['version'] == null ? null : j['version'] as String,
+    hostname: j['hostname'] == null ? null : j['hostname'] as String,
+    agents: j['agents'] == null ? null : j['agents'] as num,
+  );
+
+  /// `local` 是总控自己，其他是 `node_` 开头的 id。
+  final String id;
+
+  final String name;
+
+  /// 人打的标签，如 `region=北京`、`gpu`。
+  final List<String> labels;
+
+  final NodeState state;
+
+  /// 是不是总控自己。
+  final bool isHub;
+
+  final num joinedAtMs;
+
+  /// 最后一次连着的时间；正连着时是现在。
+  final num lastSeenMs;
+
+  /// 节点在 `node_hello` 里报的程序版本；没连上过时没有。
+  final String? version;
+
+  /// 节点的主机名；没连上过时没有。
+  final String? hostname;
+
+  /// 节点上的员工数（`node_hello` 时报的）；没连上过时没有。
+  final num? agents;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'labels': labels,
+    'state': state.toJson(),
+    'is_hub': isHub,
+    'joined_at_ms': joinedAtMs,
+    'last_seen_ms': lastSeenMs,
+    'version': ?version,
+    'hostname': ?hostname,
+    'agents': ?agents,
+  };
+}
+
+/// `create_node_invite` 的回复：加入码只在这里出现一次。
+final class NodeInvite {
+  const NodeInvite({
+    required this.code,
+    required this.name,
+    required this.labels,
+    required this.expiresMs,
+    this.command,
+  });
+
+  factory NodeInvite.fromJson(Map<String, Object?> j) => NodeInvite(
+    code: j['code'] as String,
+    name: j['name'] as String,
+    labels: [for (final x in j['labels'] as List<Object?>) x as String],
+    expiresMs: j['expires_ms'] as num,
+    command: j['command'] == null ? null : j['command'] as String,
+  );
+
+  /// `ipj_` 开头的加入码。
+  final String code;
+
+  /// 加入后节点叫什么。
+  final String name;
+
+  final List<String> labels;
+
+  final num expiresMs;
+
+  /// 在节点主机上运行的命令；总控配了 `hub.public_url` 时才有。
+  final String? command;
+
+  Map<String, Object?> toJson() => {
+    'code': code,
+    'name': name,
+    'labels': labels,
+    'expires_ms': expiresMs,
+    'command': ?command,
+  };
+}
+
+/// 节点的状态。
+enum NodeState {
+  online('online'),
+  offline('offline'),
+  incompatible('incompatible'),
+
+  /// 这个版本还不认识的值（主机比 App 新）。
+  unknown('');
+
+  const NodeState(this.wire);
+
+  /// JSON 里的写法。
+  final String wire;
+
+  static NodeState fromJson(Object? v) => values.firstWhere((e) => e != unknown && e.wire == v, orElse: () => unknown);
+
+  String toJson() => wire;
+}
+
 /// 系统消息的类型。
 enum Notice {
   taskBrief('task_brief'),
@@ -1977,6 +2105,11 @@ sealed class Request {
       'read_attachment' => RequestReadAttachment.fromJson(j),
       'delete_attachment' => RequestDeleteAttachment.fromJson(j),
       'list_model_slots' => RequestListModelSlots.fromJson(j),
+      'list_nodes' => RequestListNodes.fromJson(j),
+      'create_node_invite' => RequestCreateNodeInvite.fromJson(j),
+      'rename_node' => RequestRenameNode.fromJson(j),
+      'set_node_labels' => RequestSetNodeLabels.fromJson(j),
+      'revoke_node' => RequestRevokeNode.fromJson(j),
       _ => RequestUnknown(j),
     };
   }
@@ -3063,6 +3196,72 @@ final class RequestListModelSlots extends Request {
   Map<String, Object?> toJson() => {'type': 'list_model_slots'};
 }
 
+final class RequestListNodes extends Request {
+  const RequestListNodes();
+
+  factory RequestListNodes.fromJson(Map<String, Object?> j) => const RequestListNodes();
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'list_nodes'};
+}
+
+final class RequestCreateNodeInvite extends Request {
+  const RequestCreateNodeInvite({required this.name, this.labels});
+
+  factory RequestCreateNodeInvite.fromJson(Map<String, Object?> j) => RequestCreateNodeInvite(
+    name: j['name'] as String,
+    labels: j['labels'] == null ? null : [for (final x in j['labels'] as List<Object?>) x as String],
+  );
+
+  final String name;
+
+  final List<String>? labels;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'create_node_invite', 'name': name, 'labels': ?labels};
+}
+
+final class RequestRenameNode extends Request {
+  const RequestRenameNode({required this.nodeId, required this.name});
+
+  factory RequestRenameNode.fromJson(Map<String, Object?> j) =>
+      RequestRenameNode(nodeId: j['node_id'] as String, name: j['name'] as String);
+
+  final String nodeId;
+
+  final String name;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'rename_node', 'node_id': nodeId, 'name': name};
+}
+
+final class RequestSetNodeLabels extends Request {
+  const RequestSetNodeLabels({required this.nodeId, required this.labels});
+
+  factory RequestSetNodeLabels.fromJson(Map<String, Object?> j) => RequestSetNodeLabels(
+    nodeId: j['node_id'] as String,
+    labels: [for (final x in j['labels'] as List<Object?>) x as String],
+  );
+
+  final String nodeId;
+
+  final List<String> labels;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'set_node_labels', 'node_id': nodeId, 'labels': labels};
+}
+
+final class RequestRevokeNode extends Request {
+  const RequestRevokeNode({required this.nodeId});
+
+  factory RequestRevokeNode.fromJson(Map<String, Object?> j) => RequestRevokeNode(nodeId: j['node_id'] as String);
+
+  final String nodeId;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'revoke_node', 'node_id': nodeId};
+}
+
 /// 这个版本还不认识的Request（主机比 App 新），原样留着。
 final class RequestUnknown extends Request {
   const RequestUnknown(this.json);
@@ -3871,6 +4070,8 @@ sealed class ServerFrame {
       'lagged' => ServerFrameLagged.fromJson(j),
       'alert' => ServerFrameAlert.fromJson(j),
       'dismiss' => ServerFrameDismiss.fromJson(j),
+      'node_changed' => ServerFrameNodeChanged.fromJson(j),
+      'node_resync' => ServerFrameNodeResync.fromJson(j),
       _ => ServerFrameUnknown(j),
     };
   }
@@ -3933,18 +4134,24 @@ final class ServerFrameReply extends ServerFrame {
 }
 
 final class ServerFrameEvent extends ServerFrame {
-  const ServerFrameEvent({required this.seq, required this.event});
+  const ServerFrameEvent({required this.seq, this.node, required this.event});
 
-  factory ServerFrameEvent.fromJson(Map<String, Object?> j) =>
-      ServerFrameEvent(seq: j['seq'] as num, event: RuntimeEvent.fromJson(j['event'] as Map<String, Object?>));
+  factory ServerFrameEvent.fromJson(Map<String, Object?> j) => ServerFrameEvent(
+    seq: j['seq'] as num,
+    node: j['node'] == null ? null : j['node'] as String,
+    event: RuntimeEvent.fromJson(j['event'] as Map<String, Object?>),
+  );
 
   /// 事件序号，从 1 起、连续，每次启动重新编号。
   final num seq;
 
+  /// 哪个节点的事件（D-68）：总控转来的节点事件才有，总控自己的和单台主机的没有。
+  final String? node;
+
   final RuntimeEvent event;
 
   @override
-  Map<String, Object?> toJson() => {'type': 'event', 'seq': seq, 'event': event.toJson()};
+  Map<String, Object?> toJson() => {'type': 'event', 'seq': seq, 'node': ?node, 'event': event.toJson()};
 }
 
 final class ServerFrameLagged extends ServerFrame {
@@ -3979,6 +4186,31 @@ final class ServerFrameDismiss extends ServerFrame {
 
   @override
   Map<String, Object?> toJson() => {'type': 'dismiss', 'tag': tag};
+}
+
+final class ServerFrameNodeChanged extends ServerFrame {
+  const ServerFrameNodeChanged({required this.node, required this.removed});
+
+  factory ServerFrameNodeChanged.fromJson(Map<String, Object?> j) =>
+      ServerFrameNodeChanged(node: NodeInfo.fromJson(j['node'] as Map<String, Object?>), removed: j['removed'] as bool);
+
+  final NodeInfo node;
+
+  final bool removed;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'node_changed', 'node': node.toJson(), 'removed': removed};
+}
+
+final class ServerFrameNodeResync extends ServerFrame {
+  const ServerFrameNodeResync({required this.node});
+
+  factory ServerFrameNodeResync.fromJson(Map<String, Object?> j) => ServerFrameNodeResync(node: j['node'] as String);
+
+  final String node;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'node_resync', 'node': node};
 }
 
 /// 这个版本还不认识的ServerFrame（主机比 App 新），原样留着。

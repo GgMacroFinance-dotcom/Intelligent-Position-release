@@ -29,6 +29,9 @@ sealed class ServerFrame {
     w.ServerFrameLagged f => LaggedFrame(skipped: f.skipped.toInt()),
     w.ServerFrameAlert f => AlertFrame(Alert.fromWire(f.alert)),
     w.ServerFrameDismiss f => DismissFrame(f.tag),
+    // 多节点的帧（m2-spec D-68）只有连总控时才有。App 这一版还不认节点，当作认不出的帧忽略；
+    // 节点切换在多节点第 4 步做。
+    w.ServerFrameNodeChanged() || w.ServerFrameNodeResync() => UnknownFrame('${j['type']}'),
     w.ServerFrameUnknown() => UnknownFrame('${j['type']}'),
   };
 }

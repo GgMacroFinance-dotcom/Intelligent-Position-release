@@ -14,7 +14,7 @@
 | 类别 | 路径 |
 | --- | --- |
 | 工具和沙箱 | `crates/ip-tools/` |
-| 令牌与鉴权 | `crates/ip-server/src/ws.rs`、`crates/ip-server/src/origin.rs`、`crates/ip-server/src/mcp.rs`、`crates/ip-runtime/src/gateway.rs`，以及 `crates/ip-server/src/app.rs`、`config.rs` 里读密钥和校验令牌的部分；Flutter App 配对、存令牌、带令牌连主机的 `apps/flutter/lib/src/pairing.dart`、`storage.dart`、`host.dart`、`protocol/client.dart` |
+| 令牌与鉴权 | `crates/ip-server/src/ws.rs`、`crates/ip-server/src/origin.rs`、`crates/ip-server/src/mcp.rs`、`crates/ip-runtime/src/gateway.rs`、`crates/ip-server/src/hub/`（节点表、加入码、节点令牌、转发）、`crates/ip-server/src/node_link.rs`（节点连总控、带节点令牌）、`crates/ip-server/src/node_wire.rs`，以及 `crates/ip-server/src/app.rs`、`config.rs` 里读密钥和校验令牌的部分；Flutter App 配对、存令牌、带令牌连主机的 `apps/flutter/lib/src/pairing.dart`、`storage.dart`、`host.dart`、`protocol/client.dart` |
 | MCP | `crates/ip-mcp/` |
 | 本机运行环境 | `crates/ip-cli/src/local/`（生成数据库密码和令牌、写密钥文件、起 PostgreSQL 和 tcms）、`deploy/local/install.sh`（下载并校验安装包）、`.github/workflows/runtime-release.yml` |
 | 外部渠道 | `crates/ip-connectors/`、`crates/ip-server/src/channels.rs` |
