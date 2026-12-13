@@ -689,7 +689,7 @@ engines:
 - 每次调用的参数：
   - `exec --json --skip-git-repo-check`，工作目录不一定是 git 仓库
   - `--cd <workspace>`、`--sandbox <sandbox>`
-  - `-c approval_policy="never"`
+  - `-c approval_policy="never"`（岗位写了 `codex.shell(…)` 先问人的规则时不用 `codex exec`，改走 `codex app-server`，见 D-67）
   - `-m <model>`（配置了模型时）
   - `-c mcp_servers.ip.url="<地址>"`、`-c mcp_servers.ip.bearer_token_env_var="IP_MCP_TOKEN"`（有 `/mcp` 时）
   - `-c sandbox_workspace_write.network_access=true`（`network` 为 true 时）
@@ -1095,14 +1095,21 @@ Seatbelt 不能嵌套：外层包了 `sandbox-exec`，Codex 的 `--sandbox`、Cl
   - 内置循环：每次工具调用（工作目录工具、组织工具、数据工具、MCP 工具）执行前；
   - 外部引擎经 `/mcp` 调组织工具和 MCP 工具时（Codex、Claude Code、Antigravity 都一样）；
   - Antigravity 自己的操作（2026-12-13，backlog E-20）：`session/request_permission` 先按 D-65 的权限规则答，规则拒绝的照旧拒绝、不问人；规则放行的，工具名记成 `antigravity.<ACP 的 kind>`（`antigravity.execute`、`antigravity.edit`、`antigravity.fetch` 等，和记进对话的名字一样）再比对 `action_approvals`。参数是工具调用的 `rawInput`；它没有 `command`、`path` 这类主要参数时补上第一个涉及的路径（工作目录里的写成相对路径），所以 `antigravity.execute(git push*)`、`antigravity.edit(deploy/*)` 都能写。对上的先把攒着的回复写进对话，再发卡片等人：批准选“允许一次”，拒绝、超时选“拒绝一次”，原因记进这一轮的提醒。等人时 `agy` 也在等这个回复，这一轮的时限（`turn_timeout_secs`）照算。引擎在进程内经 `TurnContext::actions`（`ActionGate`）问，不走 `/mcp`。
+  - Codex 自己的命令（2026-12-13，backlog E-20）：岗位规则里有 `codex.shell(<命令前缀>*)` 时，这个岗位的 Codex 不用 `codex exec`，改用 `codex app-server`（逐行 JSON-RPC，`initialize` → `initialized` → `thread/start` 或 `thread/resume` → `turn/start`，等 `turn/completed`）：
+    - 规则换成 Codex 自己的命令规则，每轮写进员工的 `$CODEX_HOME/rules/ip-action-approvals.rules`（`prefix_rule(pattern = ["git", "push"], decision = "prompt")`），没有规则时删掉这个文件；
+    - 审批策略 `-c approval_policy={granular={rules=true,sandbox_approval=false,mcp_elicitations=false,request_permissions=false,skill_approval=false}}`：只有对上规则的命令来要批准；要放宽沙箱的照旧直接拒绝，不问人（和 `never` 一样）；
+    - 收到 `item/commandExecution/requestApproval` 就发卡片，工具名 `codex.shell`，参数是 Codex 拆出的那条命令（`commandActions` 只有一条时用它，如 `git push origin main`，不然用完整的 `/bin/bash -lc '…'`）。批准回 `accept`，命令照样在 Codex 的沙箱里跑；拒绝、超时回 `decline`，这条命令记成“没有执行”，这一轮接着做。改文件的审批（按上面的策略不会来）一律 `decline`；
+    - 只能按命令前缀（按空白分的词）问：`codex.shell(git push*)` 管以 `git push` 开头的命令。不带括号（所有命令都问）、`*` 不在最后、`codex.edit(…)`（工作目录里改文件 Codex 不来要批准）启动时拒绝；
+    - 只支持用 API key 的岗位：用订阅时所有员工共用主人的 `CODEX_HOME`，规则文件会被别的岗位的 Codex 读到，`codex exec` 下对上规则的命令会被拒掉，所以启动时拒绝。stdio 的 app-server 不认 `CODEX_API_KEY`，用 API key 时加一个从这个环境变量读 key 的提供方（`-c model_provider="ip_openai"`、`model_providers.ip_openai={…,base_url="https://api.openai.com/v1",wire_api="responses",env_key="CODEX_API_KEY"}`），不调登录接口、不把 key 写进文件；会话记录的提供方因此和 `codex exec` 的不同，引擎会话种类记成 `codex:approvals`，不续接 `codex exec` 的旧会话（换执行方的交接摘要照 D-66）；
+    - 输出：`item/completed` 的 `agentMessage`、`commandExecution`、`fileChange`、`mcpToolCall` 照 D-24 的写法记进对话；用量取 `thread/tokenUsage/updated` 的 `total`（会话累计，和 `codex exec` 一样做差）；`turn/completed` 的 `status` 不是 `completed` 就算失败。app-server 一轮结束后不会自己退出，整组终止。
   - Claude Code 自己原本要人批准的操作：配了规则的岗位不再加 `--permission-prompts none`，改加 `--permission-prompt-tool mcp__ip__approve_action`，再设 `MCP_TOOL_TIMEOUT` 为时限加一分钟。`/mcp` 上的 `approve_action` 只给配了规则的岗位列出，参数 `{tool_name, input, tool_use_id?}`；对上规则的发卡片等人，回 `{"behavior":"allow","updatedInput":<原参数>}` 或 `{"behavior":"deny","message":…}`；对不上的照旧拒绝，不发卡片。`--allowedTools` 放行的、`acceptEdits` 自动接受的不会来问。
 - **通知和渠道**：算“要我处理”（`approval`），标题“<员工> 要执行 <工具>，等你批准”，正文是 `reason` 的预览（照常脱敏），点开去员工的对话；选定后撤掉。外部渠道按 `thread_id` 沿派活关系找绑定的会话，和员工提问的卡片一样发出去。进度表把它算成员工在等人（和员工提问一样，`question`）。App 把它和员工提问放在一起（红灯）。
 - **基准**：`ip bench approvals`：一个岗位 20 条规则，每次工具调用取规则加比对（没对上时）的中位数，上限 20 微秒，进 CI。
 - **没做的**：
-  - Codex 自己的命令：`codex exec` 下没人能答它的审批，`approval_policy` 还是 `never`，靠它的沙箱（D-21）。要做得换成 Codex 的 app-server 协议，见 backlog E-20（[#214](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/214)）。
+  - 用订阅的 Codex 自己的命令、Codex 改文件（见上）。没写 `codex.shell(…)` 规则的 Codex 岗位照旧用 `codex exec`、`approval_policy="never"`。
   - 卡片只批准这一次，没有“以后都批准”。
   - 进程重启后不能接着那一轮做：那一轮已经没了，操作没执行。
-- **测试**（都在假模型、假主机上，没有用真的 Claude Code 跑过 `--permission-prompt-tool`，也没有用真的 `agy` 跑过）：内置循环的 `shell` 对上规则时停住、人没选时命令没跑，批准后跑、拒绝后不跑、1 秒超时按拒绝结掉卡片；没对上的不发卡片；经 `/mcp` 的 `approve_action` 批准回 allow 并带回原参数、对不上规则回 deny 不发卡片；经 `/mcp` 调 `create_task` 被拒绝时不建任务；没配规则的岗位没有 `approve_action`；启动时只结掉这类卡片；那一轮不在了再选只记一句；通知标题；配置校验；Claude Code 的参数；假 `agy` 的 `git push` 对上 `antigravity.execute(git push*)` 时批准、拒绝、2 秒超时各一轮，`ls` 不发卡片。Claude Code 权限提示工具的参数和回复格式照官方文档（`code.claude.com/docs/en/agent-sdk/user-input`、CLI 参考的 `--permission-prompt-tool`）写，没在真的 Claude Code 上核对过。
+- **测试**（都在假模型、假主机上，没有用真的 Claude Code 跑过 `--permission-prompt-tool`，也没有用真的 `agy` 跑过）：内置循环的 `shell` 对上规则时停住、人没选时命令没跑，批准后跑、拒绝后不跑、1 秒超时按拒绝结掉卡片；没对上的不发卡片；经 `/mcp` 的 `approve_action` 批准回 allow 并带回原参数、对不上规则回 deny 不发卡片；经 `/mcp` 调 `create_task` 被拒绝时不建任务；没配规则的岗位没有 `approve_action`；启动时只结掉这类卡片；那一轮不在了再选只记一句；通知标题；配置校验；Claude Code 的参数；假 `agy` 的 `git push` 对上 `antigravity.execute(git push*)` 时批准、拒绝、2 秒超时各一轮，`ls` 不发卡片；假 `codex app-server` 的 `git push` 对上 `codex.shell(git push*)` 时批准、拒绝（同一对话续接 thread）、超时各一轮，核对参数、规则文件、API key 的提供方、会话种类；Codex 规则的配置校验。另有一个默认不跑的测试 `real_codex_command_approvals_ask_a_human`：真的 codex-cli 0.177.4 连本机的假模型接口（不调真模型），`touch approved.txt` 对上 `codex.shell(touch*)`，拒绝时文件没建、批准时建了，2026-12-13 跑通过；用 API key 的提供方没连过真的 OpenAI。Claude Code 权限提示工具的参数和回复格式照官方文档（`code.claude.com/docs/en/agent-sdk/user-input`、CLI 参考的 `--permission-prompt-tool`）写，没在真的 Claude Code 上核对过。
 
 ## 7. 待定问题
 
@@ -1861,9 +1868,9 @@ Seatbelt 不能嵌套：外层包了 `sandbox-exec`，Codex 的 `--sandbox`、Cl
 | 2026-11-29 | v0.50 | 新增 D-62（提议，backlog F-23 ④ 第三步）：`resource_contention` 多两种：`rate_limited`（端点 429 时员工等着重试，`retrying`；模型客户端新的流事件 `RateLimited`）和 `budget_downgrade`（预算紧张这一轮退回默认模型，`downgraded`）；App 显示。D-55 的“还没做”跟着改。只在假模型、假主机上测过 |
 | 2026-11-30 | v0.51 | D-59 补一条：`spawn_sub_agent` 的说明和派成功后的结果叫组长派完就结束这一轮、不要查进度或等着（真模型评测发现组长派完会用 `list_tasks`、`list_dir`、`sleep` 等着）；`ip eval` 加 `first_turn_no_tools` 检查。改之后用 `gpt-6-luna` 跑过，见 `docs/ip/evals/2026-11-30-sub-agent-turn-end/` |
 | 2026-12-08 | v0.53 | 新增 D-64（提议，backlog E-17）：引擎写 `auth: subscription` 时用部署主人在主机上经 `ip subscription login` 用官方 CLI 登录的订阅，ip 不经手凭据；Claude Code 不加 `--bare`；订阅只为主人工作（`subscriptions.owner_ids`，顺着派活链查发起人）；`Engine` 加 `session_kind`、`owners`。只用假 CLI 测过 |
-| 2026-12-08 | v0.54 | 新增 D-65（提议，backlog E-18）：`kind: antigravity`，ip 当 ACP 客户端调官方 `agy acp`，只用部署主人的订阅；权限请求按工作目录和 `access` 答；`ip subscription login|status|logout antigravity`。只用假 `agy` 测过 |
+| 2026-12-08 | v0.54 | 新增 D-65（提议，backlog E-18）：`kind: antigravity`，ip 当 ACP 客户端调官方 `agy acp`，只用部署主人的订阅；权限请求按工作目录和 `access` 答；`ip subscription login|status|logout antigravity`。只用假 `agy` 测过。同一版还管到 Codex 自己的命令：岗位写了 `codex.shell(<前缀>*)` 时改走 `codex app-server`，规则写成 Codex 的命令规则、审批策略 granular，审批请求发卡片；只支持 API key（用自定义提供方读 `CODEX_API_KEY`），会话种类 `codex:approvals`。真 codex-cli 0.177.4 连假模型接口跑通过 |
 | 2026-12-09 | v0.55 | 新增 D-66（提议，backlog E-19）：换了引擎、或两轮引擎之间有内置循环做过事时，引擎这一轮的输入前面放一份按对话记录整理的交接摘要（计划、改过的文件、测试和检查、最近的工具步骤、压缩摘要），员工之前的回复按先后放进对话记录；同一引擎续接自己的会话不交。`TurnContext::input` 的说明补一句。只用假引擎测过 |
 | 2026-12-09 | v0.56 | 新增 D-67（提议，backlog E-20）：高危操作先问人。ip.yaml `action_approvals`（按岗位的工具规则、时限）；`ApprovalSubject` 加 `action_approval`；对上规则时这一轮停住发卡片，批准才执行，拒绝、超时不执行；管内置循环、经 `/mcp` 的调用、Claude Code 的权限提示（`--permission-prompt-tool mcp__ip__approve_action`）；`ip bench approvals`。只在假模型、假主机上测过 |
 | 2026-12-09 | v0.57 | 新增 D-73（提议，backlog E-23）：Linux 上外部引擎进程包一层 bubblewrap（`sandbox.engines`、`sandbox.engine_read_paths`）；macOS 上内置 shell 用 `sandbox-exec`（`sandbox.mode: seatbelt`，`ip local init` 在 Mac 上写它）；Claude Code 打开自带的沙箱（`sandbox`、`allowed_domains`）；Q-04 的结论跟着改。v0.55、v0.56 留给同时在做的几个 PR。外层只在 CI 上用真 bwrap 测过，没用真引擎在外层里跑过 |
 | 2026-12-10 | v0.58 | 新增 D-68（提议，backlog D-18）：多节点。`ip.yaml` 的 `hub:`、`node:`；加入码、节点令牌、`POST /node/join`、`GET /node/check`、`/node` 协议（`node_hello`、`welcome`、`call`、`result`、事件、`lagged`）；`/ws` 请求外层加可选的 `node`，新请求 `list_nodes`、`create_node_invite`、`rename_node`、`set_node_labels`、`revoke_node`，事件帧加 `node`，新帧 `node_changed`、`node_resync`，新类型 `NodeInfo`、`NodeInvite`、`NodeState`；`ip node`、`ip bench hub`。规格见 multi-node.md。只在一台机器上用假模型、假节点测过 |
-| 2026-12-13 | v0.60 | D-67 管到 Antigravity 自己的操作（backlog E-20 第一步，[#214](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/214)）：`session/request_permission` 规则放行后再比对 `action_approvals`（`antigravity.<kind>`），对上的发卡片等人；引擎接口 `TurnContext` 加 `actions`（`ActionGate`），ACP 客户端的 `on_request` 改成异步。只用假 `agy` 测过 |
+| 2026-12-13 | v0.60 | D-67 管到 Antigravity 自己的操作（backlog E-20 第一步，[#214](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/214)）：`session/request_permission` 规则放行后再比对 `action_approvals`（`antigravity.<kind>`），对上的发卡片等人；引擎接口 `TurnContext` 加 `actions`（`ActionGate`），ACP 客户端的 `on_request` 改成异步。只用假 `agy` 测过。同一版还管到 Codex 自己的命令：岗位写了 `codex.shell(<前缀>*)` 时改走 `codex app-server`，规则写成 Codex 的命令规则、审批策略 granular，审批请求发卡片；只支持 API key（用自定义提供方读 `CODEX_API_KEY`），会话种类 `codex:approvals`。真 codex-cli 0.177.4 连假模型接口跑通过 |

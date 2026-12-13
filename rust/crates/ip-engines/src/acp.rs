@@ -3,6 +3,9 @@
 //!
 //! ip 在这里是“客户端”（相当于编辑器），子进程是 ACP 的“智能体”。智能体会在一次请求还没回复时
 //! 反过来发通知（`session/update`）和请求（`session/request_permission` 等），由 [`Client`] 处理。
+//!
+//! Codex 的 app-server（`codex app-server`）也是逐行的 JSON-RPC 2.0，只是线上不要求 `"jsonrpc"` 字段
+//! （带上也认，2026-12-13 用 codex-cli 0.177.4 核对过），所以 [`Conn`] 两边共用。
 
 use std::fmt;
 
@@ -44,6 +47,10 @@ pub(crate) trait Client: Send {
     fn on_request<'a>(&'a mut self, method: &'a str, params: &'a Value) -> BoxFuture<'a, Result<Value, RpcError>>;
     /// 智能体的通知（主要是 `session/update`）。
     fn on_notification<'a>(&'a mut self, method: &'a str, params: &'a Value) -> BoxFuture<'a, ()>;
+    /// [`Conn::serve`] 该不该停：等的那件事有没有结束。
+    fn done(&self) -> bool {
+        false
+    }
 }
 
 /// 一条 ACP 连接。
@@ -87,54 +94,75 @@ impl Conn {
         self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
             .await?;
         loop {
-            let line = match self.lines.next_line().await {
-                Ok(Some(line)) => line,
-                Ok(None) => return Err(RpcError::Io(format!("智能体在回复 {method} 之前退出了"))),
-                Err(e) => return Err(RpcError::Io(format!("读智能体的输出失败：{e}"))),
-            };
-            let Ok(message) = serde_json::from_str::<Value>(line.trim()) else {
-                if !line.trim().is_empty() {
-                    tracing::debug!(line, "ACP 智能体输出了非 JSON 的一行");
-                }
-                continue;
-            };
-            let incoming_method = message.get("method").and_then(Value::as_str);
-            let params = message.get("params").cloned().unwrap_or(Value::Null);
-            match (message.get("id"), incoming_method) {
-                // 智能体发来的请求：一定要回，不然它会一直等。
-                (Some(rid), Some(m)) => {
-                    let reply = match client.on_request(m, &params).await {
-                        Ok(result) => json!({"jsonrpc": "2.0", "id": rid, "result": result}),
-                        Err(RpcError::Remote { code, message }) => {
-                            json!({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}})
-                        }
-                        Err(RpcError::Io(message)) => {
-                            json!({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": message}})
-                        }
-                    };
-                    self.write(&reply).await?;
-                }
-                (None, Some(m)) => client.on_notification(m, &params).await,
-                (Some(rid), None) if rid.as_u64() == Some(id) => {
-                    if let Some(error) = message.get("error") {
-                        return Err(RpcError::Remote {
-                            code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                            message: error
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .unwrap_or("未知错误")
-                                .to_string(),
-                        });
-                    }
-                    return Ok(message.get("result").cloned().unwrap_or(Value::Null));
-                }
-                _ => tracing::debug!(line, "忽略 ACP 消息"),
+            if let Some(reply) = self.next(Some(id), method, client).await? {
+                return reply;
             }
         }
     }
 
-    /// 发一个通知（不等回复），比如 `session/cancel`。
-    #[allow(dead_code)]
+    /// 不发请求，只处理对方发来的消息，直到 `client.done()`（Codex app-server 的一轮：`turn/start` 马上回复，
+    /// 之后靠通知推进，`turn/completed` 才算完）。
+    pub(crate) async fn serve(&mut self, what: &str, client: &mut dyn Client) -> Result<(), RpcError> {
+        while !client.done() {
+            self.next(None, what, client).await?;
+        }
+        Ok(())
+    }
+
+    /// 读一条消息并处理：请求交给 `client` 答，通知交给 `client` 记；是 `waiting` 那个请求的回复时返回它。
+    async fn next(
+        &mut self,
+        waiting: Option<u64>,
+        what: &str,
+        client: &mut dyn Client,
+    ) -> Result<Option<Result<Value, RpcError>>, RpcError> {
+        let line = match self.lines.next_line().await {
+            Ok(Some(line)) => line,
+            Ok(None) => return Err(RpcError::Io(format!("智能体在 {what} 结束之前退出了"))),
+            Err(e) => return Err(RpcError::Io(format!("读智能体的输出失败：{e}"))),
+        };
+        let Ok(message) = serde_json::from_str::<Value>(line.trim()) else {
+            if !line.trim().is_empty() {
+                tracing::debug!(line, "智能体输出了非 JSON 的一行");
+            }
+            return Ok(None);
+        };
+        let incoming_method = message.get("method").and_then(Value::as_str);
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        match (message.get("id"), incoming_method) {
+            // 智能体发来的请求：一定要回，不然它会一直等。
+            (Some(rid), Some(m)) => {
+                let reply = match client.on_request(m, &params).await {
+                    Ok(result) => json!({"jsonrpc": "2.0", "id": rid, "result": result}),
+                    Err(RpcError::Remote { code, message }) => {
+                        json!({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}})
+                    }
+                    Err(RpcError::Io(message)) => {
+                        json!({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": message}})
+                    }
+                };
+                self.write(&reply).await?;
+            }
+            (None, Some(m)) => client.on_notification(m, &params).await,
+            (Some(rid), None) if waiting.is_some() && rid.as_u64() == waiting => {
+                if let Some(error) = message.get("error") {
+                    return Ok(Some(Err(RpcError::Remote {
+                        code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
+                        message: error
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("未知错误")
+                            .to_string(),
+                    })));
+                }
+                return Ok(Some(Ok(message.get("result").cloned().unwrap_or(Value::Null))));
+            }
+            _ => tracing::debug!(line, "忽略 JSON-RPC 消息"),
+        }
+        Ok(None)
+    }
+
+    /// 发一个通知（不等回复），比如 Codex app-server 的 `initialized`。
     pub(crate) async fn notify(&mut self, method: &str, params: Value) -> Result<(), RpcError> {
         self.write(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
             .await

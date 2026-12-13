@@ -1,6 +1,7 @@
 //! Codex 引擎（`docs/ip/m2-spec.md` D-21、D-22、D-24）。
 //!
 //! 用部署主人的 ChatGPT 订阅时（`auth: subscription`，D-64），`CODEX_HOME` 指向订阅目录，不给 API key。
+//! 岗位要 Codex 的某些命令先问人时（D-67，backlog E-20）改走 `codex app-server`，见 [`crate::codex_app`]。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
+use crate::codex_app;
 use crate::process::{self, Action, clip};
 use crate::subscription::{self as sub, Auth, AuthMode, CliKind};
 
@@ -104,6 +106,8 @@ pub struct CodexEngine {
     /// 引擎进程的外层沙箱（D-73）。
     jail: EngineJail,
     slots: Semaphore,
+    /// 要先问人的命令前缀（D-67，backlog E-20）。不空时走 `codex app-server`。
+    prompts: Vec<Vec<String>>,
 }
 
 impl CodexEngine {
@@ -121,7 +125,45 @@ impl CodexEngine {
             home_root: home_root.into(),
             jail,
             slots,
+            prompts: vec![],
         })
+    }
+
+    /// 同 [`Self::jailed`]，`rules` 是这个岗位在 `action_approvals` 里的规则（D-67）：里面有 `codex.shell(…)` 时
+    /// 这些命令先问人，改走 `codex app-server`。规则写得 Codex 做不到、或用订阅时回错（见 [`codex_app::shell_prefixes`]）。
+    pub fn asking(
+        config: CodexConfig,
+        auth: Auth,
+        home_root: impl Into<PathBuf>,
+        jail: EngineJail,
+        rules: &[String],
+    ) -> Result<Arc<Self>, String> {
+        let prompts = check_rules(config.auth, rules)?;
+        let slots = Semaphore::new(config.concurrency());
+        Ok(Arc::new(Self {
+            config,
+            auth,
+            home_root: home_root.into(),
+            jail,
+            slots,
+            prompts,
+        }))
+    }
+
+    /// `codex app-server` 的参数（先问人时用）。模型、工作目录、沙箱在 `thread/start` 里给。
+    fn app_args(&self, mcp: Option<&McpGrant>) -> Vec<String> {
+        let mut a: Vec<String> = vec!["app-server".into(), "-c".into(), codex_app::APPROVAL_POLICY.into()];
+        if self.config.network {
+            a.push("-c".into());
+            a.push("sandbox_workspace_write.network_access=true".into());
+        }
+        if let Some(grant) = mcp {
+            a.extend(mcp_args(grant));
+        }
+        if matches!(self.auth, Auth::ApiKey(Some(_))) {
+            a.extend(codex_app::api_provider_args());
+        }
+        a
     }
 
     /// 一轮的命令行参数。提示词从标准输入传（最后的 `-`）。
@@ -142,16 +184,7 @@ impl CodexEngine {
             a.push("sandbox_workspace_write.network_access=true".into());
         }
         if let Some(grant) = mcp {
-            a.push("-c".into());
-            a.push(format!("mcp_servers.{MCP_NAME}.url={}", toml_string(&grant.url)));
-            a.push("-c".into());
-            a.push(format!(r#"mcp_servers.{MCP_NAME}.bearer_token_env_var="IP_MCP_TOKEN""#));
-            // codex-cli 0.169.0 默认要人批准 MCP 工具调用；approval_policy 是 never 时就直接拒掉，
-            // 员工没法用 update_task 交回任务。组织工具已经由本轮令牌限定范围，这里一律放行。
-            a.push("-c".into());
-            a.push(format!(
-                r#"mcp_servers.{MCP_NAME}.default_tools_approval_mode="approve""#
-            ));
+            a.extend(mcp_args(grant));
         }
         if let Some(id) = session {
             a.push("resume".into());
@@ -191,17 +224,40 @@ impl CodexEngine {
             Some(_) => ctx.input.to_string(),
         };
 
+        // 订阅目录是主人的，不动它；用 API key 时每个员工自己的 CODEX_HOME 里按配置写或删规则文件。
+        if matches!(self.auth, Auth::ApiKey(_))
+            && let Err(e) = codex_app::write_rules(&codex_home, &self.prompts)
+        {
+            return fail(e);
+        }
         let mut cmd = process::command(&self.jail, &self.config.command, workspace, &[&home, &codex_home]);
-        cmd.args(self.args(ctx.session, workspace, ctx.mcp.as_ref()))
-            .env("HOME", &home)
-            .env("CODEX_HOME", &codex_home);
+        if self.prompts.is_empty() {
+            cmd.args(self.args(ctx.session, workspace, ctx.mcp.as_ref()));
+        } else {
+            cmd.args(self.app_args(ctx.mcp.as_ref()));
+        }
+        cmd.env("HOME", &home).env("CODEX_HOME", &codex_home);
         if let Auth::ApiKey(Some(key)) = &self.auth {
             cmd.env("CODEX_API_KEY", key);
         }
         if let Some(grant) = &ctx.mcp {
             cmd.env("IP_MCP_TOKEN", &grant.token);
         }
-        let mut report = process::drive(&KIND, cmd, prompt, started, timeout, &ctx).await;
+        let mut report = if self.prompts.is_empty() {
+            process::drive(&KIND, cmd, prompt, started, timeout, &ctx).await
+        } else {
+            codex_app::drive(
+                cmd,
+                &ctx,
+                workspace,
+                self.config.sandbox.flag(),
+                self.config.model.as_deref(),
+                prompt,
+                started,
+                timeout,
+            )
+            .await
+        };
         // 续接的会话里，`turn.completed` 报的是整个会话的累计用量（2026-11-14 用 codex-cli 0.169.0 核对过），
         // 只有减掉以前几轮的才是这一轮的。没续接、或者 Codex 另开了会话时，基线是 0。
         let resumed = ctx.session.is_some() && report.session_id.as_deref().is_none_or(|id| Some(id) == ctx.session);
@@ -232,6 +288,8 @@ impl Engine for CodexEngine {
 
     fn session_kind(&self) -> &str {
         match self.auth {
+            // app-server 用自定义的模型提供方，和 `codex exec` 的会话不能互相续接。
+            Auth::ApiKey(_) if !self.prompts.is_empty() => "codex:approvals",
             Auth::ApiKey(_) => "codex",
             Auth::Subscription(_) => "codex:subscription",
         }
@@ -243,6 +301,33 @@ impl Engine for CodexEngine {
             Auth::Subscription(s) => Some(&s.owners),
         }
     }
+}
+
+/// 组织工具的 MCP 服务器（`-c` 的三项）。
+fn mcp_args(grant: &McpGrant) -> Vec<String> {
+    vec![
+        "-c".into(),
+        format!("mcp_servers.{MCP_NAME}.url={}", toml_string(&grant.url)),
+        "-c".into(),
+        format!(r#"mcp_servers.{MCP_NAME}.bearer_token_env_var="IP_MCP_TOKEN""#),
+        // codex-cli 0.169.0 默认要人批准 MCP 工具调用；approval_policy 是 never 时就直接拒掉，
+        // 员工没法用 update_task 交回任务。组织工具已经由本轮令牌限定范围，这里一律放行。
+        "-c".into(),
+        format!(r#"mcp_servers.{MCP_NAME}.default_tools_approval_mode="approve""#),
+    ]
+}
+
+/// 一个用 Codex 的岗位的 `action_approvals` 规则能不能做到（D-67，backlog E-20），能的话回要先问人的命令前缀。
+/// 启动时校验配置也用它。
+pub fn check_rules(auth: AuthMode, rules: &[String]) -> Result<Vec<Vec<String>>, String> {
+    let prompts = codex_app::shell_prefixes(rules)?;
+    if !prompts.is_empty() && auth == AuthMode::Subscription {
+        return Err(
+            "用订阅的 Codex 还不能先问人：所有员工共用部署主人的 CODEX_HOME，命令规则会被别的岗位读到。改用 API key，或去掉 codex.shell(…) 规则"
+                .into(),
+        );
+    }
+    Ok(prompts)
 }
 
 /// TOML 字符串字面量（`-c key=value` 的值按 TOML 解析）。
@@ -412,7 +497,7 @@ fn item(item: &Value) -> Vec<Action> {
 }
 
 /// MCP 调用结果里的文字内容。
-fn mcp_text(result: Option<&Value>) -> String {
+pub(crate) fn mcp_text(result: Option<&Value>) -> String {
     let Some(r) = result else { return String::new() };
     let texts: Vec<&str> = r
         .get("content")

@@ -1442,6 +1442,313 @@ async fn antigravity_permission_requests_ask_a_human() {
     );
 }
 
+/// 假的 `codex app-server`：说 app-server 的 JSON-RPC（逐行，不带 `jsonrpc` 也认），把参数、环境变量、规则文件、
+/// 收到的消息记下来。每轮跑一条 `git push origin main`，先发 `item/commandExecution/requestApproval`，按回答记成
+/// 执行或拒绝；消息格式照 codex-cli 0.177.4 的真实输出（2026-12-13）。
+const FAKE_CODEX_APP: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+d = "__DIR__"
+n = int(open(f"{d}/calls").read()) + 1 if os.path.exists(f"{d}/calls") else 1
+open(f"{d}/calls", "w").write(str(n))
+open(f"{d}/args.{n}", "w").write("\n".join(sys.argv[1:]) + "\n")
+open(f"{d}/env.{n}", "w").write("".join(f"{k}={v}\n" for k, v in os.environ.items()))
+rules = os.path.join(os.environ.get("CODEX_HOME", ""), "rules", "ip-action-approvals.rules")
+open(f"{d}/rules.{n}", "w").write(open(rules).read() if os.path.exists(rules) else "")
+log = open(f"{d}/rpc.{n}", "w")
+def send(m):
+    sys.stdout.write(json.dumps(m, ensure_ascii=False) + "\n"); sys.stdout.flush()
+def recv():
+    line = sys.stdin.readline()
+    if not line: sys.exit(0)
+    m = json.loads(line); log.write(json.dumps(m, ensure_ascii=False) + "\n"); log.flush(); return m
+def note(method, params):
+    send({"method": method, "params": params})
+tid = "thr-1"
+while True:
+    m = recv()
+    method, mid, p = m.get("method"), m.get("id"), m.get("params", {})
+    if method == "initialize":
+        send({"id": mid, "result": {"userAgent": "fake", "codexHome": os.environ.get("CODEX_HOME"), "platformFamily": "unix", "platformOs": "linux"}})
+    elif method in ("thread/start", "thread/resume"):
+        send({"id": mid, "result": {"thread": {"id": p.get("threadId", tid), "sessionId": tid}}})
+    elif method == "turn/start":
+        turn = f"turn-{n}"
+        send({"id": mid, "result": {"turn": {"id": turn, "status": "inProgress", "items": []}}})
+        note("item/completed", {"threadId": tid, "turnId": turn, "item": {"type": "agentMessage", "id": "m1", "text": "我来发版"}})
+        cmd = "/bin/bash -lc 'git push origin main'"
+        acts = [{"type": "unknown", "command": "git push origin main"}]
+        note("item/started", {"threadId": tid, "turnId": turn, "item": {"type": "commandExecution", "id": "call_1", "command": cmd, "status": "inProgress", "commandActions": acts}})
+        send({"id": 900 + n, "method": "item/commandExecution/requestApproval", "params": {"kind": "command", "threadId": tid, "turnId": turn, "itemId": "call_1", "startedAtMs": 0, "reason": "`" + cmd + "` requires approval by policy", "command": cmd, "cwd": os.getcwd(), "commandActions": acts, "availableDecisions": ["accept", "cancel"]}})
+        decision = recv()["result"]["decision"]
+        open(f"{d}/decision.{n}", "w").write(decision)
+        if decision == "accept":
+            item = {"type": "commandExecution", "id": "call_1", "command": cmd, "status": "completed", "commandActions": acts, "aggregatedOutput": "Everything up-to-date\n", "exitCode": 0}
+        else:
+            item = {"type": "commandExecution", "id": "call_1", "command": cmd, "status": "declined", "commandActions": acts, "aggregatedOutput": None, "exitCode": None}
+        note("item/completed", {"threadId": tid, "turnId": turn, "item": item})
+        total = {"totalTokens": 150 * n, "inputTokens": 100 * n, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 50 * n, "reasoningOutputTokens": 0}
+        note("thread/tokenUsage/updated", {"threadId": tid, "turnId": turn, "tokenUsage": {"total": total, "last": total}})
+        note("item/completed", {"threadId": tid, "turnId": turn, "item": {"type": "agentMessage", "id": "m2", "text": "做完了"}})
+        note("turn/completed", {"threadId": tid, "turn": {"id": turn, "status": "completed", "error": None, "items": []}})
+"#;
+
+/// Codex 自己的命令也先问人（D-67，backlog E-20）：岗位写了 `codex.shell(git push*)` 时改走 `codex app-server`，
+/// 规则写进员工的 `CODEX_HOME/rules`，审批策略是 granular；Codex 来要批准时发卡片，批准回 accept、拒绝和超时回 decline；
+/// 用 API key 时改成从环境变量读 key 的自定义提供方；第二轮在同一个对话里续接 thread，用量按累计值做差。
+#[tokio::test]
+async fn codex_command_approvals_ask_a_human() {
+    let f = fixture_approving(
+        "codex",
+        &["codex.shell(git push*)", "mcp__pay__*"],
+        Some(2),
+        |bin, home_root| {
+            std::fs::write(
+                bin,
+                FAKE_CODEX_APP.replace("__DIR__", &bin.parent().unwrap().display().to_string()),
+            )
+            .unwrap();
+            let config: ip_engines::CodexConfig = serde_json::from_value(serde_json::json!({
+                "command": bin.display().to_string(),
+                "model": "codex-test",
+                "price": {"input": 1.0, "output": 2.0},
+            }))
+            .unwrap();
+            ip_engines::CodexEngine::asking(
+                config,
+                ip_engines::Auth::ApiKey(Some("sk-test".into())),
+                home_root,
+                ip_tools::EngineJail::None,
+                &["codex.shell(git push*)".into(), "mcp__pay__*".into()],
+            )
+            .unwrap()
+        },
+    )
+    .await;
+    let rt = f.runtime();
+    let mut rx = rt.subscribe();
+
+    // 第一轮：批准。
+    let thread = ThreadId::new();
+    rt.send(&"ops-1".into(), thread.clone(), human(), "发版").await.unwrap();
+    let (end, cards) = turn_answering(&f, &mut rx, &[Some(ip_core::ACTION_APPROVE)]).await;
+    let messages = rt.store().thread_messages(&thread, None, 50).await.unwrap();
+    assert!(
+        matches!(end, RuntimeEvent::TurnFinished { .. }),
+        "{end:?}\n{messages:?}\nrpc: {}",
+        f.recorded("rpc", 1)
+    );
+    assert_eq!(cards.len(), 1);
+    assert!(
+        matches!(&cards[0].subject, ip_core::ApprovalSubject::ActionApproval { tool, .. } if tool == "codex.shell"),
+        "{:?}",
+        cards[0].subject
+    );
+    assert!(cards[0].reason.contains("git push origin main"), "{}", cards[0].reason);
+    assert_eq!(f.recorded("decision", 1), "accept");
+
+    let args = f.recorded("args", 1);
+    assert!(
+        args.starts_with("app-server\n-c\napproval_policy={granular={rules=true,sandbox_approval=false"),
+        "{args}"
+    );
+    assert!(
+        args.contains("model_provider=\"ip_openai\""),
+        "用 API key 时改用读环境变量的提供方：{args}"
+    );
+    assert!(args.contains("mcp_servers.ip.bearer_token_env_var"), "{args}");
+    let env = f.recorded("env", 1);
+    assert!(env.contains("CODEX_API_KEY=sk-test\n"), "{env}");
+    assert_eq!(
+        f.recorded("rules", 1),
+        "# intelligent-position 按 ip.yaml 的 action_approvals 生成，每轮重写，不要手改。\nprefix_rule(pattern = [\"git\", \"push\"], decision = \"prompt\")\n"
+    );
+    let rpc: Vec<serde_json::Value> = f
+        .recorded("rpc", 1)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(rpc[0]["method"], "initialize");
+    assert_eq!(rpc[1]["method"], "initialized");
+    assert_eq!(rpc[2]["method"], "thread/start");
+    assert_eq!(
+        (rpc[2]["params"]["sandbox"].as_str(), rpc[2]["params"]["model"].as_str()),
+        (Some("workspace-write"), Some("codex-test"))
+    );
+    let prompt = rpc[3]["params"]["input"][0]["text"].as_str().unwrap();
+    assert!(
+        prompt.contains("组织规则：结论先行。") && prompt.contains("发版"),
+        "{prompt}"
+    );
+
+    let bodies: Vec<&Body> = messages
+        .iter()
+        .filter(|m| m.author != human())
+        .map(|m| &m.body)
+        .collect();
+    assert!(
+        matches!(bodies[0], Body::Text { text, .. } if text == "我来发版"),
+        "{bodies:?}"
+    );
+    assert!(
+        matches!(bodies[1], Body::ToolCall { name, input, .. } if name == "codex.shell" && input["command"] == "git push origin main"),
+        "{bodies:?}"
+    );
+    assert!(
+        matches!(bodies[2], Body::ToolResult { ok: true, output, .. } if output.contains("up-to-date")),
+        "{bodies:?}"
+    );
+    assert!(
+        matches!(bodies[3], Body::Text { text, .. } if text == "做完了"),
+        "{bodies:?}"
+    );
+
+    // 第二轮（同一对话）：续接 thread，人拒绝。
+    rt.send(&"ops-1".into(), thread.clone(), human(), "再发一次")
+        .await
+        .unwrap();
+    let (end, cards) = turn_answering(&f, &mut rx, &[Some(ip_core::ACTION_DENY)]).await;
+    assert!(matches!(end, RuntimeEvent::TurnFinished { .. }), "{end:?}");
+    assert_eq!(cards.len(), 1);
+    assert_eq!(f.recorded("decision", 2), "decline");
+    let rpc: Vec<serde_json::Value> = f
+        .recorded("rpc", 2)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(rpc[2]["method"], "thread/resume");
+    assert_eq!(rpc[2]["params"]["threadId"], "thr-1");
+    let messages = rt.store().thread_messages(&thread, None, 50).await.unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|m| matches!(&m.body, Body::ToolResult { ok: false, output, .. } if output.contains("拒绝"))),
+        "拒绝的命令记成没执行"
+    );
+    // 用量：Codex 报的是会话累计值，存下累计 200/100（记账只记差值，同 E-10）。
+    let session = rt
+        .store()
+        .engine_session(&"ops-1".into(), &thread)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.engine, "codex:approvals");
+    assert_eq!((session.used.prompt_tokens, session.used.completion_tokens), (200, 100));
+
+    // 第三轮：没人选，2 秒后按拒绝。
+    rt.send(&"ops-1".into(), ThreadId::new(), human(), "第三次")
+        .await
+        .unwrap();
+    let (end, cards) = turn_answering(&f, &mut rx, &[None]).await;
+    assert!(matches!(end, RuntimeEvent::TurnFinished { .. }), "{end:?}");
+    assert_eq!(cards.len(), 1);
+    assert_eq!(f.recorded("decision", 3), "decline");
+}
+
+/// 假的 OpenAI Responses 接口（流式）：第一次请求让模型跑 `FAKE_CMD`，带着命令结果再来时回“做完了”。
+const FAKE_RESPONSES: &str = r#"import json, os, sys, http.server
+cmd = sys.argv[2]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        self.send_response(200); self.send_header("content-type", "application/json"); self.end_headers()
+        self.wfile.write(b'{"data": [], "models": []}')
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        tools = [t.get("name") or t.get("type") for t in body.get("tools", [])]
+        done = any(i.get("type") == "function_call_output" for i in body.get("input", []))
+        self.send_response(200); self.send_header("content-type", "text/event-stream"); self.end_headers()
+        def ev(e):
+            self.wfile.write(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode()); self.wfile.flush()
+        ev({"type": "response.created", "response": {"id": "r"}})
+        if done:
+            item = {"type": "message", "id": "m", "role": "assistant", "content": [{"type": "output_text", "text": "做完了"}]}
+        elif "exec_command" in tools:
+            item = {"type": "function_call", "id": "f", "call_id": "call_1", "name": "exec_command", "arguments": json.dumps({"cmd": cmd})}
+        else:
+            item = {"type": "function_call", "id": "f", "call_id": "call_1", "name": "shell_command", "arguments": json.dumps({"command": cmd})}
+        ev({"type": "response.output_item.done", "item": item})
+        ev({"type": "response.completed", "response": {"id": "r", "usage": {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 15}}})
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[1], "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+"#;
+
+/// 真的 Codex（`IP_TEST_CODEX` 指向可执行文件，如 codex-cli 0.177.4）连假的模型接口：模型要跑 `touch approved.txt`，
+/// 对上 `codex.shell(touch*)`，批准时文件建出来，拒绝时没建。要 python3，Codex 的沙箱要能用。默认不跑：
+/// `IP_TEST_CODEX=$(which codex) cargo test -p ip-server real_codex -- --ignored`。2026-12-13 用 0.177.4 跑通过。
+#[tokio::test]
+#[ignore = "要真的 codex：设 IP_TEST_CODEX"]
+async fn real_codex_command_approvals_ask_a_human() {
+    let codex = std::env::var("IP_TEST_CODEX").expect("设 IP_TEST_CODEX");
+    let f = fixture_approving("codex", &["codex.shell(touch*)"], Some(30), |bin, home_root| {
+        std::fs::remove_file(bin).unwrap();
+        std::os::unix::fs::symlink(&codex, bin).unwrap();
+        let config: ip_engines::CodexConfig =
+            serde_json::from_value(serde_json::json!({"command": bin.display().to_string()})).unwrap();
+        ip_engines::CodexEngine::asking(
+            config,
+            ip_engines::Auth::ApiKey(None),
+            home_root,
+            ip_tools::EngineJail::None,
+            &["codex.shell(touch*)".into()],
+        )
+        .unwrap()
+    })
+    .await;
+    // 模型接口指向本机的假服务：写进员工的 CODEX_HOME（ip 不动 config.toml）。
+    let port_file = f.fake.join("port");
+    let script = f.fake.join("responses.py");
+    std::fs::write(&script, FAKE_RESPONSES).unwrap();
+    let mut server = tokio::process::Command::new("python3")
+        .arg(&script)
+        .arg(&port_file)
+        .arg("touch approved.txt")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let port = loop {
+        if let Ok(p) = std::fs::read_to_string(&port_file)
+            && !p.is_empty()
+        {
+            break p;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let codex_home = f.data.join("engines/ops-1/codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(
+        codex_home.join("config.toml"),
+        format!(
+            "model = \"fake-model\"\nmodel_provider = \"fake\"\n[model_providers.fake]\nname = \"fake\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\nwire_api = \"responses\"\n"
+        ),
+    )
+    .unwrap();
+    let rt = f.runtime();
+    let mut rx = rt.subscribe();
+    for (choice, created) in [(ip_core::ACTION_DENY, false), (ip_core::ACTION_APPROVE, true)] {
+        let thread = ThreadId::new();
+        rt.send(&"ops-1".into(), thread.clone(), human(), "建个文件")
+            .await
+            .unwrap();
+        let (end, cards) = turn_answering(&f, &mut rx, &[Some(choice)]).await;
+        let messages = rt.store().thread_messages(&thread, None, 50).await.unwrap();
+        assert!(
+            matches!(end, RuntimeEvent::TurnFinished { .. }),
+            "{end:?}\n{messages:?}"
+        );
+        assert_eq!(cards.len(), 1, "{messages:?}");
+        assert!(cards[0].reason.contains("touch approved.txt"), "{}", cards[0].reason);
+        assert_eq!(f.workspace.join("approved.txt").exists(), created, "{messages:?}");
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(&m.body, Body::Text { text, .. } if text == "做完了")),
+            "{messages:?}"
+        );
+    }
+    server.kill().await.unwrap();
+}
+
 /// 叫停（D-49）：外部引擎这一轮被停时整组进程终止，引擎起的子进程也不留下。
 #[tokio::test]
 async fn stopping_an_engine_turn_kills_the_whole_process_group() {
