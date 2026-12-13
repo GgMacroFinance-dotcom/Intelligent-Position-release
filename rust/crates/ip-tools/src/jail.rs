@@ -50,7 +50,10 @@ impl EngineJail {
             bwrap: bwrap.clone(),
             nested: None,
         };
-        let dir = std::env::temp_dir().join(format!("ip-engine-jail-check-{}", std::process::id()));
+        // 同一进程里可能几次并发检查（并行跑的测试、几个岗位同时起引擎）：目录名带上进程内的序号，免得一次删了另一次还在用的目录。
+        static CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("ip-engine-jail-check-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir)
             .map_err(|e| SandboxError::Unusable(format!("创建 {} 失败：{e}", dir.display())))?;
         let outer = run(jail.command("true", &dir, &[])).await;

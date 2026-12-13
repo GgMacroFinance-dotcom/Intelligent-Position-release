@@ -63,7 +63,7 @@
 
 ## 6. 顺手发现的
 
-- `crates/ip-tools/src/jail.rs` 的 `EngineJail::bubblewrap` 用 `ip-engine-jail-check-<进程号>` 当检查目录，同一个进程里几次并发调用（比如并行跑的测试）共用这个目录，一个删掉时另一个报“Can't get type of source”。#218 第一次 CI 的 `engine_jail_keeps_program_installed_under_hidden_dir` 就是这样挂的，和多节点无关。改法：目录名再加一个进程内自增的序号。没在这个 PR 里改（沙箱是敏感路径，一个 PR 一件事）。
+- `crates/ip-tools/src/jail.rs` 的 `EngineJail::bubblewrap` 用 `ip-engine-jail-check-<进程号>` 当检查目录，同一个进程里几次并发调用（比如并行跑的测试）共用这个目录，一个删掉时另一个报“Can't get type of source”。#218 第一次 CI 的 `engine_jail_keeps_program_installed_under_hidden_dir` 就是这样挂的，和多节点无关。#218 的提交四改了：目录名再加一个进程内自增的序号（`ip-tools` 是敏感路径，请一起读）。这台机器没有 bwrap，本地跑这几个测试时会跳过，修好没有只能看 CI。
 
 ## 6. 要人做的
 
