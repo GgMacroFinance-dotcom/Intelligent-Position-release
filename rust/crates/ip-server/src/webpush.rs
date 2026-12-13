@@ -482,6 +482,9 @@ struct Message {
     tag: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     thread_id: Option<String>,
+    /// 总控转来的节点通知是哪个节点的（D-68 第 3 步）：点开时去那个节点上的对话。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    node: Option<String>,
     /// 盖掉已处理的通知时不响铃。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     silent: bool,
@@ -496,6 +499,7 @@ impl Message {
             body: alert.body.clone(),
             tag: alert.tag.clone(),
             thread_id: alert.thread_id.as_ref().map(ToString::to_string),
+            node: alert.node.clone(),
             silent: false,
             urgency: if alert.level == AlertLevel::NeedsMe {
                 "high"
@@ -511,6 +515,7 @@ impl Message {
             body: title.to_string(),
             tag: tag.to_string(),
             thread_id: None,
+            node: None,
             silent: true,
             urgency: "low",
         }

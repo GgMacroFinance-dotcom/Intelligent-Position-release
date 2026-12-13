@@ -51,7 +51,7 @@ sw.addEventListener('activate', (/** @type {ExtendableEvent} */ event) => {
 // 主机推来的通知（backlog F-10）：页面关着也能收到。内容已在主机上按这台设备的设置筛过、脱过敏，
 // 这里照着弹。同一个标签的通知会被新的一条替换，“已在别处处理”就是这样把旧的盖掉的。
 sw.addEventListener('push', (/** @type {PushEvent} */ event) => {
-  /** @type {{ title?: string, body?: string, tag?: string, thread_id?: string, silent?: boolean }} */
+  /** @type {{ title?: string, body?: string, tag?: string, thread_id?: string, node?: string, silent?: boolean }} */
   let data = {};
   try {
     data = event.data?.json() ?? {};
@@ -63,7 +63,7 @@ sw.addEventListener('push', (/** @type {PushEvent} */ event) => {
       body: data.body ?? '',
       tag: data.tag,
       icon: '/assets/icon-192.png',
-      data: { thread_id: data.thread_id ?? null },
+      data: { thread_id: data.thread_id ?? null, node: data.node ?? null },
       silent: !!data.silent,
     }),
   );
@@ -73,14 +73,21 @@ sw.addEventListener('push', (/** @type {PushEvent} */ event) => {
 sw.addEventListener('notificationclick', (/** @type {NotificationEvent} */ event) => {
   event.notification.close();
   const threadId = event.notification.data?.thread_id ?? null;
+  // 总控转来的节点通知带着节点（D-68 第 3 步），打开那个节点上的对话。
+  const node = event.notification.data?.node ?? null;
+  const tag = event.notification.tag || null;
+  const prefix = node ? `/#/n/${encodeURIComponent(node)}` : '/#';
+  // 节点离线的通知（标签 node:<id>:offline）去节点页。
+  const offline = !threadId && !node && !!tag && tag.startsWith('node:') && tag.endsWith(':offline');
   event.waitUntil(
     sw.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((/** @type {any[]} */ list) => {
       const open = list[0];
       if (open) {
-        open.postMessage({ type: 'open-alert', thread_id: threadId });
+        open.postMessage({ type: 'open-alert', thread_id: threadId, node, tag });
         return open.focus();
       }
-      return sw.clients.openWindow(threadId ? `/#/chat/${encodeURIComponent(threadId)}` : '/#/inbox');
+      if (offline) return sw.clients.openWindow('/#/nodes');
+      return sw.clients.openWindow(threadId ? `${prefix}/chat/${encodeURIComponent(threadId)}` : `${prefix}/inbox`);
     }),
   );
 });

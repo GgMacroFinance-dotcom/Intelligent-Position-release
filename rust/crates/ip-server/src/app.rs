@@ -184,9 +184,12 @@ impl App {
     }
 
     /// 启动通知规则和 Web Push：页面都关着时也要推（backlog F-10）。
+    /// 作为节点连着总控时（D-68 第 3 步）不自己发 Web Push：通知转给总控，由总控推，免得手机收两遍。
     pub fn start_notifications(&self) {
         self.notifier.start(self.runtime.clone());
-        self.push.start(&self.notifier);
+        if self.node_link.is_none() {
+            self.push.start(&self.notifier);
+        }
         crate::reports::start_watch(self);
     }
 

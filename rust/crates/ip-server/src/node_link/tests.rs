@@ -308,6 +308,36 @@ async fn reports_host_status_after_welcome_and_then_periodically() {
 }
 
 #[tokio::test]
+async fn forwards_its_alerts_to_the_hub() {
+    let mut hub = FakeHub::start("ipn_good").await;
+    let node = node(&hub.url(), "ipn_good", "admin").await;
+    let (mut ws, _) = hub.accept().await;
+    welcome(&mut ws, None).await;
+    // 等节点进了收听循环再发
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    node.app.notifier.alert(crate::notify::Alert {
+        kind: crate::notify::AlertKind::Failed,
+        level: crate::notify::AlertLevel::NeedsMe,
+        title: "小宏 这一轮失败了".into(),
+        body: "模型超时".into(),
+        tag: "thread:t1".into(),
+        thread_id: Some("t1".into()),
+        role_id: Some("macro".into()),
+        at_ms: 5,
+        node: None,
+    });
+    let frame = next_json(&mut ws).await;
+    assert_eq!(frame["type"], "alert", "{frame}");
+    assert_eq!(frame["alert"]["title"], "小宏 这一轮失败了");
+    assert_eq!(frame["alert"]["tag"], "thread:t1");
+    node.app
+        .notifier
+        .send(crate::notify::Outgoing::Dismiss("thread:t1".into()));
+    let frame = next_json(&mut ws).await;
+    assert_eq!(frame, json!({"type": "dismiss", "tag": "thread:t1"}));
+}
+
+#[tokio::test]
 async fn max_scope_daily_caps_admin_callers() {
     let mut hub = FakeHub::start("ipn_good").await;
     let _node = node(&hub.url(), "ipn_good", "daily").await;

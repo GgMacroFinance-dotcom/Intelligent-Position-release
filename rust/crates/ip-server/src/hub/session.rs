@@ -6,7 +6,8 @@
 //!    不一样就从现在起推，并让控制台重新拉这个节点的列表（`node_resync`）。
 //! 3. 之后收节点的事件（换成总控的序号、加上 `node` 推给控制台）和对转发请求的回复；转发的请求经 mpsc 交给这里发出。
 //! 4. 节点每 15 秒报一次 CPU、内存、磁盘（`status` 帧，第 2 步）：记在连接上，推 `node_status` 给控制台。
-//! 5. 每 `PING_EVERY_SECS` 秒 ping 一次，`OFFLINE_AFTER_SECS` 秒没收到任何帧就断开。断开时所有等着回复的请求都回错。
+//! 5. 节点的通知（`alert`、`dismiss` 帧，第 3 步）：限速，标签加节点前缀，标题前面加节点名，交给总控的通知。
+//! 6. 每 `PING_EVERY_SECS` 秒 ping 一次，`OFFLINE_AFTER_SECS` 秒没收到任何帧就断开。断开时所有等着回复的请求都回错。
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -25,7 +26,9 @@ use crate::App;
 use crate::host_status::HostStatus;
 use crate::node_wire::{
     CLOSE_INCOMPATIBLE, CLOSE_REVOKED, HubFrame, NODE_PROTOCOL, NodeFrame, OFFLINE_AFTER_SECS, PING_EVERY_SECS,
+    node_tag,
 };
+use crate::notify::Outgoing;
 
 /// 连上后多久内要发 `node_hello`。
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
@@ -34,6 +37,22 @@ const EVENTS_PER_SEC: f64 = 1000.0;
 const EVENT_BURST: f64 = 5000.0;
 /// 同一类“看不懂的帧”多久最多记一次警告。
 const WARN_EVERY: Duration = Duration::from_secs(60);
+/// 节点发来的通知每秒最多几条（平均）、一下子最多几条。
+const ALERTS_PER_SEC: f64 = 1.0;
+const ALERT_BURST: f64 = 30.0;
+/// 节点通知的标题、正文、标签最多多少字（按字符算），超了截断。
+const MAX_ALERT_TITLE: usize = 120;
+const MAX_ALERT_BODY: usize = 400;
+const MAX_ALERT_TAG: usize = 200;
+
+/// 最多留 `max` 个字符。
+fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((i, _)) => text[..i].to_string(),
+        None => text.to_string(),
+    }
+}
+
 /// 节点报状态最密多久一次，再密的丢掉（节点自己 15 秒报一次）。
 const MIN_STATUS_GAP: Duration = Duration::from_secs(1);
 /// 发给节点的请求最多积压几个。
@@ -152,20 +171,29 @@ struct EventIn<'a> {
 pub(super) struct Bucket {
     tokens: f64,
     at: Instant,
+    per_sec: f64,
+    burst: f64,
 }
 
 impl Bucket {
+    /// 事件用的：每秒 [`EVENTS_PER_SEC`]，一下子 [`EVENT_BURST`]。
     pub(super) fn new() -> Self {
+        Self::with(EVENTS_PER_SEC, EVENT_BURST)
+    }
+
+    pub(super) fn with(per_sec: f64, burst: f64) -> Self {
         Self {
-            tokens: EVENT_BURST,
+            tokens: burst,
             at: Instant::now(),
+            per_sec,
+            burst,
         }
     }
 
     pub(super) fn take(&mut self) -> bool {
         let now = Instant::now();
-        let refill = now.duration_since(self.at).as_secs_f64() * EVENTS_PER_SEC;
-        self.tokens = (self.tokens + refill).min(EVENT_BURST);
+        let refill = now.duration_since(self.at).as_secs_f64() * self.per_sec;
+        self.tokens = (self.tokens + refill).min(self.burst);
         self.at = now;
         if self.tokens >= 1.0 {
             self.tokens -= 1.0;
@@ -200,6 +228,10 @@ struct Link<'a> {
     /// 收到的最后一个事件序号（节点的序号）。
     last_seq: u64,
     bucket: Bucket,
+    /// 节点发来的通知限速：超了的丢掉，不断开（通知不补发，丢几条不要紧）。
+    alerts: Bucket,
+    /// 通知超速的警告一分钟只记一次。
+    alert_flood: Throttle,
     odd_frames: Throttle,
 }
 
@@ -286,7 +318,7 @@ pub(super) async fn run(app: App, hub: Arc<Hub>, record: NodeRecord, mut socket:
     };
     let welcome = serde_json::to_string(&welcome).unwrap_or_default();
     if socket.send(WsMessage::Text(welcome.into())).await.is_err() {
-        disconnected(&hub, &conn, &node_id).await;
+        disconnected(&app, &hub, &conn, &node_id).await;
         return;
     }
     tracing::info!(
@@ -297,6 +329,7 @@ pub(super) async fn run(app: App, hub: Arc<Hub>, record: NodeRecord, mut socket:
         "节点连上了"
     );
     hub.changed(&record, false);
+    hub.back_online(&app.notifier, &node_id);
     if resume_from.is_none() {
         hub.resync(&node_id);
     }
@@ -309,6 +342,8 @@ pub(super) async fn run(app: App, hub: Arc<Hub>, record: NodeRecord, mut socket:
         epoch: hello.epoch,
         last_seq: resume_from.unwrap_or(hello.latest_seq),
         bucket: Bucket::new(),
+        alerts: Bucket::with(ALERTS_PER_SEC, ALERT_BURST),
+        alert_flood: Throttle(None),
         odd_frames: Throttle(None),
     };
     let mut ping = tokio::time::interval(Duration::from_secs(PING_EVERY_SECS));
@@ -359,7 +394,7 @@ pub(super) async fn run(app: App, hub: Arc<Hub>, record: NodeRecord, mut socket:
     if let Some((code, reason)) = close {
         send_close(&mut socket, code, reason).await;
     }
-    disconnected(&hub, &conn, &node_id).await;
+    disconnected(&app, &hub, &conn, &node_id).await;
 }
 
 impl Link<'_> {
@@ -400,6 +435,15 @@ impl Link<'_> {
                     Ok(NodeFrame::Status { status }) => self.status(status),
                     Ok(_) => {}
                     Err(e) => self.odd(format_args!("状态格式不对：{e}")),
+                }
+                Next::Continue
+            }
+            "alert" | "dismiss" => {
+                match serde_json::from_str::<NodeFrame>(text) {
+                    Ok(NodeFrame::Alert { alert }) => self.relay(Outgoing::Alert(alert)),
+                    Ok(NodeFrame::Dismiss { tag }) => self.relay(Outgoing::Dismiss(tag)),
+                    Ok(_) => {}
+                    Err(e) => self.odd(format_args!("通知格式不对：{e}")),
                 }
                 Next::Continue
             }
@@ -461,6 +505,29 @@ impl Link<'_> {
         if let Some(status) = self.conn.status() {
             self.hub.status(self.node_id, status);
         }
+    }
+
+    /// 节点的一条通知或撤销：限速，标签加节点前缀，通知的标题前面加节点名、打上 `node`、时间换成总控的，
+    /// 交给总控的通知（各设备的设置、Web Push 照常）。
+    fn relay(&mut self, out: Outgoing) {
+        if !self.alerts.take() {
+            if self.alert_flood.ready() {
+                tracing::warn!(node = %self.node_id, "节点发的通知超过每秒 {ALERTS_PER_SEC} 条，多的丢掉（一分钟内不再记）");
+            }
+            return;
+        }
+        let out = match out {
+            Outgoing::Alert(mut alert) => {
+                alert.title = format!("【{}】{}", self.conn.name(), clip(&alert.title, MAX_ALERT_TITLE));
+                alert.body = clip(&alert.body, MAX_ALERT_BODY);
+                alert.tag = node_tag(self.node_id, &clip(&alert.tag, MAX_ALERT_TAG));
+                alert.node = Some(self.node_id.to_string());
+                alert.at_ms = ip_core::now_ms();
+                Outgoing::Alert(alert)
+            }
+            Outgoing::Dismiss(tag) => Outgoing::Dismiss(node_tag(self.node_id, &clip(&tag, MAX_ALERT_TAG))),
+        };
+        self.app.notifier.send(out);
     }
 
     fn odd(&mut self, what: std::fmt::Arguments<'_>) {
@@ -542,7 +609,7 @@ fn forget(hub: &Hub, conn: &Arc<Conn>, node_id: &str) -> bool {
 }
 
 /// 连接断了：等着的请求都回错；还是这个节点当前的连接时，记最后在线时间、告诉控制台它离线了。
-async fn disconnected(hub: &Hub, conn: &Arc<Conn>, node_id: &str) {
+async fn disconnected(app: &App, hub: &Arc<Hub>, conn: &Arc<Conn>, node_id: &str) {
     let name = conn.name();
     conn.fail_all(&format!("节点 {name} 断开了"));
     if !forget(hub, conn, node_id) {
@@ -550,7 +617,10 @@ async fn disconnected(hub: &Hub, conn: &Arc<Conn>, node_id: &str) {
     }
     let now = ip_core::now_ms();
     match hub.update(node_id, |r| r.last_seen_ms = now).await {
-        Ok(Some(record)) => hub.changed(&record, false),
+        Ok(Some(record)) => {
+            hub.changed(&record, false);
+            hub.watch_offline(app.notifier.clone(), node_id, &name);
+        }
         Ok(None) => {}
         Err(e) => tracing::warn!(node = %node_id, "记节点最后在线时间失败：{e}"),
     }
