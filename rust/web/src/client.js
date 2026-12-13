@@ -7,6 +7,7 @@
 /** @typedef {import('./types/RuntimeEvent').RuntimeEvent} RuntimeEvent */
 /** @typedef {import('./types/Alert').Alert} Alert */
 /** @typedef {'connecting' | 'open' | 'closed'} Status */
+/** @typedef {Extract<ServerFrame, { type: 'node_changed' | 'node_status' }>} NodeFrame */
 
 /** 这份控制台代码说的 `/ws` 协议版本，和服务端 `PROTOCOL_VERSION` 对应。 */
 export const PROTOCOL = 1;
@@ -41,6 +42,14 @@ export class Client {
     this.resumed = false;
     /** 服务端说的协议版本；和 PROTOCOL 不同时页面该刷新了。 @type {number | null} */
     this.serverProtocol = null;
+    /**
+     * 连的是总控时，现在看的是哪个节点（docs/ip/multi-node.md 第 7 节）。null 是总控自己（`local`）。
+     * 请求外层带上它；事件只把这个节点的交给 onEvent。
+     * @type {string | null}
+     */
+    this.node = null;
+    /** @type {Set<(f: NodeFrame) => void>} */
+    this.nodeListeners = new Set();
   }
 
   connect() {
@@ -96,6 +105,8 @@ export class Client {
         return;
       case 'event':
         this.seq = frame.seq;
+        // 总控把各节点的事件都推过来，只要正在看的这个节点的。
+        if ((frame.node ?? null) !== this.node) return;
         for (const fn of this.eventListeners) fn(frame.event);
         return;
       case 'lagged':
@@ -106,6 +117,14 @@ export class Client {
         return;
       case 'dismiss':
         for (const fn of this.dismissListeners) fn(frame.tag);
+        return;
+      case 'node_changed':
+      case 'node_status':
+        for (const fn of this.nodeListeners) fn(frame);
+        return;
+      case 'node_resync':
+        // 正在看的节点的事件断过：和 lagged 一样整个重新拉。
+        if (frame.node === (this.node ?? 'local')) for (const fn of this.lagListeners) fn();
         return;
     }
   }
@@ -122,7 +141,8 @@ export class Client {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, ...request }));
+      // 设备、通知、节点管理这些总控自己的请求带了 node 也在总控上处理（node_wire::hub_local），照带不误。
+      ws.send(JSON.stringify(this.node ? { id, node: this.node, ...request } : { id, ...request }));
     });
   }
 
@@ -144,6 +164,11 @@ export class Client {
   /** 服务端按这台设备的通知设置筛过的通知（docs/ip/m2-spec.md D-32）。 @param {(a: Alert) => void} fn */
   onAlert(fn) {
     this.alertListeners.add(fn);
+  }
+
+  /** 节点上下线、改名、吊销，和节点的 CPU、内存、磁盘（D-68）。 @param {(f: NodeFrame) => void} fn */
+  onNode(fn) {
+    this.nodeListeners.add(fn);
   }
 
   /** 撤掉某个标签的通知。 @param {(tag: string) => void} fn */
