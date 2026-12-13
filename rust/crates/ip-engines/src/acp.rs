@@ -39,8 +39,9 @@ impl fmt::Display for RpcError {
 
 /// 智能体反过来发来的东西怎么处理。
 pub(crate) trait Client: Send {
-    /// 智能体的请求：回结果或错误。要人批准的请求在这里按规则直接答复，不等人。
-    fn on_request(&mut self, method: &str, params: &Value) -> Result<Value, RpcError>;
+    /// 智能体的请求：回结果或错误。要人批准的请求按规则答复；对上 `action_approvals` 的要等人选（D-67，backlog E-20），
+    /// 等的时候智能体也在等这个回复，不会再发别的请求。
+    fn on_request<'a>(&'a mut self, method: &'a str, params: &'a Value) -> BoxFuture<'a, Result<Value, RpcError>>;
     /// 智能体的通知（主要是 `session/update`）。
     fn on_notification<'a>(&'a mut self, method: &'a str, params: &'a Value) -> BoxFuture<'a, ()>;
 }
@@ -102,7 +103,7 @@ impl Conn {
             match (message.get("id"), incoming_method) {
                 // 智能体发来的请求：一定要回，不然它会一直等。
                 (Some(rid), Some(m)) => {
-                    let reply = match client.on_request(m, &params) {
+                    let reply = match client.on_request(m, &params).await {
                         Ok(result) => json!({"jsonrpc": "2.0", "id": rid, "result": result}),
                         Err(RpcError::Remote { code, message }) => {
                             json!({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}})

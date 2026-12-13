@@ -96,6 +96,16 @@ async fn fixture_with(
     program: &str,
     engine: impl FnOnce(&Path, PathBuf) -> Arc<dyn ip_runtime::engine::Engine>,
 ) -> Fixture {
+    fixture_approving(program, &[], None, engine).await
+}
+
+/// 同上，岗位 ops 在 `action_approvals` 里配了 `rules`（D-67），等人 `timeout_secs` 秒。
+async fn fixture_approving(
+    program: &str,
+    rules: &[&str],
+    timeout_secs: Option<u64>,
+    engine: impl FnOnce(&Path, PathBuf) -> Arc<dyn ip_runtime::engine::Engine>,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("fake");
     let data = dir.path().join("data");
@@ -109,8 +119,18 @@ async fn fixture_with(
     let engine = engine(&bin, data.join("engines"));
 
     let store = ip_store::testing::store_at(data.join("ip.db")).await;
+    let mut action_approvals = ip_runtime::action_approval::ActionApprovalConfig {
+        timeout_secs,
+        ..Default::default()
+    };
+    if !rules.is_empty() {
+        action_approvals
+            .roles
+            .insert("ops".into(), rules.iter().map(|r| r.to_string()).collect());
+    }
     let rc = RuntimeConfig {
         org_prompt: "组织规则：结论先行。".into(),
+        action_approvals,
         ..RuntimeConfig::default()
     };
     let runtime = Runtime::new(store, ModelRegistry::new(), rc);
@@ -1123,6 +1143,19 @@ while True:
         update(p["sessionId"], {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "旧的问题"}})
         update(p["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "旧的回复"}})
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif method == "session/prompt" and os.path.exists(f"{d}/exec"):
+        # 两条命令：git push（对上规则要问人）和 ls（不用问）。
+        sid = p["sessionId"]
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "我来发版"}})
+        outs = []
+        for cid, cmd in (("e1", "git push origin main"), ("e2", "ls")):
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": "运行 " + cmd, "kind": "execute", "status": "pending", "rawInput": {"command": cmd}})
+            o = ask({"sessionId": sid, "toolCall": {"toolCallId": cid}, "options": opts})
+            outs.append(o)
+            ok = o.get("optionId") == "ok"
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": cid, "status": "completed" if ok else "failed", "rawOutput": "跑了" if ok else "被拒绝了"})
+        open(f"{d}/outcomes.{n}", "w").write(json.dumps(outs))
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
     elif method == "session/prompt":
         sid = p["sessionId"]
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "我看"}})
@@ -1288,6 +1321,124 @@ async fn antigravity_turns_go_through_acp() {
     assert_eq!(
         ip_engines::antigravity::probe_login(bin.to_str().unwrap(), &sub_dir).await,
         Ok(())
+    );
+}
+
+/// 跑完一轮；中途每出一张高危操作卡片，按 `answers` 里的下一项选（`None` 是不选、等它超时）。返回结束事件和见到的卡片。
+async fn turn_answering(
+    f: &Fixture,
+    rx: &mut broadcast::Receiver<RuntimeEvent>,
+    answers: &[Option<u32>],
+) -> (RuntimeEvent, Vec<ip_core::Approval>) {
+    let mut cards = vec![];
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(20), rx.recv())
+            .await
+            .expect("等一轮结束超时")
+            .unwrap();
+        match &event {
+            RuntimeEvent::ApprovalChanged { approval }
+                if approval.is_pending()
+                    && matches!(approval.subject, ip_core::ApprovalSubject::ActionApproval { .. }) =>
+            {
+                if let Some(Some(choice)) = answers.get(cards.len()) {
+                    crate::work::resolve_approval(&f.app, &approval.id, *choice, "张三".into(), None)
+                        .await
+                        .unwrap();
+                }
+                cards.push(approval.clone());
+            }
+            RuntimeEvent::TurnFinished { agent_id, .. } | RuntimeEvent::TurnFailed { agent_id, .. }
+                if agent_id.as_str() == "ops-1" =>
+            {
+                return (event, cards);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Antigravity 自己的操作也先问人（D-67，backlog E-20）：`session/request_permission` 对上 `action_approvals` 的规则时
+/// 发卡片等人选，批准选“允许一次”、拒绝和超时选“拒绝”；对不上规则的照旧按权限规则直接答，不发卡片。
+#[tokio::test]
+async fn antigravity_permission_requests_ask_a_human() {
+    let f = fixture_approving("agy", &["antigravity.execute(git push*)"], Some(2), |bin, home_root| {
+        std::fs::write(
+            bin,
+            FAKE_AGY.replace("__DIR__", &bin.parent().unwrap().display().to_string()),
+        )
+        .unwrap();
+        let config: ip_engines::AntigravityConfig = serde_json::from_value(serde_json::json!({
+            "command": bin.display().to_string(),
+            "auth": "subscription",
+        }))
+        .unwrap();
+        let dir = home_root.parent().unwrap().join("subscriptions/antigravity");
+        ip_engines::subscription::prepare(&dir, ip_engines::CliKind::Antigravity).unwrap();
+        ip_engines::AntigravityEngine::new(
+            config,
+            ip_engines::Auth::Subscription(ip_engines::Subscription { dir, owners: vec![] }),
+            home_root,
+        )
+    })
+    .await;
+    std::fs::write(f.fake.join("exec"), "").unwrap();
+    let rt = f.runtime();
+    let mut rx = rt.subscribe();
+    let outcomes = |n: u32| -> Vec<String> {
+        let v: Vec<serde_json::Value> = serde_json::from_str(&f.recorded("outcomes", n)).unwrap();
+        v.iter()
+            .map(|o| o["optionId"].as_str().unwrap_or("cancelled").to_string())
+            .collect()
+    };
+
+    // 批准：git push 选“允许一次”，ls 没对上规则、不发卡片。
+    let thread = ThreadId::new();
+    rt.send(&"ops-1".into(), thread.clone(), human(), "发版").await.unwrap();
+    let (end, cards) = turn_answering(&f, &mut rx, &[Some(ip_core::ACTION_APPROVE)]).await;
+    assert!(matches!(end, RuntimeEvent::TurnFinished { .. }), "{end:?}");
+    assert_eq!(cards.len(), 1, "只有 git push 问人");
+    assert!(
+        matches!(&cards[0].subject, ip_core::ApprovalSubject::ActionApproval { tool, thread_id, .. }
+            if tool == "antigravity.execute" && *thread_id == thread),
+        "{:?}",
+        cards[0].subject
+    );
+    assert!(cards[0].reason.contains("git push origin main"), "{}", cards[0].reason);
+    assert_eq!(outcomes(1), ["ok", "ok"]);
+    let messages = rt.store().thread_messages(&thread, None, 50).await.unwrap();
+    let text_at = messages
+        .iter()
+        .position(|m| matches!(&m.body, Body::Text { text, .. } if text == "我来发版"))
+        .expect("员工的话在卡片之前写进对话");
+    let call_at = messages
+        .iter()
+        .position(|m| matches!(&m.body, Body::ToolCall { name, .. } if name == "antigravity.execute"))
+        .unwrap();
+    assert!(text_at < call_at, "{messages:?}");
+
+    // 拒绝：git push 选“拒绝”，原因记进这一轮的提醒里，ls 照常放行。
+    rt.send(&"ops-1".into(), ThreadId::new(), human(), "再发一次")
+        .await
+        .unwrap();
+    let (end, cards) = turn_answering(&f, &mut rx, &[Some(ip_core::ACTION_DENY)]).await;
+    assert!(matches!(end, RuntimeEvent::TurnFinished { .. }), "{end:?}");
+    assert_eq!(cards.len(), 1);
+    assert_eq!(outcomes(2), ["no", "ok"]);
+
+    // 超时：没人选，2 秒后按拒绝结掉卡片。
+    rt.send(&"ops-1".into(), ThreadId::new(), human(), "第三次")
+        .await
+        .unwrap();
+    let (end, cards) = turn_answering(&f, &mut rx, &[None]).await;
+    assert!(matches!(end, RuntimeEvent::TurnFinished { .. }), "{end:?}");
+    assert_eq!(cards.len(), 1);
+    assert_eq!(outcomes(3), ["no", "ok"]);
+    let card = rt.store().approval(&cards[0].id).await.unwrap().unwrap();
+    assert!(
+        matches!(&card.state, ip_core::ApprovalState::Resolved { choice, .. } if *choice == ip_core::ACTION_DENY),
+        "{:?}",
+        card.state
     );
 }
 

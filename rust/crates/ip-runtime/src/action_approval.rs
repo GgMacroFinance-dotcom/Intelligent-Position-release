@@ -10,7 +10,8 @@
 //!
 //! 管到的地方：内置循环的全部工具（`shell`、文件工具、组织工具、数据工具、MCP 工具）；外部引擎经 `/mcp`
 //! 回调的组织工具和 MCP 工具；Claude Code 自己原本要人批准的操作（经 `--permission-prompt-tool` 交给
-//! [`PROMPT_TOOL`]）。Codex 自己的命令和 Antigravity 自己的操作不经过这里，见 D-67“没做的”。
+//! [`PROMPT_TOOL`]）；Antigravity 自己的操作（引擎经 [`crate::engine::ActionGate`] 在进程内问）。
+//! Codex 自己的命令还不经过这里，见 D-67“没做的”。
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
