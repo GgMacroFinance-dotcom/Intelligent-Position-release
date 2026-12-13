@@ -61,6 +61,10 @@
 2. 第 4 步：部署文档、App 的节点切换（`apps/flutter/lib/src/protocol/models.dart` 里三个节点帧现在当认不出的帧忽略）、新建员工时先选节点。
 3. 第 5 步两台真云主机验收，要真机器和真模型 key。
 
+## 6. 顺手发现的
+
+- `crates/ip-tools/src/jail.rs` 的 `EngineJail::bubblewrap` 用 `ip-engine-jail-check-<进程号>` 当检查目录，同一个进程里几次并发调用（比如并行跑的测试）共用这个目录，一个删掉时另一个报“Can't get type of source”。#218 第一次 CI 的 `engine_jail_keeps_program_installed_under_hidden_dir` 就是这样挂的，和多节点无关。改法：目录名再加一个进程内自增的序号。没在这个 PR 里改（沙箱是敏感路径，一个 PR 一件事）。
+
 ## 6. 要人做的
 
 - 读 #217 的代码（令牌与鉴权），合并。
