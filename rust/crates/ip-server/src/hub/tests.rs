@@ -606,6 +606,77 @@ async fn forwards_calls_and_events_through_the_hub() {
 }
 
 #[tokio::test]
+async fn node_status_reaches_consoles_and_the_node_list() {
+    let s = start(None).await;
+    let mut admin = console(s.addr).await;
+    next_json(&mut admin).await;
+    let (node_id, token) = invite_and_join(&s, &mut admin, 1, "北京节点").await;
+    let (mut node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
+    until(&mut admin, |v| {
+        v["type"] == "node_changed" && v["node"]["state"] == "online"
+    })
+    .await;
+
+    // 刚连上、没报过：列表里没有 status
+    let list = request(&mut admin, 2, json!({"type": "list_nodes"})).await;
+    assert!(list["data"][1].get("status").is_none(), "{list}");
+
+    // 报一次：用的比总共的多的那对去掉，时间换成总控的
+    let before = ip_core::now_ms();
+    let status = json!({
+        "cpu_percent": 37, "cpus": 8,
+        "mem_used_bytes": 2048, "mem_total_bytes": 1024,
+        "disk_used_bytes": 10, "disk_total_bytes": 100, "at_ms": 1,
+    });
+    send(&mut node, &json!({"type": "status", "status": status})).await;
+    let frame = until(&mut admin, |v| {
+        v["type"] == "node_status" && v["node"] == node_id.as_str()
+    })
+    .await;
+    let got = &frame["status"];
+    assert_eq!(got["cpu_percent"], 37);
+    assert_eq!(got["cpus"], 8);
+    assert!(
+        got.get("mem_used_bytes").is_none() && got.get("mem_total_bytes").is_none(),
+        "{frame}"
+    );
+    assert_eq!(got["disk_used_bytes"], 10);
+    assert!(got["at_ms"].as_i64().unwrap() >= before, "{frame}");
+
+    // 一秒内再报的丢掉
+    let again = json!({"cpu_percent": 99, "disk_used_bytes": 10, "disk_total_bytes": 100, "at_ms": 1});
+    send(&mut node, &json!({"type": "status", "status": again})).await;
+    // 格式不对的忽略，连接照常
+    send(&mut node, &json!({"type": "status", "status": "很忙"})).await;
+    let list = request(&mut admin, 3, json!({"type": "list_nodes"})).await;
+    assert_eq!(list["data"][1]["id"], node_id.as_str());
+    assert_eq!(list["data"][1]["status"]["cpu_percent"], 37, "{list}");
+
+    // 总控自己取样：推 node_status（node 是 local），列表里 local 带上
+    s.app
+        .hub
+        .as_ref()
+        .unwrap()
+        .set_local_status(crate::host_status::HostStatus {
+            at_ms: 5,
+            cpu_percent: Some(12),
+            ..Default::default()
+        });
+    until(&mut admin, |v| v["type"] == "node_status" && v["node"] == "local").await;
+    let list = request(&mut admin, 4, json!({"type": "list_nodes"})).await;
+    assert_eq!(list["data"][0]["status"]["cpu_percent"], 12, "{list}");
+
+    // 下线后列表里不再带状态
+    drop(node);
+    until(&mut admin, |v| {
+        v["type"] == "node_changed" && v["node"]["state"] == "offline"
+    })
+    .await;
+    let list = request(&mut admin, 5, json!({"type": "list_nodes"})).await;
+    assert!(list["data"][1].get("status").is_none(), "{list}");
+}
+
+#[tokio::test]
 async fn incompatible_nodes_are_closed_but_stay_listed() {
     let s = start(None).await;
     let mut admin = console(s.addr).await;

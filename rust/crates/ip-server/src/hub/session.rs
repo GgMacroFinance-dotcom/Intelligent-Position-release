@@ -5,7 +5,8 @@
 //! 2. 总控回 `welcome`。总控记得这个节点上次那次启动（epoch）的事件收到了第几个，epoch 一样就让节点从那里接着补；
 //!    不一样就从现在起推，并让控制台重新拉这个节点的列表（`node_resync`）。
 //! 3. 之后收节点的事件（换成总控的序号、加上 `node` 推给控制台）和对转发请求的回复；转发的请求经 mpsc 交给这里发出。
-//! 4. 每 `PING_EVERY_SECS` 秒 ping 一次，`OFFLINE_AFTER_SECS` 秒没收到任何帧就断开。断开时所有等着回复的请求都回错。
+//! 4. 节点每 15 秒报一次 CPU、内存、磁盘（`status` 帧，第 2 步）：记在连接上，推 `node_status` 给控制台。
+//! 5. 每 `PING_EVERY_SECS` 秒 ping 一次，`OFFLINE_AFTER_SECS` 秒没收到任何帧就断开。断开时所有等着回复的请求都回错。
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use super::registry::{NodeRecord, clean_reported};
 use super::{Hub, lock};
 use crate::App;
+use crate::host_status::HostStatus;
 use crate::node_wire::{
     CLOSE_INCOMPATIBLE, CLOSE_REVOKED, HubFrame, NODE_PROTOCOL, NodeFrame, OFFLINE_AFTER_SECS, PING_EVERY_SECS,
 };
@@ -32,6 +34,8 @@ const EVENTS_PER_SEC: f64 = 1000.0;
 const EVENT_BURST: f64 = 5000.0;
 /// 同一类“看不懂的帧”多久最多记一次警告。
 const WARN_EVERY: Duration = Duration::from_secs(60);
+/// 节点报状态最密多久一次，再密的丢掉（节点自己 15 秒报一次）。
+const MIN_STATUS_GAP: Duration = Duration::from_secs(1);
 /// 发给节点的请求最多积压几个。
 const OUTBOX: usize = 256;
 /// 关闭码：同一个节点又连上来一个连接，旧的让位。
@@ -53,11 +57,18 @@ pub(super) struct Conn {
     /// call_id → 等回复的人。只认总控发给这个连接、还没回过的 call_id。
     pending: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
     close: watch::Sender<Option<u16>>,
+    /// 节点最近一次报的状态和收到的时间（第 2 步）。
+    status: Mutex<Option<(HostStatus, Instant)>>,
 }
 
 impl Conn {
     pub fn name(&self) -> String {
         lock(&self.name).clone()
+    }
+
+    /// 节点最近一次报的 CPU、内存、磁盘。
+    pub fn status(&self) -> Option<HostStatus> {
+        lock(&self.status).as_ref().map(|(s, _)| s.clone())
     }
 
     pub fn set_name(&self, name: &str) {
@@ -253,6 +264,7 @@ pub(super) async fn run(app: App, hub: Arc<Hub>, record: NodeRecord, mut socket:
         out: out_tx,
         pending: Mutex::new(HashMap::new()),
         close: close_tx,
+        status: Mutex::new(None),
     });
     let replaced = lock(&hub.live).insert(node_id.clone(), conn.clone());
     if let Some(old) = replaced {
@@ -383,6 +395,14 @@ impl Link<'_> {
                 }
                 Next::Continue
             }
+            "status" => {
+                match serde_json::from_str::<NodeFrame>(text) {
+                    Ok(NodeFrame::Status { status }) => self.status(status),
+                    Ok(_) => {}
+                    Err(e) => self.odd(format_args!("状态格式不对：{e}")),
+                }
+                Next::Continue
+            }
             "lagged" => {
                 tracing::info!(node = %self.node_id, "节点补不上断开期间的事件，让控制台重新拉");
                 self.hub.resync(self.node_id);
@@ -422,6 +442,25 @@ impl Link<'_> {
         self.last_seq = frame.seq;
         self.hub.received(self.node_id, &self.epoch, frame.seq);
         Next::Continue
+    }
+
+    /// 节点报了一次状态：比 [`MIN_STATUS_GAP`] 还密的丢掉，不可能的数去掉，记下来推给控制台。
+    fn status(&mut self, status: HostStatus) {
+        let now = Instant::now();
+        {
+            let mut last = lock(&self.conn.status);
+            if last
+                .as_ref()
+                .is_some_and(|(_, at)| now.duration_since(*at) < MIN_STATUS_GAP)
+            {
+                return;
+            }
+            let status = status.sanitized(ip_core::now_ms());
+            *last = Some((status, now));
+        }
+        if let Some(status) = self.conn.status() {
+            self.hub.status(self.node_id, status);
+        }
     }
 
     fn odd(&mut self, what: std::fmt::Arguments<'_>) {

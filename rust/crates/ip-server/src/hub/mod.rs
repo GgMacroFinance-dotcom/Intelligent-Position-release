@@ -25,6 +25,7 @@ use tokio::sync::{broadcast, oneshot};
 
 use crate::App;
 use crate::config::HubConfig;
+use crate::host_status::{HostStatus, STATUS_EVERY_SECS, Sampler};
 use crate::node_wire::{
     CLOSE_REVOKED, HubCaller, HubFrame, JOIN_TTL_MS, JoinRequest, JoinResponse, LOCAL_NODE, NODE_PROTOCOL, NodeCheck,
     NodeInfo, NodeInvite, NodeState, UPLOAD_TIMEOUT_SECS,
@@ -70,6 +71,8 @@ pub struct Hub {
     resume: Mutex<HashMap<String, Resume>>,
     next_call: AtomicU64,
     next_conn: AtomicU64,
+    /// 总控自己最近一次的 CPU、内存、磁盘（第 2 步，[`spawn_local_status`]）。
+    local_status: Mutex<Option<HostStatus>>,
 }
 
 impl Hub {
@@ -92,6 +95,7 @@ impl Hub {
             resume: Mutex::new(HashMap::new()),
             next_call: AtomicU64::new(1),
             next_conn: AtomicU64::new(1),
+            local_status: Mutex::new(None),
         }
     }
 
@@ -145,8 +149,13 @@ impl Hub {
             version: Some(env!("CARGO_PKG_VERSION").into()),
             hostname: self.hostname.get().cloned().flatten(),
             agents: Some(u32::try_from(local_agents).unwrap_or(u32::MAX)),
+            status: lock(&self.local_status).clone(),
         });
-        out.extend(records.iter().map(|r| r.info(self.state(&r.id), now)));
+        out.extend(records.iter().map(|r| {
+            let mut info = r.info(self.state(&r.id), now);
+            info.status = self.conn(&r.id).and_then(|c| c.status());
+            info
+        }));
         Ok(out)
     }
 
@@ -341,6 +350,20 @@ impl Hub {
         let _ = self.frames.send(ServerFrame::NodeChanged { node, removed });
     }
 
+    /// 记下一个节点（`local` 是总控自己）最近的状态，推给各控制台。
+    fn status(&self, id: &str, status: HostStatus) {
+        let _ = self.frames.send(ServerFrame::NodeStatus {
+            node: id.to_string(),
+            status,
+        });
+    }
+
+    /// 总控自己取了一次样。
+    pub fn set_local_status(&self, status: HostStatus) {
+        *lock(&self.local_status) = Some(status.clone());
+        self.status(LOCAL_NODE, status);
+    }
+
     fn resync(&self, id: &str) {
         let _ = self.frames.send(ServerFrame::NodeResync { node: id.to_string() });
     }
@@ -493,6 +516,25 @@ pub async fn create_invite(
     now_ms: i64,
 ) -> Result<NodeInvite, String> {
     registry::create_invite(store, name, labels, public_url, now_ms).await
+}
+
+/// 每 [`STATUS_EVERY_SECS`] 秒取一次总控自己的状态（第 2 步）。`closing` 变成 true 时停下。
+pub fn spawn_local_status(
+    hub: Arc<Hub>,
+    disk_path: std::path::PathBuf,
+    mut closing: tokio::sync::watch::Receiver<bool>,
+) {
+    tokio::spawn(async move {
+        let mut sampler = Sampler::new(disk_path);
+        let mut tick = tokio::time::interval(Duration::from_secs(STATUS_EVERY_SECS));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = closing.wait_for(|c| *c) => return,
+                _ = tick.tick() => hub.set_local_status(sampler.sample(ip_core::now_ms())),
+            }
+        }
+    });
 }
 
 /// 不经过运行中的服务读节点表（`ip node list` 用）。在线状态读不到，一律按离线给。

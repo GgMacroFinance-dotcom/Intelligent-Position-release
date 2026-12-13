@@ -62,6 +62,7 @@ impl NodeRecord {
             version: self.version.clone(),
             hostname: self.hostname.clone(),
             agents: self.agents,
+            status: None,
         }
     }
 }
