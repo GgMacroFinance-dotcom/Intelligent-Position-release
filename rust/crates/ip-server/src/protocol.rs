@@ -689,6 +689,12 @@ pub enum ServerFrame {
     },
     /// 这个节点断开期间的事件总控没收全（D-68）：客户端要重新拉这个节点的列表。
     NodeResync { node: String },
+    /// 一个在线节点（或总控自己，`node` 是 `local`）的 CPU、内存、磁盘（D-68 第 2 步），约 15 秒一次。
+    /// 不编号，断开期间的不补发；`list_nodes` 里带最近一次的值。
+    NodeStatus {
+        node: String,
+        status: crate::host_status::HostStatus,
+    },
 }
 
 impl ServerFrame {

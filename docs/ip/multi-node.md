@@ -87,6 +87,7 @@ WebSocket，JSON 帧，协议版本 `NODE_PROTOCOL = 1`，只有不兼容的改�
 | 节点 → 总控 | `result` | `{call_id, ok, data}` 或 `{call_id, ok, error}` |
 | 节点 → 总控 | 事件帧 | 节点自己 `/ws` 的事件帧原样发：`{"type":"event","seq":N,"event":{…}}` |
 | 节点 → 总控 | `lagged` | 节点从 `resume_from` 补不上了 |
+| 节点 → 总控 | `status` | 节点的 CPU、内存、磁盘（第 2 步）：`{status: HostStatus}`，`welcome` 后马上发一次，之后每 15 秒一次 |
 
 - **事件**：总控把节点的事件换成自己的序号，写进自己的事件日志（m2-spec D-29），加上 `node` 再推给控制台。控制台断线重连、补发都照 D-29，不用管节点。
 - **重连补发**：总控记着每个节点的 `epoch` 和收到的最后一个序号。节点重连时 `epoch` 对得上，`welcome.resume_from` 给出从哪个序号之后补；节点补不上就发 `lagged`，总控给控制台发 `node_resync {node}`，控制台重新拉这个节点的列表。
@@ -107,9 +108,10 @@ WebSocket，JSON 帧，协议版本 `NODE_PROTOCOL = 1`，只有不兼容的改�
   - `create_node_invite {name, labels?}`：回 `NodeInvite`，加入码只出现这一次。管理权限。
   - `rename_node {node_id, name}`、`set_node_labels {node_id, labels}`、`revoke_node {node_id}`：管理权限。
 - **事件帧加可选的 `node`**：总控转来的节点事件才有，总控自己的和单台主机的没有。
-- **新帧**：`node_changed {node: NodeInfo, removed}`（节点加入、上下线、改名、改标签、吊销）；`node_resync {node}`（这个节点的事件断了，重新拉它的列表）。
+- **新帧**：`node_changed {node: NodeInfo, removed}`（节点加入、上下线、改名、改标签、吊销）；`node_resync {node}`（这个节点的事件断了，重新拉它的列表）；`node_status {node, status: HostStatus}`（第 2 步，一个在线节点或总控自己的 CPU、内存、磁盘，约 15 秒一次，不编号、不补发）。
 - **类型**：
-  - `NodeInfo {id, name, labels, state, is_hub, joined_at_ms, last_seen_ms, version?, hostname?, agents?}`，`state` 是 `online`、`offline`、`incompatible`。`local` 是总控自己，其余是 `node_` 开头的 id。
+  - `NodeInfo {id, name, labels, state, is_hub, joined_at_ms, last_seen_ms, version?, hostname?, agents?, status?}`，`state` 是 `online`、`offline`、`incompatible`。`local` 是总控自己，其余是 `node_` 开头的 id。`status` 是最近一次的 `HostStatus`（第 2 步），只有在线的节点和总控自己有。
+  - `HostStatus {at_ms, cpu_percent?, cpus?, mem_used_bytes?, mem_total_bytes?, disk_used_bytes?, disk_total_bytes?}`，见第 5 节。
   - `NodeInvite {code, name, labels, expires_ms, command?}`，`command` 在总控配了 `hub.public_url` 时才有。
 
 还不认 `node` 的控制台和 App（第 1 步时的网页控制台、第 4 步之前的 App）连到有节点的总控时，会把节点的事件当成总控自己的。第 2 步控制台、第 4 步 App 认了以后才分开。
@@ -117,7 +119,11 @@ WebSocket，JSON 帧，协议版本 `NODE_PROTOCOL = 1`，只有不兼容的改�
 ## 5. 节点状态
 
 - 第 1 步：在线、离线、版本不兼容，最后在线时间，以及 `node_hello` 报的程序版本、主机名、员工数。
-- 第 2 步：心跳里带 CPU、内存、磁盘（从 `/proc` 读），新帧 `node_status`。
+- 第 2 步：CPU、内存、磁盘（`crates/ip-server/src/host_status.rs`）。节点 `welcome` 后马上、之后每 15 秒发一次 `status` 帧；总控自己也每 15 秒取一次样。总控把节点报的时间换成自己的，去掉对不上的数（用的比总共的多、CPU 超过 100），比 1 秒还密的丢掉，推 `node_status` 给控制台，`list_nodes` 里带最近一次的值；节点离线后不再带。
+  - CPU：两次取样之间忙的比例（`/proc/stat` 第一行，空闲算 idle 加 iowait），0 到 100，所有核合在一起；节点启动时先取一次样垫底，连上后第一次报的就有。`cpus` 是进程能用的核数。
+  - 内存：`/proc/meminfo` 的 `MemTotal` 减 `MemAvailable`。
+  - 磁盘：数据目录（`data_dir`）所在文件系统，`statvfs`，已用的算法和 `df` 一样（总块数减空闲块数）。
+  - 没有 `/proc` 的系统（macOS 的本机运行环境）上 CPU 和内存没有值，磁盘照样有。第 1 步的总控不认 `status` 帧，忽略并记一条警告，不断开，所以协议版本不用加一。
 - 只有当前值，不存历史。
 
 ## 6. 请求发到哪里
@@ -216,7 +222,7 @@ node:
 | 步 | 内容 | 状态 |
 | --- | --- | --- |
 | 1 | 注册和转发：`hub:`、`node:` 配置，加入码和节点令牌，`/node` 协议，`/ws` 的 `node` 字段和节点管理请求，`ip node`，`ip check` 一项，`ip bench hub` | 做完，只在一台机器上用假模型测过 |
-| 2 | 节点状态（心跳带 CPU、内存、磁盘，`node_status`）和控制台界面（顶栏切换、“节点”页、`#/n/<节点>/...`、新建员工时选节点） | 没做 |
+| 2 | 节点状态（心跳带 CPU、内存、磁盘，`node_status`）和控制台界面（顶栏切换、“节点”页、`#/n/<节点>/...`、新建员工时选节点）。分两个 PR：先节点状态，再控制台界面 | 节点状态做完，只在一台机器上用假节点测过；控制台界面没做 |
 | 3 | 汇总和通知：`node: "*"`、“全部节点”总览、通知标题带节点名、推送只从总控发、节点离线通知 | 没做 |
 | 4 | 部署文档和 Flutter App 的节点切换 | 没做 |
 | 5 | 至少两台真的云 Linux 主机、真实模型的验收 | 等人 |
@@ -255,3 +261,9 @@ node:
 - 命令（`ip-cli` 的 `node.rs`）：加、去 `node:` 一段，写、删密钥文件里的令牌（0600、原子替换），已加入或本身是总控时拒绝再加入；`ip check` 的“总控”一项对着假总控测过。
 - `ip bench hub`：在一个进程里起一个总控和一个节点（各一个 PostgreSQL 临时 schema、20 位员工），控制台和节点都走本机回环上的真 WebSocket。开发机上 `list_agents` 发给总控自己中位数约 0.06 毫秒，经总控转给节点约 0.09 毫秒，多出约 0.03 毫秒（上限 5 毫秒）；节点一口气发 4000 个事件，控制台 10 到 60 毫秒收齐。接入 CI。
 - 没在多台真实主机上跑过，也没用真实模型跑过；跨机房的网络往返不在上面的数字里。真实验收是第 5 步。
+
+第 2 步的节点状态也只在一台机器上测过：
+
+- `host_status.rs`：`/proc/stat` 两次取样算 CPU 比例、计数倒退时没有值；`/proc/meminfo` 算已用内存；数据目录不存在时往上找存在的那一级量磁盘；对不上的数去掉、时间换成总控的。
+- 总控（`hub/tests.rs`）：假节点报的状态推给控制台（`node_status`），用的比总共的多的那对去掉；一秒内再报的丢掉；格式不对的忽略、连接照常；`list_nodes` 里带最近一次的值，总控自己的在 `local` 上；节点离线后不再带。
+- 节点（`node_link/tests.rs`）：连上假总控、收到 `welcome` 后马上报一次，之后按间隔再报；磁盘有值，Linux 上内存有值。

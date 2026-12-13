@@ -8,6 +8,7 @@
 //!   回复经一个通道交给唯一的写端，不挡事件推送。
 //! - 握手回 401 或总控用 [`CLOSE_REVOKED`] 关连接：令牌无效或被吊销，10 分钟后再试；[`CLOSE_INCOMPATIBLE`]：
 //!   协议版本不同，也是 10 分钟后再试。其他断开按退避重连，收到过 `welcome` 的连接断了从 1 秒重新算。
+//! - 收到 `welcome` 后马上报一次 CPU、内存、磁盘（[`NodeFrame::Status`]），之后每 15 秒一次（第 2 步）。
 //! - 一直在读，tungstenite 才会回总控的 ping；总控太久没动静（含 ping）就当断了，重连。
 //! - 不走 `HTTPS_PROXY`：`ip-connectors` 里给 Slack 用的代理连接是模块私有的，这一版先直连（`join` 和 `ip check`
 //!   用 reqwest，照常读代理环境变量）。
@@ -30,6 +31,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use crate::App;
 use crate::config::NodeConfig;
 use crate::events::{EventLog, Stamped};
+use crate::host_status::{STATUS_EVERY_SECS, Sampler};
 use crate::node_wire::{
     CLOSE_INCOMPATIBLE, CLOSE_REVOKED, HubCaller, HubFrame, JoinRequest, JoinResponse, NODE_PROTOCOL, NodeFrame,
     OFFLINE_AFTER_SECS, PING_EVERY_SECS,
@@ -68,6 +70,9 @@ pub(crate) struct Delays {
     pub(crate) welcome: Duration,
     /// 总控这么久没有任何动静（总控每 15 秒 ping 一次）就当连接断了。
     pub(crate) silent: Duration,
+    /// 收到 `welcome` 后多久发第一次状态（第 2 步），之后每 `status_every` 一次。
+    pub(crate) status_first: Duration,
+    pub(crate) status_every: Duration,
 }
 
 impl Default for Delays {
@@ -79,6 +84,8 @@ impl Default for Delays {
             handshake: Duration::from_secs(15),
             welcome: Duration::from_secs(10),
             silent: Duration::from_secs(OFFLINE_AFTER_SECS + PING_EVERY_SECS),
+            status_first: Duration::ZERO,
+            status_every: Duration::from_secs(STATUS_EVERY_SECS),
         }
     }
 }
@@ -114,13 +121,26 @@ async fn run(app: App, link: Arc<NodeLink>, delays: Delays) {
         }
     };
     let hostname = hostname().await;
+    // 先取一次样垫底，连上后第一次报的就有 CPU 的比例。
+    let mut sampler = Sampler::new(app.disk_path());
+    sampler.sample(ip_core::now_ms());
     let mut closing = app.closing.subscribe();
     let mut backoff = delays.first;
     loop {
         if *closing.borrow() {
             return;
         }
-        let wait = match session(&app, &link, &url, hostname.as_deref(), &delays, &mut closing).await {
+        let wait = match session(
+            &app,
+            &link,
+            &url,
+            hostname.as_deref(),
+            &delays,
+            &mut closing,
+            &mut sampler,
+        )
+        .await
+        {
             Outcome::Closing => return,
             Outcome::Refused => {
                 tracing::error!(
@@ -184,6 +204,7 @@ async fn session(
     hostname: Option<&str>,
     delays: &Delays,
     closing: &mut watch::Receiver<bool>,
+    sampler: &mut Sampler,
 ) -> Outcome {
     let dropped = |reason: String| Outcome::Dropped {
         welcomed: false,
@@ -286,8 +307,16 @@ async fn session(
 
     let (out_tx, mut out_rx) = mpsc::channel::<NodeFrame>(256);
     let mut heard = Instant::now();
+    let mut status_tick = tokio::time::interval_at(Instant::now() + delays.status_first, delays.status_every);
+    status_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
+            _ = status_tick.tick() => {
+                let status = NodeFrame::Status { status: sampler.sample(ip_core::now_ms()) };
+                if let Err(e) = send_frame(&mut ws, &status).await {
+                    return welcomed(format!("报状态失败：{e}"));
+                }
+            }
             () = until_closing(closing) => {
                 let _ = ws.send(Message::Close(None)).await;
                 return Outcome::Closing;
