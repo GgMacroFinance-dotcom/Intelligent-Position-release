@@ -850,6 +850,13 @@ impl Config {
         if let Some(r) = self.action_approvals.roles.keys().find(|r| org.role(r).is_none()) {
             return Err(ConfigError::ActionApprovalRole(r.to_string()));
         }
+        // 用 Codex 的岗位：`codex.shell(…)` 要写成 Codex 能做到的命令前缀（D-67，backlog E-20）。
+        for (role, rules) in &self.action_approvals.roles {
+            if let Some(ip_engines::EngineConfig::Codex(c)) = self.engines.get(role.as_str()) {
+                ip_engines::check_codex_rules(c.auth, rules)
+                    .map_err(|e| ConfigError::ActionApproval(format!("action_approvals.roles.{role}：{e}")))?;
+            }
+        }
         self.router()?;
         self.validate_nodes()?;
         Ok(())
@@ -1055,5 +1062,21 @@ agents:
         assert!(e.contains("括号"), "{e}");
         let e = config("action_approvals: { timeout_secs: 0 }").unwrap_err();
         assert!(e.contains("timeout_secs"), "{e}");
+        // 用 Codex 的岗位（backlog E-20）：命令规则只能是前缀，改文件不能问，用订阅的还不行。
+        let codex = |auth: &str, rule: &str| {
+            config(&format!(
+                "engines: {{ ops: {{ kind: codex{auth} }} }}\naction_approvals: {{ roles: {{ ops: [\"{rule}\"] }} }}"
+            ))
+        };
+        codex("", "codex.shell(git push*)").unwrap();
+        codex("", "mcp__pay__*").unwrap();
+        assert!(codex("", "codex.shell").unwrap_err().contains("命令前缀"));
+        assert!(codex("", "codex.edit(deploy/*)").unwrap_err().contains("改工作目录"));
+        assert!(
+            codex(", auth: subscription", "codex.shell(git push*)")
+                .unwrap_err()
+                .contains("订阅")
+        );
+        codex(", auth: subscription", "mcp__pay__*").unwrap();
     }
 }
