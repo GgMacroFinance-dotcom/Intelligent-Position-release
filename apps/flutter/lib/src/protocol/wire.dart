@@ -165,7 +165,7 @@ final class AgentSpend {
   Map<String, Object?> toJson() => {'usd': usd, 'tokens': tokens.toJson()};
 }
 
-/// 推给设备的一条通知。
+/// 推给设备的一条通知。节点把自己的通知经 `/node` 发给总控（D-68 第 3 步），所以也要能读回来。
 final class Alert {
   const Alert({
     required this.kind,
@@ -176,6 +176,7 @@ final class Alert {
     this.threadId,
     this.roleId,
     required this.atMs,
+    this.node,
   });
 
   factory Alert.fromJson(Map<String, Object?> j) => Alert(
@@ -187,6 +188,7 @@ final class Alert {
     threadId: j['thread_id'] == null ? null : j['thread_id'] as String,
     roleId: j['role_id'] == null ? null : j['role_id'] as String,
     atMs: j['at_ms'] as num,
+    node: j['node'] == null ? null : j['node'] as String,
   );
 
   final AlertKind kind;
@@ -209,6 +211,9 @@ final class Alert {
 
   final num atMs;
 
+  /// 总控转来的节点通知：是哪个节点的（D-68 第 3 步）。点开时去这个节点上的对话。总控自己的、单台主机的没有。
+  final String? node;
+
   Map<String, Object?> toJson() => {
     'kind': kind.toJson(),
     'level': level.toJson(),
@@ -218,6 +223,7 @@ final class Alert {
     'thread_id': ?threadId,
     'role_id': ?roleId,
     'at_ms': atMs,
+    'node': ?node,
   };
 }
 
@@ -228,6 +234,7 @@ enum AlertKind {
   blocked('blocked'),
   reply('reply'),
   taskDone('task_done'),
+  nodeOffline('node_offline'),
 
   /// 这个版本还不认识的值（主机比 App 新）。
   unknown('');
@@ -1756,6 +1763,30 @@ final class NodeInvite {
     'expires_ms': expiresMs,
     'command': ?command,
   };
+}
+
+/// `node: "*"` 的回复里一个节点的那份（第 3 步）。总控自己排第一（`local`），之后按节点列表的顺序。
+final class NodeReply {
+  const NodeReply({required this.node, required this.ok, this.data, this.error});
+
+  factory NodeReply.fromJson(Map<String, Object?> j) => NodeReply(
+    node: j['node'] as String,
+    ok: j['ok'] as bool,
+    data: j['data'],
+    error: j['error'] == null ? null : j['error'] as String,
+  );
+
+  final String node;
+
+  final bool ok;
+
+  /// 这个节点对原请求的回复，和单发给它时一样。
+  final Object? data;
+
+  /// 节点不在线、超时、出错时的原因。
+  final String? error;
+
+  Map<String, Object?> toJson() => {'node': node, 'ok': ok, 'data': ?data, 'error': ?error};
 }
 
 /// 节点的状态。

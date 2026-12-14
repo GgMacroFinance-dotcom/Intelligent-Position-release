@@ -24,7 +24,8 @@ export type Envelope = { id?: JsonValue,
 /**
  * 发给哪个节点（`docs/ip/m2-spec.md` D-68）。只在打开了总控（`hub:`）的主机上有意义：
  * 省略或 `local` 是总控自己，其他值由总控转给那个节点。设备、通知、推送和节点管理的请求总在总控上处理，
- * 带了也忽略（`node_wire::hub_local`）。
+ * 带了也忽略（`node_wire::hub_local`）。`*` 是问总控和所有节点（第 3 步），只用于只读的列表请求
+ * （`node_wire::fanout_allowed`），回 `NodeReply[]`。
  */
 node?: string, } & ({ "type": "list_roles" } | { "type": "list_agents" } | { "type": "spend_today" } | { "type": "list_progress" } | { "type": "list_threads", limit?: number, agent_id?: AgentId, include_sub_agents?: boolean, } | { "type": "history", thread_id: ThreadId, before_ms?: number, limit?: number, } | { "type": "search", query: string, thread_id?: ThreadId, limit?: number, } | { "type": "route", text: string, author?: string, } | { "type": "list_rules" } | { "type": "save_rules", spec: RouterSpec, accepted_draft?: string, } | { "type": "list_rule_drafts" } | { "type": "list_schedules" } | { "type": "run_schedule", schedule_id: string, } | { "type": "save_schedule", schedule: ScheduleSpec, } | { "type": "set_schedule_enabled", schedule_id: string, enabled: boolean, } | { "type": "delete_schedule", schedule_id: string, } | { "type": "dismiss_rule_draft", draft_id: string, } | { "type": "list_tasks", 
 /**

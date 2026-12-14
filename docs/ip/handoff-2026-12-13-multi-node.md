@@ -1,14 +1,15 @@
-# 交接：多节点第 2 步（2026-12-13）
+# 交接：多节点第 2、3 步（2026-12-13）
 
 > 给另一位工程师和他的 Claude 读。维护者 2026-12-13 让这边接着 #217 往下做，做完写交接。以仓库为准；这份只说这边做了什么、为什么这样做、接下来是什么。
 
-## 1. 起点
+## 1. 起点和 PR
 
-- 接的是 [#216](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/216)（backlog D-18，多节点，一共 5 步）。第 1 步在 [#217](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/217)，CI 全绿，动到令牌与鉴权，**还在等一位工程师读代码再合并**。这边没改 #217 的分支，也没往上面推东西。
-- 这边的分支 `claude/project-thread-cd2ufd` 从 #217 的分支头（`9c72731`）开出来，PR 的目标分支是 #217 的分支。#217 合并以后，把这个 PR 的目标改成 `main`（GitHub 上改 base 就行，差异只剩这边的提交）。
-- 第 2 步整个在这一个 PR 里（#218）：先是节点状态（后端），再是网页控制台的节点切换和“节点”页。本来想拆两个 PR，但这边的会话只能推这一个分支，就分成两个提交放在一起；审的时候可以按提交看。
+- 接的是 [#216](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/216)（backlog D-18，多节点，一共 5 步）。第 1 步 [#217](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/217) 已合并。
+- 第 2 步先开在 [#218](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/218)，目标分支是 #217 的分支；#217 先合了，#218 后合，结果只进了 #217 的旧分支，没进 `main`。同样的 4 个提交重新开在 [#219](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/219)（目标 `main`）。
+- 第 3 步在 #219 之后的一个新 PR 里，叠在 #219 的提交上；#219 合并后差异只剩第 3 步。
+- 这边的会话只能推 `claude/project-thread-cd2ufd` 一个分支，所以每一步是一个 PR、里面按提交分开。
 
-## 2. 第一个提交：节点状态
+## 2. 第 2 步第一个提交：节点状态
 
 规格写进了 `docs/ip/multi-node.md` 第 4、5、10、13 节和 `docs/ip/m2-spec.md` D-68（v0.59）。
 
@@ -30,7 +31,7 @@
 - **取样是同步读文件**，15 秒一次，读两个很小的 `/proc` 文件和一次 `statvfs`，不在热路径上，没加 `ip bench` 项。如果你觉得数据目录在网络盘上时 `statvfs` 可能卡住，可以挪到 `spawn_blocking`。
 - **CPU 用整数百分比（`u8`）**，这样 `NodeInfo` 还能派生 `Eq`。
 
-## 3. 第二个提交：网页控制台
+## 3. 第 2 步第二个提交：网页控制台
 
 规格写进了 `docs/ip/multi-node.md` 第 7 节。没改协议、没动敏感路径，只改了 `rust/web/src/`。
 
@@ -47,25 +48,65 @@
 - **“新建员工时先选节点”没做**：网页控制台没有新建员工的界面（在 App 里），挪到第 4 步和 App 一起做，multi-node.md 第 7、10 节写了。
 - 节点页的 CPU 等数 60 秒没更新就变灰；`node_status` 只在看节点页时才整页重绘。
 
-## 4. 测过什么（都只在一台机器上）
+## 4. 第 3 步：汇总和通知
+
+规格写进了 `docs/ip/multi-node.md` 第 4.1、4.2、7、10、13 节和 `docs/ip/m2-spec.md` D-68（v0.61）。动到 `hub/`、`node_link.rs`、`node_wire.rs`、`notify.rs`、`webpush.rs`、`ws.rs`，都在敏感路径清单里，要工程师读。
+
+| 地方 | 改了什么 |
+| --- | --- |
+| `node_wire.rs` | `NodeFrame::Alert { alert }`、`Dismiss { tag }`；`node_tag(node, tag)` 拼 `node:<id>:<tag>`；`ALL_NODES = "*"`；`fanout_allowed()`：哪些请求能发给所有节点（只读的 7 个列表）；`NodeReply { node, ok, data?, error? }` |
+| `ws.rs` | 请求的 `node` 是 `*` 时走 `fanout()`：`hub.list()` 里每个节点同时问（总控自己 `dispatch`，别的 `forward`，各自照常查设备权限），`join_all` 等齐，回 `NodeReply[]`。不是总控、或者请求不在白名单里，直接报错 |
+| `notify.rs` | `Alert` 加可选的 `node`（并且能反序列化，节点发上来要用），`AlertKind::NodeOffline`；`Notifier::send(Outgoing)`，总控转节点的通知和撤销都走它，各设备的通知设置、Web Push 照常 |
+| `node_link.rs` | 收到 `welcome` 后订阅本机的通知，`alert`、`dismiss` 发成帧；断开期间的不补发 |
+| `app.rs` | 配了 `node:` 的主机不启动 Web Push（`start_notifications`），免得手机收两遍 |
+| `hub/session.rs` | 收 `alert`、`dismiss`：令牌桶限速（平均每秒 1 条、一下子 30 条，多的丢、一分钟记一次警告、不断开）；标题、正文、标签按字符截到 120、400、200；标签加节点前缀，标题前加 `【节点名】`，打上 `node`，时间换成总控的 |
+| `hub/mod.rs` | `watch_offline`：节点断开后等 60 秒（`OFFLINE_ALERT_AFTER_SECS`，测试里可改），还离线、没被吊销就发“需要我”级别的 `node_offline` 通知（标签 `node:<id>:offline`，不带 `node`）；`back_online` 撤掉 |
+| `webpush.rs` | 推给 Service Worker 的内容带 `node` |
+| `ip-cli/src/bench/hub.rs` | `ip bench hub` 加一项：`node: "*"` 的 `list_agents`（总控和节点各 20 位员工），和只问总控比多出来的中位数，上限 5 毫秒 |
+| `web/src/client.js` | `requestAll(request)`：发 `node: "*"`，回 `NodeReply[]` |
+| `web/src/app.js` | 节点页“全部节点”一览（`nodeOverviewCard`）：等审批、没做完的任务、卡住的、今天花费，合计一行，第一次打开时拉、点“刷新”重拉；点通知时先换到那个节点（`openAlert(thread, node, tag)`），节点离线的通知去节点页 |
+| `web/src/sw.js` | 通知数据带 `node`；点开时新窗口去 `#/n/<节点>/chat/<对话>`，离线通知去 `#/nodes` |
+| 类型 | `web/src/types` 重新导出（`Alert`、`AlertKind`、`Envelope`、新 `NodeReply`），`wire.dart` 重新生成 |
+
+几个取舍：
+
+- **协议版本没加一。** 第 2 步的总控不认 `alert`、`dismiss`，走 `odd` 记警告、不断开；但这样节点的通知就丢了（节点已经不自己推了）。总控和节点一起升级就没事；混着跑时只是少了节点的通知，不影响别的。
+- **节点通知不补发。** 断开期间的通知丢掉，和本机控制台断线时一样；要补发得给通知编号，没做。
+- **限速超了是丢，不是断开。** 事件超速会断开节点，通知不会：通知少几条不要紧，断开会连带事件重放。
+- **离线通知不带 `node`**：带了的话点开会换到那个离线节点，什么都拉不到。客户端按标签 `node:<id>:offline` 认出它，去节点页。
+- **“全部节点”一览不跟着事件更新**，只在打开和点“刷新”时拉，免得每个节点的每个事件都触发三次 `*` 请求。
+- **`*` 只开放只读列表**，写的请求（建员工、发消息）照旧一个节点一个节点发，人选节点。
+
+## 5. 测过什么（都只在一台机器上，模型都是假的）
+
+第 2 步：
 
 - `host_status` 单元测试 7 个：CPU 两次取样、计数倒退、内存、数据目录不存在时往上找、对不上的数被去掉。
 - `hub::tests::node_status_reaches_consoles_and_the_node_list`：假节点报状态 → 控制台收到 `node_status`；一秒内再报的丢掉；格式不对的忽略；`list_nodes` 带状态；总控自己的在 `local` 上；离线后不带。
 - `node_link::tests::reports_host_status_after_welcome_and_then_periodically`：节点连上假总控后马上报、之后按间隔报。
-- 控制台：本机起一个总控和一个节点（两个 `ip serve`、同一个 PostgreSQL 的两个 schema、假的模型 key、没发消息），无头 Chromium 走了一遍，步骤和结果见 multi-node.md 第 13 节最后一条。截图没进仓库。
-- 本地（PostgreSQL 16）：`cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 全过；Web 控制台 `tsc` 和 `node --test` 过；`dart run tool/gen_protocol.dart --check` 过。没跑 `flutter analyze`、`flutter test`（这台机器没有 Flutter SDK），等 flutter CI。
+- 控制台：本机起一个总控和一个节点（两个 `ip serve`、同一个 PostgreSQL 的两个 schema、假的模型 key、没发消息），无头 Chromium 走了一遍，步骤和结果见 multi-node.md 第 13 节。截图没进仓库。
 
-## 5. 接下来（谁接都行，先在 #216 说一声）
+第 3 步：
 
-1. 第 3 步（`node: "*"` 汇总、通知带节点名、推送只从总控发）动到推送，要工程师读代码。
-2. 第 4 步：部署文档、App 的节点切换（`apps/flutter/lib/src/protocol/models.dart` 里三个节点帧现在当认不出的帧忽略）、新建员工时先选节点。
-3. 第 5 步两台真云主机验收，要真机器和真模型 key。
+- `hub::tests::node_alerts_are_relayed_with_the_node_name`：假节点发通知 → 总控的通知里标题带节点名、标签带前缀、有 `node`；撤销也改了标签；一口气 40 条只转 28 到 31 条。
+- `hub::tests::offline_nodes_raise_an_alert_that_is_withdrawn_when_they_return`：断开后发离线通知，连回来撤掉。
+- `hub::tests::fanout_asks_the_hub_and_every_node`：`list_agents` 带 `*` 回总控、在线节点、离线节点三份，离线的 `ok: false`；写的请求报错。
+- `node_link::tests::forwards_its_alerts_to_the_hub`：节点的通知和撤销发成帧。
+- `ip bench hub --check`（release）：`*` 的 `list_agents` 中位数 0.64 毫秒，比只问总控多 0.41 毫秒；转发多 0.08 毫秒；事件约 7 万条每秒。都过。
+- 控制台：本机一个总控、一个节点，无头 Chromium 看了一览（数对、离线那行是横线）、点节点名的跳转、离线 60 秒后的 `alert` 和重连后的 `dismiss`，见 multi-node.md 第 13 节最后一条。点系统通知后的跳转只过了类型检查。
 
-## 6. 顺手发现的
+每一步都在本地（PostgreSQL 16）跑了 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked`，Web 控制台 `tsc` 和 `node --test`，`dart run tool/gen_protocol.dart`、`dart format --page-width 120`。这台机器没有 Flutter SDK，`flutter analyze`、`flutter test` 看 CI。
 
-- `crates/ip-tools/src/jail.rs` 的 `EngineJail::bubblewrap` 用 `ip-engine-jail-check-<进程号>` 当检查目录，同一个进程里几次并发调用（比如并行跑的测试）共用这个目录，一个删掉时另一个报“Can't get type of source”。#218 第一次 CI 的 `engine_jail_keeps_program_installed_under_hidden_dir` 就是这样挂的，和多节点无关。#218 的提交四改了：目录名再加一个进程内自增的序号（`ip-tools` 是敏感路径，请一起读）。这台机器没有 bwrap，本地跑这几个测试时会跳过，修好没有只能看 CI。
+## 6. 接下来（谁接都行，先在 #216 说一声）
 
-## 6. 要人做的
+1. 第 4 步：部署文档；App 的节点切换（`apps/flutter/lib/src/protocol/models.dart` 里节点帧现在当认不出的帧忽略，`Alert.node` 也还没用）；新建员工时先选节点。
+2. 第 5 步：两台真云主机验收，要真机器和真模型 key。验收时顺便看真浏览器的 Web Push 点开能不能换到节点。
 
-- 读 #217 的代码（令牌与鉴权），合并。
-- 读 #218：第一个提交动到 `hub/`、`node_link.rs`、`node_wire.rs`，都在 `rust/CONTRIBUTING.md` 的敏感路径清单里（这次没碰令牌和鉴权的逻辑，只加了一种帧）。
+## 7. 顺手发现的
+
+- `crates/ip-tools/src/jail.rs` 的 `EngineJail::bubblewrap` 用 `ip-engine-jail-check-<进程号>` 当检查目录，同一个进程里几次并发调用（比如并行跑的测试）共用这个目录，一个删掉时另一个报“Can't get type of source”。#218 第一次 CI 的 `engine_jail_keeps_program_installed_under_hidden_dir` 就是这样挂的，和多节点无关。第 2 步的提交四改了：目录名再加一个进程内自增的序号（`ip-tools` 是敏感路径，请一起读）。
+
+## 8. 要人做的
+
+- 读 #219（第 2 步）并合并：动到 `hub/`、`node_link.rs`、`node_wire.rs`、`ip-tools/src/jail.rs`。
+- 读第 3 步的 PR 并合并：动到 `hub/`、`node_link.rs`、`node_wire.rs`、`notify.rs`、`webpush.rs`、`ws.rs`。

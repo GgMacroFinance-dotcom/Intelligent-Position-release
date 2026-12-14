@@ -559,6 +559,7 @@ pub(crate) async fn watch_retries(
         thread_id: Some(thread),
         role_id: role,
         at_ms: now_ms(),
+        node: None,
     });
 }
 

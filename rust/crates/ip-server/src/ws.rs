@@ -360,6 +360,7 @@ async fn handle(app: &App, caller: &Caller, text: &str) -> ServerFrame {
         .node
         .filter(|n| n != crate::node_wire::LOCAL_NODE && !crate::node_wire::hub_local(&envelope.request));
     let result = match remote {
+        Some(node) if node == crate::node_wire::ALL_NODES => fanout(app, caller, envelope.request).await,
         Some(node) => forward(app, caller, &node, envelope.request).await,
         None => dispatch(app, caller, envelope.request).await,
     };
@@ -397,6 +398,41 @@ async fn forward(app: &App, caller: &Caller, node: &str, request: Request) -> Re
     let request = sign(request, name.as_deref());
     hub.call(node, crate::node_wire::HubCaller { name, scope }, request)
         .await
+}
+
+/// `node: "*"`（D-68 第 3 步）：只读的列表请求同时发给总控自己和每个节点，回 `NodeReply[]`。
+/// 总控自己排第一，之后按节点列表的顺序；不在线、超时、出错的节点 `ok` 为 false，不挡别的节点。
+/// 整体最多等一次转发的超时（各节点同时问）。
+async fn fanout(app: &App, caller: &Caller, request: Request) -> Result<Value, String> {
+    let Some(hub) = &app.hub else {
+        return Err("这台主机没有打开总控（ip.yaml 的 hub），没有别的节点可问".into());
+    };
+    if !crate::node_wire::fanout_allowed(&request) {
+        return Err("node: \"*\" 只能用于只读的列表请求（list_agents、list_roles、list_threads、list_tasks、list_approvals、list_reports、spend_today）".into());
+    }
+    let nodes = hub.list(app.runtime.agents().len()).await?;
+    let asks = nodes.iter().map(|n| {
+        let request = request.clone();
+        async move {
+            let result = if n.is_hub {
+                dispatch(app, caller, request).await
+            } else {
+                forward(app, caller, &n.id, request).await
+            };
+            let (ok, data, error) = match result {
+                Ok(data) => (true, Some(data), None),
+                Err(e) => (false, None, Some(e)),
+            };
+            crate::node_wire::NodeReply {
+                node: n.id.clone(),
+                ok,
+                data,
+                error,
+            }
+        }
+    });
+    let replies = futures_util::future::join_all(asks).await;
+    serde_json::to_value(replies).map_err(|e| e.to_string())
 }
 
 /// 节点执行总控转来的请求（D-68）。权限取总控给的和 `node.max_scope` 里低的那个（节点连接那边已取好）；

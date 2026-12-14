@@ -8,7 +8,8 @@
 //!   换成自己的序号、加上 `node` 再推给控制台。
 //!
 //! 第 1 步做了注册、转发和事件；第 2 步加了节点状态（[`NodeFrame::Status`]，CPU、内存、磁盘，见
-//! [`crate::host_status`]）；汇总视图和推送在第 3 步。
+//! [`crate::host_status`]）；第 3 步加了节点的通知（[`NodeFrame::Alert`]、[`NodeFrame::Dismiss`]）和
+//! `node: "*"` 的汇总请求（[`fanout_allowed`]、[`NodeReply`]）。
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -196,6 +197,49 @@ pub enum NodeFrame {
     /// 节点的 CPU、内存、磁盘（第 2 步）。`welcome` 后马上发一次，之后每
     /// [`crate::host_status::STATUS_EVERY_SECS`] 秒一次。第 1 步的总控不认这一帧，会忽略（只记一条警告）。
     Status { status: HostStatus },
+    /// 节点自己的通知规则挑出来的一条通知（第 3 步）。总控改写标题（前面加节点名）、标签（加节点前缀）、
+    /// 打上 `node`，再按各设备的通知设置推给控制台和手机。节点连着总控时自己不发 Web Push。
+    Alert { alert: crate::notify::Alert },
+    /// 撤掉一个标签的通知（审批在别处处理了、受阻的任务又动了）。总控同样加节点前缀。
+    Dismiss { tag: String },
+}
+
+/// 节点通知的标签在总控上加的前缀，免得两个节点的 `thread:…` 撞在一起。
+pub fn node_tag(node_id: &str, tag: &str) -> String {
+    format!("node:{node_id}:{tag}")
+}
+
+/// `node: "*"`（第 3 步）：只读的列表请求，总控问自己和所有节点、各自的回复合成一个数组回。
+pub const ALL_NODES: &str = "*";
+
+/// 能发给 `node: "*"` 的请求：只读、回复是列表或小对象的那几种。
+pub fn fanout_allowed(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::ListAgents
+            | Request::ListRoles
+            | Request::ListThreads { .. }
+            | Request::ListTasks { .. }
+            | Request::ListApprovals { .. }
+            | Request::ListReports { .. }
+            | Request::SpendToday
+    )
+}
+
+/// `node: "*"` 的回复里一个节点的那份（第 3 步）。总控自己排第一（`local`），之后按节点列表的顺序。
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NodeReply {
+    pub node: String,
+    pub ok: bool,
+    /// 这个节点对原请求的回复，和单发给它时一样。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub data: Option<Value>,
+    /// 节点不在线、超时、出错时的原因。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
 }
 
 /// 只在总控自己身上处理、不转发给节点的请求：设备、通知、推送、节点管理都是总控的事。

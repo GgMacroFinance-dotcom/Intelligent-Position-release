@@ -5,6 +5,8 @@
 //! `/node` WebSocket 经本机回环连总控，控制台用真的 `/ws` 连总控。量两样：
 //!
 //! - 转发多出来的耗时：同一个请求（`list_agents`）发给总控自己和发给节点，中位数之差。
+//! - `node: "*"`（第 3 步）多出来的耗时：同一个 `list_agents` 同时问总控自己和节点、合起来回，
+//!   中位数比单发给节点多多少。两边是同时问的，应当接近单发给节点。
 //! - 事件经总控转给控制台的吞吐：节点上一口气发 4000 个事件（在总控给每个节点的 5000 个突发额度里），
 //!   到控制台全部收到用了多久。持续的速率另有每秒 1000 个的上限，那是有意的，不在这里量。
 
@@ -56,6 +58,8 @@ struct Report {
     forwarded_p50_ms: f64,
     forwarded_p99_ms: f64,
     extra_p50_ms: f64,
+    fanout_p50_ms: f64,
+    fanout_extra_p50_ms: f64,
     events: usize,
     events_ms: f64,
     events_per_sec: f64,
@@ -127,6 +131,7 @@ async fn measure() -> anyhow::Result<Report> {
     let mut id = 1_000u64;
     let mut local = Vec::with_capacity(ROUNDS);
     let mut forwarded = Vec::with_capacity(ROUNDS);
+    let mut fanned = Vec::with_capacity(ROUNDS);
     for round in 0..WARMUP + ROUNDS {
         id += 1;
         let ms = timed(&mut console, json!({"id": id, "type": "list_agents"}), AGENTS).await?;
@@ -143,11 +148,18 @@ async fn measure() -> anyhow::Result<Report> {
         if round >= WARMUP {
             forwarded.push(ms);
         }
+        id += 1;
+        let ms = timed_fanout(&mut console, json!({"id": id, "type": "list_agents", "node": "*"})).await?;
+        if round >= WARMUP {
+            fanned.push(ms);
+        }
     }
     let local_p50_ms = round3(median(&local));
     let forwarded_p50_ms = round3(median(&forwarded));
     let forwarded_p99_ms = round3(percentile(&forwarded, 0.99));
     let extra_p50_ms = round3((forwarded_p50_ms - local_p50_ms).max(0.0));
+    let fanout_p50_ms = round3(median(&fanned));
+    let fanout_extra_p50_ms = round3((fanout_p50_ms - forwarded_p50_ms).max(0.0));
 
     // 事件：在节点上发，等控制台从总控收齐。
     let started = Instant::now();
@@ -179,7 +191,9 @@ async fn measure() -> anyhow::Result<Report> {
     hub_app.shutdown().await;
     drop((hub_db, node_db));
 
-    let pass = extra_p50_ms <= TARGET_EXTRA_P50_MS && events_per_sec >= TARGET_EVENTS_PER_SEC;
+    let pass = extra_p50_ms <= TARGET_EXTRA_P50_MS
+        && fanout_extra_p50_ms <= TARGET_EXTRA_P50_MS
+        && events_per_sec >= TARGET_EVENTS_PER_SEC;
     Ok(Report {
         benchmark: "hub",
         agents_per_host: AGENTS,
@@ -188,6 +202,8 @@ async fn measure() -> anyhow::Result<Report> {
         forwarded_p50_ms,
         forwarded_p99_ms,
         extra_p50_ms,
+        fanout_p50_ms,
+        fanout_extra_p50_ms,
         events: EVENTS,
         events_ms: round1(events_ms),
         events_per_sec,
@@ -271,6 +287,25 @@ async fn timed(console: &mut Ws, body: Value, agents: usize) -> anyhow::Result<f
     anyhow::ensure!(reply["ok"] == true, "请求失败：{reply}");
     let n = reply["data"].as_array().map_or(0, Vec::len);
     anyhow::ensure!(n == agents, "应该回 {agents} 位员工，回了 {n} 位：{reply}");
+    Ok(ms)
+}
+
+/// 发一个 `node: "*"` 的 `list_agents`，返回毫秒数，顺便确认两边都回了 `AGENTS` 位员工。
+async fn timed_fanout(console: &mut Ws, body: Value) -> anyhow::Result<f64> {
+    let started = Instant::now();
+    let reply = request(console, body, started + WAIT).await?;
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    anyhow::ensure!(reply["ok"] == true, "请求失败：{reply}");
+    let parts = reply["data"].as_array().map_or(&[][..], Vec::as_slice);
+    anyhow::ensure!(parts.len() == 2, "应该回总控和节点两份：{reply}");
+    for part in parts {
+        let n = part["data"].as_array().map_or(0, Vec::len);
+        anyhow::ensure!(
+            part["ok"] == true && n == AGENTS,
+            "{} 应该回 {AGENTS} 位员工：{reply}",
+            part["node"]
+        );
+    }
     Ok(ms)
 }
 

@@ -676,6 +676,152 @@ async fn node_status_reaches_consoles_and_the_node_list() {
     assert!(list["data"][1].get("status").is_none(), "{list}");
 }
 
+/// 等总控的通知广播里下一条满足条件的。
+async fn next_outgoing(
+    rx: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<crate::notify::Outgoing>>,
+    done: impl Fn(&crate::notify::Outgoing) -> bool,
+) -> crate::notify::Outgoing {
+    loop {
+        let out = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("等通知超时")
+            .unwrap();
+        if done(&out) {
+            return (*out).clone();
+        }
+    }
+}
+
+#[tokio::test]
+async fn node_alerts_are_relayed_with_the_node_name() {
+    use crate::notify::Outgoing;
+    let s = start(None).await;
+    let mut admin = console(s.addr).await;
+    next_json(&mut admin).await;
+    let (node_id, token) = invite_and_join(&s, &mut admin, 1, "北京节点").await;
+    let (mut node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
+    until(&mut admin, |v| {
+        v["type"] == "node_changed" && v["node"]["state"] == "online"
+    })
+    .await;
+    let mut rx = s.app.notifier.subscribe();
+
+    let alert = json!({
+        "kind": "approval", "level": "needs_me", "title": "小宏 要你审批", "body": "x".repeat(1000),
+        "tag": "approval:a1", "thread_id": "t1", "role_id": "macro", "at_ms": 1,
+    });
+    send(&mut node, &json!({"type": "alert", "alert": alert})).await;
+    let Outgoing::Alert(a) = next_outgoing(&mut rx, |o| matches!(o, Outgoing::Alert(_))).await else {
+        unreachable!()
+    };
+    assert_eq!(a.title, "【北京节点】小宏 要你审批");
+    assert_eq!(a.tag, format!("node:{node_id}:approval:a1"));
+    assert_eq!(a.node.as_deref(), Some(node_id.as_str()));
+    assert_eq!(a.body.chars().count(), 400);
+    assert!(a.at_ms > 1);
+    // 控制台照设备的通知设置收到（默认只收要人处理的）
+    let frame = until(&mut admin, |v| v["type"] == "alert").await;
+    assert_eq!(frame["alert"]["node"], node_id.as_str(), "{frame}");
+
+    send(&mut node, &json!({"type": "dismiss", "tag": "approval:a1"})).await;
+    let d = next_outgoing(&mut rx, |o| matches!(o, Outgoing::Dismiss(_))).await;
+    assert_eq!(d, Outgoing::Dismiss(format!("node:{node_id}:approval:a1")));
+
+    // 格式不对的忽略；太多的丢掉，连接照常
+    send(&mut node, &json!({"type": "alert", "alert": "很急"})).await;
+    for i in 0..60 {
+        send(&mut node, &json!({"type": "dismiss", "tag": format!("t{i}")})).await;
+    }
+    let r = request(&mut admin, 2, json!({"type": "list_nodes"})).await;
+    assert_eq!(r["data"][1]["state"], "online", "{r}");
+    let mut got = 0;
+    while let Ok(Ok(_)) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
+        got += 1;
+    }
+    // 一下子最多 30 条，前面已经用掉两条（一条通知、一条撤销），之后每秒补一条。
+    assert!((28..=31).contains(&got), "限速后收到 {got} 条");
+}
+
+#[tokio::test]
+async fn offline_nodes_raise_an_alert_that_is_withdrawn_when_they_return() {
+    use crate::notify::{AlertKind, Outgoing};
+    let s = start(None).await;
+    s.app
+        .hub
+        .as_ref()
+        .unwrap()
+        .set_offline_alert_after(Duration::from_millis(300));
+    let mut admin = console(s.addr).await;
+    next_json(&mut admin).await;
+    let (node_id, token) = invite_and_join(&s, &mut admin, 1, "北京节点").await;
+    let mut rx = s.app.notifier.subscribe();
+
+    // 断开马上连回来：不发
+    let (node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
+    drop(node);
+    until(&mut admin, |v| {
+        v["type"] == "node_changed" && v["node"]["state"] == "offline"
+    })
+    .await;
+    let (node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(rx.try_recv().is_err(), "很快连回来的不该发离线通知");
+
+    // 断开不回来：发一条，要人处理
+    drop(node);
+    let Outgoing::Alert(a) = next_outgoing(&mut rx, |o| matches!(o, Outgoing::Alert(_))).await else {
+        unreachable!()
+    };
+    assert_eq!(a.kind, AlertKind::NodeOffline);
+    assert_eq!(a.title, "节点「北京节点」离线了");
+    assert_eq!(a.tag, format!("node:{node_id}:offline"));
+
+    // 连回来：撤掉
+    let (_node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
+    let d = next_outgoing(&mut rx, |o| matches!(o, Outgoing::Dismiss(_))).await;
+    assert_eq!(d, Outgoing::Dismiss(format!("node:{node_id}:offline")));
+}
+
+#[tokio::test]
+async fn fanout_asks_the_hub_and_every_node() {
+    let s = start(None).await;
+    let mut admin = console(s.addr).await;
+    next_json(&mut admin).await;
+    let (online, token) = invite_and_join(&s, &mut admin, 1, "北京节点").await;
+    let (offline, _) = invite_and_join(&s, &mut admin, 2, "上海节点").await;
+    let (mut node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
+    until(&mut admin, |v| {
+        v["type"] == "node_changed" && v["node"]["state"] == "online"
+    })
+    .await;
+
+    send(&mut admin, &json!({"id": 3, "type": "list_agents", "node": "*"})).await;
+    let call = until(&mut node, |v| v["type"] == "call").await;
+    assert_eq!(call["request"]["type"], "list_agents");
+    send(
+        &mut node,
+        &json!({"type": "result", "call_id": call["call_id"], "ok": true, "data": [{"id": "macro-1"}]}),
+    )
+    .await;
+    let r = reply(&mut admin, 3).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let replies = r["data"].as_array().unwrap();
+    assert_eq!(replies.len(), 3, "{r}");
+    assert_eq!(replies[0]["node"], "local");
+    assert_eq!(replies[0]["ok"], true);
+    assert!(replies[0]["data"].is_array());
+    assert_eq!(replies[1]["node"], online.as_str());
+    assert_eq!(replies[1]["data"][0]["id"], "macro-1");
+    assert_eq!(replies[2]["node"], offline.as_str());
+    assert_eq!(replies[2]["ok"], false);
+    assert!(replies[2]["error"].as_str().unwrap().contains("不在线"), "{r}");
+
+    // 不是只读列表的请求不能发给 *
+    let r = request(&mut admin, 4, json!({"type": "send", "text": "hi", "node": "*"})).await;
+    assert_eq!(r["ok"], false);
+    assert!(r["error"].as_str().unwrap().contains("只读"), "{r}");
+}
+
 #[tokio::test]
 async fn incompatible_nodes_are_closed_but_stay_listed() {
     let s = start(None).await;

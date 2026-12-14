@@ -5,7 +5,7 @@ import type { RoleId } from "./RoleId";
 import type { ThreadId } from "./ThreadId";
 
 /**
- * 推给设备的一条通知。
+ * 推给设备的一条通知。节点把自己的通知经 `/node` 发给总控（D-68 第 3 步），所以也要能读回来。
  */
 export type Alert = { kind: AlertKind, level: AlertLevel, title: string, 
 /**
@@ -23,4 +23,8 @@ thread_id?: ThreadId,
 /**
  * 哪个岗位的事，按岗位静音用。
  */
-role_id?: RoleId, at_ms: number, };
+role_id?: RoleId, at_ms: number, 
+/**
+ * 总控转来的节点通知：是哪个节点的（D-68 第 3 步）。点开时去这个节点上的对话。总控自己的、单台主机的没有。
+ */
+node?: string, };

@@ -40,6 +40,7 @@ import { decodeBase64, describe, imageDataUrl, isPreviewImage } from './attachme
 /** @typedef {import('./types/NodeInfo').NodeInfo} NodeInfo */
 /** @typedef {import('./types/NodeInvite').NodeInvite} NodeInvite */
 /** @typedef {import('./types/HostStatus').HostStatus} HostStatus */
+/** @typedef {import('./types/NodeReply').NodeReply} NodeReply */
 
 /** 人能选的任务状态。等验收（pending_approval）只由主机设置，不在这里（D-41）。 */
 /** @type {Record<Exclude<TaskStatus, 'pending_approval'>, string>} */
@@ -115,6 +116,11 @@ const state = {
   /** 刚生成、还没用掉的配对码。 @type {NewPairing | null} */ pairing: null,
   /** 连的是总控时的节点列表，总控自己（local）排第一；单台主机为空（D-68）。 @type {NodeInfo[]} */ nodes: [],
   /** 刚生成的节点加入码，只显示这一次。 @type {NodeInvite | null} */ nodeInvite: null,
+  /**
+   * 节点页的“全部节点”一览（D-68 第 3 步）：每个节点等审批、卡住的任务、今天花的钱，点“刷新”才重拉。
+   * @type {{ at_ms: number, rows: NodeOverviewRow[] } | null}
+   */ nodeOverview: null,
+  /** 一览正在拉。 */ nodeOverviewLoading: false,
 };
 
 // short 是窄屏底部导航栏上的短名字。admin 的页只有“管理”权限才显示（backlog F-8）。
@@ -2047,6 +2053,127 @@ function statusCells(n) {
   ];
 }
 
+/**
+ * @typedef {{ node: string, error: string | null, approvals: number | null, open: number | null, blocked: number | null, usd: number | null }} NodeOverviewRow
+ */
+
+/** 一份回复里的 data；那个节点没回成功就是 null。 @param {NodeReply[]} replies @param {string} node @returns {any} */
+function replyData(replies, node) {
+  const r = replies.find((x) => x.node === node);
+  return r?.ok ? r.data : null;
+}
+
+/** 今天一共花了多少美元：各岗位加上语义分派。 @param {SpendToday} s */
+function spendTotal(s) {
+  return Object.values(s.roles).reduce((a, b) => a + (b ?? 0), 0) + s.routing_usd;
+}
+
+/** 拉“全部节点”一览：三个只读请求各发一次 node:"*"，总控替我们问每个节点。 */
+async function loadNodeOverview() {
+  if (state.nodeOverviewLoading) return;
+  state.nodeOverviewLoading = true;
+  if (page() === 'nodes') render();
+  try {
+    const [approvals, tasks, spend] = await Promise.all([
+      client.requestAll({ type: 'list_approvals', pending_only: true, limit: 200 }),
+      client.requestAll({ type: 'list_tasks', open_only: true, limit: 500 }),
+      client.requestAll({ type: 'spend_today' }),
+    ]);
+    const all = [...approvals, ...tasks, ...spend];
+    const ids = [...new Set(all.map((r) => r.node))];
+    state.nodeOverview = {
+      at_ms: Date.now(),
+      rows: ids.map((node) => {
+        /** @type {Approval[] | null} */ const a = replyData(approvals, node);
+        /** @type {Task[] | null} */ const t = replyData(tasks, node);
+        /** @type {SpendToday | null} */ const sp = replyData(spend, node);
+        const failed = all.find((r) => r.node === node && !r.ok);
+        return {
+          node,
+          error: failed ? (failed.error ?? '没有回复') : null,
+          approvals: a ? a.length : null,
+          open: t ? t.length : null,
+          blocked: t ? t.filter((x) => x.status === 'blocked').length : null,
+          usd: sp ? spendTotal(sp) : null,
+        };
+      }),
+    };
+  } catch (e) {
+    // 旧总控不认 node:"*"：一览留空，节点表照常能用。
+    console.warn('拉全部节点一览失败', e);
+    state.nodeOverview = { at_ms: Date.now(), rows: [] };
+  } finally {
+    state.nodeOverviewLoading = false;
+  }
+  if (page() === 'nodes') render();
+}
+
+/** 一个数，读不到时是横线。 @param {number | null} n */
+function countCell(n) {
+  return n === null ? '—' : String(n);
+}
+
+/** 节点 id 转成地址和切换用的写法：总控自己是 null。 @param {string} id */
+function nodeParam(id) {
+  return id === 'local' ? null : id;
+}
+
+/** 节点页的“全部节点”一览。第一次打开时自己去拉。 */
+function nodeOverviewCard() {
+  const o = state.nodeOverview;
+  if (!o && !state.nodeOverviewLoading) queueMicrotask(loadNodeOverview);
+  const rows = o?.rows ?? [];
+  const sum = (/** @type {(r: NodeOverviewRow) => number | null} */ f) => rows.reduce((a, r) => a + (f(r) ?? 0), 0);
+  const head = ['节点', '等审批', '没做完的任务', '卡住', '今天花费'];
+  return h(
+    'div.card',
+    null,
+    h(
+      'div.row',
+      null,
+      h('h3', null, '全部节点'),
+      h('button.ghost', { onclick: loadNodeOverview, disabled: state.nodeOverviewLoading }, state.nodeOverviewLoading ? '正在拉…' : '刷新'),
+    ),
+    !rows.length
+      ? h('p.muted', null, state.nodeOverviewLoading ? '正在问每个节点…' : '还没有数。')
+      : h(
+          'table.node-overview',
+          null,
+          h('thead', null, h('tr', null, ...head.map((x) => h('th', null, x)))),
+          h(
+            'tbody',
+            null,
+            ...rows.map((r) =>
+              h(
+                'tr',
+                null,
+                h(
+                  'td',
+                  { 'data-label': head[0] },
+                  h('a', { href: link('approvals', nodeParam(r.node)) }, nodeName(nodeParam(r.node))),
+                  r.error ? h('span.muted.small', null, `（${r.error}）`) : null,
+                ),
+                h('td', { 'data-label': head[1] }, countCell(r.approvals)),
+                h('td', { 'data-label': head[2] }, countCell(r.open)),
+                h('td', { 'data-label': head[3] }, countCell(r.blocked)),
+                h('td', { 'data-label': head[4] }, r.usd === null ? '—' : `$${r.usd.toFixed(2)}`),
+              ),
+            ),
+            h(
+              'tr.total',
+              null,
+              h('td', { 'data-label': head[0] }, '合计'),
+              h('td', { 'data-label': head[1] }, String(sum((r) => r.approvals))),
+              h('td', { 'data-label': head[2] }, String(sum((r) => r.open))),
+              h('td', { 'data-label': head[3] }, String(sum((r) => r.blocked))),
+              h('td', { 'data-label': head[4] }, `$${sum((r) => r.usd).toFixed(2)}`),
+            ),
+          ),
+        ),
+    h('p.muted.small', null, o ? `${formatTime(o.at_ms)} 拉的。点节点名去它的审批页；没回成功的节点那一行是横线。` : '总控一次问完每个节点。'),
+  );
+}
+
 function renderNodes() {
   const admin = isAdmin();
   const name = /** @type {HTMLInputElement} */ (h('input', { placeholder: '节点名，例如：北京一号', maxlength: 40 }));
@@ -2075,6 +2202,7 @@ function renderNodes() {
         'CPU、内存、磁盘约 15 秒更新一次，磁盘是数据目录所在的那块。',
       ),
     ),
+    state.nodes.length > 1 ? nodeOverviewCard() : null,
     !admin
       ? null
       : state.nodeInvite
@@ -2231,7 +2359,12 @@ async function showAlert(alert) {
   // 开了推送时由主机推送、Service Worker 弹，这里再弹就重复了。
   if (state.push === 'on' || pageInFront() || !('Notification' in window) || Notification.permission !== 'granted') return;
   /** @type {NotificationOptions} */
-  const options = { body: alert.body, tag: alert.tag, icon: '/assets/icon-192.png', data: { thread_id: alert.thread_id ?? null } };
+  const options = {
+    body: alert.body,
+    tag: alert.tag,
+    icon: '/assets/icon-192.png',
+    data: { thread_id: alert.thread_id ?? null, node: alert.node ?? null },
+  };
   try {
     // 手机上的浏览器只认 Service Worker 弹的通知。
     const reg = await navigator.serviceWorker?.getRegistration();
@@ -2242,7 +2375,7 @@ async function showAlert(alert) {
     const n = new Notification(alert.title, options);
     n.onclick = () => {
       window.focus();
-      openAlert(alert.thread_id ?? null);
+      openAlert(alert.thread_id ?? null, alert.node ?? null, alert.tag);
       n.close();
     };
     shownAlerts.get(alert.tag)?.close();
@@ -2264,21 +2397,31 @@ async function dismissAlert(tag) {
   }
 }
 
-/** 点开通知：有对话去那个对话，没有去待办。 @param {string | null} threadId */
-function openAlert(threadId) {
-  if (!threadId) {
-    location.hash = link('inbox');
+/**
+ * 点开通知：有对话去那个对话，没有去待办；总控发的“节点离线”（标签 node:<id>:offline）去节点页。
+ * @param {string | null} threadId @param {string | null} node @param {string | null} tag
+ */
+function openAlert(threadId, node = null, tag = null) {
+  if (!threadId && !node && tag?.startsWith('node:') && tag.endsWith(':offline')) {
+    location.hash = '#/nodes';
     return;
   }
-  history.replaceState(null, '', `${location.pathname}#/chat`);
+  if (!threadId) {
+    location.hash = link('inbox', node);
+    return;
+  }
+  // 总控转来的节点通知（D-68 第 3 步）：先换到那个节点，再打开对话。
+  history.replaceState(null, '', `${location.pathname}${link('chat', node)}`);
+  if (node !== client.node) switchNode(node);
   openThread(threadId);
 }
 
-/** 地址是 #/chat/<对话 id>（通知点开的新窗口）时打开那个对话，地址改回 #/chat。 */
+/** 地址是 #/chat/<对话 id> 或 #/n/<节点>/chat/<对话 id>（通知点开的新窗口）时打开那个对话，地址改回对话页。 */
 function openLinkedThread() {
-  const id = /^#\/chat\/([^/]+)$/.exec(location.hash)?.[1];
+  const { path } = route();
+  const id = path[0] === 'chat' && path.length === 2 ? path[1] : null;
   if (!id) return false;
-  history.replaceState(null, '', `${location.pathname}#/chat`);
+  history.replaceState(null, '', `${location.pathname}${link('chat')}`);
   openThread(decodeURIComponent(id));
   return true;
 }
@@ -2680,7 +2823,7 @@ if ('serviceWorker' in navigator) {
   });
   // 点了 Service Worker 弹的通知，它把要打开的对话发过来（sw.js 的 notificationclick）。
   navigator.serviceWorker.addEventListener('message', (e) => {
-    if (e.data?.type === 'open-alert') openAlert(e.data.thread_id ?? null);
+    if (e.data?.type === 'open-alert') openAlert(e.data.thread_id ?? null, e.data.node ?? null, e.data.tag ?? null);
   });
 }
 if (!pairCode) render();

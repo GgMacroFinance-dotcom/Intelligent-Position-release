@@ -61,10 +61,12 @@ pub enum AlertKind {
     Reply,
     /// 人派的任务完成交回。
     TaskDone,
+    /// 一个节点连不上总控超过一分钟（多节点 D-68 第 3 步，只有总控发）。
+    NodeOffline,
 }
 
-/// 推给设备的一条通知。
-#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+/// 推给设备的一条通知。节点把自己的通知经 `/node` 发给总控（D-68 第 3 步），所以也要能读回来。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Alert {
     pub kind: AlertKind,
@@ -84,6 +86,10 @@ pub struct Alert {
     pub role_id: Option<RoleId>,
     #[ts(type = "number")]
     pub at_ms: i64,
+    /// 总控转来的节点通知：是哪个节点的（D-68 第 3 步）。点开时去这个节点上的对话。总控自己的、单台主机的没有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub node: Option<String>,
 }
 
 /// 广播给各连接的：一条通知，或者撤掉某个标签的通知（审批在别处处理过了）。
@@ -229,6 +235,7 @@ impl Rules {
                     thread_id: Some(thread_id.clone()),
                     role_id: who.map(|a| a.role),
                     at_ms: now_ms,
+                    node: None,
                 }))
             }
             RuntimeEvent::TurnFailed {
@@ -250,6 +257,7 @@ impl Rules {
                     thread_id: Some(thread_id.clone()),
                     role_id: who.map(|a| a.role),
                     at_ms: now_ms,
+                    node: None,
                 }))
             }
             RuntimeEvent::ApprovalChanged { approval } => Some(approval_alert(approval, now_ms, agent)),
@@ -305,6 +313,7 @@ impl Rules {
             thread_id: task.origin_thread_id.clone().or_else(|| task.thread_id.clone()),
             role_id: task.role.clone(),
             at_ms: now_ms,
+            node: None,
         }))
     }
 
@@ -394,6 +403,7 @@ fn approval_alert(approval: &Approval, now_ms: i64, agent: impl Fn(&AgentId) -> 
         thread_id,
         role_id,
         at_ms: now_ms,
+        node: None,
     })
 }
 
@@ -603,7 +613,12 @@ impl Notifier {
 
     /// 直接发一条通知（规则之外的，比如定时任务重试后仍失败）。没有连接时丢掉。
     pub fn alert(&self, alert: Alert) {
-        let _ = self.tx.send(Arc::new(Outgoing::Alert(alert)));
+        self.send(Outgoing::Alert(alert));
+    }
+
+    /// 发一条通知或撤一个标签（总控转节点的通知、节点离线的通知用，D-68 第 3 步）。没有连接时丢掉。
+    pub fn send(&self, out: Outgoing) {
+        let _ = self.tx.send(Arc::new(out));
     }
 
     /// 第一次调用时启动转发任务：从运行时收事件，按 [`Rules`] 挑出通知广播出去。之后再调用什么都不做。
@@ -915,6 +930,7 @@ mod tests {
             thread_id: Some("t".into()),
             role_id: Some(RoleId::from("macro")),
             at_ms: 0,
+            node: None,
         };
         let needs_me = Alert {
             level: AlertLevel::NeedsMe,

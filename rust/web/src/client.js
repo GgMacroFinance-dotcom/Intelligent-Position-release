@@ -6,6 +6,7 @@
 /** @typedef {import('./types/Request').Request} Request */
 /** @typedef {import('./types/RuntimeEvent').RuntimeEvent} RuntimeEvent */
 /** @typedef {import('./types/Alert').Alert} Alert */
+/** @typedef {import('./types/NodeReply').NodeReply} NodeReply */
 /** @typedef {'connecting' | 'open' | 'closed'} Status */
 /** @typedef {Extract<ServerFrame, { type: 'node_changed' | 'node_status' }>} NodeFrame */
 
@@ -143,6 +144,22 @@ export class Client {
       this.pending.set(id, { resolve, reject });
       // 设备、通知、节点管理这些总控自己的请求带了 node 也在总控上处理（node_wire::hub_local），照带不误。
       ws.send(JSON.stringify(this.node ? { id, node: this.node, ...request } : { id, ...request }));
+    });
+  }
+
+  /**
+   * 同一个只读请求发给总控和每个节点（`node: "*"`，D-68 第 3 步），回复每个节点一份；没回成功的那份 ok 为 false。
+   * 只有总控认这个写法，允许的请求见 node_wire::fanout_allowed。
+   * @param {Request} request
+   * @returns {Promise<NodeReply[]>}
+   */
+  requestAll(request) {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error('尚未连接'));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, ...request, node: '*' }));
     });
   }
 

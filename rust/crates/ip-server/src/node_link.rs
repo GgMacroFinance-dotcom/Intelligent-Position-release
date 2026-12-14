@@ -9,6 +9,8 @@
 //! - 握手回 401 或总控用 [`CLOSE_REVOKED`] 关连接：令牌无效或被吊销，10 分钟后再试；[`CLOSE_INCOMPATIBLE`]：
 //!   协议版本不同，也是 10 分钟后再试。其他断开按退避重连，收到过 `welcome` 的连接断了从 1 秒重新算。
 //! - 收到 `welcome` 后马上报一次 CPU、内存、磁盘（[`NodeFrame::Status`]），之后每 15 秒一次（第 2 步）。
+//! - 这台的通知（通知规则挑出来的、定时任务重试后仍失败的）转给总控，由总控按各设备的设置推（第 3 步）；
+//!   连着总控的节点自己不发 Web Push（[`crate::App::start_notifications`]）。
 //! - 一直在读，tungstenite 才会回总控的 ping；总控太久没动静（含 ping）就当断了，重连。
 //! - 不走 `HTTPS_PROXY`：`ip-connectors` 里给 Slack 用的代理连接是模块私有的，这一版先直连（`join` 和 `ip check`
 //!   用 reqwest，照常读代理环境变量）。
@@ -36,6 +38,7 @@ use crate::node_wire::{
     CLOSE_INCOMPATIBLE, CLOSE_REVOKED, HubCaller, HubFrame, JoinRequest, JoinResponse, NODE_PROTOCOL, NodeFrame,
     OFFLINE_AFTER_SECS, PING_EVERY_SECS,
 };
+use crate::notify::Outgoing;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -306,11 +309,29 @@ async fn session(
     }
 
     let (out_tx, mut out_rx) = mpsc::channel::<NodeFrame>(256);
+    // 这台的通知交给总控推（第 3 步）。断开期间的不补发，和本机控制台一样。
+    let mut alerts = app.notifier.subscribe();
     let mut heard = Instant::now();
     let mut status_tick = tokio::time::interval_at(Instant::now() + delays.status_first, delays.status_every);
     status_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
+            alert = alerts.recv() => {
+                let frame = match alert {
+                    Ok(out) => match out.as_ref() {
+                        Outgoing::Alert(alert) => NodeFrame::Alert { alert: alert.clone() },
+                        Outgoing::Dismiss(tag) => NodeFrame::Dismiss { tag: tag.clone() },
+                    },
+                    Err(broadcast::error::RecvError::Lagged(n)) => {
+                        tracing::warn!(skipped = n, "给总控转通知跟不上，跳过了一些");
+                        continue;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return Outcome::Closing,
+                };
+                if let Err(e) = send_frame(&mut ws, &frame).await {
+                    return welcomed(format!("转通知失败：{e}"));
+                }
+            }
             _ = status_tick.tick() => {
                 let status = NodeFrame::Status { status: sampler.sample(ip_core::now_ms()) };
                 if let Err(e) = send_frame(&mut ws, &status).await {

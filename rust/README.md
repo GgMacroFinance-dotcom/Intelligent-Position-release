@@ -66,7 +66,7 @@ cargo run --release -p ip-cli -- bench deliver --check   # 发往渠道的回复
 cargo run --release -p ip-cli -- bench progress --check  # 估一张员工进度表（list_progress）
 cargo run --release -p ip-cli -- bench gate --check      # 模型端点排队：没满时过一次，满了时按重要度放行一位
 cargo run --release -p ip-cli -- bench approvals --check # 高危操作先问人：每次工具调用比对岗位规则（开发机约 3.2 微秒，上限 20）
-cargo run --release -p ip-cli -- bench hub --check       # 多节点：请求经总控转给节点多出来的耗时（开发机约 0.03 毫秒，上限 5），节点事件经总控转给控制台的吞吐
+cargo run --release -p ip-cli -- bench hub --check       # 多节点：请求经总控转给节点、node:"*" 问所有节点多出来的耗时（上限 5 毫秒），节点事件经总控转给控制台的吞吐
 ```
 
 `--check` 时未达标即失败。CI 每个 PR 都跑这几项，还有下面各条里提到的 `events`、`notify`、`relay`。
@@ -113,7 +113,7 @@ ip local status
 
 一台 `ip serve` 在 `ip.yaml` 里打开 `hub:` 就成了总控，自己也是一个节点；别的主机用总控给的一次性加入码 `ip node join <总控地址> <加入码>` 换一个节点令牌，之后主动连总控，不开入站端口。控制台和 App 只连总控，按节点切换。
 只有总控要公网 HTTPS。员工、数据库、团队上下文都留在各自的节点上；这一版由人选节点，不自动分配，也不跨节点派活。
-第 1 步（注册和转发：配置、加入码和节点令牌、`/node` 协议、`/ws` 的 `node` 字段、`ip node`、`ip check` 一项）做完了；第 2 步的节点状态（节点每 15 秒报 CPU、内存、磁盘，总控推 `node_status` 给控制台，`list_nodes` 带最近一次的值）和网页控制台的节点切换（`#/n/<节点>/...`）、“节点”页也做完了，都只在一台机器上测过。`ip bench hub` 在本进程里起一个总控和一个节点（本机回环上的真 WebSocket），量转发多出来的耗时和事件吞吐，接入 CI。配置、协议、安全、分步见[《多节点》](../docs/ip/multi-node.md)。
+第 1 步（注册和转发：配置、加入码和节点令牌、`/node` 协议、`/ws` 的 `node` 字段、`ip node`、`ip check` 一项）做完了；第 2 步的节点状态（节点每 15 秒报 CPU、内存、磁盘，总控推 `node_status` 给控制台，`list_nodes` 带最近一次的值）和网页控制台的节点切换（`#/n/<节点>/...`）、“节点”页也做完了；第 3 步的汇总（只读的列表请求带 `node: "*"` 一次问所有节点，节点页的“全部节点”一览）和通知（节点的通知经总控发，标题带节点名，节点离线 60 秒发通知）也做完了，都只在一台机器上测过。`ip bench hub` 在本进程里起一个总控和一个节点（本机回环上的真 WebSocket），量转发多出来的耗时和事件吞吐，接入 CI。配置、协议、安全、分步见[《多节点》](../docs/ip/multi-node.md)。
 
 ## 目录
 

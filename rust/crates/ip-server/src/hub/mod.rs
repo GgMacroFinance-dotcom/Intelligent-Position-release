@@ -36,6 +36,9 @@ pub use registry::JoinError;
 use registry::{MAX_FAILED_JOINS, NodeRecord};
 use session::Conn;
 
+/// 节点断开多少秒还没连回来才发“离线”通知（第 3 步）。
+const OFFLINE_ALERT_AFTER_SECS: u64 = 60;
+
 /// 节点在 `/node` 上一条消息最大多少字节：要装得下转发的附件（base64 后约大三分之一）再加信封，
 /// 留足余量。
 const MAX_MESSAGE_BYTES: usize = 16 << 20;
@@ -73,6 +76,10 @@ pub struct Hub {
     next_conn: AtomicU64,
     /// 总控自己最近一次的 CPU、内存、磁盘（第 2 步，[`spawn_local_status`]）。
     local_status: Mutex<Option<HostStatus>>,
+    /// 节点断开多久还没回来才发“离线”通知（第 3 步）。测试里调短。
+    offline_alert_after: Mutex<Duration>,
+    /// 发过“离线”通知、还没撤的节点。
+    offline_alerted: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Hub {
@@ -96,6 +103,8 @@ impl Hub {
             next_call: AtomicU64::new(1),
             next_conn: AtomicU64::new(1),
             local_status: Mutex::new(None),
+            offline_alert_after: Mutex::new(Duration::from_secs(OFFLINE_ALERT_AFTER_SECS)),
+            offline_alerted: Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -348,6 +357,54 @@ impl Hub {
         let node = record.info(state, ip_core::now_ms());
         // 没有控制台连着时发送失败，不要紧。
         let _ = self.frames.send(ServerFrame::NodeChanged { node, removed });
+    }
+
+    /// 节点断开后等一阵（[`OFFLINE_ALERT_AFTER_SECS`]）：还没连回来、也没被吊销，就发一条“离线”通知
+    /// （要人处理那一档）。网络抖一下马上连回来的不发。
+    fn watch_offline(self: &Arc<Self>, notifier: Arc<crate::notify::Notifier>, node_id: &str, name: &str) {
+        let hub = self.clone();
+        let node_id = node_id.to_string();
+        let name = name.to_string();
+        let wait = *lock(&self.offline_alert_after);
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            if hub.conn(&node_id).is_some() || !matches!(hub.record(&node_id).await, Ok(Some(_))) {
+                return;
+            }
+            if !lock(&hub.offline_alerted).insert(node_id.clone()) {
+                return;
+            }
+            tracing::warn!(node = %node_id, name = %name, "节点 {} 秒没连回来，发离线通知", wait.as_secs());
+            notifier.alert(crate::notify::Alert {
+                kind: crate::notify::AlertKind::NodeOffline,
+                level: crate::notify::AlertLevel::NeedsMe,
+                title: format!("节点「{name}」离线了"),
+                body: format!(
+                    "已经 {} 秒连不上总控。那台主机上的员工和定时任务照常在跑，只是这里看不到、也发不了消息；去“节点”页看最后在线时间。",
+                    wait.as_secs()
+                ),
+                tag: crate::node_wire::node_tag(&node_id, "offline"),
+                thread_id: None,
+                role_id: None,
+                at_ms: ip_core::now_ms(),
+                node: None,
+            });
+        });
+    }
+
+    /// 节点连回来了：发过离线通知的撤掉。
+    fn back_online(&self, notifier: &crate::notify::Notifier, node_id: &str) {
+        if lock(&self.offline_alerted).remove(node_id) {
+            notifier.send(crate::notify::Outgoing::Dismiss(crate::node_wire::node_tag(
+                node_id, "offline",
+            )));
+        }
+    }
+
+    /// 测试用：离线通知等多久。
+    #[cfg(test)]
+    pub(crate) fn set_offline_alert_after(&self, wait: Duration) {
+        *lock(&self.offline_alert_after) = wait;
     }
 
     /// 记下一个节点（`local` 是总控自己）最近的状态，推给各控制台。

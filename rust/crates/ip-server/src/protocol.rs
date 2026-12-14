@@ -19,7 +19,8 @@ pub struct Envelope {
     pub id: Option<Value>,
     /// 发给哪个节点（`docs/ip/m2-spec.md` D-68）。只在打开了总控（`hub:`）的主机上有意义：
     /// 省略或 `local` 是总控自己，其他值由总控转给那个节点。设备、通知、推送和节点管理的请求总在总控上处理，
-    /// 带了也忽略（`node_wire::hub_local`）。
+    /// 带了也忽略（`node_wire::hub_local`）。`*` 是问总控和所有节点（第 3 步），只用于只读的列表请求
+    /// （`node_wire::fanout_allowed`），回 `NodeReply[]`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub node: Option<String>,
