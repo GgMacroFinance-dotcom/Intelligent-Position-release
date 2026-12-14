@@ -8,7 +8,8 @@ use ip_models::{ChatMessage, ChatRequest, ModelError, StreamEvent, ToolCall, Too
 use ip_tools::{ToolOutput, Toolbox};
 use tokio::sync::{mpsc, watch};
 
-use crate::engine::{BoxFuture, Engine, McpGrant, TurnContext, TurnSink};
+use crate::action_approval::{Decision, Rules};
+use crate::engine::{ActionGate, BoxFuture, Engine, McpGrant, TurnContext, TurnSink};
 use crate::gateway::{OrgTools, TURN_TOKEN_GRACE};
 use crate::{AgentSetup, RuntimeEvent, Shared, StopRequest, Work, budget, handoff, memory, prompt, team};
 
@@ -962,6 +963,12 @@ impl Worker {
                 .issue(&self.agent.id, thread, engine.turn_timeout() + TURN_TOKEN_GRACE),
         });
         let sink = EngineSink { worker: self, thread };
+        let rules = self.shared.config.action_approvals.rules_for(&self.role.id);
+        let gate = (!rules.is_empty()).then_some(EngineGate {
+            worker: self,
+            thread,
+            rules,
+        });
         let report = engine
             .turn(TurnContext {
                 agent: &self.agent,
@@ -981,6 +988,7 @@ impl Worker {
                     && !self.shared.config.action_approvals.rules_for(&self.role.id).is_empty())
                 .then(|| self.shared.config.action_approvals.timeout()),
                 mcp: mcp.clone(),
+                actions: gate.as_ref().map(|g| g as &dyn ActionGate),
                 sink: &sink,
             })
             .await;
@@ -1116,6 +1124,33 @@ impl TurnSink for EngineSink<'_> {
                 .append(self.worker.message(self.thread, body))
                 .await
                 .map_err(|e| e.to_string())
+        })
+    }
+}
+
+/// 引擎自己发起的操作先问人（D-67，backlog E-20）：按这个岗位的规则比对，对上的发卡片，卡片挂在这个对话上。
+struct EngineGate<'a> {
+    worker: &'a Worker,
+    thread: &'a ThreadId,
+    rules: Rules,
+}
+
+impl ActionGate for EngineGate<'_> {
+    fn needs(&self, tool: &str, args: &serde_json::Value) -> bool {
+        self.rules.matches(tool, args)
+    }
+
+    fn ask<'a>(&'a self, tool: &'a str, args: &'a serde_json::Value) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            match self
+                .worker
+                .shared
+                .ask_action(&self.worker.agent, self.thread, tool, args)
+                .await
+            {
+                Decision::Approved { by } => Ok(by),
+                Decision::Denied { reason } => Err(reason),
+            }
         })
     }
 }

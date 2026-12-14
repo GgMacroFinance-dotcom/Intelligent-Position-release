@@ -11,12 +11,13 @@ mod acp;
 pub mod antigravity;
 mod claude_code;
 mod codex;
+pub mod codex_app;
 mod process;
 pub mod subscription;
 
 pub use antigravity::{AntigravityAccess, AntigravityConfig, AntigravityEngine};
 pub use claude_code::{ClaudeCodeAccess, ClaudeCodeConfig, ClaudeCodeEngine};
-pub use codex::{CodexConfig, CodexEngine, CodexSandbox};
+pub use codex::{CodexConfig, CodexEngine, CodexSandbox, check_rules as check_codex_rules};
 pub use subscription::{Auth, AuthMode, CliKind, Subscription};
 
 use serde::Deserialize;
