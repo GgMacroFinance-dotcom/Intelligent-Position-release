@@ -422,18 +422,20 @@ impl Worker {
                     Err(e) => tracing::warn!(agent = %self.agent.id, thread = %thread, error = %e, "上下文压缩失败"),
                 }
             }
-            let mut request = ChatRequest::new(model, messages);
-            request.tools = self.tool_specs();
+            let mut request = Some(ChatRequest::new(model, messages));
 
             // 回复读到一半断了：这一步作废重发，最多 STREAM_RETRIES 次。断掉的那次没有用量，不记花费；
             // 已经推给界面的文字片段留在草稿里，等这一步的消息写进对话时被替换。
+            // 重发时照同一份对话重新拼请求，平时不多复制一份。
             let mut interrupted = 0;
             let (text, calls) = loop {
+                let mut request = request
+                    .take()
+                    .unwrap_or_else(|| ChatRequest::new(model, self.build(system, team, &history, &files)));
+                request.tools = self.tool_specs();
                 let before = *usage;
                 let permit = self.queue_for(gate.as_ref()).await;
-                let streamed = self
-                    .stream(client.stream(request.clone()), thread, usage, &endpoint)
-                    .await;
+                let streamed = self.stream(client.stream(request), thread, usage, &endpoint).await;
                 drop(permit);
                 self.charge(slot, before, *usage, cost).await?;
                 match streamed {
