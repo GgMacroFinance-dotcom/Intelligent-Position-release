@@ -433,7 +433,15 @@ impl App {
             let home_root = config.data_dir.join("engines");
             let engine: Arc<dyn ip_runtime::engine::Engine> = match ec {
                 ip_engines::EngineConfig::Codex(c) => {
-                    ip_engines::CodexEngine::jailed(c.clone(), auth, home_root, jail.clone())
+                    // 配置校验时已经查过规则写得对（D-67，backlog E-20）。
+                    let rules = config
+                        .action_approvals
+                        .roles
+                        .get(&ip_core::RoleId::from(role.as_str()))
+                        .cloned()
+                        .unwrap_or_default();
+                    ip_engines::CodexEngine::asking(c.clone(), auth, home_root, jail.clone(), &rules)
+                        .map_err(|e| anyhow::anyhow!("岗位 {role} 的 Codex：{e}"))?
                 }
                 ip_engines::EngineConfig::ClaudeCode(c) => {
                     ip_engines::ClaudeCodeEngine::jailed(c.clone(), auth, home_root, jail.clone())

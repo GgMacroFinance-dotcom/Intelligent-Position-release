@@ -50,7 +50,7 @@
 
 ## 4. 第 3 步：汇总和通知
 
-规格写进了 `docs/ip/multi-node.md` 第 4.1、4.2、7、10、13 节和 `docs/ip/m2-spec.md` D-68（v0.60）。动到 `hub/`、`node_link.rs`、`node_wire.rs`、`notify.rs`、`webpush.rs`、`ws.rs`，都在敏感路径清单里，要工程师读。
+规格写进了 `docs/ip/multi-node.md` 第 4.1、4.2、7、10、13 节和 `docs/ip/m2-spec.md` D-68（v0.61）。动到 `hub/`、`node_link.rs`、`node_wire.rs`、`notify.rs`、`webpush.rs`、`ws.rs`，都在敏感路径清单里，要工程师读。
 
 | 地方 | 改了什么 |
 | --- | --- |

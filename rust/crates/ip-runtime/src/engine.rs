@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use ip_core::{Agent, Body, Role, ThreadId};
 use ip_models::Usage;
+use serde_json::Value;
 
 pub use ip_mcp::server::BoxFuture;
 
@@ -42,8 +43,20 @@ pub struct TurnContext<'a> {
     /// 这个岗位配了先问人的操作（D-67）、又有 MCP 入口时是等人的时限：引擎原本要人批准的操作改交给
     /// `/mcp` 上的 [`crate::action_approval::PROMPT_TOOL`]，由它发卡片等人选。`None` 时照旧一律拒绝。
     pub approval_prompt: Option<Duration>,
+    /// 这个岗位配了先问人的操作（D-67）时有：引擎自己发起的操作（Antigravity 的权限请求、Codex 的命令审批）
+    /// 由引擎在进程内问它，对上规则的发卡片等人选（backlog E-20）。没配规则时为 `None`。
+    pub actions: Option<&'a dyn ActionGate>,
     /// 往对话里写消息。
     pub sink: &'a dyn TurnSink,
+}
+
+/// 引擎自己发起的操作先问人（D-67，backlog E-20）。工具名用记进对话时的名字（如 `antigravity.execute`、
+/// `codex.shell`），参数是 JSON；对上 `action_approvals` 里这个岗位的规则才问人。
+pub trait ActionGate: Send + Sync {
+    /// 这个操作对不对得上规则。
+    fn needs(&self, tool: &str, args: &Value) -> bool;
+    /// 发卡片等人选。批准回 `Ok(批准人)`，拒绝、超时、发不出卡片回 `Err(原因)`。不检查规则，调用方先用 [`Self::needs`]。
+    fn ask<'a>(&'a self, tool: &'a str, args: &'a Value) -> BoxFuture<'a, Result<String, String>>;
 }
 
 /// 引擎把这一轮的过程写回对话的通道。

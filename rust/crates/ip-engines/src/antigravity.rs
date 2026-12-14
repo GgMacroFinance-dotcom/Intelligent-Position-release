@@ -323,8 +323,8 @@ struct Turn<'a> {
     /// 还没写进对话的回复文字（ACP 按片段发）。
     text: String,
     steps: u32,
-    /// 工具调用 id → （种类、涉及的路径），权限请求里常常只带 id。
-    calls: std::collections::HashMap<String, (String, Vec<String>)>,
+    /// 工具调用 id → 种类、涉及的路径、参数，权限请求里常常只带 id。
+    calls: std::collections::HashMap<String, Call>,
     /// 已经写过结果的工具调用。
     finished: std::collections::HashSet<String>,
     warnings: Vec<String>,
@@ -368,19 +368,22 @@ impl<'a> Turn<'a> {
         let Some(id) = call.get("toolCallId").and_then(Value::as_str) else {
             return;
         };
-        let entry = self
-            .calls
-            .entry(id.to_string())
-            .or_insert_with(|| ("other".into(), vec![]));
+        let entry = self.calls.entry(id.to_string()).or_default();
         if let Some(kind) = call.get("kind").and_then(Value::as_str) {
-            entry.0 = kind.to_string();
+            entry.kind = kind.to_string();
         }
         if let Some(locations) = call.get("locations").and_then(Value::as_array) {
-            entry.1 = locations
+            entry.paths = locations
                 .iter()
                 .filter_map(|l| l.get("path").and_then(Value::as_str))
                 .map(String::from)
                 .collect();
+        }
+        if let Some(title) = call.get("title").and_then(Value::as_str) {
+            entry.title = title.to_string();
+        }
+        if let Some(input) = call.get("rawInput").filter(|v| !v.is_null()) {
+            entry.input = input.clone();
         }
     }
 
@@ -442,25 +445,90 @@ fn str_of<'v>(v: &'v Value, key: &str) -> &'v str {
     v.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// 记下的一次工具调用。
+#[derive(Clone, Debug)]
+struct Call {
+    /// ACP 的 `ToolKind`：`read`、`edit`、`execute`、`fetch` 等。
+    kind: String,
+    /// 涉及的路径（`locations`）。
+    paths: Vec<String>,
+    title: String,
+    /// `rawInput`，没给时是 `null`。
+    input: Value,
+}
+
+impl Default for Call {
+    fn default() -> Self {
+        Self {
+            kind: "other".into(),
+            paths: vec![],
+            title: String::new(),
+            input: Value::Null,
+        }
+    }
+}
+
+/// 比对 `action_approvals` 规则用的参数：`rawInput` 原样；它没有 `command`、`path` 这类主要参数时，
+/// 补上第一个涉及的路径（工作目录里的写成相对路径，好写 `antigravity.edit(deploy/*)`），再补上标题。
+fn rule_args(call: &Call, workspace: &Path) -> Value {
+    let mut args = match &call.input {
+        Value::Object(o) => o.clone(),
+        Value::Null => serde_json::Map::new(),
+        other => {
+            let mut m = serde_json::Map::new();
+            m.insert("input".into(), other.clone());
+            m
+        }
+    };
+    let has_main = ["command", "cmd", "path", "file_path", "url"]
+        .iter()
+        .any(|k| args.get(*k).is_some_and(|v| !v.is_null()));
+    if !has_main && let Some(path) = call.paths.first() {
+        let p = Path::new(path);
+        let shown = p
+            .strip_prefix(workspace)
+            .map_or_else(|_| path.clone(), |r| r.display().to_string());
+        args.insert("path".into(), Value::String(shown));
+    }
+    if !call.title.is_empty() {
+        args.entry("title").or_insert_with(|| Value::String(call.title.clone()));
+    }
+    Value::Object(args)
+}
+
 impl Client for Turn<'_> {
-    fn on_request(&mut self, method: &str, params: &Value) -> Result<Value, RpcError> {
-        if method != "session/request_permission" {
-            // 没声明文件、终端能力，智能体不该来要；来了一律说没有这个方法。
-            return Err(RpcError::Remote {
-                code: acp::METHOD_NOT_FOUND,
-                message: format!("intelligent-position 不提供 {method}"),
-            });
-        }
-        let call = params.get("toolCall").cloned().unwrap_or(Value::Null);
-        self.remember(&call);
-        let id = str_of(&call, "toolCallId");
-        let (kind, paths) = self.calls.get(id).cloned().unwrap_or_else(|| ("other".into(), vec![]));
-        let allow = allowed(&kind, &paths, self.access, self.network, &self.workspace);
-        if !allow {
-            self.warnings
-                .push(format!("拒绝了 {} 类的操作（{}）", kind, str_of(&call, "title")));
-        }
-        Ok(json!({"outcome": pick_option(params.get("options"), allow)}))
+    fn on_request<'b>(&'b mut self, method: &'b str, params: &'b Value) -> BoxFuture<'b, Result<Value, RpcError>> {
+        Box::pin(async move {
+            if method != "session/request_permission" {
+                // 没声明文件、终端能力，智能体不该来要；来了一律说没有这个方法。
+                return Err(RpcError::Remote {
+                    code: acp::METHOD_NOT_FOUND,
+                    message: format!("intelligent-position 不提供 {method}"),
+                });
+            }
+            let call = params.get("toolCall").cloned().unwrap_or(Value::Null);
+            self.remember(&call);
+            let id = str_of(&call, "toolCallId");
+            let info = self.calls.get(id).cloned().unwrap_or_default();
+            let mut allow = allowed(&info.kind, &info.paths, self.access, self.network, &self.workspace);
+            if !allow {
+                self.warnings
+                    .push(format!("拒绝了 {} 类的操作（{}）", info.kind, info.title));
+            } else if let Some(gate) = self.ctx.actions {
+                // 先过上面的权限规则，再看要不要问人：问人只会多一道关，不会放行本来拒绝的（D-67，backlog E-20）。
+                let tool = format!("antigravity.{}", info.kind);
+                let args = rule_args(&info, &self.workspace);
+                if gate.needs(&tool, &args) {
+                    // 先把攒着的回复写进对话，人点开卡片时能看到员工为什么要做这件事。
+                    self.flush().await;
+                    if let Err(reason) = gate.ask(&tool, &args).await {
+                        allow = false;
+                        self.warnings.push(reason);
+                    }
+                }
+            }
+            Ok(json!({"outcome": pick_option(params.get("options"), allow)}))
+        })
     }
 
     fn on_notification<'b>(&'b mut self, method: &'b str, params: &'b Value) -> BoxFuture<'b, ()> {
@@ -564,10 +632,12 @@ impl Engine for AntigravityEngine {
 pub async fn probe_login(program: &str, dir: &Path) -> Result<(), String> {
     struct Quiet;
     impl Client for Quiet {
-        fn on_request(&mut self, method: &str, _: &Value) -> Result<Value, RpcError> {
-            Err(RpcError::Remote {
-                code: acp::METHOD_NOT_FOUND,
-                message: format!("intelligent-position 不提供 {method}"),
+        fn on_request<'a>(&'a mut self, method: &'a str, _: &'a Value) -> BoxFuture<'a, Result<Value, RpcError>> {
+            Box::pin(async move {
+                Err(RpcError::Remote {
+                    code: acp::METHOD_NOT_FOUND,
+                    message: format!("intelligent-position 不提供 {method}"),
+                })
             })
         }
         fn on_notification<'a>(&'a mut self, _: &'a str, _: &'a Value) -> BoxFuture<'a, ()> {
@@ -687,6 +757,34 @@ mod tests {
         assert!(allowed("fetch", &[], w, true, &ws));
         assert!(!allowed("switch_mode", &[], w, true, &ws));
         assert!(!allowed("other", &[], w, true, &ws));
+    }
+
+    #[test]
+    fn rule_args_fill_in_a_relative_path() {
+        let ws = Path::new("/w");
+        let exec = Call {
+            kind: "execute".into(),
+            input: json!({"command": "git push"}),
+            title: "运行 git push".into(),
+            ..Call::default()
+        };
+        assert_eq!(rule_args(&exec, ws)["command"], "git push", "rawInput 原样");
+        let edit = Call {
+            kind: "edit".into(),
+            paths: vec!["/w/deploy/a.yaml".into()],
+            ..Call::default()
+        };
+        assert_eq!(
+            rule_args(&edit, ws),
+            json!({"path": "deploy/a.yaml"}),
+            "工作目录里的写成相对路径"
+        );
+        let outside = Call {
+            paths: vec!["/etc/hosts".into()],
+            input: json!({"note": 1}),
+            ..Call::default()
+        };
+        assert_eq!(rule_args(&outside, ws)["path"], "/etc/hosts");
     }
 
     #[test]
