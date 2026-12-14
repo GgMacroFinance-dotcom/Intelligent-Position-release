@@ -56,6 +56,8 @@ pub struct App {
     pub(crate) hub: Option<Arc<crate::hub::Hub>>,
     /// 节点连总控（D-68）：写了 `node:` 时才有，服务启动时（[`App::start_node_link`]）开始连。
     pub(crate) node_link: Option<Arc<crate::node_link::NodeLink>>,
+    /// 数据目录（`data_dir`）：节点状态里的磁盘量它所在的文件系统（D-68 第 2 步）。不按配置启动时用当前目录。
+    pub(crate) data_dir: Option<Arc<std::path::Path>>,
 }
 
 impl App {
@@ -88,6 +90,7 @@ impl App {
             push: Arc::new(crate::webpush::WebPush::new(store, None)),
             hub: None,
             node_link: None,
+            data_dir: None,
         }
     }
 
@@ -110,6 +113,20 @@ impl App {
         if let Some(link) = &self.node_link {
             crate::node_link::spawn(self.clone(), link.clone());
         }
+    }
+
+    /// 打开了总控时，每 15 秒取一次总控自己的 CPU、内存、磁盘，推给控制台（D-68 第 2 步），服务关闭时停下。
+    pub fn start_hub_status(&self) {
+        if let Some(hub) = &self.hub {
+            crate::hub::spawn_local_status(hub.clone(), self.disk_path(), self.closing.subscribe());
+        }
+    }
+
+    /// 节点状态里的磁盘量哪个目录所在的文件系统。
+    pub(crate) fn disk_path(&self) -> std::path::PathBuf {
+        self.data_dir
+            .as_deref()
+            .map_or_else(|| std::path::PathBuf::from("."), std::path::Path::to_path_buf)
     }
 
     /// 除同源外还允许这些来源连 `/ws`。
@@ -469,6 +486,7 @@ impl App {
             .with_schedules(effective.schedules()?)
             .with_workspaces(workspaces);
         app.mcp = mcp;
+        app.data_dir = Some(Arc::from(config.data_dir.as_path()));
         app.org_admin = Some(Arc::new(crate::org_admin::OrgAdmin {
             base: config.clone(),
             factory,

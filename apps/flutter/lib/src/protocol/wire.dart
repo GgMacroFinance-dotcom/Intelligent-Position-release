@@ -1294,6 +1294,57 @@ final class FallbackUnknown extends Fallback {
   Object? toJson() => json;
 }
 
+/// 一台主机的当前状态。读不到的项没有值。
+final class HostStatus {
+  const HostStatus({
+    required this.atMs,
+    this.cpuPercent,
+    this.cpus,
+    this.memUsedBytes,
+    this.memTotalBytes,
+    this.diskUsedBytes,
+    this.diskTotalBytes,
+  });
+
+  factory HostStatus.fromJson(Map<String, Object?> j) => HostStatus(
+    atMs: j['at_ms'] as num,
+    cpuPercent: j['cpu_percent'] == null ? null : j['cpu_percent'] as num,
+    cpus: j['cpus'] == null ? null : j['cpus'] as num,
+    memUsedBytes: j['mem_used_bytes'] == null ? null : j['mem_used_bytes'] as num,
+    memTotalBytes: j['mem_total_bytes'] == null ? null : j['mem_total_bytes'] as num,
+    diskUsedBytes: j['disk_used_bytes'] == null ? null : j['disk_used_bytes'] as num,
+    diskTotalBytes: j['disk_total_bytes'] == null ? null : j['disk_total_bytes'] as num,
+  );
+
+  /// 取样时间。总控收到节点的状态时换成总控自己的时间，控制台按它判断新不新。
+  final num atMs;
+
+  /// 两次取样之间 CPU 忙的比例，0 到 100（所有核合在一起）。第一次取样时没有。
+  final num? cpuPercent;
+
+  /// 这个进程能用的 CPU 核数。
+  final num? cpus;
+
+  final num? memUsedBytes;
+
+  final num? memTotalBytes;
+
+  /// 数据目录所在文件系统已用的字节数。
+  final num? diskUsedBytes;
+
+  final num? diskTotalBytes;
+
+  Map<String, Object?> toJson() => {
+    'at_ms': atMs,
+    'cpu_percent': ?cpuPercent,
+    'cpus': ?cpus,
+    'mem_used_bytes': ?memUsedBytes,
+    'mem_total_bytes': ?memTotalBytes,
+    'disk_used_bytes': ?diskUsedBytes,
+    'disk_total_bytes': ?diskTotalBytes,
+  };
+}
+
 /// 上次运行的情况。
 final class LastRun {
   const LastRun({
@@ -1605,6 +1656,7 @@ final class NodeInfo {
     this.version,
     this.hostname,
     this.agents,
+    this.status,
   });
 
   factory NodeInfo.fromJson(Map<String, Object?> j) => NodeInfo(
@@ -1618,6 +1670,7 @@ final class NodeInfo {
     version: j['version'] == null ? null : j['version'] as String,
     hostname: j['hostname'] == null ? null : j['hostname'] as String,
     agents: j['agents'] == null ? null : j['agents'] as num,
+    status: j['status'] == null ? null : HostStatus.fromJson(j['status'] as Map<String, Object?>),
   );
 
   /// `local` 是总控自己，其他是 `node_` 开头的 id。
@@ -1647,6 +1700,9 @@ final class NodeInfo {
   /// 节点上的员工数（`node_hello` 时报的）；没连上过时没有。
   final num? agents;
 
+  /// 最近一次的 CPU、内存、磁盘（第 2 步）。只有在线的节点和总控自己有；刚连上、还没报过时没有。
+  final HostStatus? status;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
@@ -1658,6 +1714,7 @@ final class NodeInfo {
     'version': ?version,
     'hostname': ?hostname,
     'agents': ?agents,
+    'status': ?status?.toJson(),
   };
 }
 
@@ -4072,6 +4129,7 @@ sealed class ServerFrame {
       'dismiss' => ServerFrameDismiss.fromJson(j),
       'node_changed' => ServerFrameNodeChanged.fromJson(j),
       'node_resync' => ServerFrameNodeResync.fromJson(j),
+      'node_status' => ServerFrameNodeStatus.fromJson(j),
       _ => ServerFrameUnknown(j),
     };
   }
@@ -4211,6 +4269,22 @@ final class ServerFrameNodeResync extends ServerFrame {
 
   @override
   Map<String, Object?> toJson() => {'type': 'node_resync', 'node': node};
+}
+
+final class ServerFrameNodeStatus extends ServerFrame {
+  const ServerFrameNodeStatus({required this.node, required this.status});
+
+  factory ServerFrameNodeStatus.fromJson(Map<String, Object?> j) => ServerFrameNodeStatus(
+    node: j['node'] as String,
+    status: HostStatus.fromJson(j['status'] as Map<String, Object?>),
+  );
+
+  final String node;
+
+  final HostStatus status;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'node_status', 'node': node, 'status': status.toJson()};
 }
 
 /// 这个版本还不认识的ServerFrame（主机比 App 新），原样留着。

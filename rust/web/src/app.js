@@ -37,6 +37,9 @@ import { decodeBase64, describe, imageDataUrl, isPreviewImage } from './attachme
 /** @typedef {import('./types/NotifySettings').NotifySettings} NotifySettings */
 /** @typedef {import('./types/NotifyLevel').NotifyLevel} NotifyLevel */
 /** @typedef {import('./types/Claimed').Claimed} Claimed */
+/** @typedef {import('./types/NodeInfo').NodeInfo} NodeInfo */
+/** @typedef {import('./types/NodeInvite').NodeInvite} NodeInvite */
+/** @typedef {import('./types/HostStatus').HostStatus} HostStatus */
 
 /** 人能选的任务状态。等验收（pending_approval）只由主机设置，不在这里（D-41）。 */
 /** @type {Record<Exclude<TaskStatus, 'pending_approval'>, string>} */
@@ -110,6 +113,8 @@ const state = {
   /** 这个浏览器的推送：null 是主机不支持（旧服务）。 @type {'unsupported' | 'off' | 'on' | null} */ push: null,
   /** 配对过的设备（只有共用令牌看得到）。 @type {DeviceInfo[]} */ devices: [],
   /** 刚生成、还没用掉的配对码。 @type {NewPairing | null} */ pairing: null,
+  /** 连的是总控时的节点列表，总控自己（local）排第一；单台主机为空（D-68）。 @type {NodeInfo[]} */ nodes: [],
+  /** 刚生成的节点加入码，只显示这一次。 @type {NodeInvite | null} */ nodeInvite: null,
 };
 
 // short 是窄屏底部导航栏上的短名字。admin 的页只有“管理”权限才显示（backlog F-8）。
@@ -122,6 +127,7 @@ const PAGES = [
   { id: 'router', title: '路由规则', short: '路由', admin: true },
   { id: 'memory', title: '记忆', short: '记忆', admin: true },
   { id: 'devices', title: '设备与通知', short: '设备' },
+  { id: 'nodes', title: '节点', short: '节点', hub: true },
 ];
 
 /** 这个连接有没有“管理”权限。共用令牌是“管理”；旧服务没有 who_am_i，也按“管理”算。 */
@@ -130,7 +136,25 @@ function isAdmin() {
 }
 
 function visiblePages() {
-  return PAGES.filter((p) => !p.admin || isAdmin());
+  return PAGES.filter((p) => (!p.admin || isAdmin()) && (!p.hub || state.nodes.length > 0));
+}
+
+/**
+ * 地址栏：`#/<页>/...` 是总控自己（或单台主机），`#/n/<节点>/<页>/...` 是总控上的另一个节点（D-68）。
+ * @returns {{ node: string | null, path: string[] }}
+ */
+function route() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/');
+  if (parts[0] === 'n' && parts[1]) {
+    const node = decodeURIComponent(parts[1]);
+    return { node: node === 'local' ? null : node, path: parts.slice(2) };
+  }
+  return { node: null, path: parts };
+}
+
+/** 本节点（或指定节点）某一页的地址。 @param {string} pageId @param {string | null} [node] */
+function link(pageId, node = client.node) {
+  return node ? `#/n/${encodeURIComponent(node)}/${pageId}` : `#/${pageId}`;
 }
 
 const root = /** @type {HTMLElement} */ (document.getElementById('app'));
@@ -140,7 +164,7 @@ const narrow = window.matchMedia('(max-width: 720px)');
 
 /** 当前页。地址栏没指定时，手机上先看待办（backlog F-5），宽屏先看对话。 */
 function page() {
-  const id = location.hash.replace(/^#\/?/, '').split('/')[0];
+  const id = route().path[0];
   if (visiblePages().some((p) => p.id === id)) return id;
   return narrow.matches ? 'inbox' : 'chat';
 }
@@ -172,7 +196,7 @@ function renderHeader(current) {
             p.id === 'approvals' ? state.approvals.filter((a) => a.state.state === 'pending').length : p.id === 'inbox' ? inboxCount() : 0;
           return h(
             'a' + (p.id === current ? '.active' : ''),
-            { href: `#/${p.id}` },
+            { href: p.hub ? `#/${p.id}` : link(p.id) },
             h('span.long', null, p.title),
             h('span.short', null, p.short),
             pending ? h('span.badge', null, pending) : null,
@@ -182,6 +206,7 @@ function renderHeader(current) {
       client.outdated
         ? h('button.ghost.danger', { onclick: () => location.reload(), title: '服务端的协议版本和这个页面不同' }, '服务已更新，点此刷新')
         : h('div.status.' + client.status, { title: '与服务的连接' }, { open: '已连接', connecting: '连接中', closed: '已断开' }[client.status]),
+      nodeSwitch(current),
       h('button.ghost', { onclick: askToken, title: '设置访问令牌' }, '令牌'),
     )
   );
@@ -204,6 +229,8 @@ function renderPage(id) {
       return renderMemory();
     case 'devices':
       return renderDevices();
+    case 'nodes':
+      return renderNodes();
     default:
       return renderChat();
   }
@@ -332,7 +359,7 @@ function startChat(agentId) {
   state.agentForNew = agentId;
   state.chatPane = 'thread';
   composerEl = null;
-  location.hash = '#/chat';
+  location.hash = link('chat');
   render();
 }
 
@@ -501,7 +528,7 @@ function scheduleTable() {
                   null,
                   `${formatTime(last.at_ms)} ${last.ok ? '' : '失败：'}${last.detail}`,
                   ...(last.thread_id
-                    ? [' · ', h('a', { href: '#/chat', onclick: () => openThread(/** @type {string} */ (last.thread_id)) }, '对话')]
+                    ? [' · ', h('a', { href: link('chat'), onclick: () => openThread(/** @type {string} */ (last.thread_id)) }, '对话')]
                     : []),
                 )
               : h('span.muted', null, '还没运行过'),
@@ -525,7 +552,7 @@ function threadLinks(t) {
     [t.origin_thread_id, '派活对话'],
   ])) {
     if (!id) continue;
-    out.push(' · ', h('a', { href: '#/chat', onclick: () => openThread(id) }, label));
+    out.push(' · ', h('a', { href: link('chat'), onclick: () => openThread(id) }, label));
   }
   return out;
 }
@@ -627,7 +654,7 @@ function approvalCard(a) {
           'p',
           null,
           subject.kind === 'agent_question' ? `${agentName(subject.agent_id)} 提问 · ` : null,
-          h('a', { href: '#/chat', onclick: () => openThread(subject.thread_id) }, '查看对话'),
+          h('a', { href: link('chat'), onclick: () => openThread(subject.thread_id) }, '查看对话'),
         )
       : null,
     subject.kind === 'task_completion'
@@ -636,7 +663,7 @@ function approvalCard(a) {
           null,
           `${agentName(subject.agent_id)} 交回的任务，等你验收`,
           subject.thread_id ? ' · ' : null,
-          subject.thread_id ? h('a', { href: '#/chat', onclick: () => openThread(/** @type {string} */ (subject.thread_id)) }, '查看对话') : null,
+          subject.thread_id ? h('a', { href: link('chat'), onclick: () => openThread(/** @type {string} */ (subject.thread_id)) }, '查看对话') : null,
         )
       : null,
     h(
@@ -1142,7 +1169,7 @@ function buildMemory(view) {
                 h(
                   'td.actions',
                   null,
-                  n.thread_id ? h('a', { href: '#/chat', onclick: () => openThread(/** @type {string} */ (n.thread_id)) }, '看对话') : null,
+                  n.thread_id ? h('a', { href: link('chat'), onclick: () => openThread(/** @type {string} */ (n.thread_id)) }, '看对话') : null,
                   h('button.danger', { onclick: () => memoryAction({ type: 'delete_memory_note', role_id: role, note_id: n.note_id }) }, '删除'),
                 ),
               ),
@@ -1177,7 +1204,7 @@ function buildMemory(view) {
                 h(
                   'td.actions',
                   null,
-                  h('a', { href: '#/chat', onclick: () => openThread(t.thread_id) }, '看对话'),
+                  h('a', { href: link('chat'), onclick: () => openThread(t.thread_id) }, '看对话'),
                   h('button.danger', { onclick: () => memoryAction({ type: 'forget_thread_memory', role_id: role, thread_id: t.thread_id }) }, '抹掉'),
                   off.includes(t.thread_id) ? null : h('button', { onclick: () => setThreadMemory(t.thread_id, false) }, '抹掉并关掉记忆'),
                 ),
@@ -1195,7 +1222,7 @@ function buildMemory(view) {
         h(
           'div.row',
           null,
-          h('a', { href: '#/chat', onclick: () => openThread(id) }, threadLabel(id)),
+          h('a', { href: link('chat'), onclick: () => openThread(id) }, threadLabel(id)),
           h('button', { onclick: () => setThreadMemory(id, true) }, '重新打开'),
         ),
       ),
@@ -1902,6 +1929,282 @@ async function revokeDevice(d) {
   }
 }
 
+// ---------- 节点（多节点第 2 步，docs/ip/multi-node.md 第 7 节） ----------
+
+const NODE_STATE_TEXT = { online: '在线', offline: '离线', incompatible: '版本不兼容' };
+/** 状态多久没更新就算旧了（节点 15 秒报一次）。 */
+const STATUS_STALE_MS = 60_000;
+
+async function loadNodes() {
+  try {
+    state.nodes = await client.request({ type: 'list_nodes' });
+  } catch {
+    /* 旧服务没有这个请求 */
+    state.nodes = [];
+  }
+}
+
+/** 节点的显示名。 @param {string | null} id */
+function nodeName(id) {
+  const key = id ?? 'local';
+  return state.nodes.find((n) => n.id === key)?.name ?? key;
+}
+
+/**
+ * 换到另一个节点：地址已经改了，请求从此带上它，事件只收它的；这个节点上的东西整个重新拉。
+ * @param {string | null} node
+ */
+function switchNode(node) {
+  client.node = node;
+  Object.assign(state, {
+    roles: [], agents: [], threads: [], threadId: null, messages: [], searchHits: null,
+    rules: null, ruleDrafts: [], ruleEdit: null, tasks: [], approvals: [], routeTry: null,
+    spend: null, schedules: [], memoryRole: null, memory: null, memoryOff: [], reports: [], agentForNew: '',
+  });
+  state.drafts.clear();
+  state.threadAgent.clear();
+  state.turnNote.clear();
+  messageCache.clear();
+  composerEl = null;
+  composerFor = undefined;
+  searchEl = null;
+  render();
+  if (client.status === 'open') loadAll().catch((e) => console.error(e));
+}
+
+/** @param {import('./client.js').NodeFrame} f */
+function onNodeFrame(f) {
+  if (f.type === 'node_changed') {
+    const known = state.nodes.findIndex((n) => n.id === f.node.id);
+    if (f.removed) {
+      if (known >= 0) state.nodes.splice(known, 1);
+    } else if (known >= 0) {
+      // node_changed 不带状态，留着上一次的。
+      state.nodes[known] = { ...f.node, status: f.node.status ?? state.nodes[known].status };
+    } else {
+      state.nodes.push(f.node);
+    }
+  } else {
+    const n = state.nodes.find((x) => x.id === f.node);
+    if (!n) return;
+    n.status = f.status;
+    // 状态 15 秒一次，只在看节点页时重绘整页。
+    if (page() !== 'nodes') return;
+  }
+  if (page() === 'nodes') render();
+  else renderHeaderOnly();
+}
+
+/** 顶栏的节点切换：连的是总控、而且不止总控自己时才有。 @param {string} current */
+function nodeSwitch(current) {
+  if (state.nodes.length < 2) return null;
+  const here = client.node ?? 'local';
+  const select = /** @type {HTMLSelectElement} */ (
+    h(
+      'select.node-switch',
+      { 'aria-label': '看哪个节点', title: '看哪个节点上的员工、对话和任务' },
+      ...state.nodes.map((n) =>
+        h('option', { value: n.id, selected: n.id === here }, n.state === 'online' ? n.name : `${n.name}（${NODE_STATE_TEXT[n.state]}）`),
+      ),
+      // 地址里的节点不在列表里（被吊销了、或者手打错了）：也列出来，免得看上去在别的节点上。
+      state.nodes.some((n) => n.id === here) ? null : h('option', { value: here, selected: true }, `${here}（没有这个节点）`),
+    )
+  );
+  select.onchange = () => {
+    const target = select.value === 'local' ? null : select.value;
+    // 节点页是总控的页，换节点后留在原页；其余页换到那个节点的同一页。
+    if (current === 'nodes') switchNode(target);
+    else location.hash = link(current, target);
+  };
+  return select;
+}
+
+/** @param {number | undefined} n */
+function bytes(n) {
+  if (n === undefined) return '';
+  const gb = n / 2 ** 30;
+  return gb >= 100 ? `${Math.round(gb)} GB` : gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(n / 2 ** 20)} MB`;
+}
+
+/** 一项用量：已用 / 总共（百分比），读不到时空着。 @param {number | undefined} used @param {number | undefined} total */
+function usage(used, total) {
+  if (used === undefined || total === undefined || total <= 0) return '—';
+  return `${bytes(used)} / ${bytes(total)}（${Math.round((used / total) * 100)}%）`;
+}
+
+/** @param {NodeInfo} n */
+function statusCells(n) {
+  const s = n.status;
+  if (!s || n.state !== 'online') return [h('td', { 'data-label': 'CPU' }, '—'), h('td', { 'data-label': '内存' }, '—'), h('td', { 'data-label': '磁盘' }, '—')];
+  const stale = Date.now() - Number(s.at_ms) > STATUS_STALE_MS;
+  const tag = stale ? 'td.muted' : 'td';
+  const title = `${formatTime(Number(s.at_ms))} 的数${stale ? '，已经有一阵没更新了' : ''}`;
+  const cpu = s.cpu_percent === undefined ? '—' : `${s.cpu_percent}%${s.cpus ? `（${s.cpus} 核）` : ''}`;
+  return [
+    h(tag, { 'data-label': 'CPU', title }, cpu),
+    h(tag, { 'data-label': '内存', title }, usage(s.mem_used_bytes, s.mem_total_bytes)),
+    h(tag, { 'data-label': '磁盘', title: `${title}；数据目录所在的磁盘` }, usage(s.disk_used_bytes, s.disk_total_bytes)),
+  ];
+}
+
+function renderNodes() {
+  const admin = isAdmin();
+  const name = /** @type {HTMLInputElement} */ (h('input', { placeholder: '节点名，例如：北京一号', maxlength: 40 }));
+  const labels = /** @type {HTMLInputElement} */ (h('input', { placeholder: '标签，逗号分开，可不填，例如：region=北京, gpu' }));
+  const invite = async () => {
+    if (!name.value.trim()) return name.focus();
+    try {
+      state.nodeInvite = await client.request({ type: 'create_node_invite', name: name.value, labels: splitList(labels.value) });
+      render();
+    } catch (e) {
+      alert(`生成加入码失败：${/** @type {Error} */ (e).message}`);
+    }
+  };
+  return h(
+    'section.nodes',
+    null,
+    h(
+      'div.card',
+      null,
+      h('h3', null, `节点（${state.nodes.length}）`),
+      nodeTable(admin),
+      h(
+        'p.muted.small',
+        null,
+        '每个节点上的员工、对话、任务和记忆都留在那台主机上；顶栏选一个节点，其余页面看的就是它。',
+        'CPU、内存、磁盘约 15 秒更新一次，磁盘是数据目录所在的那块。',
+      ),
+    ),
+    !admin
+      ? null
+      : state.nodeInvite
+        ? inviteCard(state.nodeInvite)
+        : h(
+            'div.card',
+            null,
+            h('h3', null, '加一台主机'),
+            h('div.row', null, name, labels, h('button.primary', { onclick: invite }, '生成加入码')),
+            h('p.muted.small', null, '在那台主机上运行 ip node join <总控地址> <加入码>。加入码 10 分钟内有效，只能用一次。'),
+          ),
+  );
+}
+
+/** @param {NodeInvite} inv */
+function inviteCard(inv) {
+  const command = inv.command ?? `ip node join <总控地址> ${inv.code}`;
+  return h(
+    'div.card.pairing',
+    null,
+    h('h3', null, `「${inv.name}」的加入码`),
+    h('p', null, '在那台主机上运行：'),
+    h('pre', null, h('code', null, command)),
+    h('p.muted.small', null, `${formatTime(Number(inv.expires_ms))} 前有效，只能用一次。离开这一页就不再显示。`),
+    h(
+      'div.row',
+      null,
+      h('button', { onclick: () => navigator.clipboard?.writeText(command) }, '复制命令'),
+      h(
+        'button.ghost',
+        {
+          onclick: () => {
+            state.nodeInvite = null;
+            render();
+          },
+        },
+        '好了',
+      ),
+    ),
+  );
+}
+
+/** @param {boolean} admin */
+function nodeTable(admin) {
+  return h(
+    'table',
+    null,
+    h(
+      'thead',
+      null,
+      h('tr', null, ...['节点', '状态', '主机', '员工', 'CPU', '内存', '磁盘', ''].map((t) => h('th', null, t))),
+    ),
+    h(
+      'tbody',
+      null,
+      ...state.nodes.map((n) => {
+        const here = (client.node ?? 'local') === n.id;
+        return h(
+          'tr',
+          null,
+          h(
+            'td',
+            null,
+            h('a', { href: link('chat', n.id === 'local' ? null : n.id), title: '看这个节点' }, n.name),
+            n.is_hub ? h('span.muted', null, '（总控）') : null,
+            here ? h('span.muted', null, '（正在看）') : null,
+            n.labels.length ? h('div.muted.small', null, n.labels.join(' · ')) : null,
+          ),
+          h(
+            'td',
+            { 'data-label': '状态' },
+            n.state === 'online'
+              ? h('span.online', null, '在线')
+              : h('span' + (n.state === 'incompatible' ? '.danger' : '.muted'), null, n.state === 'offline' ? `离线，最后在线 ${formatTime(Number(n.last_seen_ms))}` : NODE_STATE_TEXT[n.state]),
+          ),
+          h('td', { 'data-label': '主机' }, [n.hostname, n.version ? `v${n.version}` : null].filter(Boolean).join(' · ') || '—'),
+          h('td', { 'data-label': '员工' }, n.agents ?? '—'),
+          ...statusCells(n),
+          h(
+            'td.actions',
+            null,
+            ...(admin && !n.is_hub
+              ? [
+                  h('button.link', { onclick: () => renameNode(n) }, '改名'),
+                  h('button.link', { onclick: () => relabelNode(n) }, '标签'),
+                  h('button.link.danger', { onclick: () => revokeNode(n) }, '吊销'),
+                ]
+              : []),
+          ),
+        );
+      }),
+    ),
+  );
+}
+
+/** @param {NodeInfo} n */
+async function renameNode(n) {
+  const name = prompt('新的节点名', n.name);
+  if (!name || name.trim() === n.name) return;
+  try {
+    state.nodes = await client.request({ type: 'rename_node', node_id: n.id, name });
+    render();
+  } catch (e) {
+    alert(`改名失败：${/** @type {Error} */ (e).message}`);
+  }
+}
+
+/** @param {NodeInfo} n */
+async function relabelNode(n) {
+  const text = prompt('标签，逗号分开（清空就是不要标签）', n.labels.join(', '));
+  if (text === null) return;
+  try {
+    state.nodes = await client.request({ type: 'set_node_labels', node_id: n.id, labels: splitList(text) });
+    render();
+  } catch (e) {
+    alert(`改标签失败：${/** @type {Error} */ (e).message}`);
+  }
+}
+
+/** @param {NodeInfo} n */
+async function revokeNode(n) {
+  if (!confirm(`吊销「${n.name}」？它的连接会立即断开，节点令牌作废，要再接入得重新生成加入码。那台主机上的员工和数据不受影响。`)) return;
+  try {
+    state.nodes = await client.request({ type: 'revoke_node', node_id: n.id });
+    render();
+  } catch (e) {
+    alert(`吊销失败：${/** @type {Error} */ (e).message}`);
+  }
+}
+
 // ---------- 通知（backlog F-9） ----------
 
 /** 没有 Service Worker 时用 new Notification 弹的通知，按标签记着，撤的时候关掉。 @type {Map<string, Notification>} */
@@ -1964,7 +2267,7 @@ async function dismissAlert(tag) {
 /** 点开通知：有对话去那个对话，没有去待办。 @param {string | null} threadId */
 function openAlert(threadId) {
   if (!threadId) {
-    location.hash = '#/inbox';
+    location.hash = link('inbox');
     return;
   }
   history.replaceState(null, '', `${location.pathname}#/chat`);
@@ -2185,7 +2488,7 @@ async function pairDevice(code) {
   } catch (e) {
     status.replaceWith(
       h('p.error', null, e instanceof Error ? e.message : String(e)),
-      h('p', null, h('a', { href: '#/inbox', onclick: () => setTimeout(() => location.reload()) }, '回到控制台')),
+      h('p', null, h('a', { href: link('inbox'), onclick: () => setTimeout(() => location.reload()) }, '回到控制台')),
     );
   }
 }
@@ -2315,6 +2618,7 @@ async function loadAll() {
     client.request({ type: 'list_memory_off_threads' }),
     refreshReports(),
     loadDevices(),
+    loadNodes(),
     loadNotify(),
     checkPush(),
   ]);
@@ -2350,17 +2654,24 @@ client.onLagged(() => {
   loadAll().catch((e) => console.error(e));
 });
 window.addEventListener('hashchange', () => {
+  // 节点页是总控自己的页，地址里不带节点；去那里不换节点。
+  const r = route();
+  if (r.path[0] !== 'nodes' && r.node !== client.node) return switchNode(r.node);
   if (!openLinkedThread()) render();
 });
+client.onNode(onNodeFrame);
 // 地址栏没指定页面时，窗口跨过窄屏断点要换默认页。
 narrow.addEventListener('change', () => {
-  const id = location.hash.replace(/^#\/?/, '').split('/')[0];
+  const id = route().path[0];
   if (!PAGES.some((p) => p.id === id)) render();
 });
 // 扫配对二维码打开的地址是 #/pair/<6 位配对码>：先换令牌，不连 /ws。
 const pairCode = /^#\/pair\/(\d{6})$/.exec(location.hash)?.[1];
 if (pairCode) pairDevice(pairCode);
-else client.connect();
+else {
+  client.node = route().node;
+  client.connect();
+}
 
 // 注册 Service Worker，浏览器才会提供“安装应用”（backlog F-2）。只在 HTTPS 或本机地址上可用，失败不影响控制台。
 if ('serviceWorker' in navigator) {
