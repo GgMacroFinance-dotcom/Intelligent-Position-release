@@ -156,7 +156,7 @@ class LocalNotifier implements SystemNotifier {
         id: alertId(alert.tag),
         title: alert.title,
         body: alert.body.isEmpty ? null : alert.body,
-        payload: alert.threadId ?? '',
+        payload: alertPayload(alert),
         notificationDetails: NotificationDetails(
           android: alert.level == 'all' ? _channelAll : _channelNeedsMe,
           iOS: DarwinNotificationDetails(threadIdentifier: alert.threadId),
@@ -177,4 +177,20 @@ class LocalNotifier implements SystemNotifier {
       debugPrint('撤通知失败：$e');
     }
   }
+}
+
+/// 系统通知的 payload：对话 id；总控转来的节点通知前面加“节点 id + 换行”，点开时先换到那个节点（m2-spec D-68）。
+String alertPayload(Alert alert) {
+  final thread = alert.threadId ?? '';
+  final node = alert.node;
+  return node == null ? thread : '$node\n$thread';
+}
+
+/// 拆开 [alertPayload]：（节点 id，对话 id），没有的是 null。
+(String?, String?) parseAlertPayload(String? payload) {
+  if (payload == null || payload.isEmpty) return (null, null);
+  final i = payload.indexOf('\n');
+  if (i < 0) return (null, payload);
+  final thread = payload.substring(i + 1);
+  return (payload.substring(0, i), thread.isEmpty ? null : thread);
 }

@@ -26,6 +26,7 @@ import 'agent_sheet.dart' show liquidSaturateMatrix;
 import 'celestial_body.dart';
 import 'cosmos.dart' show CosmosBackdrop;
 import 'local_bot.dart';
+import 'node_picker.dart';
 import 'tokens.dart';
 
 enum _RoleMode { existing, createNew }
@@ -400,6 +401,19 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                                       textAlign: TextAlign.center,
                                                       style: TextStyle(fontSize: 11.5, color: inkSecondary),
                                                     ),
+                                                  ),
+                                                // 多节点：Bot 建在选中的节点上（m2-spec D-68）。
+                                                if (state.hasNodes)
+                                                  Row(
+                                                    mainAxisAlignment: MainAxisAlignment.center,
+                                                    children: [
+                                                      Text(
+                                                        tr('建在节点'),
+                                                        style: TextStyle(fontSize: 11.5, color: inkSecondary),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      NodePicker(textStyle: TextStyle(fontSize: 12.5, color: ink)),
+                                                    ],
                                                   ),
                                                 const SizedBox(height: 12),
 

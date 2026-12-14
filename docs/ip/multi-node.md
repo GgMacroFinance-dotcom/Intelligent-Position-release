@@ -120,7 +120,7 @@ WebSocket，JSON 帧，协议版本 `NODE_PROTOCOL = 1`，只有不兼容的改�
   - `HostStatus {at_ms, cpu_percent?, cpus?, mem_used_bytes?, mem_total_bytes?, disk_used_bytes?, disk_total_bytes?}`，见第 5 节。
   - `NodeInvite {code, name, labels, expires_ms, command?}`，`command` 在总控配了 `hub.public_url` 时才有。
 
-还不认 `node` 的控制台和 App（第 1 步时的网页控制台、第 4 步之前的 App）连到有节点的总控时，会把节点的事件当成总控自己的。网页控制台第 2 步起分开，App 第 4 步。
+还不认 `node` 的控制台和 App（第 1 步时的网页控制台、第 4 步之前的 App）连到有节点的总控时，会把节点的事件当成总控自己的。网页控制台第 2 步起分开，App 第 4 步起分开。
 
 ## 5. 节点状态
 
@@ -142,7 +142,7 @@ WebSocket，JSON 帧，协议版本 `NODE_PROTOCOL = 1`，只有不兼容的改�
 - 不同节点上的 id 可能重复（比如都用示例配置），控制台和 App 里一律用“节点 + id”区分。
 - 附件传到哪个节点就存在哪个节点，读的时候也要带同一个 `node`。
 
-## 7. 控制台的变化（第 2、3 步）
+## 7. 控制台和 App 的变化（第 2 到 4 步）
 
 第 1 步只改协议，控制台界面没动。
 
@@ -157,6 +157,14 @@ WebSocket，JSON 帧，协议版本 `NODE_PROTOCOL = 1`，只有不兼容的改�
 
 - 节点页加“全部节点”一览（有别的节点时才有）：每个节点等审批的卡片数、没做完的任务、其中卡住的、今天花的钱（各岗位加语义分派），最后一行合计。用 `client.requestAll` 发三个 `node: "*"` 请求（`list_approvals pending_only`、`list_tasks open_only`、`spend_today`）。第一次打开节点页时拉一次，之后点“刷新”才重拉，不跟着事件变。没回成功的节点那一行是横线，名字后面写原因。点节点名去那个节点的审批页。
 - 通知：总控转来的节点通知标题带 `【节点名】`；点开（页面弹的、Service Worker 弹的都一样）先换到那个节点，再打开对话，没有对话的去那个节点的待办；Service Worker 新开窗口时地址是 `#/n/<节点>/chat/<对话>`。节点离线的通知点开去节点页。
+
+第 4 步（Flutter App，`apps/flutter/`，已做）：
+
+- 协议层（`protocol/client.dart`、`models.dart`）：`IpClient.node`（null 是总控自己）：请求外层带上它；事件帧按 `node` 过滤，只交出正在看的节点的，序号照常记所有节点的（补发要接得上）；`node_changed`、`node_status` 从 `nodeFrames` 交出；正在看的节点的 `node_resync` 当 `lagged`。`Alert` 带 `node`。新请求 `listNodes()`，旧主机没有就当单台主机。
+- `AppState`：`nodes`、`node`、`switchNode()`（清空这个节点的状态、整个重拉，节点列表留着）；听节点帧更新列表（`node_changed` 不带状态时留着上一次的）。
+- 界面：设置“通用”的“主机”一组多一行“节点”（`ui/shell/node_picker.dart` 的下拉框，离线、版本不兼容写明），新建 Bot 的对话框里多一行“建在节点”。都只在有别的节点时才有。Bot 建在选中的节点上（请求带 `node`）。
+- 通知：系统通知的 payload 是“节点 id + 换行 + 对话 id”（`alertPayload`），点开先换到那个节点再打开对话。锁屏推送（`push/`）的 payload 还只有对话 id，点开不换节点；节点离线的通知点开去待办。
+- 没做：App 里没有“节点”页和“全部节点”一览（在网页控制台看），也没有生成加入码、吊销这些管理操作。
 
 ## 8. 安全
 
@@ -229,7 +237,7 @@ node:
 | 1 | 注册和转发：`hub:`、`node:` 配置，加入码和节点令牌，`/node` 协议，`/ws` 的 `node` 字段和节点管理请求，`ip node`，`ip check` 一项，`ip bench hub` | 做完，只在一台机器上用假模型测过 |
 | 2 | 节点状态（心跳带 CPU、内存、磁盘，`node_status`）和控制台界面（顶栏切换、“节点”页、`#/n/<节点>/...`）。“新建员工时选节点”网页控制台没有对应界面，挪到第 4 步 | 做完，只在一台机器上测过（一个总控、一个节点，两个 `ip serve` 进程，假模型 key） |
 | 3 | 汇总和通知：`node: "*"`、“全部节点”总览、通知标题带节点名、推送只从总控发、节点离线通知 | 做完，只在一台机器上用假节点、假模型测过 |
-| 4 | 部署文档和 Flutter App 的节点切换 | 没做 |
+| 4 | 部署文档（`deploy-docker.md` 的“多台主机接同一个控制台”）、Flutter App 的节点切换、新建 Bot 时选节点 | 做完，App 只用假主机测过，部署步骤没在真实主机上走过 |
 | 5 | 至少两台真的云 Linux 主机、真实模型的验收 | 等人 |
 
 ## 11. 不做和以后做
@@ -280,3 +288,8 @@ node:
 - 节点（`node_link/tests.rs`）：连上假总控后，自己发的通知和撤销都变成 `alert`、`dismiss` 帧发过去。
 - `ip bench hub` 加了 `node: "*"` 的 `list_agents`（总控和一个节点各 20 位员工）：开发机上中位数约 0.64 毫秒，比只问总控自己多约 0.41 毫秒（上限 5 毫秒）。
 - 控制台：照第 2 步的办法在本机起一个总控和一个节点（假模型 key），用无头 Chromium 走了一遍：在两边建了几个任务、节点上一个标成卡住，节点页的“全部节点”一览按节点分开数对、合计对；点节点名去 `#/n/<节点>/approvals`；停掉节点进程后点“刷新”，那一行是横线、写“不在线”；60 秒后控制台收到 `node_offline` 的 `alert` 帧，节点重新起来后收到 `dismiss`。页面没有报错。点通知后的跳转（`openAlert`、`sw.js`）只过了类型检查，没点过真的系统通知；Web Push 没对着真浏览器的推送服务试过。
+
+第 4 步：
+
+- App（`apps/flutter/test/nodes_test.dart`，假主机）：单台主机、旧主机不带 `node`、没有节点切换；换到节点后请求都带 `node`，员工列表换成节点的，换回总控不再带；事件只收正在看的节点的；`node_changed`、`node_status` 更新列表，`node_changed` 不带状态时留着上一次的，吊销的去掉；正在看的节点 `node_resync` 时重拉，别的节点的不管；点节点转来的通知先换节点；设置“通用”里的下拉框能换节点；通知 payload 拆得回来。`flutter analyze --fatal-infos` 和整套 `flutter test` 本地过（Flutter 3.47.9，和 CI 同一版）。
+- 部署文档：照第 1 到 3 步的行为和 nginx 官方文档写，没在多台真实主机上走过。

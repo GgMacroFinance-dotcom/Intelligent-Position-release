@@ -14,6 +14,7 @@ import '../common.dart';
 import '../me_page.dart';
 import '../skin/skin.dart';
 import '../skin/skin_picker.dart';
+import 'node_picker.dart';
 import 'system_bars.dart';
 import 'tokens.dart';
 
@@ -421,6 +422,12 @@ class _GeneralPane extends StatelessWidget {
           children: [
             SettingsRow(label: tr('地址'), trailing: ValuePill(host?.address.text ?? '—')),
             SettingsRow(label: tr('连接'), trailing: ValuePill(status)),
+            if (state.hasNodes)
+              SettingsRow(
+                label: tr('节点'),
+                detail: tr('连的是总控：员工、对话、任务和新建的 Bot 都在选中的节点上'),
+                trailing: NodePicker(textStyle: TextStyle(color: s.ink, fontSize: 13)),
+              ),
             SettingsRow(
               label: tr('协议版本'),
               detail: state.outdated ? tr('不一致：请把 App 和主机升到同一版') : null,

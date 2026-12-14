@@ -1,4 +1,4 @@
-# 交接：多节点第 2、3 步（2026-12-13）
+# 交接：多节点第 2 到 4 步（2026-12-13、14）
 
 > 给另一位工程师和他的 Claude 读。维护者 2026-12-13 让这边接着 #217 往下做，做完写交接。以仓库为准；这份只说这边做了什么、为什么这样做、接下来是什么。
 
@@ -6,7 +6,8 @@
 
 - 接的是 [#216](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/216)（backlog D-18，多节点，一共 5 步）。第 1 步 [#217](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/217) 已合并。
 - 第 2 步先开在 [#218](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/218)，目标分支是 #217 的分支；#217 先合了，#218 后合，结果只进了 #217 的旧分支，没进 `main`。同样的 4 个提交重新开在 [#219](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/219)（目标 `main`）。
-- 第 3 步在 #219 之后的一个新 PR 里，叠在 #219 的提交上；#219 合并后差异只剩第 3 步。
+- 第 3 步在 [#221](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/221)，已合并（合 main 时 m2-spec 改成 v0.61，v0.60 被 #220 用了）。
+- 第 4 步在 #221 之后的新 PR 里，从合并后的 main 开出来。
 - 这边的会话只能推 `claude/project-thread-cd2ufd` 一个分支，所以每一步是一个 PR、里面按提交分开。
 
 ## 2. 第 2 步第一个提交：节点状态
@@ -77,7 +78,29 @@
 - **“全部节点”一览不跟着事件更新**，只在打开和点“刷新”时拉，免得每个节点的每个事件都触发三次 `*` 请求。
 - **`*` 只开放只读列表**，写的请求（建员工、发消息）照旧一个节点一个节点发，人选节点。
 
-## 5. 测过什么（都只在一台机器上，模型都是假的）
+## 5. 第 4 步：部署文档和 App
+
+没改协议，没动 Rust。规格写进 `docs/ip/multi-node.md` 第 7、10、13 节。
+
+| 地方 | 改了什么 |
+| --- | --- |
+| `docs/ip/deploy-docker.md` | 新的一节“多台主机接同一个控制台”：总控加 `hub:`、反向代理转 `/node`（nginx 写法）、生成加入码；节点 `ip node join`（Docker 里打印令牌和 `node:` 一段，人写到宿主机上）、`ip check`；控制台和 App 怎么用；吊销和拿掉；注意事项 |
+| `apps/flutter/lib/src/protocol/models.dart` | `NodeChangedFrame`、`NodeResyncFrame`、`NodeStatusFrame`（之前当认不出的帧）；`EventFrame.node`、`Alert.node`；`kLocalNode` |
+| `apps/flutter/lib/src/protocol/client.dart` | `IpClient.node`：请求带上；事件按节点过滤（序号照记）；`nodeFrames`；正在看的节点 `node_resync` 当 `lagged`；`listNodes()` |
+| `apps/flutter/lib/src/app_state.dart` | `nodes`、`node`、`hasNodes`、`nodeName()`、`switchNode()`；`_loadAll` 拉 `list_nodes`（旧主机没有就当单台）；节点帧更新列表；点通知时按 payload 先换节点 |
+| `apps/flutter/lib/src/notifications.dart` | `alertPayload()`、`parseAlertPayload()`：节点通知的 payload 是“节点 id + 换行 + 对话 id” |
+| `apps/flutter/lib/src/ui/shell/node_picker.dart`（新） | 节点下拉框，设置“通用”和新建 Bot 对话框用 |
+| `apps/flutter/lib/src/l10n/en.dart` | 新文字的英文 |
+| `apps/flutter/test/nodes_test.dart`（新） | 7 个测试，见第 6 节 |
+
+几个取舍：
+
+- **新建 Bot 选节点就是换节点**：对话框里的下拉框直接调 `switchNode()`，岗位列表跟着换成那个节点的，Bot 建在那里。不另外维护一份“建在哪”的状态，免得建好以后星图上看不到。
+- **App 里没有节点页和一览**：手机上看节点状态、发加入码不常用，留在网页控制台。
+- **锁屏推送点开不换节点**：`push/` 那条路的 payload 只有对话 id，要带节点得改推送中转的格式，没做；系统通知（App 在后台、连着时弹的）会换。
+- **节点选择不存盘**：App 重启后回到总控自己。要记住的话存到 `HostEntry`，没做。
+
+## 6. 测过什么（都只在一台机器上，模型都是假的）
 
 第 2 步：
 
@@ -95,18 +118,25 @@
 - `ip bench hub --check`（release）：`*` 的 `list_agents` 中位数 0.64 毫秒，比只问总控多 0.41 毫秒；转发多 0.08 毫秒；事件约 7 万条每秒。都过。
 - 控制台：本机一个总控、一个节点，无头 Chromium 看了一览（数对、离线那行是横线）、点节点名的跳转、离线 60 秒后的 `alert` 和重连后的 `dismiss`，见 multi-node.md 第 13 节最后一条。点系统通知后的跳转只过了类型检查。
 
-每一步都在本地（PostgreSQL 16）跑了 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked`，Web 控制台 `tsc` 和 `node --test`，`dart run tool/gen_protocol.dart`、`dart format --page-width 120`。这台机器没有 Flutter SDK，`flutter analyze`、`flutter test` 看 CI。
+第 4 步：
 
-## 6. 接下来（谁接都行，先在 #216 说一声）
+- `apps/flutter/test/nodes_test.dart`：单台主机和旧主机不带 `node`；换节点后请求都带 `node`、员工列表换成节点的，换回总控不带；事件只收正在看的节点的；节点帧更新列表；正在看的节点 `node_resync` 重拉；点节点通知先换节点；设置里的下拉框能换；payload 拆得回来。
+- 这台机器装了和 CI 同版本的 Flutter（3.47.9），本地跑了 `flutter analyze --fatal-infos` 和整套 `flutter test`。
+- 部署文档的步骤没在真实主机上走过。
 
-1. 第 4 步：部署文档；App 的节点切换（`apps/flutter/lib/src/protocol/models.dart` 里节点帧现在当认不出的帧忽略，`Alert.node` 也还没用）；新建员工时先选节点。
-2. 第 5 步：两台真云主机验收，要真机器和真模型 key。验收时顺便看真浏览器的 Web Push 点开能不能换到节点。
+第 2、3 步每一步都在本地（PostgreSQL 16）跑了 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked`，Web 控制台 `tsc` 和 `node --test`，`dart run tool/gen_protocol.dart`、`dart format --page-width 120`。第 2、3 步时这台机器还没有 Flutter SDK，`flutter analyze`、`flutter test` 看的 CI。
 
-## 7. 顺手发现的
+## 7. 接下来（谁接都行，先在 #216 说一声）
+
+1. 第 5 步：两台真云主机验收，要真机器和真模型 key。照 `deploy-docker.md` 的“多台主机接同一个控制台”走一遍，顺便看真浏览器的 Web Push、App 的系统通知点开能不能换到节点。
+2. 可以以后做的：锁屏推送带节点、App 记住上次选的节点、App 里的节点页。
+
+## 8. 顺手发现的
 
 - `crates/ip-tools/src/jail.rs` 的 `EngineJail::bubblewrap` 用 `ip-engine-jail-check-<进程号>` 当检查目录，同一个进程里几次并发调用（比如并行跑的测试）共用这个目录，一个删掉时另一个报“Can't get type of source”。#218 第一次 CI 的 `engine_jail_keeps_program_installed_under_hidden_dir` 就是这样挂的，和多节点无关。第 2 步的提交四改了：目录名再加一个进程内自增的序号（`ip-tools` 是敏感路径，请一起读）。
 
-## 8. 要人做的
+## 9. 要人做的
 
-- 读 #219（第 2 步）并合并：动到 `hub/`、`node_link.rs`、`node_wire.rs`、`ip-tools/src/jail.rs`。
-- 读第 3 步的 PR 并合并：动到 `hub/`、`node_link.rs`、`node_wire.rs`、`notify.rs`、`webpush.rs`、`ws.rs`。
+- #219（第 2 步）、#221（第 3 步）已合并；动到的敏感路径（`hub/`、`node_link.rs`、`node_wire.rs`、`notify.rs`、`webpush.rs`、`ws.rs`、`ip-tools/src/jail.rs`）如果合并前没细读，有空补读一遍。
+- 读第 4 步的 PR：动到 `apps/flutter/lib/src/protocol/client.dart`（敏感路径清单里“令牌与鉴权”一类，这次只在请求外层加 `node`、按节点过滤事件，没碰令牌）。
+- 第 5 步要两台真主机和模型 key。

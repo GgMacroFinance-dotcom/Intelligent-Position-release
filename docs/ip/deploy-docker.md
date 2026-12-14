@@ -167,6 +167,82 @@
 
 TCMS 的镜像默认从 `main` 构建。`.env` 里的 `TCMS_REF` 可以换成分支或标签；`TCMS_BUILD_CONTEXT` 可以指向本机的一份源码。
 
+## 多台主机接同一个控制台（可选）
+
+员工多了、一台主机放不下，或者想让不同地方的主机各跑各的员工，可以让一台主机当**总控**，其余主机作为**节点**主动连上来。控制台和 App 只连总控，在“节点”页（App 在设置“通用”里）切换看哪台。设计和协议见[《多节点》](multi-node.md)。
+
+> 下面的步骤只在一台机器上用两个进程、假模型试过（多节点第 1 到 3 步），**没在多台真实主机上走过**；那是多节点第 5 步。反向代理的写法照 nginx 官方文档写，没在这个项目里实测过。
+
+**谁连谁**：节点往外连总控的 `/node`（WebSocket），总控不用连节点，节点不用开任何端口，控制台照旧只在节点本机的 `127.0.0.1` 上。每个节点的员工、对话、任务、记忆和模型 key 都留在那台主机上；总控只转请求和事件，不存节点的数据。
+
+### 总控那台
+
+1. 按上面的“步骤”把总控部署好，并放在带 HTTPS 的反向代理后面（节点只接受 `https://` 的总控地址；本机和 Tailscale 的 `*.ts.net` 可以用 `http://`）。
+2. 在 `rust/ip.yaml` 末尾加一段，`public_url` 写节点能访问到的地址：
+
+   ```yaml
+   hub:
+     name: 总控
+     public_url: https://hub.example.com
+   ```
+
+3. 反向代理除了 `/ws`，还要把 `/node`（WebSocket）、`/node/join`、`/node/check` 转给 `127.0.0.1:7878`。nginx 的写法：
+
+   ```nginx
+   location /node {
+       proxy_pass http://127.0.0.1:7878;
+       proxy_http_version 1.1;
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection "upgrade";
+       proxy_set_header Host $host;
+       proxy_read_timeout 120s;   # 总控 15 秒 ping 一次，比 45 秒长就行
+   }
+   ```
+
+   `location /node` 也会匹配 `/node/join`、`/node/check`。这几个地址带浏览器的 `Origin` 头时总控回 403，只给节点程序用。
+
+4. `docker compose up -d` 重启，然后为每台节点生成一个加入码（10 分钟内有效，只能用一次）：
+
+   ```bash
+   docker compose exec ip ip node invite --config /srv/ip/ip.yaml --name 北京一号
+   ```
+
+   也可以在控制台的“节点”页点“生成加入码”。配了 `public_url` 时会打印整条加入命令。
+
+### 每台节点
+
+1. 按上面的“步骤”部署好（`ip.yaml` 里是这台自己的岗位和员工，`.env` 里是这台自己的模型 key）。不需要反向代理，也不用对外开端口。
+2. 用加入码换节点令牌：
+
+   ```bash
+   docker compose exec ip ip node join https://hub.example.com <加入码> --config /srv/ip/ip.yaml
+   ```
+
+   容器里的 `ip.yaml` 是只读挂进来的，命令会把两样东西打印出来，由人写到宿主机上：令牌那一行（`IP_NODE_TOKEN=ipn_…`）写进 `rust/.env`；`node:` 一段加到 `rust/ip.yaml` 末尾。令牌只打印这一次。
+3. `docker compose up -d` 重启。`docker compose logs ip` 里出现“已连上总控”就好了；也可以跑一次自检，多出来的“总控”一项会确认令牌有效、总控连得上：
+
+   ```bash
+   docker compose run --rm ip check --config /srv/ip/ip.yaml
+   ```
+
+节点也可以用本机运行环境装（[local-runtime.md](local-runtime.md)），加入命令见[《多节点》](multi-node.md)第 9.3 节。
+
+### 用起来
+
+- **控制台**：打开总控的控制台，顶栏出现节点下拉框，选一个节点，其余各页看的就是它；“节点”页列出每台的状态、CPU、内存、磁盘，“全部节点”一览列出每台等审批、卡住的任务和今天的花费。
+- **App**：连总控配对一次就行。设置“通用”里多了“节点”一行，新建 Bot 时也能选建在哪个节点。节点的通知由总控推，标题前面带节点名，点开会先换到那个节点。
+- **节点断了**：60 秒没连回来，总控发一条“节点离线了”的通知；那台上的员工和定时任务照常在跑，只是总控这边看不到、发不了消息。连回来时通知自动撤掉，断开期间的事件补发。
+
+### 拿掉一台节点
+
+在总控的“节点”页点“吊销”，正连着的连接立刻断开，令牌作废。节点那边在宿主机上删掉 `rust/ip.yaml` 里的 `node:` 一段和 `rust/.env` 里的 `IP_NODE_TOKEN`，再 `docker compose up -d`（容器里的 `ip.yaml` 是只读的，`ip node leave` 改不了它；本机运行环境的节点用 `ip node leave`）。
+
+### 注意
+
+- **节点连总控不走 HTTPS 代理**：`ip node join` 和 `ip check` 走 `HTTPS_PROXY`，但节点常连的 `/node` 这一版不走，节点要能直连总控。
+- **版本**：总控和节点的协议版本不同时，“节点”页显示“版本不兼容”，不转发请求。升级时总控和节点一起升；只升了一边时，第 3 步以前的总控收不到节点的通知。
+- **权限**：节点默认接受总控转来的“管理”请求。担心总控被攻破的话，在节点的 `node:` 里写 `max_scope: daily`，总控就改不了这台的路由规则、定时任务和记忆。
+
 ## 容器里的路径
 
 | 路径 | 是什么 | 怎么来的 |

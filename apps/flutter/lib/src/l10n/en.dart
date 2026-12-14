@@ -1137,4 +1137,11 @@ const Map<String, String> en = {
   '星夜和塔罗牌，员工是一张张牌': 'A starry night; each agent is a tarot card',
   '粉色天空和原创动漫小人': 'A pink sky and original chibi characters',
   '爱琴海、大理石柱和神话人物': 'The Aegean, marble columns and mythic figures',
+  // 多节点（m2-spec D-68）
+  '{name}（离线）': '{name} (offline)',
+  '{name}（版本不兼容）': '{name} (incompatible version)',
+  '{name}（没有这个节点）': '{name} (no such node)',
+  '节点': 'Node',
+  '连的是总控：员工、对话、任务和新建的 Bot 都在选中的节点上': 'Connected to a hub: agents, chats, tasks and new bots are on the selected node',
+  '建在节点': 'Create on node',
 };

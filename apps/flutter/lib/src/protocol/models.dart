@@ -25,15 +25,14 @@ sealed class ServerFrame {
       resumed: f.resumed,
     ),
     w.ServerFrameReply f => ReplyFrame(id: f.id, ok: f.ok, data: f.data, error: f.error),
-    w.ServerFrameEvent f => EventFrame(seq: f.seq.toInt(), event: RuntimeEvent.fromWire(f.event)),
+    w.ServerFrameEvent f => EventFrame(seq: f.seq.toInt(), event: RuntimeEvent.fromWire(f.event), node: f.node),
     w.ServerFrameLagged f => LaggedFrame(skipped: f.skipped.toInt()),
     w.ServerFrameAlert f => AlertFrame(Alert.fromWire(f.alert)),
     w.ServerFrameDismiss f => DismissFrame(f.tag),
-    // 多节点的帧（m2-spec D-68）只有连总控时才有。App 这一版还不认节点，当作认不出的帧忽略；
-    // 节点切换在多节点第 4 步做。
-    w.ServerFrameNodeChanged() ||
-    w.ServerFrameNodeResync() ||
-    w.ServerFrameNodeStatus() => UnknownFrame('${j['type']}'),
+    // 多节点的帧（m2-spec D-68）只有连总控时才有。
+    w.ServerFrameNodeChanged f => NodeChangedFrame(f.node, removed: f.removed),
+    w.ServerFrameNodeResync f => NodeResyncFrame(f.node),
+    w.ServerFrameNodeStatus f => NodeStatusFrame(f.node, f.status),
     w.ServerFrameUnknown() => UnknownFrame('${j['type']}'),
   };
 }
@@ -58,9 +57,12 @@ class ReplyFrame extends ServerFrame {
 }
 
 class EventFrame extends ServerFrame {
-  const EventFrame({required this.seq, required this.event});
+  const EventFrame({required this.seq, required this.event, this.node});
   final int seq;
   final RuntimeEvent event;
+
+  /// 连的是总控时，总控转来的节点事件带着节点 id；总控自己的、单台主机的没有（m2-spec D-68）。
+  final String? node;
 }
 
 class LaggedFrame extends ServerFrame {
@@ -76,6 +78,26 @@ class AlertFrame extends ServerFrame {
 class DismissFrame extends ServerFrame {
   const DismissFrame(this.tag);
   final String tag;
+}
+
+/// 节点加入、上下线、改名、改标签、吊销（[removed]）（m2-spec D-68）。
+class NodeChangedFrame extends ServerFrame {
+  const NodeChangedFrame(this.node, {required this.removed});
+  final w.NodeInfo node;
+  final bool removed;
+}
+
+/// 这个节点的事件断过，要重新拉它的列表。
+class NodeResyncFrame extends ServerFrame {
+  const NodeResyncFrame(this.node);
+  final String node;
+}
+
+/// 一个节点的 CPU、内存、磁盘，约 15 秒一次。
+class NodeStatusFrame extends ServerFrame {
+  const NodeStatusFrame(this.node, this.status);
+  final String node;
+  final w.HostStatus status;
 }
 
 class UnknownFrame extends ServerFrame {
@@ -1313,6 +1335,7 @@ class Alert {
     this.threadId,
     this.roleId,
     required this.atMs,
+    this.node,
   });
 
   factory Alert.fromJson(Json j) => Alert.fromWire(w.Alert.fromJson(j));
@@ -1326,6 +1349,7 @@ class Alert {
     threadId: a.threadId,
     roleId: a.roleId,
     atMs: a.atMs.toInt(),
+    node: a.node,
   );
 
   final String kind;
@@ -1338,6 +1362,9 @@ class Alert {
   final String? threadId;
   final String? roleId;
   final int atMs;
+
+  /// 总控转来的节点通知是哪个节点的（m2-spec D-68）：点开时先换到那个节点。
+  final String? node;
 }
 
 /// 通知哪些事（`NotifyLevel`）。
@@ -1569,3 +1596,6 @@ class ModelSlotInfo {
   /// 换成它的小兵。
   final List<String> agents;
 }
+
+/// 总控自己在节点列表里的 id（m2-spec D-68）。
+const kLocalNode = 'local';
