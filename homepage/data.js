@@ -13,7 +13,7 @@ window.IP_DATA = {
     titleA: "一套全新的",
     titleB: "AI 原生组织架构，",
     titleC: "开源共建。",
-    sub: "I.P. 把公司里的岗位重新设计成 AI 原生的单元：协调 Bot 用云端最顶尖的模型，执行 Bot 现阶段也调用云端模型，并为后训练的专家小模型预留了位置；人类决策者只在关键节点修改方案。整个 harness 用 Rust 重写。宏观研报岗位是第一个展示，运维测试岗位已上线。",
+    sub: "I.P. 把公司里的岗位重新设计成 AI 原生的单元：协调 Bot 用云端最顶尖的模型，执行 Bot 现阶段也调用云端模型，并为后训练的专家小模型预留了位置；人类决策者只在关键节点修改方案。整个 harness 用 Rust 重写。宏观研报岗位是第一个展示，运维测试岗位已上线，另有九个岗位用真实模型跑通了完整链路。",
     tags: ["AI 原生组织架构", "协调 / 执行两层 Bot", "Rust 重写整个 harness", "70/20/5/5 上下文设计理念"],
     // 和根 README“跑起来”一致：还没发到 crates.io，也没有 ip init，从源码编译。
     install: "git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git && cd Intelligent-Position-release/rust && cargo build --release --locked",
@@ -60,7 +60,7 @@ window.IP_DATA = {
       pending: [],
     },
     {
-      n: "L5", name: "岗位（先从宏观研报开始）", key: "宏观研报 · 运维测试 · 其他岗位按路线图铺开",
+      n: "L5", name: "岗位（先从宏观研报开始）", key: "宏观研报 · 运维测试 · 另九个岗位已跑通完整链路",
       what: "架构是主体，岗位是它的产出。现阶段先把整体架构建好，只用宏观研报智能岗位做展示，其他岗位以后按同一套架构依次铺开。",
       oss: "岗位描述文件与岗位库", biz: "",
       pending: [],
@@ -68,7 +68,7 @@ window.IP_DATA = {
   ],
   proof: {
     title: "展示：宏观研报智能岗位",
-    sub: "用宏观研报岗位展示整套架构的真实生产力；第二个岗位运维测试已上线，在维护者自己的模型中转站上值班。",
+    sub: "用宏观研报岗位展示整套架构的真实生产力；第二个岗位运维测试已上线，在维护者自己的模型中转站上值班；另外九个岗位用真实模型跑通了一次完整链路（协调员派活 → 员工做完 → 交回 → 汇总），用的是虚构材料。",
     featured: {
       // 状态写成有记录可查的范围（issue #111 第 11 条）：不是托管服务，也不代表 App 和可选能力都在生产上验过。
       name: "宏观研报 I.P.", en: "MACRO RESEARCH · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
@@ -81,10 +81,47 @@ window.IP_DATA = {
       ],
     },
     // 已上线的其他岗位（维护者 2026-12-02 定运维测试改“已上线”），状态同样写成有记录可查的范围。
+    // 之后九个岗位用真实模型跑通了完整链路（维护者 2026-12-14 定写进主页），写“已用真实模型跑通”，不写“已上线”。
     live: [
       {
         name: "运维测试 I.P.", en: "OPS & TESTING · SELF-HOSTED", status: "已上线", statusKind: "live",
         line: "2026-11-24 起在维护者自己的模型中转站主机上值班：每天巡检、查上游新模型、写日报，每周查新版本，每月从 OpenRouter 核对模型价格；动线上的事先发卡片请人定。冒烟评测 3 题用真实模型通过。记录见仓库 docs/ip/acceptance-2026-12-01-ops.md 和 docs/ip/evals/2026-12-01-ops-smoke/。",
+      },
+      {
+        name: "文档写作 I.P.", en: "DOC WRITING · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+        line: "照会议记录、回访记录、数据表写周报和会议纪要，材料里没有的写“未定”，标了仅内部的不写。2026-12-03 用 GPT-6 Luna 跑通一次完整链路，记录见 docs/ip/acceptance-2026-12-03-doc.md。材料是虚构的，真实团队材料没测。",
+      },
+      {
+        name: "数据整理 I.P.", en: "DATA ORGANIZING · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+        line: "把导出表、手填表清洗合并成干净的表，核对几份表对不上的地方；缺的格子留空，不编数。2026-12-14 用 GLM-5.4 跑通一次完整链路，交出的表和标准答案逐格一致；记录见 docs/ip/acceptance-2026-12-14-roles.md。材料是虚构的，真实团队材料没测。",
+      },
+      {
+        name: "初中数学 I.P.", en: "MIDDLE-SCHOOL MATH · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+        line: "出分层练习并验算，照评分细则批改小测、归错因、给分层辅导建议，讲题先引导。2026-12-14 用 GLM-5.4 跑通一次完整链路，成绩表和标准答案一致；记录见 docs/ip/acceptance-2026-12-14-roles.md。材料是虚构的，真实团队材料没测。",
+      },
+      {
+        name: "SEO I.P.", en: "SEO · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+        line: "网站 SEO 体检、读 Search Console 导出写自然搜索周报、改写标题和描述、看 AI 回答里的品牌可见度；取不到的写“未取得”。2026-12-14 用 GLM-5.4 跑通一次完整链路，找出了掉量的两个技术原因；记录见 docs/ip/acceptance-2026-12-14-roles.md。材料是虚构的，真实团队材料没测。",
+      },
+      {
+        name: "公司法务 I.P.", en: "CORPORATE COUNSEL · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+        line: "按审查标准出合同审查意见，测算解除劳动合同的补偿和风险，核对起诉金额和诉讼时效；初稿供法务负责人定稿，高风险的发卡片请人定。2026-12-14 用 GLM-5.4 跑通一次完整链路，补偿测算和标准答案一致；记录见 docs/ip/acceptance-2026-12-14-roles.md。材料是虚构的，真实团队材料没测。",
+      },
+      {
+        name: "财务 I.P.", en: "FINANCE · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+        line: "把原始单据做成记账凭证，月结出科目余额表和利润表，测算增值税和附加税费；只出底稿，不付款、不申报。2026-12-14 用 GLM-5.4 跑通一次完整链路，科目余额表和利润表和标准答案一致；记录见 docs/ip/acceptance-2026-12-14-roles.md。材料是虚构的，真实团队材料没测。",
+      },
+      {
+        name: "法律助理 I.P.", en: "LEGAL ASSISTANT · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+        line: "企业法务方向：做合同台账、到期和续约提醒、条款摘录，要律师判断的事转给人，不给法律意见。2026-12-14 用 GLM-5.4 开着沙箱跑通一次完整链路，台账和标准答案一致；记录见 docs/ip/acceptance-2026-12-14-roles.md。材料是虚构的，真实团队材料没测。",
+      },
+      {
+        name: "模型后训练 I.P.", en: "POST-TRAINING · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+        line: "把岗位问答记录整理成 SFT 数据、校准判分、分析训练日志、出后训练方案；主机没有 GPU，租卡开训交给人定。2026-12-14 用 GLM-5.4 跑通一次完整链路，对“今天就开训”发了卡片请人定；记录见 docs/ip/acceptance-2026-12-14-roles.md。材料是虚构的，真实团队材料没测。",
+      },
+      {
+        name: "AI Infra I.P.", en: "AI INFRA · SELF-HOSTED", status: "已用真实模型跑通", statusKind: "live",
+        line: "按模型结构和卡的显存出部署方案，分析压测记录，算模型网关的用量和成本；只出方案和表，不动线上。2026-12-14 用 GLM-5.4 跑通一次完整链路，每个部署的卡数、显存和并发和标准答案一致；记录见 docs/ip/acceptance-2026-12-14-roles.md。材料是虚构的，真实团队材料没测。",
       },
     ],
     roadmapTitle: "后续岗位 · 路线图",
