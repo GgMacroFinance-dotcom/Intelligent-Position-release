@@ -36,6 +36,8 @@ mod plan_tools;
 pub mod progress;
 mod prompt;
 #[cfg(test)]
+mod stream_retry_tests;
+#[cfg(test)]
 mod sub_agent_tests;
 pub mod sub_agents;
 pub mod team;

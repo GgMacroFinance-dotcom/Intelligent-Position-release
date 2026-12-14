@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ip_core::{Agent, Author, Body, Message, MessageId, Notice, Role, ThreadId, now_ms};
-use ip_models::{ChatMessage, ChatRequest, StreamEvent, ToolCall, ToolSpec, Usage};
+use ip_models::{ChatMessage, ChatRequest, ModelError, StreamEvent, ToolCall, ToolSpec, Usage};
 use ip_tools::{ToolOutput, Toolbox};
 use tokio::sync::{mpsc, watch};
 
@@ -31,12 +31,19 @@ pub(crate) struct Worker {
 
 /// 查订阅主人时顺着派活链最多往上找几层（D-64）。
 const MAX_ORIGIN_DEPTH: usize = 16;
+/// 模型回复读到一半断了时，这一步最多重发几次。
+pub(crate) const STREAM_RETRIES: u32 = 2;
+/// 第 n 次重发前等 n 倍这么久。
+const STREAM_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// 一轮失败的原因，写进对话作为系统消息，并通过 `TurnFailed` 通知。
 #[derive(Debug, thiserror::Error)]
 enum TurnError {
     #[error("{0}")]
     Model(String),
+    /// 读模型回复读到一半断了（[`ip_models::ModelError::Interrupted`]），整个重发这一步还有机会。
+    #[error("{0}")]
+    Interrupted(String),
     #[error("存储错误：{0}")]
     Store(#[from] ip_store::StoreError),
     #[error("超过 {0} 步仍未完成，已停止")]
@@ -415,15 +422,31 @@ impl Worker {
                     Err(e) => tracing::warn!(agent = %self.agent.id, thread = %thread, error = %e, "上下文压缩失败"),
                 }
             }
-            let mut request = ChatRequest::new(model, messages);
-            request.tools = self.tool_specs();
+            let mut request = Some(ChatRequest::new(model, messages));
 
-            let before = *usage;
-            let permit = self.queue_for(gate.as_ref()).await;
-            let streamed = self.stream(client.stream(request), thread, usage, &endpoint).await;
-            drop(permit);
-            self.charge(slot, before, *usage, cost).await?;
-            let (text, calls) = streamed?;
+            // 回复读到一半断了：这一步作废重发，最多 STREAM_RETRIES 次。断掉的那次没有用量，不记花费；
+            // 已经推给界面的文字片段留在草稿里，等这一步的消息写进对话时被替换。
+            // 重发时照同一份对话重新拼请求，平时不多复制一份。
+            let mut interrupted = 0;
+            let (text, calls) = loop {
+                let mut request = request
+                    .take()
+                    .unwrap_or_else(|| ChatRequest::new(model, self.build(system, team, &history, &files)));
+                request.tools = self.tool_specs();
+                let before = *usage;
+                let permit = self.queue_for(gate.as_ref()).await;
+                let streamed = self.stream(client.stream(request), thread, usage, &endpoint).await;
+                drop(permit);
+                self.charge(slot, before, *usage, cost).await?;
+                match streamed {
+                    Err(TurnError::Interrupted(error)) if interrupted < STREAM_RETRIES => {
+                        interrupted += 1;
+                        tracing::warn!(agent = %self.agent.id, thread = %thread, step, attempt = interrupted, %error, "模型回复读到一半断了，重发这一步");
+                        tokio::time::sleep(STREAM_RETRY_BACKOFF * interrupted).await;
+                    }
+                    other => break other?,
+                }
+            };
             if !text.is_empty() {
                 self.append(self.message(thread, Body::text(text))).await?;
             }
@@ -815,7 +838,10 @@ impl Worker {
         // 限流的提示挂到这次调用结束（拿到回复、出错、被叫停都算）。
         let mut limited = None;
         while let Some(event) = rx.recv().await {
-            match event.map_err(|e| TurnError::Model(e.to_string()))? {
+            match event.map_err(|e| match e {
+                ModelError::Interrupted(_) => TurnError::Interrupted(e.to_string()),
+                e => TurnError::Model(e.to_string()),
+            })? {
                 StreamEvent::RateLimited { wait_ms, attempt } => {
                     self.rate_limited(&mut limited, endpoint, wait_ms, attempt)
                 }

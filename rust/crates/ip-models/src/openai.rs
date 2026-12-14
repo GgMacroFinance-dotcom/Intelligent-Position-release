@@ -211,7 +211,7 @@ impl Inner {
             let chunk = response
                 .chunk()
                 .await
-                .map_err(|error| ModelError::Http(error.to_string()))?;
+                .map_err(|error| ModelError::Interrupted(error.to_string()))?;
             let events = match &chunk {
                 Some(bytes) => decoder.push(bytes)?,
                 None => decoder.finish()?,

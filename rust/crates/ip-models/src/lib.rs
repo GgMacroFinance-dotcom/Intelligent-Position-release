@@ -27,6 +27,10 @@ use tokio::sync::mpsc;
 pub enum ModelError {
     #[error("网络错误：{0}")]
     Http(String),
+    /// 已经开始读模型回复、没读完就断了（连接断开、正文解不开、没等到结束标记）。
+    /// 已经发出的事件作废；调用方可以整个重发这次请求（runtime 会重试）。
+    #[error("网络错误：读模型回复时中断：{0}")]
+    Interrupted(String),
     #[error("模型服务返回 {status}：{body}")]
     Status { status: u16, body: String },
     #[error("无法解析模型输出：{0}")]
