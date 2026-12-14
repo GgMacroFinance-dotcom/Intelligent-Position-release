@@ -101,7 +101,7 @@ impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
             org_prompt: String::new(),
-            max_steps: 16,
+            max_steps: 24,
             history_limit: 200,
             context_budget_chars: 60_000,
             memory: memory::MemoryConfig::default(),
