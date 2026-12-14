@@ -18,7 +18,7 @@ sandbox:
   # engine_read_paths: []         # 引擎装在 /home 等被藏起来的目录里、自动找不全时，把安装目录写在这里
   # 每条 shell 命令的资源上限（省略的项用这里写的默认值，写 0 不限）。调法见 docs/ip/deploy-docker.md“资源上限”
   # limits: { processes: 256, memory_mib: 1024, file_size_mib: 1024, tmp_mib: 256 }
-max_steps: 16                     # 一轮里最多调用模型的次数
+max_steps: 24                     # 一轮里最多调用模型的次数。完整链路要读全部材料、写表写报告再核对，16 步不够，2026-12-14 起改 24
 context_budget_chars: 60000       # 上下文超过这么多字时，把较早的对话压缩成摘要；0 不压缩
 
 # 岗位记忆（docs/ip/context-memory-design.md）：默认开，所有岗位都开；不想要就写 memory: { enabled: false }。
