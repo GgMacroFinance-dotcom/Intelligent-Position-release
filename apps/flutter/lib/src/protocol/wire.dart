@@ -1772,7 +1772,7 @@ final class NodeReply {
   factory NodeReply.fromJson(Map<String, Object?> j) => NodeReply(
     node: j['node'] as String,
     ok: j['ok'] as bool,
-    data: j['data'] == null ? null : unknown.fromJson(j['data'] as Map<String, Object?>),
+    data: j['data'],
     error: j['error'] == null ? null : j['error'] as String,
   );
 
@@ -1781,12 +1781,12 @@ final class NodeReply {
   final bool ok;
 
   /// 这个节点对原请求的回复，和单发给它时一样。
-  final unknown? data;
+  final Object? data;
 
   /// 节点不在线、超时、出错时的原因。
   final String? error;
 
-  Map<String, Object?> toJson() => {'node': node, 'ok': ok, 'data': ?data?.toJson(), 'error': ?error};
+  Map<String, Object?> toJson() => {'node': node, 'ok': ok, 'data': ?data, 'error': ?error};
 }
 
 /// 节点的状态。

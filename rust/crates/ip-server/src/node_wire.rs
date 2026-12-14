@@ -234,7 +234,7 @@ pub struct NodeReply {
     pub ok: bool,
     /// 这个节点对原请求的回复，和单发给它时一样。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "unknown")]
+    #[ts(optional)]
     pub data: Option<Value>,
     /// 节点不在线、超时、出错时的原因。
     #[serde(default, skip_serializing_if = "Option::is_none")]
