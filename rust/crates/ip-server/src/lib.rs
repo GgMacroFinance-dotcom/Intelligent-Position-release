@@ -13,6 +13,7 @@ pub mod config;
 mod console;
 pub mod devices;
 pub mod events;
+pub mod host_status;
 pub mod hub;
 mod mcp;
 mod memory_admin;
@@ -120,6 +121,7 @@ pub async fn serve(addr: SocketAddr, app: Option<App>) -> anyhow::Result<()> {
         app.start_memory();
         app.start_notifications();
         app.start_node_link();
+        app.start_hub_status();
     }
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {

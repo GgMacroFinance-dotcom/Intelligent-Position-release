@@ -27,6 +27,9 @@ fn delays() -> Delays {
         handshake: Duration::from_secs(2),
         welcome: Duration::from_secs(2),
         silent: Duration::from_secs(60),
+        // 别的测试按顺序收帧，状态帧别插进来；报状态的测试自己调短。
+        status_first: Duration::from_secs(600),
+        status_every: Duration::from_secs(600),
     }
 }
 
@@ -106,6 +109,10 @@ struct Node {
 
 /// 一个节点：一个岗位、一个员工（小宏），模型是脚本，连到假总控。
 async fn node(hub_url: &str, token: &str, max_scope: &str) -> Node {
+    node_with(hub_url, token, max_scope, delays()).await
+}
+
+async fn node_with(hub_url: &str, token: &str, max_scope: &str, delays: Delays) -> Node {
     let dir = tempfile::tempdir().unwrap();
     let store = ip_store::testing::store_at(dir.path().join("ip.db")).await;
     let mut models = ModelRegistry::new();
@@ -156,7 +163,7 @@ async fn node(hub_url: &str, token: &str, max_scope: &str) -> Node {
         config,
         token: token.into(),
     });
-    spawn_with(app.clone(), app.node_link.clone().unwrap(), delays());
+    spawn_with(app.clone(), app.node_link.clone().unwrap(), delays);
     Node { _dir: dir, app }
 }
 
@@ -270,6 +277,34 @@ async fn says_hello_runs_calls_and_pushes_events() {
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(hub.attempts(), 1);
+}
+
+#[tokio::test]
+async fn reports_host_status_after_welcome_and_then_periodically() {
+    let mut hub = FakeHub::start("ipn_good").await;
+    let delays = Delays {
+        status_first: Duration::ZERO,
+        status_every: Duration::from_millis(100),
+        ..delays()
+    };
+    let _node = node_with(&hub.url(), "ipn_good", "admin", delays).await;
+    let (mut ws, _) = hub.accept().await;
+    welcome(&mut ws, None).await;
+    for _ in 0..2 {
+        let frame = next_json(&mut ws).await;
+        assert_eq!(frame["type"], "status", "{frame}");
+        let status = &frame["status"];
+        assert!(status["at_ms"].as_i64().unwrap() > 0, "{frame}");
+        let (used, total) = (
+            status["disk_used_bytes"].as_u64().unwrap(),
+            status["disk_total_bytes"].as_u64().unwrap(),
+        );
+        assert!(total > 0 && used <= total, "{frame}");
+        if cfg!(target_os = "linux") {
+            assert!(status["mem_total_bytes"].as_u64().unwrap() > 0, "{frame}");
+        }
+        assert!(status["cpu_percent"].as_u64().is_none_or(|c| c <= 100), "{frame}");
+    }
 }
 
 #[tokio::test]

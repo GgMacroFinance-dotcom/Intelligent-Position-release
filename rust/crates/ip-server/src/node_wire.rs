@@ -7,13 +7,15 @@
 //!   `/ws` 的事件帧原样发（`{"type":"event","seq":..,"event":{..}}`），总控只取 `seq` 和 `event`，
 //!   换成自己的序号、加上 `node` 再推给控制台。
 //!
-//! 这一版（第 1 步）只做注册、转发和事件；节点的 CPU、内存等状态在第 2 步，汇总视图和推送在第 3 步。
+//! 第 1 步做了注册、转发和事件；第 2 步加了节点状态（[`NodeFrame::Status`]，CPU、内存、磁盘，见
+//! [`crate::host_status`]）；汇总视图和推送在第 3 步。
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
 use crate::devices::Scope;
+use crate::host_status::HostStatus;
 use crate::protocol::Request;
 
 /// `/node` 协议版本号，只有不兼容的改动才加一。总控和节点不同时不转发请求，节点页写明要升级哪一边。
@@ -68,6 +70,10 @@ pub struct NodeInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agents: Option<u32>,
+    /// 最近一次的 CPU、内存、磁盘（第 2 步）。只有在线的节点和总控自己有；刚连上、还没报过时没有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status: Option<HostStatus>,
 }
 
 /// 节点的状态。
@@ -187,6 +193,9 @@ pub enum NodeFrame {
     },
     /// 总控要的 `resume_from` 之后的事件节点已经不全了。总控给控制台发 `node_resync`，从现在起接着收。
     Lagged,
+    /// 节点的 CPU、内存、磁盘（第 2 步）。`welcome` 后马上发一次，之后每
+    /// [`crate::host_status::STATUS_EVERY_SECS`] 秒一次。第 1 步的总控不认这一帧，会忽略（只记一条警告）。
+    Status { status: HostStatus },
 }
 
 /// 只在总控自己身上处理、不转发给节点的请求：设备、通知、推送、节点管理都是总控的事。
