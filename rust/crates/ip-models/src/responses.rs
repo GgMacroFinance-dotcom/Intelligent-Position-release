@@ -170,7 +170,7 @@ impl Decoder {
             self.line(line.trim_end(), &mut events)?;
         }
         if !self.done {
-            return Err(ModelError::Http("响应流在 response.completed 之前断开".into()));
+            return Err(ModelError::Interrupted("响应流在 response.completed 之前断开".into()));
         }
         Ok(events)
     }
@@ -316,7 +316,7 @@ mod tests {
         let failed = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\"}}}\n";
         assert!(matches!(decode_in_pieces(failed, 8), Err(ModelError::Status { .. })));
         let cut = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n";
-        assert!(matches!(decode_in_pieces(cut, 8), Err(ModelError::Http(_))));
+        assert!(matches!(decode_in_pieces(cut, 8), Err(ModelError::Interrupted(_))));
     }
 
     #[test]

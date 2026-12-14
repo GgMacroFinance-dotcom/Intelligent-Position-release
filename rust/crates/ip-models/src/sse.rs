@@ -110,7 +110,9 @@ impl Decoder {
         }
         if !self.done {
             if self.finish.is_none() {
-                return Err(ModelError::Http("响应流在 finish_reason 或 [DONE] 之前断开".into()));
+                return Err(ModelError::Interrupted(
+                    "响应流在 finish_reason 或 [DONE] 之前断开".into(),
+                ));
             }
             self.complete(&mut events);
         }
@@ -307,7 +309,7 @@ mod tests {
             let mut decoder = Decoder::default();
             let events = decoder.push(body.as_bytes()).unwrap();
             assert!(events.iter().all(|e| matches!(e, StreamEvent::TextDelta(_))));
-            assert!(matches!(decoder.finish(), Err(ModelError::Http(_))));
+            assert!(matches!(decoder.finish(), Err(ModelError::Interrupted(_))));
         }
     }
 
