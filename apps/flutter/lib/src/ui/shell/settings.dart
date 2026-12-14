@@ -544,7 +544,7 @@ class _AboutPane extends StatelessWidget {
               style: TextStyle(color: s.inkSecondary, fontSize: 13.5, height: 1.5),
             ),
             const SizedBox(height: 12),
-            SettingsRow(label: tr('版本'), trailing: ValuePill('0.8.1')),
+            SettingsRow(label: tr('版本'), trailing: ValuePill('0.8.2')),
             SettingsRow(label: tr('许可'), trailing: ValuePill('Apache-2.0')),
           ],
         ),
