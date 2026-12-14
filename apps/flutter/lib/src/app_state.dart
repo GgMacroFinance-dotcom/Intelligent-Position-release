@@ -13,6 +13,7 @@ import 'pairing.dart';
 import 'progress.dart';
 import 'protocol/client.dart';
 import 'protocol/models.dart';
+import 'protocol/wire.dart' as w;
 import 'push/lock_push.dart';
 import 'qr/scanner.dart';
 import 'star_map.dart';
@@ -67,6 +68,76 @@ class AppState extends ChangeNotifier {
 
   /// 主机拒绝了这台设备（令牌失效等），要重新配对。
   Rejected? rejected;
+
+  // ---------- 多节点（m2-spec D-68，多节点第 4 步） ----------
+
+  /// 连的是总控时的节点列表，总控自己（`local`）排第一；单台主机、旧主机为空。
+  List<w.NodeInfo> nodes = [];
+
+  /// 正在看哪个节点；null 是总控自己。员工、对话、任务、新建的 Bot 都在这个节点上。
+  String? node;
+
+  /// 有别的节点可切时才显示节点切换。
+  bool get hasNodes => nodes.length > 1;
+
+  /// 节点的显示名；不在列表里时用 id。
+  String nodeName(String? id) {
+    final key = id ?? kLocalNode;
+    for (final n in nodes) {
+      if (n.id == key) return n.name;
+    }
+    return key;
+  }
+
+  /// 换到另一个节点：请求从此带上它，事件只收它的，这个节点上的东西整个重新拉。
+  Future<void> switchNode(String? id) async {
+    final target = id == kLocalNode ? null : id;
+    if (target == node) return;
+    final c = _client;
+    node = target;
+    c?.node = target;
+    final keep = nodes;
+    _reset();
+    nodes = keep;
+    notifyListeners();
+    if (c != null && c.status == ConnStatus.open) await _loadAll();
+  }
+
+  void _onNodeFrame(ServerFrame f) {
+    switch (f) {
+      case NodeChangedFrame(node: final n, :final removed):
+        final i = nodes.indexWhere((x) => x.id == n.id);
+        if (removed) {
+          if (i >= 0) nodes = [...nodes]..removeAt(i);
+        } else if (i >= 0) {
+          // node_changed 不带状态，留着上一次的。
+          nodes = [...nodes]..[i] = _withStatus(n, n.status ?? nodes[i].status);
+        } else {
+          nodes = [...nodes, n];
+        }
+      case NodeStatusFrame(node: final id, :final status):
+        final i = nodes.indexWhere((x) => x.id == id);
+        if (i < 0) return;
+        nodes = [...nodes]..[i] = _withStatus(nodes[i], status);
+      default:
+        return;
+    }
+    notifyListeners();
+  }
+
+  static w.NodeInfo _withStatus(w.NodeInfo n, w.HostStatus? status) => w.NodeInfo(
+    id: n.id,
+    name: n.name,
+    labels: n.labels,
+    state: n.state,
+    isHub: n.isHub,
+    joinedAtMs: n.joinedAtMs,
+    lastSeenMs: n.lastSeenMs,
+    version: n.version,
+    hostname: n.hostname,
+    agents: n.agents,
+    status: status,
+  );
   bool outdated = false;
   int? serverProtocol;
 
@@ -1393,6 +1464,8 @@ class AppState extends ChangeNotifier {
     if (h != null) await store.forget(h.address);
     _reset();
     host = null;
+    nodes = [];
+    node = null;
     notifyListeners();
   }
 
@@ -1401,12 +1474,15 @@ class AppState extends ChangeNotifier {
     rejected = null;
     final client = _clientFactory(entry.address, token);
     _client = client;
+    nodes = [];
+    node = null;
     _subs
       ..add(client.statusChanges.listen(_onStatus))
       ..add(client.events.listen(_onEvent))
       ..add(client.lagged.listen((_) => unawaited(_loadAll())))
       ..add(client.alerts.listen(_onAlert))
-      ..add(client.dismissals.listen((tag) => unawaited(notifier.cancel(tag))));
+      ..add(client.dismissals.listen((tag) => unawaited(notifier.cancel(tag))))
+      ..add(client.nodeFrames.listen(_onNodeFrame));
     status = ConnStatus.connecting;
     client.connect();
   }
@@ -1524,7 +1600,12 @@ class AppState extends ChangeNotifier {
     unawaited(notifier.show(a));
   }
 
-  void _alertTapped(String? threadId) {
+  /// [payload] 是对话 id；总控转来的节点通知是“节点 id + 换行 + 对话 id”（[alertPayload]）。
+  void _alertTapped(String? payload) => unawaited(_openAlert(payload));
+
+  Future<void> _openAlert(String? payload) async {
+    final (nodeId, threadId) = parseAlertPayload(payload);
+    if (nodeId != null && hasNodes) await switchNode(nodeId);
     pendingOpen = (threadId,);
     alertTaps++;
     notifyListeners();
@@ -1581,6 +1662,14 @@ class AppState extends ChangeNotifier {
     if (c == null) return;
     try {
       me = await c.whoAmI();
+      try {
+        final list = await c.listNodes();
+        if (_client != c) return;
+        nodes = list;
+      } on RequestError {
+        // 旧主机没有节点列表：当单台主机。
+        nodes = [];
+      }
       final r = await Future.wait<Object>([
         c.listRoles(),
         c.listAgents(),

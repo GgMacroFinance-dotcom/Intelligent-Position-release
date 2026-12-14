@@ -103,6 +103,9 @@ class IpClient {
   /// 主机拒绝了连接时才有；有了就不再重连。
   Rejected? rejected;
 
+  /// 连的是总控时正在看哪个节点（m2-spec D-68）；null 是总控自己。请求外层带上它，事件只交出这个节点的。
+  String? node;
+
   /// 服务端的协议版本和这份 App 不同：App 或主机该升级了。
   bool get outdated => serverProtocol != null && serverProtocol != kProtocol;
 
@@ -111,6 +114,7 @@ class IpClient {
   final _lagged = StreamController<void>.broadcast(sync: true);
   final _alerts = StreamController<Alert>.broadcast(sync: true);
   final _dismiss = StreamController<String>.broadcast(sync: true);
+  final _nodes = StreamController<ServerFrame>.broadcast(sync: true);
 
   Stream<ConnStatus> get statusChanges => _status.stream;
   Stream<RuntimeEvent> get events => _events.stream;
@@ -123,6 +127,9 @@ class IpClient {
 
   /// 撤掉某个标签的通知。
   Stream<String> get dismissals => _dismiss.stream;
+
+  /// 总控发的节点变化（[NodeChangedFrame]）和节点状态（[NodeStatusFrame]）。
+  Stream<ServerFrame> get nodeFrames => _nodes.stream;
 
   FrameSocket? _socket;
   StreamSubscription<dynamic>? _sub;
@@ -238,14 +245,20 @@ class IpClient {
         _retry = firstRetry;
         _setStatus(ConnStatus.open);
       case EventFrame(:final event):
+        // 序号是总控的，所有节点的事件都要记，补发才接得上；事件只交出正在看的节点的。
         seq = frame.seq;
-        _events.add(event);
+        if ((frame.node ?? kLocalNode) == (node ?? kLocalNode)) _events.add(event);
       case LaggedFrame():
         _lagged.add(null);
       case AlertFrame(:final alert):
         _alerts.add(alert);
       case DismissFrame(:final tag):
         _dismiss.add(tag);
+      case NodeResyncFrame(node: final n):
+        // 正在看的节点的事件断过：和 lagged 一样整个重新拉。
+        if (n == (node ?? kLocalNode)) _lagged.add(null);
+      case NodeChangedFrame() || NodeStatusFrame():
+        _nodes.add(frame);
       case UnknownFrame():
         break;
     }
@@ -258,7 +271,9 @@ class IpClient {
     final id = _nextId++;
     final c = Completer<Object?>();
     _pending[id] = c;
-    socket.send(jsonEncode({'id': id, ...request}));
+    // 设备、通知、节点管理这些总控自己的请求带了 node 也在总控上处理（node_wire::hub_local），照带不误。
+    final n = node;
+    socket.send(jsonEncode({'id': id, 'node': ?n, ...request}));
     return c.future.timeout(
       requestTimeout,
       onTimeout: () {
@@ -285,7 +300,14 @@ class IpClient {
 
   Future<void> dispose() async {
     await close();
-    await Future.wait([_status.close(), _events.close(), _lagged.close(), _alerts.close(), _dismiss.close()]);
+    await Future.wait([
+      _status.close(),
+      _events.close(),
+      _lagged.close(),
+      _alerts.close(),
+      _dismiss.close(),
+      _nodes.close(),
+    ]);
   }
 }
 
@@ -314,6 +336,9 @@ extension IpRequests on IpClient {
       _list(w.RequestSearch(query: query, limit: limit), w.SearchHit.fromJson);
 
   Future<List<Agent>> listAgents() => _list(const w.RequestListAgents(), Agent.fromJson);
+
+  /// 连的是总控时的节点列表，总控自己（`local`）排第一；单台主机回空列表，旧主机没有这个请求（m2-spec D-68）。
+  Future<List<w.NodeInfo>> listNodes() => _list(const w.RequestListNodes(), w.NodeInfo.fromJson);
 
   /// 最近的对话（m2-spec D-54）：主机默认不带小兵的对话；[agentId] 只要这位员工的，[includeSubAgents] 带上小兵的。
   Future<List<ThreadSummary>> listThreads({int limit = 100, String? agentId, bool? includeSubAgents}) => _list(
