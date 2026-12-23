@@ -13,6 +13,7 @@ import '../protocol/client.dart';
 import '../protocol/models.dart';
 import 'common.dart';
 import 'inbox_page.dart' show ApprovalCard;
+import 'shell/run_controls.dart' show ComposerStopButton;
 import 'shell/tokens.dart';
 
 class ThreadList extends StatelessWidget {
@@ -635,6 +636,10 @@ class _ComposerState extends State<Composer> {
     // 当前选的员工不在名单里（名单还没加载）时先显示自动分派。
     final value = state.agents.any((a) => a.id == current) ? current : null;
     final canSend = state.connected && !_sending && !state.attachmentsUploading;
+    // 这个对话里正在做一轮的员工：固定员工的面板看他自己，否则看这个对话最近接手的那位（m2-spec D-49）。
+    final tid = state.threadId;
+    final runner = fixed ?? (tid == null ? null : state.threadAgent[tid]);
+    final canStop = state.connected && runner != null && state.agentsWorking.contains(runner);
     // 照 dusk bot：白底圆角的输入框浮在对话底部，左边 +，右边一个实心的发送按钮。
     // “发给谁”放在输入框里左下角，像一个小胶囊。
     return Padding(
@@ -740,6 +745,10 @@ class _ComposerState extends State<Composer> {
                       ),
                     const SizedBox(width: 8),
                     const Spacer(),
+                    if (canStop) ...[
+                      ComposerStopButton(key: ValueKey('composer-stop-$runner'), agentId: runner),
+                      const SizedBox(width: 6),
+                    ],
                     Tooltip(
                       message: tr('发送'),
                       child: Material(

@@ -1144,4 +1144,18 @@ const Map<String, String> en = {
   '节点': 'Node',
   '连的是总控：员工、对话、任务和新建的 Bot 都在选中的节点上': 'Connected to a hub: agents, chats, tasks and new bots are on the selected node',
   '建在节点': 'Create on node',
+  // 主员工的叫停、暂停（#231）
+  '幕僚长 · 已暂停': 'Chief of Staff · paused',
+  '叫停本轮': 'Stop this turn',
+  '确认叫停': 'Confirm stop',
+  '再点一下叫停：这一轮停下，排着的消息也清掉': 'Tap again to stop: this turn ends and queued messages are dropped',
+  '叫停失败：{e}': 'Could not stop: {e}',
+  '暂停失败：{e}': 'Could not pause: {e}',
+  '恢复失败：{e}': 'Could not resume: {e}',
+  '只暂停他自己': 'Pause only this agent',
+  '只恢复他自己': 'Resume only this agent',
+  '连同麾下小兵一起暂停': 'Pause with their sub-agents',
+  '连同麾下小兵一起恢复': 'Resume with their sub-agents',
+  '{by} 暂停了，点这里恢复，排着的接着做': 'Paused by {by}. Tap to resume; queued messages continue',
+  '暂停：这一轮先停下，之后来的消息排着': 'Pause: this turn stops, new messages wait in the queue',
 };
