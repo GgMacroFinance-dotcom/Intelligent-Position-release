@@ -29,6 +29,7 @@ import 'local_bot.dart';
 import 'orbit.dart';
 import 'planet_importance.dart';
 import 'settings.dart';
+import 'run_controls.dart' show AgentPauseButton, pausedLabelColor;
 import 'sub_agent_panel.dart';
 import 'sheet_columns.dart';
 import 'tokens.dart';
@@ -271,6 +272,8 @@ class _CenterHeader extends StatelessWidget {
           ? (tr('已完成 · 待审批'), const Color(0xFFB4690E))
           : isLocal
           ? (tr('本地新建'), const Color(0xFF1F63C6))
+          : b.paused
+          ? (tr('已暂停'), pausedLabelColor)
           : b.working
           ? (tr('正在处理'), s.warning)
           : (tr('在线'), const Color(0xFF1A9E38));
@@ -345,6 +348,11 @@ class _CenterHeader extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
+            // 主机上的员工才能暂停（本地新建、演示星球不在主机上）。
+            if (b != null && state.connected && !state.isLocalBot(b.agent.id) && b.agent.role != 'demo') ...[
+              AgentPauseButton(key: ValueKey('agent-pause-${b.agent.id}'), agentId: b.agent.id),
+              const SizedBox(width: 6),
+            ],
             GlassIconButton(
               icon: detailOpen ? Icons.view_sidebar : Icons.view_sidebar_outlined,
               tooltip: detailOpen ? tr('收起员工详情') : tr('展开员工详情'),
@@ -1716,7 +1724,7 @@ class _DoingState extends State<_Doing> {
       padding: const EdgeInsets.fromLTRB(10, 4, 12, 12),
       children: [
         _card(s, [
-          _kv(s, tr('现在'), b.working ? tr('正在处理一轮') : tr('空闲')),
+          _kv(s, tr('现在'), b.paused ? tr('已暂停') : (b.working ? tr('正在处理一轮') : tr('空闲'))),
           if (failure != null) _kv(s, tr('上一轮失败'), failure),
         ]),
         // 主机估的进度和依据（F-24）；旧主机没有。

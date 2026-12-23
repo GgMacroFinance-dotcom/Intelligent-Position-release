@@ -267,6 +267,7 @@ class _DesktopShellState extends State<DesktopShell> {
     tasks: state.tasks,
     approvals: state.approvals,
     working: state.agentsWorking,
+    paused: state.pausedAgents.keys.toSet(),
     failures: state.agentFailures,
     now: DateTime.now().millisecondsSinceEpoch,
     reworkAgents: state.completionReworkAgents,
@@ -1092,7 +1093,7 @@ class _DesktopShellState extends State<DesktopShell> {
                   final chief = map.chief;
                   final sunLabel = chief?.agent.name ?? (state.connected ? tr('幕僚长') : tr('幕僚长'));
                   final sunSub = chief != null
-                      ? (chief.working ? tr('幕僚长 · 正在处理') : tr('幕僚长 · 太阳'))
+                      ? (chief.paused ? tr('幕僚长 · 已暂停') : (chief.working ? tr('幕僚长 · 正在处理') : tr('幕僚长 · 太阳')))
                       : (state.connected ? tr('太阳 · 空位') : tr('未连接主机'));
                   final sunUrgentColor = chief != null
                       ? _statusDotColor(chief, routingWaiting: map.routingWaiting)
@@ -1722,10 +1723,14 @@ List<BotBody> _demoBodiesFor(
   ];
 }
 
-/// 星球状态微点语义色（与左上角红绿灯待办保持同一色系：红=紧急、黄=待定、绿=正在处理）。
+/// 暂停着的员工（m2-spec D-57）的状态点：中性灰，和红黄绿都分得开。
+const pausedDotColor = Color(0xFF8E8E93);
+
+/// 星球状态微点语义色（与左上角红绿灯待办保持同一色系：红=紧急、黄=待定、绿=正在处理，灰=暂停着）。
 Color? _statusDotColor(BotBody b, {int routingWaiting = 0}) {
   if (b.urgency >= 0.8) return const Color(0xFFFF5F57);
   if (b.urgency >= 0.6 || routingWaiting > 0) return const Color(0xFFFEBC2E);
+  if (b.paused) return pausedDotColor;
   if (b.working) return const Color(0xFF28C840);
   return null;
 }
@@ -2122,7 +2127,9 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
     final extent = CelestialBody.extentFor(radius, style);
     final seed = w._seed;
     final role = body.agent.role == 'demo' ? tr('演示星球') : roleNameFor(w.roles, body.agent.role);
-    final statusWord = w.isApprovalDocked ? tr('已完成 · 待审批') : (body.working ? tr('正在处理') : body.reasons.first.text);
+    final statusWord = w.isApprovalDocked
+        ? tr('已完成 · 待审批')
+        : (body.paused ? tr('已暂停') : (body.working ? tr('正在处理') : body.reasons.first.text));
     final dotColor = w.isApprovalDocked ? const Color(0xFFFEBC2E) : _statusDotColor(body);
     final isDragging = w.dragCenter != null;
     final evictTrack = w.evictTargetTrackId != null ? OrbitTrack.byId(w.evictTargetTrackId!) : null;

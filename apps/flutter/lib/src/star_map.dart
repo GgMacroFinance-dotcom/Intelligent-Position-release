@@ -82,6 +82,7 @@ class BotBody {
     required this.importanceNotes,
     required this.focusThreadId,
     required this.working,
+    this.paused = false,
   });
 
   final Agent agent;
@@ -104,6 +105,9 @@ class BotBody {
 
   /// 正在处理一轮。
   final bool working;
+
+  /// 被人暂停着（m2-spec D-57）：来的消息排着，恢复后接着做。
+  final bool paused;
 }
 
 /// 两位员工之间的一条连线：派活的员工 → 负责人，来自还没结束的任务。
@@ -228,6 +232,7 @@ StarMap buildStarMap({
   required List<Task> tasks,
   required List<Approval> approvals,
   required Set<String> working,
+  Set<String> paused = const {},
   required Map<String, String> failures,
   required int now,
   Set<String> reworkAgents = const {},
@@ -327,6 +332,7 @@ StarMap buildStarMap({
       importanceNotes: notes,
       focusThreadId: focus,
       working: isWorking,
+      paused: paused.contains(a.id),
     );
   }
 

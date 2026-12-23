@@ -855,6 +855,29 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 这位员工麾下有没有主机上的执行小兵（叫停、暂停时才问要不要连带）。
+  bool hasHostSubAgents(String leadId) => _subAgents.any((s) => s.parentAgentId == leadId && isHostSubAgent(s.id));
+
+  /// 叫停员工手上这一轮（m2-spec D-49）：在做的停下，排着的清掉。`cascade` 时麾下小兵一起叫停（D-57）。
+  /// 结果靠主机推的 `turn_cancelled` 改界面，这里不先改。
+  Future<w.StopOutcome> stopAgent(String agentId, {bool cascade = false}) async {
+    final c = _client;
+    if (c == null) throw RequestError(tr('未连接'));
+    return c.stopAgent(agentId, cascade: cascade ? true : null);
+  }
+
+  /// 暂停或恢复员工（m2-spec D-57）：暂停时手上这一轮停下，排着的留着，恢复后接着做。
+  /// `cascade` 时麾下小兵一起。主机回的状态马上记下，之后的 `agent_pause_changed` 也会再记一遍。
+  Future<void> setAgentPaused(String agentId, {required bool paused, bool cascade = false}) async {
+    final c = _client;
+    if (c == null) throw RequestError(tr('未连接'));
+    final states = paused
+        ? await c.pauseAgent(agentId, cascade: cascade ? true : null)
+        : await c.resumeAgent(agentId, cascade: cascade ? true : null);
+    if (_client != c) return;
+    _applyHostPauses([for (final s in states) (s.agentId, s.pausedBy)]);
+  }
+
   /// 级联暂停某位组长麾下全部活跃小兵（供组长中止控制调用）。
   /// 主机上的小兵各发一个 `pause_agent`（m2-spec D-57），组长自己不停；主机拒绝时退回。
   void stopSubAgentsForLead(String parentAgentId) {
