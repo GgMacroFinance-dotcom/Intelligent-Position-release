@@ -37,6 +37,7 @@ class AppState extends ChangeNotifier {
     this.presenceEvery = const Duration(seconds: 20),
     this.scanner,
     this.lockPush,
+    this.prefs,
   }) : _clientFactory = clientFactory ?? ((h, t) => IpClient(wsUri: h.wsUri, token: t)),
        _pairer = pairer ?? claimPairing;
 
@@ -53,6 +54,9 @@ class AppState extends ChangeNotifier {
 
   /// 锁屏推送（F-21）；这个平台或构建没有时为 null，“我”页不显示开关。
   final LockPush? lockPush;
+
+  /// 存界面偏好的本机存储（上次看的节点，#229）。不传时不记。
+  final SecretStore? prefs;
   final ClientFactory _clientFactory;
   final Pairer _pairer;
 
@@ -80,6 +84,68 @@ class AppState extends ChangeNotifier {
   /// 有别的节点可切时才显示节点切换。
   bool get hasNodes => nodes.length > 1;
 
+  /// 连上后第一次拉到节点列表时，回到上次看的节点（#229）。
+  bool _restoreNodePending = false;
+
+  /// 上次看的节点不在了、退回总控时给人看的一句话；点一下节点胶囊就清掉。
+  String? nodeNotice;
+
+  /// 正在看的节点的信息；不在列表里（被吊销了）时为空。
+  w.NodeInfo? get currentNode {
+    final key = node ?? kLocalNode;
+    for (final n in nodes) {
+      if (n.id == key) return n;
+    }
+    return null;
+  }
+
+  void clearNodeNotice() {
+    if (nodeNotice == null) return;
+    nodeNotice = null;
+    notifyListeners();
+  }
+
+  /// 每台主机各记一个：`ui.node:<主机地址>`。
+  String? get _nodePrefKey => host == null ? null : 'ui.node:${host!.address.text}';
+
+  Future<void> _saveNode(String? id) async {
+    final key = _nodePrefKey;
+    final p = prefs;
+    if (key == null || p == null) return;
+    try {
+      if (id == null) {
+        await p.delete(key);
+      } else {
+        await p.write(key, id);
+      }
+    } catch (e) {
+      debugPrint('存不下上次看的节点：$e');
+    }
+  }
+
+  /// 拉到节点列表后调：上次看的节点还在就换过去（在拉员工、对话之前，免得先画一遍总控的），
+  /// 不在了就留在总控、记一句提示，并忘掉它。
+  Future<void> _restoreNode(IpClient c) async {
+    _restoreNodePending = false;
+    final key = _nodePrefKey;
+    final p = prefs;
+    if (key == null || p == null || nodes.length <= 1) return;
+    String? saved;
+    try {
+      saved = await p.read(key);
+    } catch (_) {
+      return;
+    }
+    if (saved == null || saved == kLocalNode || _client != c) return;
+    if (nodes.any((n) => n.id == saved)) {
+      node = saved;
+      c.node = saved;
+    } else {
+      nodeNotice = tr('上次看的节点 {id} 不在了，回到总控', {'id': saved});
+      await _saveNode(null);
+    }
+  }
+
   /// 节点的显示名；不在列表里时用 id。
   String nodeName(String? id) {
     final key = id ?? kLocalNode;
@@ -92,10 +158,12 @@ class AppState extends ChangeNotifier {
   /// 换到另一个节点：请求从此带上它，事件只收它的，这个节点上的东西整个重新拉。
   Future<void> switchNode(String? id) async {
     final target = id == kLocalNode ? null : id;
+    nodeNotice = null;
     if (target == node) return;
     final c = _client;
     node = target;
     c?.node = target;
+    unawaited(_saveNode(target));
     final keep = nodes;
     _reset();
     nodes = keep;
@@ -1499,6 +1567,7 @@ class AppState extends ChangeNotifier {
     _client = client;
     nodes = [];
     node = null;
+    _restoreNodePending = true;
     _subs
       ..add(client.statusChanges.listen(_onStatus))
       ..add(client.events.listen(_onEvent))
@@ -1689,6 +1758,7 @@ class AppState extends ChangeNotifier {
         final list = await c.listNodes();
         if (_client != c) return;
         nodes = list;
+        if (_restoreNodePending) await _restoreNode(c);
       } on RequestError {
         // 旧主机没有节点列表：当单台主机。
         nodes = [];

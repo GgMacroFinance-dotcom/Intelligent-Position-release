@@ -46,3 +46,47 @@ class NodePicker extends StatelessWidget {
     );
   }
 }
+
+/// 节点状态的颜色：在线绿、离线灰、版本不兼容橙。
+Color nodeStateColor(w.NodeState s) => switch (s) {
+  w.NodeState.online => const Color(0xFF28C840),
+  w.NodeState.offline => const Color(0xFF8E8E93),
+  w.NodeState.incompatible => const Color(0xFFF5A623),
+  w.NodeState.unknown => const Color(0xFF8E8E93),
+};
+
+/// 在 [context] 那个控件上方弹出节点列表，选了就换过去（#229：天穹主舞台上的节点胶囊用）。
+Future<void> showNodeMenu(BuildContext context) async {
+  final state = AppScope.read(context);
+  state.clearNodeNotice();
+  if (!state.hasNodes) return;
+  final box = context.findRenderObject() as RenderBox?;
+  if (box == null) return;
+  final topLeft = box.localToGlobal(Offset.zero);
+  final here = state.node ?? kLocalNode;
+  final picked = await showMenu<String>(
+    context: context,
+    // 胶囊在屏幕底部，菜单往上开。
+    position: RelativeRect.fromLTRB(topLeft.dx, topLeft.dy - 8, topLeft.dx + box.size.width, topLeft.dy),
+    items: [
+      for (final n in state.nodes)
+        PopupMenuItem(
+          key: ValueKey('node-menu-${n.id}'),
+          value: n.id,
+          child: Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: nodeStateColor(n.state), shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text(nodeLabel(n), overflow: TextOverflow.ellipsis)),
+              if (n.id == here) const Icon(Icons.check, size: 16),
+            ],
+          ),
+        ),
+    ],
+  );
+  if (picked != null) await state.switchNode(picked);
+}

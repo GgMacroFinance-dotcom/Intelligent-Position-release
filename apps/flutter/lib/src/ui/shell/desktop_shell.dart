@@ -31,6 +31,7 @@ import '../../app_state.dart';
 import '../../progress.dart';
 import '../../protocol/client.dart';
 import '../../protocol/models.dart';
+import 'node_picker.dart' show nodeLabel, nodeStateColor, showNodeMenu;
 import '../../star_map.dart';
 import '../common.dart';
 import '../progress_bar.dart';
@@ -3827,6 +3828,25 @@ class _Footer extends StatelessWidget {
     };
     final host = state.host?.address.origin.host ?? '';
     const ink = Color(0xFF14171F);
+    // 多节点（#229）：连着总控、有别的节点时，胶囊写正在看哪个节点和它的状态，点它换节点；单台主机照旧。
+    final nodes = state.hasNodes && state.status == ConnStatus.open && state.rejected == null;
+    var text = host.isEmpty ? label : '$label · $host';
+    var dot = color;
+    if (nodes) {
+      final cur = state.currentNode;
+      if (state.nodeNotice != null) {
+        text = state.nodeNotice!;
+        dot = const Color(0xFFFEBC2E);
+      } else if (cur == null) {
+        text = tr('节点 · {name}', {
+          'name': tr('{name}（没有这个节点）', {'name': state.node ?? kLocalNode}),
+        });
+        dot = const Color(0xFF8E8E93);
+      } else {
+        text = tr('节点 · {name}', {'name': nodeLabel(cur)});
+        dot = nodeStateColor(cur.state);
+      }
+    }
 
     final avatarContent = const SizedBox.square(
       dimension: 38,
@@ -3839,22 +3859,25 @@ class _Footer extends StatelessWidget {
         child: Row(
           children: [
             Container(
+              key: const ValueKey('footer-status-dot'),
               width: 7,
               height: 7,
               decoration: BoxDecoration(
-                color: color,
+                color: dot,
                 shape: BoxShape.circle,
-                boxShadow: [BoxShadow(color: color.withValues(alpha: 0.45), blurRadius: 5)],
+                boxShadow: [BoxShadow(color: dot.withValues(alpha: 0.45), blurRadius: 5)],
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                host.isEmpty ? label : '$label · $host',
+                text,
+                key: const ValueKey('footer-status-text'),
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: ink, fontSize: 12.5, fontWeight: FontWeight.w600),
               ),
             ),
+            if (nodes) const Icon(Icons.unfold_more_rounded, size: 15, color: Color(0x8014171F)),
           ],
         ),
       ),
@@ -3869,7 +3892,16 @@ class _Footer extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: _SkyGlassCapsule(onTap: onSettings, child: statusContent),
+            child: Builder(
+              builder: (ctx) {
+                final capsule = _SkyGlassCapsule(
+                  key: const ValueKey('footer-status'),
+                  onTap: nodes ? () => showNodeMenu(ctx) : onSettings,
+                  child: statusContent,
+                );
+                return nodes ? Tooltip(message: tr('换节点'), child: capsule) : capsule;
+              },
+            ),
           ),
         ],
       );
@@ -3893,10 +3925,13 @@ class _Footer extends StatelessWidget {
               borderRadius: BorderRadius.circular(18),
               side: const BorderSide(color: Color(0xB3FFFFFF), width: 0.6),
             ),
-            child: InkWell(
-              customBorder: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(18)),
-              onTap: onSettings,
-              child: statusContent,
+            child: Builder(
+              builder: (ctx) => InkWell(
+                key: const ValueKey('footer-status'),
+                customBorder: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(18)),
+                onTap: nodes ? () => showNodeMenu(ctx) : onSettings,
+                child: statusContent,
+              ),
             ),
           ),
         ),

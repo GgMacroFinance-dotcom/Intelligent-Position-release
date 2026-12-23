@@ -1165,4 +1165,8 @@ const Map<String, String> en = {
   '{name} 要执行 · 查看对话': '{name} wants to run this · open chat',
   '员工这一轮停着等你，到时限没人批准就按拒绝处理。': 'The agent is paused on this turn. If nobody approves in time, it counts as declined.',
   '高危操作等你批准：{tool}': 'High-risk action needs approval: {tool}',
+  // 记住节点、天穹上的节点胶囊（#229）
+  '上次看的节点 {id} 不在了，回到总控': 'The node you last used ({id}) is gone. Back on the hub',
+  '节点 · {name}': 'Node · {name}',
+  '换节点': 'Switch node',
 };
