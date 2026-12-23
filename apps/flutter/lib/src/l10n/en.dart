@@ -1158,4 +1158,11 @@ const Map<String, String> en = {
   '连同麾下小兵一起恢复': 'Resume with their sub-agents',
   '{by} 暂停了，点这里恢复，排着的接着做': 'Paused by {by}. Tap to resume; queued messages continue',
   '暂停：这一轮先停下，之后来的消息排着': 'Pause: this turn stops, new messages wait in the queue',
+  // 高危操作审批卡片（#230）
+  '高危操作': 'High-risk action',
+  '{name} 要执行 {tool}': '{name} wants to run {tool}',
+  '{name} 停着等你批准': '{name} is waiting for your approval',
+  '{name} 要执行 · 查看对话': '{name} wants to run this · open chat',
+  '员工这一轮停着等你，到时限没人批准就按拒绝处理。': 'The agent is paused on this turn. If nobody approves in time, it counts as declined.',
+  '高危操作等你批准：{tool}': 'High-risk action needs approval: {tool}',
 };

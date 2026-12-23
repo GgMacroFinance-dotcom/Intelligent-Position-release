@@ -8,6 +8,7 @@ import '../l10n/l10n.dart';
 import '../progress.dart' show AttentionItem, timelineItems;
 import '../protocol/client.dart';
 import '../protocol/models.dart';
+import 'action_approval.dart';
 import 'attention_timeline.dart';
 import 'common.dart';
 import 'report.dart';
@@ -30,7 +31,7 @@ class InboxPage extends StatelessWidget {
     final state = AppScope.of(context);
     final pending = state.pendingApprovals;
     final completion = state.pendingCompletionApprovals;
-    final questions = pending.where((a) => a.isAgentQuestion).toList();
+    final questions = actionApprovalsFirst(pending.where((a) => a.isAgentQuestion));
     final decisions = pending.where((a) => !a.isAgentQuestion && !a.isTaskCompletion).toList();
     final blocked = state.blockedTasks;
     final since = DateTime.now().subtract(_recent).millisecondsSinceEpoch;
@@ -295,15 +296,38 @@ class _ApprovalCardState extends State<ApprovalCard> {
     final theme = Theme.of(context);
     final muted = TextStyle(color: theme.hintColor);
     final thread = a.subjectThreadId;
+    final danger = a.isActionApproval;
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
+      // 高危操作（D-67）：红色边框，顶上一行“高危操作”徽章和工具名。
+      shape: danger
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: actionDanger.withValues(alpha: 0.6), width: 1.2),
+            )
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (danger) ...[
+              Row(
+                children: [
+                  const ActionApprovalBadge(),
+                  const SizedBox(width: 8),
+                  if (a.subjectTool != null) Flexible(child: ActionToolChip(a.subjectTool!)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(tr('员工这一轮停着等你，到时限没人批准就按拒绝处理。'), style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor)),
+              const SizedBox(height: 8),
+            ],
             Text(a.question, style: theme.textTheme.titleMedium),
-            if (a.reason.isNotEmpty) ...[const SizedBox(height: 4), Text(a.reason, style: muted)],
+            if (a.reason.isNotEmpty) ...[
+              SizedBox(height: danger ? 8 : 4),
+              danger ? ActionDetail(a.reason) : Text(a.reason, style: muted),
+            ],
             if (thread != null && !widget.hideThreadLink)
               Align(
                 alignment: Alignment.centerLeft,
@@ -311,9 +335,11 @@ class _ApprovalCardState extends State<ApprovalCard> {
                   style: TextButton.styleFrom(padding: EdgeInsets.zero),
                   onPressed: () => widget.onOpenThread(thread),
                   child: Text(
-                    a.subjectAgentId != null
-                        ? tr('{name} 提问 · 查看对话', {'name': state.agentName(a.subjectAgentId!)})
-                        : tr('查看对话'),
+                    a.subjectAgentId == null
+                        ? tr('查看对话')
+                        : danger
+                        ? tr('{name} 要执行 · 查看对话', {'name': state.agentName(a.subjectAgentId!)})
+                        : tr('{name} 提问 · 查看对话', {'name': state.agentName(a.subjectAgentId!)}),
                   ),
                 ),
               ),
@@ -324,6 +350,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: _OptionButton(
                   option: o,
+                  approve: isApproveOption(a, i),
                   recommended: a.recommended == i,
                   chosen: a.resolution?.choice == i,
                   busy: _sending == i,
@@ -353,6 +380,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
 class _OptionButton extends StatelessWidget {
   const _OptionButton({
     required this.option,
+    this.approve = false,
     required this.recommended,
     required this.chosen,
     required this.busy,
@@ -360,6 +388,9 @@ class _OptionButton extends StatelessWidget {
   });
 
   final ApprovalOption option;
+
+  /// 高危卡片的“批准”：实心红色主按钮（D-67 没有推荐项），“拒绝”是普通的描边按钮。
+  final bool approve;
   final bool recommended;
   final bool chosen;
   final bool busy;
@@ -368,7 +399,7 @@ class _OptionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final highlighted = recommended || chosen;
+    final highlighted = recommended || chosen || approve;
     // 用按钮内部的 DefaultTextStyle 前景色，避免推荐/已选项（深底浅字）里说明文字取到全局深色而看不清。
     final child = Builder(
       builder: (context) {
@@ -398,6 +429,14 @@ class _OptionButton extends StatelessWidget {
         );
       },
     );
+    if (approve) {
+      return FilledButton(
+        key: const ValueKey('action-approval-approve'),
+        style: FilledButton.styleFrom(backgroundColor: actionDanger, foregroundColor: Colors.white),
+        onPressed: onPressed,
+        child: child,
+      );
+    }
     return highlighted
         ? FilledButton.tonal(onPressed: onPressed, child: child)
         : OutlinedButton(onPressed: onPressed, child: child);

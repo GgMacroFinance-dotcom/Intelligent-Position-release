@@ -785,6 +785,7 @@ class Approval {
     this.subjectThreadId,
     this.subjectAgentId,
     this.subjectTaskId,
+    this.subjectTool,
     this.resolution,
     required this.createdAtMs,
   });
@@ -811,6 +812,10 @@ class Approval {
       subjectAgentId: agentId,
       subjectTaskId: switch (a.subject) {
         w.ApprovalSubjectTaskCompletion s => s.taskId,
+        _ => null,
+      },
+      subjectTool: switch (a.subject) {
+        w.ApprovalSubjectActionApproval s => s.tool,
         _ => null,
       },
       resolution: switch (a.state) {
@@ -841,6 +846,9 @@ class Approval {
 
   /// 验收卡片（`task_completion`）验收的任务。
   final String? subjectTaskId;
+
+  /// 高危操作卡片（`action_approval`）拦下的工具名，如 `shell`、`codex.shell`（m2-spec D-67）。
+  final String? subjectTool;
 
   /// 选定了才有。
   final Resolution? resolution;

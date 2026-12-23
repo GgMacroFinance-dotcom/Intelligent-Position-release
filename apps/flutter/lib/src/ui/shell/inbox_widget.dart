@@ -20,6 +20,7 @@ import '../../app_state.dart';
 import '../../progress.dart' show AttentionItem, AttentionKind, timelineItems;
 import '../../protocol/client.dart' show RequestError;
 import '../../protocol/models.dart';
+import '../action_approval.dart';
 import '../attention_timeline.dart';
 import '../common.dart';
 import '../report.dart' show openReport;
@@ -62,11 +63,11 @@ class InboxBuckets {
     final weekAgo = now - const Duration(days: 7).inMilliseconds;
 
     // 4 数据同源 + 5A 语义隔离：
-    // - `agent_question`（员工中途提问）仍归入红灯紧急；
+    // - `agent_question`（员工中途提问）和 `action_approval`（高危操作等批准，D-67）归入红灯紧急，高危的排最前；
     // - `completionApprovals`（任务已完成 · 待审批）与左中下停泊区共用同一份 AppState 数据源，归入黄灯待定验收；
     // - `routingApprovals` 排除已归入 completionApprovals 的 `task_completion` 避免重复计数。
     final completion = state.pendingCompletionApprovals;
-    final questions = state.pendingApprovals.where((a) => a.isAgentQuestion).toList();
+    final questions = actionApprovalsFirst(state.pendingApprovals.where((a) => a.isAgentQuestion));
     final routing = state.pendingApprovals.where((a) => !a.isAgentQuestion && !a.isTaskCompletion).toList();
     final blocked = state.blockedTasks;
     final overdue = state.tasks
@@ -467,7 +468,14 @@ class _CompactInboxWidget extends StatelessWidget {
   List<_PreviewItem> _topItems(AppState state) {
     final out = <_PreviewItem>[];
     for (final a in buckets.agentQuestions) {
-      final who = a.subjectAgentId != null ? tr('{name} 提问', {'name': state.agentName(a.subjectAgentId!)}) : tr('员工提问');
+      final who = a.isActionApproval
+          ? tr('{name} 要执行 {tool}', {
+              'name': a.subjectAgentId == null ? tr('员工') : state.agentName(a.subjectAgentId!),
+              'tool': a.subjectTool ?? '',
+            })
+          : a.subjectAgentId != null
+          ? tr('{name} 提问', {'name': state.agentName(a.subjectAgentId!)})
+          : tr('员工提问');
       out.add((light: InboxLight.red, title: a.question, meta: '$who · ${formatTime(a.createdAtMs)}'));
     }
     for (final t in buckets.blockedTasks) {
@@ -854,18 +862,23 @@ class _ExpandedInboxCard extends StatelessWidget {
 
 /// 展开待办里的同心内卡片（圆角 12，和外圆角 20 / 内边距 10 保持顺滑同心，无硬边框）。
 class _InnerCard extends StatelessWidget {
-  const _InnerCard({required this.child});
+  const _InnerCard({required this.child, this.danger = false});
 
   final Widget child;
+
+  /// 高危操作卡片（D-67）：红色细边，和普通卡片一眼分开。
+  final bool danger;
 
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
     decoration: ShapeDecoration(
-      color: const Color(0xA6FFFFFF),
+      color: danger ? const Color(0xC7FFF6F5) : const Color(0xA6FFFFFF),
       shape: RoundedSuperellipseBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0x80FFFFFF), width: 0.5),
+        side: danger
+            ? BorderSide(color: actionDanger.withValues(alpha: 0.55), width: 1)
+            : const BorderSide(color: Color(0x80FFFFFF), width: 0.5),
       ),
       shadows: const [BoxShadow(color: Color(0x0A1A1715), offset: Offset(0, 1), blurRadius: 3)],
     ),
@@ -1060,20 +1073,26 @@ class _GlassApprovalCardState extends State<_GlassApprovalCard> {
     final state = AppScope.of(context);
     final a = widget.approval;
     final thread = a.subjectThreadId;
-    final headerLabel = a.subjectAgentId != null
+    final danger = a.isActionApproval;
+    final headerLabel = danger
+        ? tr('{name} 停着等你批准', {'name': a.subjectAgentId == null ? tr('员工') : state.agentName(a.subjectAgentId!)})
+        : a.subjectAgentId != null
         ? tr('{name} 提问', {'name': state.agentName(a.subjectAgentId!)})
         : tr('等你决定');
     return _InnerCard(
+      danger: danger,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              _StatusDot(widget.light, size: 7),
+              if (danger) const ActionApprovalBadge(compact: true) else _StatusDot(widget.light, size: 7),
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   headerLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: _ink2),
                 ),
               ),
@@ -1094,9 +1113,15 @@ class _GlassApprovalCardState extends State<_GlassApprovalCard> {
               color: _ink,
             ),
           ),
+          if (danger && a.subjectTool != null) ...[
+            const SizedBox(height: 6),
+            Align(alignment: Alignment.centerLeft, child: ActionToolChip(a.subjectTool!)),
+          ],
           if (a.reason.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(a.reason, style: const TextStyle(fontSize: 12, color: _ink2, height: 1.4)),
+            SizedBox(height: danger ? 6 : 4),
+            danger
+                ? ActionDetail(a.reason, maxLines: 6, ink: _ink)
+                : Text(a.reason, style: const TextStyle(fontSize: 12, color: _ink2, height: 1.4)),
           ],
           if (thread != null) ...[
             const SizedBox(height: 6),
@@ -1117,6 +1142,7 @@ class _GlassApprovalCardState extends State<_GlassApprovalCard> {
               padding: EdgeInsets.only(bottom: i == a.options.length - 1 ? 0 : 6),
               child: _GlassOptionButton(
                 option: o,
+                approve: isApproveOption(a, i),
                 recommended: a.recommended == i,
                 chosen: a.resolution?.choice == i,
                 busy: _sending == i,
@@ -1132,6 +1158,7 @@ class _GlassApprovalCardState extends State<_GlassApprovalCard> {
 class _GlassOptionButton extends StatelessWidget {
   const _GlassOptionButton({
     required this.option,
+    this.approve = false,
     required this.recommended,
     required this.chosen,
     required this.busy,
@@ -1139,6 +1166,9 @@ class _GlassOptionButton extends StatelessWidget {
   });
 
   final ApprovalOption option;
+
+  /// 高危卡片的“批准”：实心红底，和“拒绝”分开主次（D-67 没有推荐项）。
+  final bool approve;
   final bool recommended;
   final bool chosen;
   final bool busy;
@@ -1146,8 +1176,8 @@ class _GlassOptionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final highlighted = recommended || chosen;
-    final bg = highlighted ? _ink : const Color(0x0F1A1715);
+    final highlighted = recommended || chosen || approve;
+    final bg = approve ? actionDanger : (highlighted ? _ink : const Color(0x0F1A1715));
     final fg = highlighted ? const Color(0xFFFDFBF7) : _ink;
     final sub = highlighted ? const Color(0xC4FDFBF7) : _ink2;
     return Material(
