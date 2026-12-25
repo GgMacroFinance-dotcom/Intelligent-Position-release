@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/readme/logo.svg" width="96" alt="I.P. 图标：一个协调节点连着三个岗位节点">
+<img src="docs/assets/readme/logo.png" width="96" alt="I.P. 图标：一个协调节点连着三个岗位节点">
 
 # intelligent-position（I.P.）
 
