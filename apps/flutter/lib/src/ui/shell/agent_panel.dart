@@ -1001,29 +1001,39 @@ class _SidebarImportanceControl extends StatelessWidget {
           children: [
             Row(
               children: [
-                Text(
-                  tr('重要度'),
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: s.inkSecondary),
-                ),
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                  decoration: BoxDecoration(
-                    color: (isManual ? s.accent : s.inkTertiary).withValues(alpha: isManual ? 0.14 : 0.10),
-                    borderRadius: BorderRadius.circular(999),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Text(
+                        tr('重要度'),
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: s.inkSecondary),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: (isManual ? s.accent : s.inkTertiary).withValues(alpha: isManual ? 0.14 : 0.10),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            rank != null ? '$pct% · #$rank' : '$pct%',
+                            key: ValueKey('agent-importance-value-$id'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: isManual ? s.accent : s.inkSecondary,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  child: Text(
-                    rank != null ? '$pct% · #$rank' : '$pct%',
-                    key: ValueKey('agent-importance-value-$id'),
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: isManual ? s.accent : s.inkSecondary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 4),
                 Tooltip(
                   message: isManual
                       ? tr('恢复按任务与预算自动计算的大小')

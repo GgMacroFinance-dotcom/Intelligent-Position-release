@@ -2,6 +2,8 @@
 // 内容沿用原来“我”页和“管理”各页的控件，只是换了地方（features.txt Me-*、N-*、A-* 都还在）。
 // “管理”下的四页只给“管理”权限的设备看。
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
@@ -168,11 +170,19 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         ),
       );
     }
+    final safe = MediaQuery.paddingOf(context);
+    final shortLandscape = Sizes.isShortLandscape(size);
+    final padH = math.max(24.0, math.max(safe.left, safe.right) + 8.0);
+    final padTop = math.max(12.0, safe.top + 8.0);
+    final padBot = math.max(12.0, safe.bottom + 8.0);
+    final maxH = shortLandscape
+        ? math.max(220.0, size.height - padTop - padBot)
+        : (size.height - 48).clamp(400.0, double.infinity);
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: shortLandscape ? EdgeInsets.fromLTRB(padH, padTop, padH, padBot) : const EdgeInsets.all(24),
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: 1012, maxHeight: (size.height - 48).clamp(400, double.infinity)),
+          constraints: BoxConstraints(maxWidth: 1012, maxHeight: maxH),
           child: Material(
             color: s.menu,
             clipBehavior: Clip.antiAlias,

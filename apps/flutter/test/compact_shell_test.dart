@@ -10,6 +10,7 @@ import 'package:ip_app/src/ui/shell/orbit.dart';
 import 'harness.dart';
 
 const _phone = Size(390, 844);
+const _phoneLandscape = Size(852, 393);
 
 Harness _twoAgents() {
   final h = Harness();
@@ -52,17 +53,51 @@ void main() {
     }
   });
 
-  test('竖屏外圈半宽：按给的窗宽比例算，不再被桌面的 220 下限撑出屏', () {
-    final rx = OrbitPose.fitOuterRx(
-      width: 390,
-      topRoom: 300,
-      bottomRoom: 300,
-      lift: 3.6,
-      widthFrac: 0.42,
-      minOuter: 110,
+  test('planeAngle 刚体旋转：保持桌面真 3D 远近纵深与距太阳距离不变，把水平外环斜置到左下 ↙ → 右上 ↗ 对角线', () {
+    const flat = OrbitGeometry(center: Offset(200, 400), minRx: 120, maxRx: 240);
+    const diag = OrbitGeometry(
+      center: Offset(200, 400),
+      minRx: 120,
+      maxRx: 240,
+      planeAngle: OrbitGeometry.compactPlaneAngle,
     );
-    expect(rx, lessThanOrEqualTo(390 * 0.42));
-    expect(rx, greaterThanOrEqualTo(110));
+    expect(flat == diag, isFalse);
+    for (final track in OrbitTrack.all) {
+      for (final ecc in [0.0, 0.8, 1.8, -math.pi / 2, math.pi / 2]) {
+        final a = OrbitPose.projectTrack(flat, track, ecc);
+        final b = OrbitPose.projectTrack(diag, track, ecc);
+        // 刚体旋转严格保留 3D 纵深、透视近大远小、空气雾化以及距太阳中心的欧氏距离。
+        expect(b.depth, closeTo(a.depth, 1e-9));
+        expect(b.scale, closeTo(a.scale, 1e-9));
+        expect(b.haze, closeTo(a.haze, 1e-9));
+        expect((b.position - diag.center).distance, closeTo((a.position - flat.center).distance, 1e-9));
+      }
+    }
+    // 右端点（-π/2）旋转到右上象限，左端点（+π/2）旋转到左下象限。
+    final tipRight = OrbitPose.projectTrack(diag, OrbitTrack.all.last, -math.pi / 2).position;
+    final tipLeft = OrbitPose.projectTrack(diag, OrbitTrack.all.last, math.pi / 2).position;
+    expect(tipRight.dx, greaterThan(diag.center.dx));
+    expect(tipRight.dy, lessThan(diag.center.dy));
+    expect(tipLeft.dx, lessThan(diag.center.dx));
+    expect(tipLeft.dy, greaterThan(diag.center.dy));
+  });
+
+  test('手机竖屏对角舞台几何：沿左下到右上吃满对角跨度、贴近屏边且不超出边界，同时保留 lift = 1.0 立体感', () {
+    final orbit = OrbitGeometry.resolveStage(
+      stageSize: _phone,
+      compact: true,
+      safePadding: const EdgeInsets.only(top: 47, bottom: 34),
+      sunHomeScale: 0.46,
+    );
+    expect(orbit.lift, 1.0);
+    expect(orbit.planeAngle, OrbitGeometry.compactPlaneAngle);
+    // 沿对角线展开，外圈半长轴显著大于纯水平宽度的一半（195px）。
+    expect(orbit.maxRx, greaterThan(220.0));
+    for (var i = 0; i < 64; i++) {
+      final p = OrbitPose.projectTrack(orbit, OrbitTrack.all.last, (i / 64) * math.pi * 2).position;
+      expect(p.dx, inInclusiveRange(8.0, _phone.width - 8.0));
+      expect(p.dy, inInclusiveRange(47.0 + 96.0, _phone.height - 34.0 - 96.0));
+    }
   });
 
   group('手机竖屏', () {
@@ -104,20 +139,8 @@ void main() {
       await h.savePaired();
       await h.start(tester, size: _phone);
 
-      // 和 DesktopShell 手机排布同一套几何（没有刘海和横条）。
-      const compactTop = 190.0;
-      const compactBottom = 104.0;
-      final center = Offset(_phone.width / 2, compactTop + (_phone.height - compactTop - compactBottom) * 0.5);
-      final maxRx = OrbitPose.fitOuterRx(
-        width: _phone.width,
-        topRoom: center.dy - compactTop + 20,
-        bottomRoom: _phone.height - center.dy - compactBottom - 10,
-        lift: 3.6,
-        widthFrac: 0.42,
-        minOuter: 110,
-      );
-      final minRx = math.min(math.max(80.0 * 0.46 + 34, maxRx * OrbitTrack.all.first.frac), maxRx * 0.72);
-      final orbit = OrbitGeometry(center: center, minRx: minRx, maxRx: maxRx, lift: 3.6);
+      // 与 DesktopShell 共用 OrbitGeometry.resolveStage 单一真源（不再手动复制公式）。
+      final orbit = OrbitGeometry.resolveStage(stageSize: _phone, compact: true, sunHomeScale: 0.46);
       final innerTarget = OrbitPose.projectTrack(orbit, OrbitTrack.all[0], -math.pi / 2).position;
 
       final start = tester.getCenter(find.byKey(const ValueKey('planet-alpha')));
@@ -208,6 +231,122 @@ void main() {
       // 键盘收走了底边，但面板顶边顺势上扩到安全区附近，仍保留充足聊天高度（> 450px）。
       expect(sheetAfter.height, greaterThan(450));
       expect(sheetAfter.top, lessThan(sheetBefore.top));
+
+      await h.stop(tester);
+    });
+  });
+
+  test('手机横屏舞台几何：切回桌面水平 3D 三环（planeAngle = 0°），避让四向安全区并吃满横屏宽画幅', () {
+    const safe = EdgeInsets.only(left: 59, right: 59, bottom: 21);
+    final sunScale = OrbitGeometry.sunScaleFor(stageSize: _phoneLandscape, compact: false);
+    final planetScale = OrbitGeometry.planetScaleFor(stageSize: _phoneLandscape, compact: false);
+    expect(sunScale, inInclusiveRange(0.50, 0.65));
+    expect(planetScale, inInclusiveRange(0.70, 0.85));
+    expect(OrbitGeometry.sunScaleFor(stageSize: const Size(1280, 800), compact: false), 1.0);
+    expect(OrbitGeometry.planetScaleFor(stageSize: const Size(1280, 800), compact: false), 1.0);
+
+    final orbit = OrbitGeometry.resolveStage(stageSize: _phoneLandscape, compact: false, safePadding: safe);
+    expect(orbit.lift, 1.0);
+    expect(orbit.planeAngle, 0.0);
+    // 吃满横屏宽画幅，外圈半长轴显著拉开。
+    expect(orbit.maxRx, greaterThan(280.0));
+    for (var i = 0; i < 64; i++) {
+      final p = OrbitPose.projectTrack(orbit, OrbitTrack.all.last, (i / 64) * math.pi * 2).position;
+      expect(p.dx, inInclusiveRange(safe.left, _phoneLandscape.width - safe.right));
+      expect(p.dy, inInclusiveRange(48.0, _phoneLandscape.height - safe.bottom - 48.0));
+    }
+  });
+
+  group('手机横屏（桌面同构微缩态）', () {
+    testWidgets('排布与交互：切桌面水平三环、避让灵动岛与底条、可拖轨，工作窗常驻双栏且右详情侧滑覆盖', (tester) async {
+      final h = _twoAgents();
+      await h.savePaired();
+      tester.view.padding = const FakeViewPadding(left: 59, right: 59, bottom: 21);
+      await h.start(tester, size: _phoneLandscape);
+
+      expect(tester.takeException(), isNull);
+      // 横屏切回桌面顶底栏骨架（不再走竖屏 compact-footer），且左右底严格避开灵动岛与底部横条。
+      expect(find.byKey(const ValueKey('compact-footer')), findsNothing);
+      final panelRect = tester.getRect(find.byKey(const ValueKey('panel-bubble')));
+      expect(panelRect.right, lessThanOrEqualTo(_phoneLandscape.width - 59));
+      expect(panelRect.bottom, lessThanOrEqualTo(_phoneLandscape.height - 21));
+
+      final sunRect = tester.getRect(find.byKey(const ValueKey('sun')));
+      final planetRect = tester.getRect(find.byKey(const ValueKey('planet-alpha')));
+      for (final r in [sunRect, planetRect]) {
+        expect(r.center.dx, inInclusiveRange(59, _phoneLandscape.width - 59));
+        expect(r.center.dy, inInclusiveRange(36, panelRect.top));
+      }
+
+      // 横屏下同样支持手指把星球拖进内环并持久化到状态。
+      const safe = EdgeInsets.only(left: 59, right: 59, bottom: 21);
+      final orbit = OrbitGeometry.resolveStage(stageSize: _phoneLandscape, compact: false, safePadding: safe);
+      final innerTarget = OrbitPose.projectTrack(orbit, OrbitTrack.all[0], -math.pi / 2).position;
+      final start = tester.getCenter(find.byKey(const ValueKey('planet-alpha')));
+      final gesture = await tester.startGesture(start, kind: PointerDeviceKind.touch);
+      await tester.pump();
+      for (var step = 1; step <= 8; step++) {
+        await gesture.moveTo(Offset.lerp(start, innerTarget, step / 8)!);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(h.state.manualOrbitPins['alpha']?.trackId, 0);
+
+      // 点开星球工作窗：常驻桌面「左栏 + 中聊天」，不再出现竖屏抽屉按钮；左右避开灵动岛，顶星条收薄给聊天让高。
+      await tester.tap(find.byKey(const ValueKey('planet-alpha')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('sheet-menu')), findsNothing);
+      final sheetRect = tester.getRect(find.byType(ClipRSuperellipse).first);
+      expect(sheetRect.left, greaterThanOrEqualTo(59));
+      expect(sheetRect.right, lessThanOrEqualTo(_phoneLandscape.width - 59));
+      expect(sheetRect.top, lessThanOrEqualTo(72));
+      expect(sheetRect.height, greaterThan(280));
+
+      // 打开右侧详情：在窄横屏宽度下走右侧浮层（带遮罩），系统返回先关详情再关工作窗。
+      await tester.tap(find.byTooltip('展开员工详情'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sheet-detail-scrim')), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sheet-detail-scrim')), findsNothing);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('panel-bubble')), findsOneWidget);
+
+      // 矮横屏里打开设置也不溢出。
+      await h.openSettings(tester);
+      expect(tester.takeException(), isNull);
+
+      await h.stop(tester);
+    });
+
+    testWidgets('竖屏 ↔ 横屏连续旋转：轨道固定与打开中的工作窗状态不丢失、无溢出', (tester) async {
+      final h = _twoAgents();
+      await h.savePaired();
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      await h.start(tester, size: _phone);
+
+      await tester.tap(find.byKey(const ValueKey('planet-alpha')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sheet-menu')), findsOneWidget);
+
+      // 旋转到横屏：切为桌面常驻双栏，不丢当前员工面板。
+      tester.view.padding = const FakeViewPadding(left: 59, right: 59, bottom: 21);
+      tester.view.physicalSize = _phoneLandscape;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('sheet-menu')), findsNothing);
+
+      // 再旋回竖屏：恢复竖屏抽屉模式且无报错。
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      tester.view.physicalSize = _phone;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('sheet-menu')), findsOneWidget);
 
       await h.stop(tester);
     });

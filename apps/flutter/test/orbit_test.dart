@@ -181,16 +181,11 @@ void main() {
     await h.savePaired();
     await h.start(tester, size: const Size(1280, 800));
 
-    // 计算与 DesktopShell 相同的三条环几何，算出内环(0)右侧一处落点
+    // 与 DesktopShell 共用 OrbitGeometry.resolveStage 单一真源，算出内环(0)右侧一处落点
     const size = Size(1280, 800);
-    final center = Offset(size.width / 2, size.height * 0.48);
-    final maxRx = OrbitPose.fitOuterRx(
-      width: size.width,
-      topRoom: center.dy - 96,
-      bottomRoom: size.height - center.dy - 118,
-    );
-    final minRx = math.min(math.max(80.0 + 130.0, maxRx * OrbitTrack.all.first.frac), maxRx * 0.72);
-    final orbit = OrbitGeometry(center: center, minRx: minRx, maxRx: maxRx);
+    final orbit = OrbitGeometry.resolveStage(stageSize: size, compact: false);
+    expect(orbit.planeAngle, 0.0);
+    expect(orbit.lift, 1.0);
     final innerTarget = OrbitPose.projectTrack(orbit, OrbitTrack.all[0], -math.pi / 2).position;
 
     // alpha 默认空闲在外环(2)，按住拖动到内环(0)目标点

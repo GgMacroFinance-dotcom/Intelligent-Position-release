@@ -38,11 +38,15 @@
 import '../../l10n/l10n.dart';
 
 import 'dart:math' as math;
-import 'dart:ui' show Offset, lerpDouble;
+import 'dart:ui' show Offset, Size, lerpDouble;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show EdgeInsets;
 
 import '../../star_map.dart' show BotBody;
+
+/// 太阳在天穹上的基准半径（逻辑像素，直径 160）。
+const double sunOrbitRadius = 80.0;
 
 /// 某位员工被用户手动固定在某条轨道上的记录。
 ///
@@ -439,7 +443,41 @@ class OrbitTrack {
 /// 三轨道的几何基准（中心在太阳，[minRx] 保证窄窗下内圈不压太阳，[maxRx] 留出窗边安全距）。
 @immutable
 class OrbitGeometry {
-  const OrbitGeometry({required this.center, required this.minRx, required this.maxRx, this.lift = 1.0});
+  const OrbitGeometry({
+    required this.center,
+    required this.minRx,
+    required this.maxRx,
+    this.lift = 1.0,
+    this.planeAngle = 0.0,
+  });
+
+  /// 手机竖屏三环平面的刚体对角倾角（-52°）：保持桌面真 3D 扁椭圆透视（lift = 1.0），
+  /// 把原本水平展开的三环整体旋转到「左下 ↙ → 右上 ↗」对角线，顺应竖屏最长轴并保留远近立体感。
+  static const double compactPlaneAngle = -52.0 * math.pi / 180.0;
+
+  /// 手机横屏（宽 >= 600 且高 < 520）判定高度阈值，与 [Sizes.shortLandscapeMax] 一致。
+  static const double shortLandscapeMaxHeight = 520.0;
+
+  /// 太阳在天穹常态下的缩放比例：
+  /// - 桌面 / iPad 宽屏：1.0；
+  /// - 手机横屏（矮宽屏）：按屏高平滑等比缩放（393px 高时约 0.56），复刻桌面整屏构图比例；
+  /// - 手机竖屏：0.46。
+  static double sunScaleFor({required Size stageSize, required bool compact}) {
+    if (compact) return 0.46;
+    if (stageSize.height < shortLandscapeMaxHeight) {
+      return (stageSize.height / 700.0).clamp(0.48, 0.72);
+    }
+    return 1.0;
+  }
+
+  /// 行星在天穹常态下的缩放比例（桌面 1.0，手机横屏按屏高约 0.76，手机竖屏 0.70）。
+  static double planetScaleFor({required Size stageSize, required bool compact}) {
+    if (compact) return 0.70;
+    if (stageSize.height < shortLandscapeMaxHeight) {
+      return (stageSize.height / 520.0).clamp(0.68, 0.88);
+    }
+    return 1.0;
+  }
 
   /// 太阳（轨道焦点）在屏幕上的位置。
   final Offset center;
@@ -448,8 +486,90 @@ class OrbitGeometry {
   final double minRx;
   final double maxRx;
 
-  /// 竖向拉伸：1 是桌面的平视角度；手机竖屏上调大，像从更高处往下看，轨道变圆、占满竖向空间。
+  /// 竖向拉伸：1 是桌面的真 3D 平视透视比例（桌面与手机斜置对角模式均保持 1.0）。
   final double lift;
+
+  /// 整套三环平面绕太阳中心的刚体旋转角（弧度）：桌面与手机横屏为 0（水平左右），手机竖屏为负角（左下 ↙ → 右上 ↗）。
+  final double planeAngle;
+
+  /// 桌面端、手机横屏与手机竖屏共用的三环舞台几何单一真源（界面与测试共用，杜绝公式复制漂移）。
+  factory OrbitGeometry.resolveStage({
+    required Size stageSize,
+    required bool compact,
+    EdgeInsets safePadding = EdgeInsets.zero,
+    double sunRadius = sunOrbitRadius,
+    double? sunHomeScale,
+  }) {
+    final resolvedSunScale = sunHomeScale ?? sunScaleFor(stageSize: stageSize, compact: compact);
+    final shortLandscape = !compact && stageSize.height < shortLandscapeMaxHeight;
+    final centerX = shortLandscape ? (safePadding.left + stageSize.width - safePadding.right) / 2 : stageSize.width / 2;
+
+    if (!compact && !shortLandscape) {
+      final centerY = stageSize.height * 0.48;
+      final maxRx = OrbitPose.fitOuterRx(
+        width: stageSize.width,
+        topRoom: centerY - 96,
+        bottomRoom: stageSize.height - centerY - 118,
+      );
+      final minRx = math.min(
+        math.max(sunRadius * resolvedSunScale + 130.0, maxRx * OrbitTrack.all.first.frac),
+        maxRx * 0.72,
+      );
+      return OrbitGeometry(center: Offset(centerX, centerY), minRx: minRx, maxRx: maxRx);
+    }
+
+    if (shortLandscape) {
+      // 手机横屏（矮宽屏）：与桌面同款水平 3D 三环（lift = 1.0, planeAngle = 0°），
+      // 上下按矮屏紧凑避让顶部 HUD 与底栏，左右避开灵动岛/刘海安全区，让三条水平轨道吃满横屏宽画幅。
+      final topBound = safePadding.top + 52.0;
+      final bottomSafe = safePadding.bottom > 0 ? safePadding.bottom + 2.0 : 12.0;
+      final bottomBound = stageSize.height - bottomSafe - 54.0;
+      final usableH = math.max(120.0, bottomBound - topBound);
+      final centerY = topBound + usableH * 0.46;
+      final sideMargin = math.max(24.0, math.max(safePadding.left, safePadding.right) + 22.0);
+      final maxRx = OrbitPose.fitOuterRxForPlane(
+        width: stageSize.width,
+        centerX: centerX,
+        sideMargin: sideMargin,
+        topRoom: math.max(48.0, centerY - topBound),
+        bottomRoom: math.max(48.0, bottomBound - centerY),
+        planeAngle: 0.0,
+        minOuter: 150.0,
+      );
+      final minRx = math.min(
+        math.max(sunRadius * resolvedSunScale + 68.0, maxRx * OrbitTrack.all.first.frac),
+        maxRx * 0.68,
+      );
+      return OrbitGeometry(center: Offset(centerX, centerY), minRx: minRx, maxRx: maxRx);
+    }
+
+    // 手机竖屏：保持桌面真 3D 扁椭圆透视（lift = 1.0），绕太阳整体刚体旋转到左下 ↙ → 右上 ↗ 对角线；
+    // 允许最外环贴近屏边（sideMargin = 12px），同时顶部避开进度条、底部避开底栏与完成待审批胶囊。
+    final topBound = safePadding.top + 116.0;
+    final bottomBound = stageSize.height - safePadding.bottom - 104.0;
+    final usableH = math.max(120.0, bottomBound - topBound);
+    final centerY = topBound + usableH * 0.54;
+    final maxRx = OrbitPose.fitOuterRxForPlane(
+      width: stageSize.width,
+      centerX: centerX,
+      sideMargin: 12.0,
+      topRoom: math.max(48.0, centerY - topBound),
+      bottomRoom: math.max(48.0, bottomBound - centerY),
+      planeAngle: compactPlaneAngle,
+      minOuter: 120.0,
+    );
+    final minRx = math.min(
+      math.max(sunRadius * resolvedSunScale + 52.0, maxRx * OrbitTrack.all.first.frac),
+      maxRx * 0.68,
+    );
+    return OrbitGeometry(
+      center: Offset(centerX, centerY),
+      minRx: minRx,
+      maxRx: maxRx,
+      lift: 1.0,
+      planeAngle: compactPlaneAngle,
+    );
+  }
 
   /// 把轨道比例 [frac]（0.52..1.00）映射为实际左右半宽，窄窗下自动保底到 [minRx]。
   double radiusFor(double frac) {
@@ -464,10 +584,11 @@ class OrbitGeometry {
       other.center == center &&
       other.minRx == minRx &&
       other.maxRx == maxRx &&
-      other.lift == lift;
+      other.lift == lift &&
+      other.planeAngle == planeAngle;
 
   @override
-  int get hashCode => Object.hash(center, minRx, maxRx, lift);
+  int get hashCode => Object.hash(center, minRx, maxRx, lift, planeAngle);
 }
 
 /// 一颗星球在纵深微倾轨道上的位置与远近。
@@ -488,6 +609,12 @@ class OrbitPose {
 
   /// 拖拽磁吸捕获半径（逻辑像素）：指针离任意轨道金线不超过该距离即触发磁吸高亮与自动吸附。
   static const snapRadius = 56.0;
+
+  /// 共享时钟相对轨道初相的统一时间基准偏移（秒），避免全文件重复硬编码。
+  static const clockEpochOffset = 40.0;
+
+  /// 将共享时钟值换算为轨道公转时刻（秒）。
+  static double orbitTime(double clockSec) => clockSec - clockEpochOffset;
 
   final Offset position;
 
@@ -535,7 +662,7 @@ class OrbitPose {
     required double meanAnomaly,
   }) => project(orbit, orbit.radiusFor(frac), rollRad, flatten, _keplerE(meanAnomaly));
 
-  /// 轨道上偏近点角为 [ecc] 的点投影到屏幕：真透视 + 克制滚转微倾。
+  /// 轨道上偏近点角为 [ecc] 的点投影到屏幕：真透视 + 克制滚转微倾 + 可选整体平面刚体旋转。
   static OrbitPose project(OrbitGeometry orbit, double b, double rollRad, double flatten, double ecc) {
     const e = eccentricity;
     final sq = math.sqrt(1 - e * e);
@@ -548,8 +675,18 @@ class OrbitPose {
     final scale = viewDistance / (viewDistance - depth);
     final xp = x * math.cos(rollRad);
     final yp = (z * flatten + x * math.sin(rollRad)) * orbit.lift;
+    final sx = xp * scale;
+    final sy = yp * scale;
+    final Offset offset;
+    if (orbit.planeAngle == 0.0) {
+      offset = Offset(sx, sy);
+    } else {
+      final ca = math.cos(orbit.planeAngle);
+      final sa = math.sin(orbit.planeAngle);
+      offset = Offset(sx * ca - sy * sa, sx * sa + sy * ca);
+    }
     final haze = (-depth).clamp(0.0, 1.0);
-    return OrbitPose(orbit.center + Offset(xp * scale, yp * scale), depth, scale, haze);
+    return OrbitPose(orbit.center + offset, depth, scale, haze);
   }
 
   static OrbitPose projectTrack(OrbitGeometry orbit, OrbitTrack track, double ecc) =>
@@ -573,6 +710,47 @@ class OrbitPose {
     final near = (1 - e) * outer.flatten * lift * viewDistance / (viewDistance - 1 + e);
     final aMax = math.min(topRoom / far, bottomRoom / near);
     return math.min(width * widthFrac, aMax * sq).clamp(minOuter, 760.0);
+  }
+
+  /// 带整体平面旋转 [planeAngle] 的外圈半宽精确贴合计算（按单位外环在四向上的真实投影包络求解）。
+  static double fitOuterRxForPlane({
+    required double width,
+    required double centerX,
+    required double sideMargin,
+    required double topRoom,
+    required double bottomRoom,
+    required double planeAngle,
+    double lift = 1.0,
+    double minOuter = 120.0,
+    double maxOuter = 760.0,
+  }) {
+    final unit = OrbitGeometry(
+      center: Offset.zero,
+      minRx: OrbitTrack.all.first.frac,
+      maxRx: 1.0,
+      lift: lift,
+      planeAngle: planeAngle,
+    );
+    final outer = OrbitTrack.all.last;
+    var maxLeft = 1e-6;
+    var maxRight = 1e-6;
+    var maxUp = 1e-6;
+    var maxDown = 1e-6;
+    const samples = 96;
+    for (var i = 0; i < samples; i++) {
+      final pos = projectTrack(unit, outer, (i / samples) * math.pi * 2).position;
+      if (-pos.dx > maxLeft) maxLeft = -pos.dx;
+      if (pos.dx > maxRight) maxRight = pos.dx;
+      if (-pos.dy > maxUp) maxUp = -pos.dy;
+      if (pos.dy > maxDown) maxDown = pos.dy;
+    }
+    final leftRoom = math.max(16.0, centerX - sideMargin);
+    final rightRoom = math.max(16.0, width - centerX - sideMargin);
+    final rx = math.min(
+      math.min(leftRoom / maxLeft, rightRoom / maxRight),
+      math.min(topRoom / maxUp, bottomRoom / maxDown),
+    );
+    return rx.clamp(minOuter, maxOuter);
   }
 
   /// 每条轨道边缘容量徽章（如 `2/3`、`3/4`、`4/7`）的锚点：取在每条环的右侧外缘，
