@@ -1,6 +1,26 @@
+<div align="center">
+
+<img src="docs/assets/readme/logo.png" width="96" alt="I.P. icon: one coordinator node linked to three role nodes">
+
 # intelligent-position (I.P.)
 
-[中文](README.md) · English
+**An open-source, AI-native organization: roles are staffed by digital workers, and people step in only to decide.**
+
+One Rust process runs a whole team: a coordinator delegates, workers do the work, and decision cards go to a person.
+
+[![rust](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/workflows/rust.yml/badge.svg)](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/workflows/rust.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![App](https://img.shields.io/github/v/release/GgMacroFinance-dotcom/Intelligent-Position-release?label=App&color=2f5bd3)](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/latest)
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange?logo=rust)](rust/)
+[![Stars](https://img.shields.io/github/stars/GgMacroFinance-dotcom/Intelligent-Position-release?style=social)](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/stargazers)
+
+[Quick start](#quick-start) · [Download the app](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/latest) · [Architecture](#architecture) · [Contributing](#contributing) · [中文](README.md)
+
+<img src="docs/assets/readme/app-home.webp" width="860" alt="Desktop app home: the coordinator is the sun in the middle and each digital worker is a planet orbiting it; pending items are in the top-left corner">
+
+<sub>Desktop app home (demo data): the coordinator in the middle, each digital worker a planet, things waiting for you in the top-left.</sub>
+
+</div>
 
 > This is a short English entry point. The Chinese [README](README.md) and the documents under [`docs/ip/`](docs/ip/) are the primary, maintained versions; design documents are in Chinese only. Last checked against `main` on 2026-12-02.
 
@@ -12,7 +32,7 @@ I.P. is an open-source, self-hosted runtime for an "AI-native organization": rol
 - **Two layers.** A coordinator agent on the strongest cloud model takes requests, delegates tasks and summarizes. Worker agents on cheaper models fetch data, write reports and run tools. Worker models can later be swapped for small role-specific models by changing an endpoint.
 - **Routing proposes, people decide.** Requests are matched by human-written rules first, then by a model; when unsure, a decision card goes to a person.
 - **One config file.** Roles, agents, models, data sources, MCP servers and budgets live in `ip.yaml`. API keys come only from environment variables.
-- **One showcase role so far:** a macro research analyst that pulls macro data and writes reports with sources and observation dates. A second role, ops / testing, is live and on duty on the maintainer's own model relay.
+- **Roles.** The main showcase is a macro research analyst that pulls macro data and writes reports with sources and observation dates. A second role, ops / testing, is live and on duty on the maintainer's own model relay. Nine more roles (doc writing, data organizing, middle-school maths, SEO, legal assistant, corporate counsel, finance, model post-training, AI infra) have each completed one full coordinator-to-worker run with real models on fictional material ([record](docs/ip/acceptance-2026-12-14-roles.md), Chinese).
 
 What it is **not**: there is no hosted service to sign up for, no published crate, and no stable API yet.
 
