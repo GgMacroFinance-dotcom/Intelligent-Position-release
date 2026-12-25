@@ -169,42 +169,13 @@ export GLM_API_KEY=你的密钥
 
 ## 系统架构
 
-```mermaid
-flowchart TB
-    entry["入口<br/>原生 App · Web 控制台 · Slack · 定时任务"]
-    card(["决策卡片<br/>单选拍板，只生效一次"])
-
-    subgraph ip["单一 Rust 进程（ip serve · 13 个 Crate）"]
-        router{"路由<br/>规则 → 语义匹配 → 兜底"}
-        coord["协调层：幕僚长<br/>接需求 · 派活 · 汇总"]
-        subgraph exec["执行层 · 异步 Tokio 任务"]
-            direction LR
-            macro["宏观研究员<br/>取数与写研报"]
-            ops["运维测试<br/>巡检 · 修复 · 验证"]
-            more["其余 9 个岗位<br/>按章程独立运行"]
-        end
-    end
-
-    models["模型端点<br/>OpenAI Responses 或兼容接口"]
-    tools["ActionGate 与 bubblewrap 沙箱<br/>默认断网隔离"]
-    data["MCP 与数据源<br/>macro-mcp · CSV 目录 · Playwright"]
-    codex["外部编程引擎<br/>Codex · Claude Code · Antigravity 经 /mcp 回调"]
-    store[("PostgreSQL<br/>只追加事件日志与岗位记忆")]
-
-    entry --> router
-    router -- "命中规则" --> exec
-    router -- "未命中" --> coord
-    router -. "拿不准" .-> card
-    coord -. "ask_human" .-> card
-    coord -- "create_task 派活" --> exec
-    exec -- "update_task 交回" --> coord
-    coord --> models
-    exec --> models
-    exec --> tools
-    macro --> data
-    ops -. "可选" .-> codex
-    exec --> store
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/arch-zh-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/arch-zh-light.webp">
+    <img alt="OpenIP 系统架构图：顶层为多端入口与人类决策卡片，中层为单一 Rust 进程（确定性路由层、协调层幕僚长、11 岗位异步 Tokio 执行层），底层由模型推理端点、3.2 微秒 ActionGate 与 bubblewrap 沙箱、MCP 与外部编程引擎、PostgreSQL 只追加事件日志与七步岗位记忆构成。" src="docs/assets/readme/arch-zh-light.webp" width="100%">
+  </picture>
+</p>
 
 - **Rust 内核（[`rust/`](rust/)）**：13 个 crate，覆盖领域模型、PostgreSQL 事件存储、Tokio 并发运行时、`bubblewrap` 沙箱、ActionGate 审批、路由、MCP 客户端/服务端、多节点 Hub/Node 中继与锁屏推送中继。
 - **内置 Web 控制台（`rust/web/`）**：零构建原生 JS 直接编译进 `ip` 二进制，前后端类型由 `ts-rs` 自动对齐。

@@ -168,42 +168,13 @@ Source and platform verification notes live in [`apps/flutter/README.md`](apps/f
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    entry["Entry Points<br/>Native App · Web Console · Slack · Cron"]
-    card(["Decision Card<br/>Single-choice human sign-off"])
-
-    subgraph ip["Single Rust Process (ip serve · 13 crates)"]
-        router{"Router<br/>Rules → Semantic Match → Fallback"}
-        coord["Coordinator Layer<br/>Intake · Delegation · Synthesis"]
-        subgraph exec["Execution Layer · Async Tokio Tasks"]
-            direction LR
-            macro["Macro Research<br/>Data fetch &amp; reports"]
-            ops["Ops &amp; Testing<br/>Patrol · fix · verify"]
-            more["9 More Positions<br/>Charter-defined roles"]
-        end
-    end
-
-    models["Model Endpoints<br/>OpenAI Responses or OpenAI-compatible"]
-    tools["ActionGate &amp; bubblewrap Sandbox<br/>Network off by default"]
-    data["MCP &amp; Data Sources<br/>macro-mcp · CSV catalogs · Playwright"]
-    codex["External Coding Engines<br/>Codex · Claude Code · Antigravity via /mcp"]
-    store[("PostgreSQL<br/>Append-only Event Log &amp; Role Memory")]
-
-    entry --> router
-    router -- "rule hit" --> exec
-    router -- "no hit" --> coord
-    router -. "low confidence" .-> card
-    coord -. "ask_human" .-> card
-    coord -- "create_task" --> exec
-    exec -- "update_task" --> coord
-    coord --> models
-    exec --> models
-    exec --> tools
-    macro --> data
-    ops -. "optional" .-> codex
-    exec --> store
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/arch-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/arch-light.webp">
+    <img alt="OpenIP System Architecture: Multi-device Entry and Human Decision Card above a single Rust process (Router, Chief of Staff Coordinator, and Async Tokio Execution Layer across 11 positions) backed by Model Endpoints, 3.2 us ActionGate & bubblewrap Sandbox, MCP & Coding Engines, and PostgreSQL Event Log & 7-Step Role Memory." src="docs/assets/readme/arch-light.webp" width="100%">
+  </picture>
+</p>
 
 - **Rust Harness ([`rust/`](rust/))**: 13 crates covering domain model, PostgreSQL event store, Tokio worker runtime, `bubblewrap` sandbox, ActionGate approvals, router, MCP client/server, multi-node Hub/Node relay, and Web Push relay.
 - **Embedded Web Console (`rust/web/`)**: Zero-build vanilla JS compiled into the `ip` binary with TypeScript types generated from Rust via `ts-rs`.
