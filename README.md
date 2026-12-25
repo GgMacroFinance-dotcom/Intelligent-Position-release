@@ -258,15 +258,6 @@ flowchart TB
 
 <a href="https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/graphs/contributors"><img src="https://contrib.rocks/image?repo=GgMacroFinance-dotcom/Intelligent-Position-release" alt="贡献者头像"></a>
 
-## Star 趋势
-
-<a href="https://star-history.com/#GgMacroFinance-dotcom/Intelligent-Position-release&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=GgMacroFinance-dotcom/Intelligent-Position-release&type=Date&theme=dark">
-    <img alt="Star 趋势图" src="https://api.star-history.com/svg?repos=GgMacroFinance-dotcom/Intelligent-Position-release&type=Date">
-  </picture>
-</a>
-
 ## 许可
 
 代码以 Apache-2.0 发布，见 [LICENSE](LICENSE)；`macro-mcp/` 目录是 MIT，见 [macro-mcp/LICENSE](macro-mcp/LICENSE)。
