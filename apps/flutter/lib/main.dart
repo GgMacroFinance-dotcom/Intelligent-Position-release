@@ -25,6 +25,7 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final state = AppState(
     store: HostStore(SystemSecretStore()),
+    prefs: SystemSecretStore(),
     notifier: LocalNotifier(),
     scanner: platformQrScanner(),
     lockPush: switch (platformPushChannel()) {

@@ -196,4 +196,89 @@ void main() {
     expect(h.state.node, _node);
     await h.stop(tester);
   });
+
+  // ---------- #229：记住上次看的节点、天穹上看得到在哪个节点 ----------
+
+  testWidgets('换过的节点记在本机，重开 App 回到它，第一次拉员工就带上节点', (tester) async {
+    final h = _hub();
+    await h.savePaired();
+    await h.start(tester);
+    await h.state.switchNode(_node);
+    await tester.pumpAndSettle();
+    const key = 'ui.node:https://ip.example.com';
+    expect(h.secrets.values[key], _node);
+    await h.stop(tester);
+
+    final again = _hub();
+    again.secrets.values.addAll(h.secrets.values);
+    await again.start(tester);
+    expect(again.state.node, _node);
+    expect(again.state.agents.map((a) => a.id), ['bj-1']);
+    final agentReqs = again.host.requests.where((r) => r['type'] == 'list_agents').toList();
+    expect(agentReqs, isNotEmpty);
+    expect(agentReqs.every((r) => r['node'] == _node), isTrue, reason: '不先画一遍总控的员工');
+
+    // 换回总控：忘掉记录。
+    await again.state.switchNode(kLocalNode);
+    await tester.pumpAndSettle();
+    expect(again.secrets.values.containsKey(key), isFalse);
+    await again.stop(tester);
+  });
+
+  testWidgets('记的节点不在了：留在总控、忘掉它，天穹的节点胶囊上写一句，点一下清掉', (tester) async {
+    final h = _hub();
+    const key = 'ui.node:https://ip.example.com';
+    h.secrets.values[key] = 'node_gone';
+    await h.savePaired();
+    await h.start(tester, size: const Size(1280, 800));
+    expect(h.state.node, isNull);
+    expect(h.secrets.values.containsKey(key), isFalse);
+    expect(h.state.nodeNotice, '上次看的节点 node_gone 不在了，回到总控');
+    final text = find.byKey(const ValueKey('footer-status-text'));
+    expect(tester.widget<Text>(text).data, '上次看的节点 node_gone 不在了，回到总控');
+
+    await tester.tap(find.byKey(const ValueKey('footer-status')));
+    await tester.pumpAndSettle();
+    expect(h.state.nodeNotice, isNull);
+    await h.stop(tester);
+  });
+
+  testWidgets('天穹左下的胶囊写正在看的节点和状态，点它弹节点列表，选了就换', (tester) async {
+    final h = _hub();
+    h.host.handlers['list_nodes'] = (_) => [
+      _info('local', '总控', hub: true),
+      _info(_node, '北京一号'),
+      _info('node_sh', '上海二号', state: 'offline'),
+    ];
+    await h.savePaired();
+    await h.start(tester, size: const Size(1280, 800));
+    final text = find.byKey(const ValueKey('footer-status-text'));
+    expect(tester.widget<Text>(text).data, '节点 · 总控');
+
+    await tester.tap(find.byKey(const ValueKey('footer-status')));
+    await tester.pumpAndSettle();
+    expect(find.text('上海二号（离线）'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('node-menu-$_node')));
+    await tester.pumpAndSettle();
+    expect(h.state.node, _node);
+    expect(tester.widget<Text>(text).data, '节点 · 北京一号');
+
+    // 换到离线的节点：胶囊上写离线，点是灰的。
+    await h.state.switchNode('node_sh');
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(text).data, '节点 · 上海二号（离线）');
+    final dot = tester.widget<Container>(find.byKey(const ValueKey('footer-status-dot')));
+    expect((dot.decoration as BoxDecoration).color, const Color(0xFF8E8E93));
+    await h.stop(tester);
+  });
+
+  testWidgets('单台主机：左下胶囊照旧写连接状态，点它打开设置', (tester) async {
+    final h = Harness();
+    await h.savePaired();
+    await h.start(tester, size: const Size(1280, 800));
+    final text = find.byKey(const ValueKey('footer-status-text'));
+    expect(tester.widget<Text>(text).data, '已连接 · ip.example.com');
+    expect(find.byIcon(Icons.unfold_more_rounded), findsNothing);
+    await h.stop(tester);
+  });
 }

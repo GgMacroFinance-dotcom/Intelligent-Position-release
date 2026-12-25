@@ -24,6 +24,7 @@ class Harness {
       notifier: notifier,
       scanner: scanner,
       lockPush: lockPush,
+      prefs: secrets,
       clientFactory: (h, token) => IpClient(wsUri: h.wsUri, token: token, connector: host.connect),
       pairer: (h, code) async {
         paired.add((h, code));
