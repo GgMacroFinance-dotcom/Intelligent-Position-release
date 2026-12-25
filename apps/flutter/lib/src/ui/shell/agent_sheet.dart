@@ -143,7 +143,21 @@ class FrostedSheet extends StatefulWidget {
   static const compactHorizontalMargin = 8.0;
   static const compactStrip = 150.0;
 
-  static double heightFor(double windowHeight, {bool expanded = false, EdgeInsets? compactSafe}) {
+  /// 手机横屏（矮宽屏）：上方星条收薄至 64px，把主要屏高留给桌面双栏工作窗。
+  static const shortLandscapeStrip = 64.0;
+
+  static double heightFor(
+    double windowHeight, {
+    bool expanded = false,
+    EdgeInsets? compactSafe,
+    bool shortLandscape = false,
+  }) {
+    if (shortLandscape) {
+      final safe = compactSafe ?? EdgeInsets.zero;
+      final bottom = bottomFor(compactSafe: compactSafe, shortLandscape: true);
+      final top = safe.top + (expanded ? 8.0 : shortLandscapeStrip);
+      return math.max(180.0, windowHeight - bottom - top);
+    }
     if (compactSafe != null) {
       final usable = windowHeight - compactSafe.bottom - bottomMargin * 0.5;
       return expanded ? usable - compactSafe.top - 8 : usable - compactSafe.top - compactStrip;
@@ -152,14 +166,24 @@ class FrostedSheet extends StatefulWidget {
   }
 
   /// 浮空窗底边离窗口底多远。
-  static double bottomFor({EdgeInsets? compactSafe}) =>
-      compactSafe == null ? bottomMargin : compactSafe.bottom + bottomMargin * 0.5;
+  static double bottomFor({EdgeInsets? compactSafe, bool shortLandscape = false}) {
+    if (shortLandscape) {
+      final b = compactSafe?.bottom ?? 0.0;
+      return b > 0 ? b + 4.0 : 8.0;
+    }
+    return compactSafe == null ? bottomMargin : compactSafe.bottom + bottomMargin * 0.5;
+  }
 
-  /// 浮空窗顶边离窗口顶多远。手机竖屏传 [compactSafe]（刘海和底部横条）。
-  static double topFor(double windowHeight, {bool expanded = false, EdgeInsets? compactSafe}) =>
+  /// 浮空窗顶边离窗口顶多远。手机竖屏或矮横屏传 [compactSafe]（刘海和底部横条）。
+  static double topFor(
+    double windowHeight, {
+    bool expanded = false,
+    EdgeInsets? compactSafe,
+    bool shortLandscape = false,
+  }) =>
       windowHeight -
-      bottomFor(compactSafe: compactSafe) -
-      heightFor(windowHeight, expanded: expanded, compactSafe: compactSafe);
+      bottomFor(compactSafe: compactSafe, shortLandscape: shortLandscape) -
+      heightFor(windowHeight, expanded: expanded, compactSafe: compactSafe, shortLandscape: shortLandscape);
 
   @override
   State<FrostedSheet> createState() => _FrostedSheetState();
@@ -216,13 +240,35 @@ class _FrostedSheetState extends State<FrostedSheet> with TickerProviderStateMix
     return LayoutBuilder(
       builder: (context, box) {
         final compact = box.maxWidth < Sizes.compactMax;
-        final safe = compact ? MediaQuery.paddingOf(context) : null;
-        final margin = compact ? FrostedSheet.compactHorizontalMargin : FrostedSheet.horizontalMargin;
-        final width = (box.maxWidth - margin * 2).clamp(0.0, 1420.0);
-        final normalH = FrostedSheet.heightFor(box.maxHeight, expanded: false, compactSafe: safe);
-        final expandedH = FrostedSheet.heightFor(box.maxHeight, expanded: true, compactSafe: safe);
-        final baseBottom = FrostedSheet.bottomFor(compactSafe: safe);
-        // 软键盘弹起时浮空窗顺滑抬到键盘上方，手机上同时收起顶部 150px 星球留白，给聊天区和输入框腾出空间。
+        final shortLandscape = Sizes.isShortLandscape(box.biggest);
+        final safe = (compact || shortLandscape) ? MediaQuery.paddingOf(context) : null;
+        final double leftEdge;
+        final double rightEdge;
+        if (shortLandscape) {
+          leftEdge = math.max(FrostedSheet.compactHorizontalMargin, safe!.left);
+          rightEdge = math.max(FrostedSheet.compactHorizontalMargin, safe.right);
+        } else {
+          final margin = compact ? FrostedSheet.compactHorizontalMargin : FrostedSheet.horizontalMargin;
+          leftEdge = margin;
+          rightEdge = margin;
+        }
+        final availWidth = math.max(0.0, box.maxWidth - leftEdge - rightEdge);
+        final width = availWidth.clamp(0.0, 1420.0);
+        final left = leftEdge + (availWidth - width) / 2;
+        final normalH = FrostedSheet.heightFor(
+          box.maxHeight,
+          expanded: false,
+          compactSafe: safe,
+          shortLandscape: shortLandscape,
+        );
+        final expandedH = FrostedSheet.heightFor(
+          box.maxHeight,
+          expanded: true,
+          compactSafe: safe,
+          shortLandscape: shortLandscape,
+        );
+        final baseBottom = FrostedSheet.bottomFor(compactSafe: safe, shortLandscape: shortLandscape);
+        // 软键盘弹起时浮空窗顺滑抬到键盘上方，手机上同时收起顶部星条留白，给聊天区和输入框腾出空间。
         final restBottom = keyboard > 0 ? math.max(baseBottom, keyboard + 6.0) : baseBottom;
         final topLimit = (safe?.top ?? 8.0) + 8.0;
         final maxVisibleH = math.max(180.0, box.maxHeight - restBottom - topLimit);
@@ -231,22 +277,16 @@ class _FrostedSheetState extends State<FrostedSheet> with TickerProviderStateMix
           builder: (context, child) {
             if (_c.value == 0) return const SizedBox.shrink();
             final baseHeight = ui.lerpDouble(normalH, expandedH, _expand.value)!;
-            final height = keyboard > 0 ? (compact ? maxVisibleH : math.min(baseHeight, maxVisibleH)) : baseHeight;
+            final height = keyboard > 0
+                ? ((compact || shortLandscape) ? maxVisibleH : math.min(baseHeight, maxVisibleH))
+                : baseHeight;
             // 用位置（不用变换）做滑动：背景模糊放在变换图层里时，有的渲染后端会把整块丢掉（star_map_page.dart 里记过）。
             final bottom = ui.lerpDouble(-(height + 32), restBottom, _c.value)! - _drag;
             return _SheetDragScope(
               onUpdate: _dragUpdate,
               onEnd: (d) => _dragEnd(d, height),
               child: Stack(
-                children: [
-                  Positioned(
-                    left: (box.maxWidth - width) / 2,
-                    width: width,
-                    height: height,
-                    bottom: bottom,
-                    child: child!,
-                  ),
-                ],
+                children: [Positioned(left: left, width: width, height: height, bottom: bottom, child: child!)],
               ),
             );
           },

@@ -227,8 +227,15 @@ abstract final class Motion {
 
 /// 尺寸。
 abstract final class Sizes {
-  /// 比这窄算手机竖屏：天穹外壳换成手机排布（轨道竖向拉开、顶栏和底栏收紧、留出刘海和底部横条）。
+  /// 比这窄算手机竖屏：天穹外壳换成手机排布（对角斜置三环、顶栏和底栏收紧、留出刘海和底部横条）。
   static const compactMax = 600.0;
+
+  /// 宽屏下高度低于此值算手机横屏（矮宽屏）：保留桌面水平三环与全套顶底栏，按屏高等比微缩并四向避让安全区。
+  static const shortLandscapeMax = 520.0;
+
+  /// 是否属于手机横屏 / 矮宽屏（宽度已达桌面断点，但高度不足 [shortLandscapeMax]）。
+  static bool isShortLandscape(Size size) => size.width >= compactMax && size.height < shortLandscapeMax;
+
   static const sidebar = 288.0;
   static const sidebarMin = 240.0;
   static const sidebarMax = 420.0;

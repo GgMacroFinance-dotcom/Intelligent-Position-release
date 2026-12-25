@@ -148,6 +148,8 @@ class TopLeftInboxWidget extends StatefulWidget {
     required this.onOpenThread,
     this.onOpenAgent,
     this.expandedWidthLimit,
+    this.compactMaxItems = 3,
+    this.compactCardWidth,
   });
 
   /// 有待办时紧凑卡片固定宽度（供右侧并发进度条精确贴齐与平滑右让）。
@@ -168,6 +170,12 @@ class TopLeftInboxWidget extends StatefulWidget {
 
   /// 手机窄屏上展开态最宽多少（屏宽减两边留白）；为空时用 [expandedWidth]。
   final double? expandedWidthLimit;
+
+  /// 收起态紧凑卡片最多露几条（桌面与竖屏默认 3 条，手机矮横屏传 1 条避免遮挡星图）。
+  final int compactMaxItems;
+
+  /// 收起态紧凑卡片宽度；为空时用 [compactWidth]。
+  final double? compactCardWidth;
 
   @override
   State<TopLeftInboxWidget> createState() => _TopLeftInboxWidgetState();
@@ -220,7 +228,13 @@ class _TopLeftInboxWidgetState extends State<TopLeftInboxWidget> {
       );
     }
 
-    return _CompactInboxWidget(buckets: buckets, onExpand: () => _openOn(buckets.defaultTab), onTapLight: _openOn);
+    return _CompactInboxWidget(
+      buckets: buckets,
+      width: widget.compactCardWidth ?? TopLeftInboxWidget.compactWidth,
+      maxItems: widget.compactMaxItems,
+      onExpand: () => _openOn(buckets.defaultTab),
+      onTapLight: _openOn,
+    );
   }
 }
 
@@ -459,9 +473,17 @@ typedef _PreviewItem = ({InboxLight light, String title, String meta});
 
 /// 常驻小组件：统一顶栏（红绿灯 + 待办 + 等宽数字）+ 最急的 3 条（Apple 缩进细线）。
 class _CompactInboxWidget extends StatelessWidget {
-  const _CompactInboxWidget({required this.buckets, required this.onExpand, required this.onTapLight});
+  const _CompactInboxWidget({
+    required this.buckets,
+    required this.width,
+    required this.maxItems,
+    required this.onExpand,
+    required this.onTapLight,
+  });
 
   final InboxBuckets buckets;
+  final double width;
+  final int maxItems;
   final VoidCallback onExpand;
   final ValueChanged<InboxLight> onTapLight;
 
@@ -504,7 +526,7 @@ class _CompactInboxWidget extends StatelessWidget {
       final who = t.assignee != null ? state.agentName(t.assignee!) : (t.role ?? tr('任务'));
       out.add((light: InboxLight.yellow, title: t.title, meta: tr('{who} · 24 小时内到期', {'who': who})));
     }
-    return out.take(3).toList();
+    return out.take(maxItems).toList();
   }
 
   @override
@@ -520,7 +542,7 @@ class _CompactInboxWidget extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onExpand,
         child: _LiquidGlass(
-          width: TopLeftInboxWidget.compactWidth,
+          width: width,
           radius: 20,
           padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
           child: Column(

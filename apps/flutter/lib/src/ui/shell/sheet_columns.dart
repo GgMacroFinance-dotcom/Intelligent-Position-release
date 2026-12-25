@@ -2,6 +2,7 @@
 // 手机上只留中间一栏，左栏变成从左边拉出的抽屉，右栏（员工详情、高级）从底下升起。
 // 中间栏的顶栏放 [SheetMenuButton]，手机上它打开抽屉，桌面上不占位。
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -179,22 +180,74 @@ class _SheetColumnsState extends State<SheetColumns> {
   @override
   Widget build(BuildContext context) {
     final compact = SheetColumns.isCompact(context);
+    final showDetail = widget.detailOpen && widget.detail != null;
     if (!compact) {
       return SheetColumnsScope(
         compact: false,
         openDrawer: _openDrawer,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(width: widget.sidebarWidth, child: widget.sidebar),
-            Expanded(child: widget.center),
-            if (widget.detailOpen && widget.detail != null) SizedBox(width: widget.detailWidth, child: widget.detail),
-          ],
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final overlayDetail = box.maxWidth < 860.0;
+            if (!overlayDetail) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(width: widget.sidebarWidth, child: widget.sidebar),
+                  Expanded(child: widget.center),
+                  if (showDetail) SizedBox(width: widget.detailWidth, child: widget.detail),
+                ],
+              );
+            }
+            // 手机横屏 / 较窄宽窗（< 860px）：常驻桌面「左栏 + 中主区」双栏；
+            // 打开右详情时改为右侧滑出浮层（不把聊天区压窄），点遮罩或返回键收起。
+            final sideW = math.min(widget.sidebarWidth, math.max(216.0, box.maxWidth * 0.34));
+            final detailW = math.min(widget.detailWidth, box.maxWidth * 0.56).toDouble();
+            return ShellBackStep(
+              enabled: showDetail && widget.onToggleDetail != null,
+              priority: 20,
+              onBack: () => widget.onToggleDetail?.call(),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(width: sideW, child: widget.sidebar),
+                        Expanded(child: widget.center),
+                      ],
+                    ),
+                  ),
+                  if (showDetail)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        key: const ValueKey('sheet-detail-scrim'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onToggleDetail,
+                        child: const ColoredBox(color: Color(0x290E183A)),
+                      ),
+                    ),
+                  if (widget.detail != null)
+                    AnimatedPositioned(
+                      duration: Motion.dialog,
+                      curve: Motion.curve,
+                      top: 0,
+                      bottom: 0,
+                      width: detailW,
+                      right: showDetail ? 0 : -detailW - 12,
+                      child: _Pane(
+                        key: const ValueKey('sheet-detail'),
+                        radius: const BorderRadius.horizontal(left: Radius.circular(FrostedSheet.innerRadius)),
+                        child: showDetail ? widget.detail! : ExcludeFocus(child: widget.detail!),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
         ),
       );
     }
 
-    final showDetail = widget.detailOpen && widget.detail != null;
     return ShellBackStep(
       enabled: _drawer,
       priority: 30,

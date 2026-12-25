@@ -46,6 +46,7 @@ import 'create_bot_dialog.dart';
 import 'inbox_widget.dart';
 import 'local_bot.dart';
 import 'orbit.dart';
+import 'orbit_tracks_layer.dart';
 import 'planet_importance.dart';
 import 'settings.dart';
 import 'sheet_columns.dart' show ShellBackRegistry, ShellBackScope;
@@ -109,11 +110,11 @@ class _DesktopShellState extends State<DesktopShell> {
   final _rightGlassKey = BackdropKey();
 
   /// 正在进行中的星球拖拽换轨状态（为 null 表示平时静止/公转态，轨道容量徽章隐藏）。
-  _OrbitDragState? _drag;
+  OrbitDragState? _drag;
 
   /// 按下后移动不足 [_dragThreshold] 逻辑像素前的暂存态：用来区分“点击开窗（容忍鼠标微抖）”与“拖拽换轨”。
   static const _dragThreshold = 6.0;
-  _PendingPlanetDrag? _pendingDrag;
+  PendingPlanetDrag? _pendingDrag;
 
   /// 缓存最近一帧的轨道几何与在轨全员列表，供拖拽回调实时计算磁吸与满环挤出预览。
   OrbitGeometry? _lastOrbit;
@@ -395,7 +396,12 @@ class _DesktopShellState extends State<DesktopShell> {
     for (final b in _lastBodies) {
       final slot = layout.slots[b.agent.id];
       if (slot == null) continue;
-      final pose = OrbitPose.onTrack(orbit: orbit, track: slot.track, phase: slot.phase, t: _clock.value - 40.0);
+      final pose = OrbitPose.onTrack(
+        orbit: orbit,
+        track: slot.track,
+        phase: slot.phase,
+        t: OrbitPose.orbitTime(_clock.value),
+      );
       final dist = (pose.position - focal).distance;
       if (dist < bestD) {
         bestD = dist;
@@ -533,9 +539,14 @@ class _DesktopShellState extends State<DesktopShell> {
     final orbit = _lastOrbit;
     final slot = _lastLayout?.slots[agentId];
     if (stagePos == null || orbit == null || slot == null) return;
-    final pose = OrbitPose.onTrack(orbit: orbit, track: slot.track, phase: slot.phase, t: _clock.value - 40.0);
+    final pose = OrbitPose.onTrack(
+      orbit: orbit,
+      track: slot.track,
+      phase: slot.phase,
+      t: OrbitPose.orbitTime(_clock.value),
+    );
     final rawGrab = pose.position - stagePos;
-    _pendingDrag = _PendingPlanetDrag(
+    _pendingDrag = PendingPlanetDrag(
       agentId: agentId,
       originTrackId: slot.track.id,
       startGlobal: details.globalPosition,
@@ -618,7 +629,7 @@ class _DesktopShellState extends State<DesktopShell> {
     if (_drag?.agentId == agentId) setState(() => _drag = null);
   }
 
-  _OrbitDragState? _buildDragState({
+  OrbitDragState? _buildDragState({
     required OrbitGeometry orbit,
     required String agentId,
     required int originTrackId,
@@ -651,7 +662,7 @@ class _DesktopShellState extends State<DesktopShell> {
       }
     }
 
-    return _OrbitDragState(
+    return OrbitDragState(
       agentId: agentId,
       originTrackId: originTrackId,
       grabOffset: grabOffset,
@@ -901,72 +912,67 @@ class _DesktopShellState extends State<DesktopShell> {
                       : inboxBuckets.greenCount > 0
                       ? 182.0
                       : 156.0;
-                  final inboxWidth = _inboxExpanded
-                      ? TopLeftInboxWidget.expandedWidth
-                      : inboxBuckets.actionCount > 0
-                      ? TopLeftInboxWidget.compactWidth
-                      : (_allClearInboxWidth ?? fallbackAllClearWidth);
                   // 进度条按窗口宽度自适应（方案 A 舒展留白）：
                   //   - 距待办间距：>= 1150px 保持 64px，窄屏平滑收敛至 28..64px；
                   //   - 条长目标：窗口宽度的 44%（下限 220px，大屏封顶 720px），再与右边界可用净空取小；
                   //   - 主行高 22px（中线 +11px）齐平待办红绿灯标题行中线（16 + 8 + 12 = 36 => top = 25）；
                   //   - 宽屏展开待办时整条保持原长丝滑右移 80px，极窄屏则边右移边柔和收短，绝不溢出右边界。
+                  //   - 手机横屏（shortLandscape）：保留桌面同行骨架与水平三环，四向避让灵动岛/底部横条，天体按屏高等比微缩。
                   //   - 手机竖屏（compact）：进度条单独占顶上一行（让开刘海），待办小组件挪到它下面，卷帘从顶上整宽落下。
                   final compact = box.maxWidth < Sizes.compactMax;
-                  // iPad 全屏也用宽屏排布，顶部仍须避开系统状态栏。
+                  final shortLandscape = Sizes.isShortLandscape(box.biggest);
+                  // iPad 与手机横屏均走桌面骨架，需同步避开系统状态栏、灵动岛与底部横条。
                   final safe = MediaQuery.paddingOf(context);
-                  final hudGap = (((box.maxWidth - 760.0) / 390.0) * 36.0 + 28.0).clamp(28.0, 64.0).toDouble();
-                  final hudLeft = compact ? 16.0 : 16.0 + inboxWidth + hudGap;
-                  final hudTop = safe.top + (compact ? 12.0 : 25.0);
-                  final hudAvailWidth = compact ? box.maxWidth - 32.0 - 120.0 : box.maxWidth - hudLeft - 156.0;
+                  final sideLeft = compact ? 16.0 : math.max(16.0, safe.left + 8.0);
+                  final sideRight = compact ? 16.0 : math.max(16.0, safe.right + 8.0);
+                  final bottomInset = compact
+                      ? safe.bottom + 16.0
+                      : shortLandscape
+                      ? (safe.bottom > 0 ? safe.bottom + 2.0 : 12.0)
+                      : math.max(16.0, safe.bottom);
+                  final compactInboxWidth = shortLandscape ? 236.0 : TopLeftInboxWidget.compactWidth;
+                  final expandedInboxWidth = shortLandscape
+                      ? math.min(TopLeftInboxWidget.expandedWidth, box.maxWidth - sideLeft - sideRight)
+                      : TopLeftInboxWidget.expandedWidth;
+                  final inboxWidth = _inboxExpanded
+                      ? expandedInboxWidth
+                      : inboxBuckets.actionCount > 0
+                      ? compactInboxWidth
+                      : (_allClearInboxWidth ?? fallbackAllClearWidth);
+                  final hudGap = shortLandscape
+                      ? 16.0
+                      : (((box.maxWidth - 760.0) / 390.0) * 36.0 + 28.0).clamp(28.0, 64.0).toDouble();
+                  final hudLeft = compact ? 16.0 : sideLeft + inboxWidth + hudGap;
+                  final hudTop = safe.top + (compact ? 12.0 : (shortLandscape ? 16.0 : 25.0));
+                  final hudAvailWidth = compact
+                      ? box.maxWidth - 32.0 - 120.0
+                      : box.maxWidth - hudLeft - sideRight - 140.0;
                   final targetRailWidth = (box.maxWidth * 0.44).clamp(220.0, 720.0).toDouble();
                   final hudRailWidth = compact ? hudAvailWidth : math.min(targetRailWidth, hudAvailWidth);
-                  final inboxTop = safe.top + (compact ? 48.0 : 16.0);
-                  // 手机上太阳和行星都收小一些，竖屏放得下三条轨道。
-                  final sunHomeScale = compact ? 0.46 : 1.0;
-                  final planetScale = compact ? 0.70 : 1.0;
+                  final inboxTop = safe.top + (compact ? 48.0 : (shortLandscape ? 8.0 : 16.0));
+                  // 天体缩放单一真源：桌面 1.0，手机横屏按屏高等比微缩（393px 高时约 0.56 / 0.76），手机竖屏 0.46 / 0.70。
+                  final sunHomeScale = OrbitGeometry.sunScaleFor(stageSize: box.biggest, compact: compact);
+                  final planetScale = OrbitGeometry.planetScaleFor(stageSize: box.biggest, compact: compact);
 
                   final strip = FrostedSheet.topFor(
                     box.maxHeight,
                     expanded: _sheetExpanded,
-                    compactSafe: compact ? safe : null,
+                    compactSafe: (compact || shortLandscape) ? safe : null,
+                    shortLandscape: shortLandscape,
                   );
-                  final centerX = box.maxWidth / 2;
-                  // 手机：上面是进度条和待办小组件（约 190），下面是两行胶囊（约 100），轨道放在中间这一段的正中。
-                  final compactTop = safe.top + 190.0;
-                  final compactBottom = safe.bottom + 104.0;
-                  final centerY = compact
-                      ? compactTop + (box.maxHeight - compactTop - compactBottom) * 0.5
-                      : box.maxHeight * 0.48;
-
-                  // 三条固定通用轨道的几何：太阳居中，外圈留足左右/上下安全边距（不贴窗边、不压待办和底部胶囊），
-                  // 内圈最小半宽保底避开太阳本体；三条轨道按 [0.52, 0.76, 1.00] 分布并各自微倾。
-                  // 手机竖屏把轨道竖向拉开（lift），像从更高处往下看，三条轨道占满中间那段竖向空间。
-                  final orbitLift = compact ? 3.6 : 1.0;
-                  final maxRx = compact
-                      ? OrbitPose.fitOuterRx(
-                          width: box.maxWidth,
-                          topRoom: centerY - compactTop + 20,
-                          bottomRoom: box.maxHeight - centerY - compactBottom - 10,
-                          lift: orbitLift,
-                          widthFrac: 0.42,
-                          minOuter: 110.0,
-                        )
-                      : OrbitPose.fitOuterRx(
-                          width: box.maxWidth,
-                          topRoom: centerY - 96,
-                          bottomRoom: box.maxHeight - centerY - 118,
-                        );
-                  final minRx = math.min(
-                    math.max(_sunRadius * sunHomeScale + (compact ? 34 : 130), maxRx * OrbitTrack.all.first.frac),
-                    maxRx * 0.72,
+                  // 三条固定通用轨道的几何（由 OrbitGeometry.resolveStage 单一真源计算）：
+                  //   - 桌面宽屏：水平左右展开的真 3D 扁椭圆透视盘（lift = 1.0，planeAngle = 0°）；
+                  //   - 手机竖屏：保持桌面同款真 3D 扁椭圆与远近纵深（lift = 1.0），整体刚体斜置到「左下 ↙ → 右上 ↗」对角线，
+                  //     让最外环贴近屏边、完整吃满竖屏对角跨度，且零交叉畸变。
+                  final orbit = OrbitGeometry.resolveStage(
+                    stageSize: box.biggest,
+                    compact: compact,
+                    safePadding: safe,
+                    sunRadius: sunOrbitRadius,
+                    sunHomeScale: sunHomeScale,
                   );
-                  final orbit = OrbitGeometry(
-                    center: Offset(centerX, centerY),
-                    minRx: minRx,
-                    maxRx: maxRx,
-                    lift: orbitLift,
-                  );
+                  final centerX = orbit.center.dx;
+                  final centerY = orbit.center.dy;
 
                   // 按手动拖放覆盖 + 实时状态 + 3/4/7 容量上限，只为在轨员工分配轨道槽位（待审批星球已离轨释放槽位）。
                   final layout = OrbitTrack.assign(orbitBodies, manualPins: manualOrbitPins);
@@ -988,10 +994,12 @@ class _DesktopShellState extends State<DesktopShell> {
                   // 与“已连接”严格等宽（222px）、等高（38px）、同圆角（20）与同款冷白 Liquid Glass；
                   // 胶囊内只显示固定“完成 · 待审批”与计数，永不因长员工名溢出；悬停或点击后在正上方展开 308px 清爽浮层展示完整长名与极轻快捷审批。
                   //   手机上底栏一行放不下，待审批胶囊挪到底栏上面一行的左边。
-                  const footerWidth = Sizes.sidebar - 20;
-                  const dockWidth = footerWidth - 38.0 - 8.0;
-                  final dockLeft = compact ? 16.0 : 16.0 + footerWidth + 8.0;
-                  final dockBottom = compact ? safe.bottom + 16.0 + 38.0 + 8.0 : 16.0;
+                  final footerWidth = shortLandscape
+                      ? math.min(216.0, math.max(168.0, (box.maxWidth - sideLeft - sideRight) * 0.31))
+                      : Sizes.sidebar - 20;
+                  final dockWidth = shortLandscape ? 176.0 : (Sizes.sidebar - 20) - 38.0 - 8.0;
+                  final dockLeft = compact ? 16.0 : sideLeft + footerWidth + 8.0;
+                  final dockBottom = compact ? safe.bottom + 16.0 + 38.0 + 8.0 : bottomInset;
                   const dockHeight = 38.0;
                   final visibleDocked = dockedEntries.take(3).toList();
                   final dockCenterY = box.maxHeight - dockBottom - dockHeight / 2;
@@ -1058,9 +1066,9 @@ class _DesktopShellState extends State<DesktopShell> {
                   };
 
                   // 太阳坐标与缩放（窗顶保持主角体量且绝不撞上浮空窗顶边）。
-                  final sunExtent = CelestialBody.extentFor(_sunRadius, CelestialStyle.sun);
+                  final sunExtent = CelestialBody.extentFor(sunOrbitRadius, CelestialStyle.sun);
                   final sunScale = _open ? ((strip - 16) / sunExtent).clamp(0.18, 0.48) : sunHomeScale;
-                  final sunTopVisualR = _sunRadius * sunScale;
+                  final sunTopVisualR = sunOrbitRadius * sunScale;
                   final topCenterY = strip >= 120 ? strip * 0.43 : strip * 0.50;
 
                   // 除太阳外全部行星统一视觉球体大小 + 严格等距排布：
@@ -1070,9 +1078,13 @@ class _DesktopShellState extends State<DesktopShell> {
                   final topPlanetRBase = strip >= 120
                       ? ((strip - 56) * 0.30).clamp(16.0, 23.5)
                       : math.min(((strip - 26) * 0.30).clamp(12.0, 20.0), sunTopVisualR * 0.72);
-                  // 手机：顶上一排星球左右只留 12，间距最小 40（桌面 56），七八位员工也排得下。
-                  final availTopSpan = compact ? box.maxWidth - 64.0 : math.max(120.0, box.maxWidth - 156.0);
-                  final minTopPitch = compact ? 36.0 : 56.0;
+                  // 手机竖屏与横屏：顶上一排星球避开左右安全区并收紧最小间距，七八位员工也排得下。
+                  final availTopSpan = compact
+                      ? box.maxWidth - 64.0
+                      : shortLandscape
+                      ? math.max(120.0, box.maxWidth - sideLeft - sideRight - 48.0)
+                      : math.max(120.0, box.maxWidth - 156.0);
+                  final minTopPitch = (compact || shortLandscape) ? 36.0 : 56.0;
                   final roughSunGap = planetCount > 0 ? (sunTopVisualR - topPlanetRBase + 6.0).clamp(8.0, 26.0) : 0.0;
                   final topPitch = planetCount == 0
                       ? 0.0
@@ -1122,10 +1134,10 @@ class _DesktopShellState extends State<DesktopShell> {
                               : _inboxExpanded
                               ? () => setState(() => _inboxExpanded = false)
                               : null,
-                          // 手机上双指捏合星球附近的天空调重要度（桌面是悬停滚轮）。
-                          onScaleStart: compact ? _onSkyScaleStart : null,
-                          onScaleUpdate: compact ? _onSkyScaleUpdate : null,
-                          onScaleEnd: compact ? _onSkyScaleEnd : null,
+                          // 手机竖屏/横屏双指捏合星球附近的天空调重要度（桌面是悬停滚轮）。
+                          onScaleStart: (compact || shortLandscape) ? _onSkyScaleStart : null,
+                          onScaleUpdate: (compact || shortLandscape) ? _onSkyScaleUpdate : null,
+                          onScaleEnd: (compact || shortLandscape) ? _onSkyScaleEnd : null,
                           child: TickerMode(
                             enabled: !freezeSky && !_createBotOpen,
                             // 主题皮肤（lib/src/ui/skin/）不是天穹时换成皮肤的背景。
@@ -1144,7 +1156,7 @@ class _DesktopShellState extends State<DesktopShell> {
                         Positioned.fill(
                           key: const ValueKey('orbit-tracks'),
                           child: IgnorePointer(
-                            child: _CachedOrbitTracks(
+                            child: CachedOrbitTracks(
                               orbit: orbit,
                               dragActive: activeDrag != null,
                               highlightedTrackId: snappedTrackId,
@@ -1290,7 +1302,7 @@ class _DesktopShellState extends State<DesktopShell> {
                                 scale: sunScale,
                                 child: CelestialBody(
                                   key: const ValueKey('sun'),
-                                  radius: _sunRadius,
+                                  radius: sunOrbitRadius,
                                   style: CelestialStyle.sun,
                                   selected: sunSelected,
                                   frozen: freezeSky || _createBotOpen,
@@ -1311,7 +1323,9 @@ class _DesktopShellState extends State<DesktopShell> {
                                 duration: const Duration(milliseconds: 300),
                                 curve: Motion.curve,
                                 left: sunCx - 76,
-                                top: _open ? topLabelBaselineY : sunCy + _sunRadius * sunHomeScale + 16,
+                                top: _open
+                                    ? topLabelBaselineY
+                                    : sunCy + sunOrbitRadius * sunHomeScale + (shortLandscape ? 10 : 16),
                                 width: 152,
                                 child: IgnorePointer(
                                   child: _PlanetLabel(
@@ -1332,11 +1346,12 @@ class _DesktopShellState extends State<DesktopShell> {
                         Positioned.fill(
                           key: const ValueKey('orbit-capacity-badges'),
                           child: IgnorePointer(
-                            child: _OrbitCapacityBadges(
+                            child: OrbitCapacityBadges(
                               orbit: orbit,
                               stageWidth: box.maxWidth,
                               layout: layout,
                               drag: activeDrag,
+                              rightSafeInset: compact ? 0.0 : safe.right,
                             ),
                           ),
                         ),
@@ -1356,7 +1371,10 @@ class _DesktopShellState extends State<DesktopShell> {
                               child: _CompletionApprovalPopover(
                                 entries: dockedEntries,
                                 roles: state.allRoles,
-                                maxHeight: math.min(288.0, math.max(156.0, box.maxHeight - 160)),
+                                maxHeight: math.min(
+                                  288.0,
+                                  math.max(156.0, box.maxHeight - dockBottom - dockHeight - safe.top - 56.0),
+                                ),
                                 hoveredAgentId: _hoveredBodyId,
                                 onRowHoverChanged: (id, h) => setState(
                                   () => _hoveredBodyId = h ? id : (_hoveredBodyId == id ? null : _hoveredBodyId),
@@ -1403,7 +1421,7 @@ class _DesktopShellState extends State<DesktopShell> {
                                       orbit: orbit,
                                       track: hoveredSlot.track,
                                       phase: hoveredSlot.phase,
-                                      t: _clock.value - 40.0,
+                                      t: OrbitPose.orbitTime(_clock.value),
                                     );
                                     const cardW = 242.0;
                                     final placeRight = pose.position.dx + 52 + cardW + 16 <= box.maxWidth;
@@ -1435,8 +1453,8 @@ class _DesktopShellState extends State<DesktopShell> {
                       //     「小组进程」卷帘展开时会盖住这里，先收起。
                       if (!_open && !_progressPanelOpen && state.contentionFeed.current != null)
                         Positioned(
-                          right: 16,
-                          top: compact ? null : 72,
+                          right: sideRight,
+                          top: compact ? null : (shortLandscape ? 54 : 72),
                           bottom: compact ? dockBottom + dockHeight + 8 : null,
                           child: _ContentionStrip(
                             snapshot: state.contentionFeed.current!,
@@ -1447,7 +1465,7 @@ class _DesktopShellState extends State<DesktopShell> {
                       // 4.5 左上角：Apple Liquid Glass + 红绿灯紧急度待办小组件（与左中下待审批停泊区数据同源；浮空窗打开时卸掉省模糊层）。
                       if (!_open)
                         Positioned(
-                          left: 16,
+                          left: sideLeft,
                           top: inboxTop,
                           child: _MeasureWidth(
                             onWidthChanged: (w) {
@@ -1463,11 +1481,16 @@ class _DesktopShellState extends State<DesktopShell> {
                             },
                             child: TopLeftInboxWidget(
                               expanded: _inboxExpanded,
-                              maxHeight: (box.maxHeight - inboxTop - (compact ? safe.bottom + 70 : 70)).clamp(
-                                240.0,
-                                900.0,
-                              ),
-                              expandedWidthLimit: compact ? box.maxWidth - 32 : null,
+                              maxHeight:
+                                  (box.maxHeight -
+                                          inboxTop -
+                                          (compact ? safe.bottom + 70 : (shortLandscape ? bottomInset + 52 : 70)))
+                                      .clamp(shortLandscape ? 180.0 : 240.0, 900.0),
+                              expandedWidthLimit: compact
+                                  ? box.maxWidth - 32
+                                  : (shortLandscape ? box.maxWidth - sideLeft - sideRight : null),
+                              compactMaxItems: shortLandscape ? 1 : 3,
+                              compactCardWidth: shortLandscape ? compactInboxWidth : null,
                               onExpandedChanged: (v) => setState(() {
                                 _hudAnimateSlide = true;
                                 _inboxExpanded = v;
@@ -1503,9 +1526,9 @@ class _DesktopShellState extends State<DesktopShell> {
                         Align(
                           alignment: Alignment.bottomLeft,
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                            padding: EdgeInsets.fromLTRB(sideLeft, 0, sideRight, bottomInset),
                             child: SizedBox(
-                              width: Sizes.sidebar - 20,
+                              width: footerWidth,
                               child: BackdropGroup(
                                 backdropKey: _leftGlassKey,
                                 child: _Footer(onSettings: _settings, frosted: true),
@@ -1516,13 +1539,17 @@ class _DesktopShellState extends State<DesktopShell> {
                         Align(
                           alignment: Alignment.bottomRight,
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                            padding: EdgeInsets.fromLTRB(sideLeft, 0, sideRight, bottomInset),
                             child: BackdropGroup(
                               backdropKey: _rightGlassKey,
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  _CreateBotBubble(active: _createBotOpen, onTap: _toggleCreateBot),
+                                  _CreateBotBubble(
+                                    active: _createBotOpen,
+                                    onTap: _toggleCreateBot,
+                                    iconOnly: shortLandscape && (box.maxWidth - sideLeft - sideRight) < 660,
+                                  ),
                                   const SizedBox(width: 8),
                                   _PanelBubble(onTap: _openPanel),
                                 ],
@@ -1549,13 +1576,18 @@ class _DesktopShellState extends State<DesktopShell> {
                                     subAgents: state.subAgents,
                                     chiefAgentId: map.chief?.agent.id,
                                   );
-                                  final availCurtainW = math.max(300.0, box.maxWidth - hudLeft - 16.0);
+                                  final availCurtainW = math.max(
+                                    shortLandscape ? 260.0 : 300.0,
+                                    box.maxWidth - hudLeft - sideRight,
+                                  );
                                   final targetW = hudRailWidth + (_measuredHudStatusExtra ?? 116.0);
                                   final curtainW = compact
                                       ? box.maxWidth - 32.0
-                                      : targetW.clamp(300.0, availCurtainW).toDouble();
+                                      : targetW.clamp(shortLandscape ? 260.0 : 300.0, availCurtainW).toDouble();
                                   final curtainMaxH = compact
                                       ? (box.maxHeight - safe.top - safe.bottom - 80.0).clamp(240.0, 640.0).toDouble()
+                                      : shortLandscape
+                                      ? (box.maxHeight - inboxTop - bottomInset - 50.0).clamp(180.0, 560.0).toDouble()
                                       : (box.maxHeight - inboxTop - 76.0).clamp(240.0, 560.0).toDouble();
                                   return SquadProgressPanel(
                                     snapshot: progressSnapshot,
@@ -1736,48 +1768,6 @@ Color? _statusDotColor(BotBody b, {int routingWaiting = 0}) {
   return null;
 }
 
-/// 按下星球后尚未超过拖拽阈值前的暂存信息（区分点击与拖拽）。
-class _PendingPlanetDrag {
-  const _PendingPlanetDrag({
-    required this.agentId,
-    required this.originTrackId,
-    required this.startGlobal,
-    required this.grabOffset,
-    required this.startScale,
-  });
-
-  final String agentId;
-  final int originTrackId;
-  final Offset startGlobal;
-  final Offset grabOffset;
-  final double startScale;
-}
-
-/// 拖拽换轨进行中的实时状态（用于跟手绘制、轨道磁吸高亮与环边缘容量预览）。
-class _OrbitDragState {
-  const _OrbitDragState({
-    required this.agentId,
-    required this.originTrackId,
-    required this.grabOffset,
-    required this.fallbackScale,
-    required this.visualCenter,
-    required this.visualScale,
-    required this.snap,
-    required this.preview,
-  });
-
-  final String agentId;
-  final int originTrackId;
-  final Offset grabOffset;
-  final double fallbackScale;
-  final Offset visualCenter;
-  final double visualScale;
-  final OrbitSnapTarget snap;
-
-  /// 当磁吸到新环时预演的落位结果（用来展示 `2/3 → 3/3` / `3/3 · 替换` 及标出将被挤出的星球）。
-  final OrbitDropOutcome? preview;
-}
-
 /// 单颗员工行星（统一单树 + 窗顶停泊 + 1C 左中下待审批缩落泊位 + 拖拽磁吸 + 换轨/挤出平滑过渡：永不重建着色器）。
 class _OrbitingPlanetItem extends StatefulWidget {
   const _OrbitingPlanetItem({
@@ -1898,7 +1888,7 @@ class _OrbitingPlanetItem extends StatefulWidget {
     final tr = track;
     final ph = slotPhase;
     if (tr == null || ph == null) return null;
-    return OrbitPose.onTrack(orbit: orbit, track: tr, phase: ph, t: t - 40.0);
+    return OrbitPose.onTrack(orbit: orbit, track: tr, phase: ph, t: OrbitPose.orbitTime(t));
   }
 
   @override
@@ -1983,7 +1973,7 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
     final tr = widget.track ?? OrbitTrack.all.last;
     final ph = widget.slotPhase ?? 0.0;
     final targetN = OrbitPose.meanMotion(widget.orbit, tr.frac);
-    final targetM = ph + targetN * (t - 40.0);
+    final targetM = ph + targetN * OrbitPose.orbitTime(t);
     return targetM + _phaseDelta * (1.0 - k);
   }
 
@@ -2093,9 +2083,9 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
       final curRoll = _glidingFromDrop ? oldTr.rollRad : ui.lerpDouble(_fromRoll, oldTr.rollRad, k)!;
       final curFlatten = _glidingFromDrop ? oldTr.flatten : ui.lerpDouble(_fromFlatten, oldTr.flatten, k)!;
       final oldN = OrbitPose.meanMotion(old.orbit, oldTr.frac);
-      final curM = oldPh + oldN * (t - 40.0) + (_glidingFromDrop ? 0.0 : _phaseDelta * (1.0 - k));
+      final curM = oldPh + oldN * OrbitPose.orbitTime(t) + (_glidingFromDrop ? 0.0 : _phaseDelta * (1.0 - k));
       final newN = OrbitPose.meanMotion(widget.orbit, newTr.frac);
-      final newM = newPh + newN * (t - 40.0);
+      final newM = newPh + newN * OrbitPose.orbitTime(t);
       _glidingFromDrop = false;
       _fromFrac = curFrac;
       _fromRoll = curRoll;
@@ -2343,7 +2333,7 @@ class _OrbitingPlanetItemState extends State<_OrbitingPlanetItem> with TickerPro
           for (var si = 0; si < count; si++) {
             final sub = w.subAgents[si];
             final phase0 = seed * 6.283 + si * (2 * math.pi / count) + 0.55;
-            final ang = phase0 + (t - 40.0) * omega;
+            final ang = phase0 + OrbitPose.orbitTime(t) * omega;
             final lx = math.cos(ang) * subRx;
             final ly = math.sin(ang) * subRy;
             final sx = cx + lx * cosT - ly * sinT;
@@ -3188,379 +3178,6 @@ class _PlanetLabel extends StatelessWidget {
 }
 
 /// 三条固定通用轨道金线的离屏紧致缓存容器：
-/// Impeller 不会自动把 RepaintBoundary 里的约 950 次矢量线段/圆点光栅化缓存，平时 20fps 公转若每帧重放矢量指令，
-/// 会带来可观的 CPU 路径细分与 GPU 绘制提交开销。
-/// 这里把静态金线 + 星点按外环实际包围盒以 Retina 1:1 烘焙成一张 ui.Image，只在窗口缩放或拖拽高亮环切换时重烘，
-/// 平时每帧只执行 1 次贴图绘制；拖拽时的磁吸落点微光环仍以 3 个圆实时叠加绘制。
-class _CachedOrbitTracks extends StatefulWidget {
-  const _CachedOrbitTracks({required this.orbit, this.dragActive = false, this.highlightedTrackId, this.snapPoint});
-
-  final OrbitGeometry orbit;
-  final bool dragActive;
-  final int? highlightedTrackId;
-  final Offset? snapPoint;
-
-  @override
-  State<_CachedOrbitTracks> createState() => _CachedOrbitTracksState();
-}
-
-class _CachedOrbitTracksState extends State<_CachedOrbitTracks> {
-  final _cache = _OrbitTracksCache();
-
-  @override
-  void dispose() {
-    _cache.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _OrbitTracksPainter(
-        cache: _cache,
-        dpr: MediaQuery.devicePixelRatioOf(context),
-        orbit: widget.orbit,
-        dragActive: widget.dragActive,
-        highlightedTrackId: widget.highlightedTrackId,
-        snapPoint: widget.snapPoint,
-      ),
-    );
-  }
-}
-
-class _OrbitTracksCache {
-  ui.Image? image;
-  Rect bounds = Rect.zero;
-  Size _stageSize = Size.zero;
-  double _dpr = 0;
-  OrbitGeometry? _orbit;
-  bool _dragActive = false;
-  int? _highlightedTrackId;
-
-  ui.Image? ensure({
-    required Size stageSize,
-    required double dpr,
-    required OrbitGeometry orbit,
-    required bool dragActive,
-    required int? highlightedTrackId,
-  }) {
-    if (stageSize.isEmpty || dpr <= 0) return null;
-    final existing = image;
-    if (existing != null &&
-        _stageSize == stageSize &&
-        _dpr == dpr &&
-        _orbit == orbit &&
-        _dragActive == dragActive &&
-        _highlightedTrackId == highlightedTrackId) {
-      return existing;
-    }
-
-    // 按三条环的真实投影外接框紧致裁出烘焙区域（留足 12px 柔光边距），比整屏缓存省约 65% 显存与填充带宽。
-    var minX = double.infinity;
-    var minY = double.infinity;
-    var maxX = double.negativeInfinity;
-    var maxY = double.negativeInfinity;
-    for (final track in OrbitTrack.all) {
-      for (var i = 0; i < 64; i++) {
-        final p = OrbitPose.projectTrack(orbit, track, (i / 64) * math.pi * 2).position;
-        if (p.dx < minX) minX = p.dx;
-        if (p.dy < minY) minY = p.dy;
-        if (p.dx > maxX) maxX = p.dx;
-        if (p.dy > maxY) maxY = p.dy;
-      }
-    }
-    const pad = 12.0;
-    final left = (minX - pad).clamp(0.0, stageSize.width).floorToDouble();
-    final top = (minY - pad).clamp(0.0, stageSize.height).floorToDouble();
-    final right = (maxX + pad).clamp(left, stageSize.width).ceilToDouble();
-    final bottom = (maxY + pad).clamp(top, stageSize.height).ceilToDouble();
-    final rect = Rect.fromLTRB(left, top, right, bottom);
-    if (rect.isEmpty) return null;
-
-    final pw = (rect.width * dpr).ceil().clamp(1, 8192);
-    final ph = (rect.height * dpr).ceil().clamp(1, 8192);
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    canvas
-      ..scale(dpr, dpr)
-      ..translate(-rect.left, -rect.top);
-    _OrbitTracksPainter.paintTracks(canvas, orbit, dragActive: dragActive, highlightedTrackId: highlightedTrackId);
-    final picture = recorder.endRecording();
-    final next = picture.toImageSync(pw, ph);
-    picture.dispose();
-
-    existing?.dispose();
-    image = next;
-    bounds = Rect.fromLTWH(rect.left, rect.top, pw / dpr, ph / dpr);
-    _stageSize = stageSize;
-    _dpr = dpr;
-    _orbit = orbit;
-    _dragActive = dragActive;
-    _highlightedTrackId = highlightedTrackId;
-    return next;
-  }
-
-  void dispose() {
-    image?.dispose();
-    image = null;
-  }
-}
-
-/// 文艺复兴金箔细线 + 星点轨道（三条固定通用轨道，对应内环 3 / 中环 4 / 外环 7），和星球走完全相同的微倾纵深椭圆：
-/// 整层画在太阳与全部行星后面（球永远在线前面，不会被金线切过球脸）；金丝线本身仍按 3D 深度近实远淡、近粗远细。
-/// 当用户拖拽星球时，三条环整体微亮，进入磁吸区的目标环点亮暖金高光并在落点处绘制磁吸光环。
-class _OrbitTracksPainter extends CustomPainter {
-  const _OrbitTracksPainter({
-    required this.cache,
-    required this.dpr,
-    required this.orbit,
-    this.dragActive = false,
-    this.highlightedTrackId,
-    this.snapPoint,
-  });
-
-  final _OrbitTracksCache cache;
-  final double dpr;
-  final OrbitGeometry orbit;
-  final bool dragActive;
-  final int? highlightedTrackId;
-  final Offset? snapPoint;
-
-  static void paintTracks(Canvas canvas, OrbitGeometry orbit, {required bool dragActive, int? highlightedTrackId}) {
-    final haloPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    final linePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    final dotPaint = Paint()..style = PaintingStyle.fill;
-
-    for (var rIdx = 0; rIdx < OrbitTrack.all.length; rIdx++) {
-      final track = OrbitTrack.all[rIdx];
-      final b = orbit.radiusFor(track.frac);
-      final tier = 1.0 - rIdx * 0.09;
-      final isHit = highlightedTrackId == track.id;
-      final boost = isHit ? 1.95 : (dragActive ? 1.28 : 1.0);
-      final widthBoost = isHit ? 1.55 : (dragActive ? 1.12 : 1.0);
-
-      // 1. 连续闭合细金丝线（按深度分段调粗细与透明度：近处暖金清晰，远处收细变淡融进天色）
-      const segs = 128;
-      var prev = OrbitPose.projectTrack(orbit, track, 0);
-      for (var i = 1; i <= segs; i++) {
-        final ecc = (i / segs) * math.pi * 2;
-        final cur = OrbitPose.projectTrack(orbit, track, ecc);
-        final k = (prev.scale + cur.scale) * 0.5;
-        final haze = (prev.haze + cur.haze) * 0.5;
-        final near = ((k - 0.68) / 0.75).clamp(0.0, 1.0);
-        final depthVis = 0.45 + 0.55 * near;
-
-        // 外层极淡暖金柔光（保证在下方浅蓝/白云处依然能隐约看见金线；磁吸命中时柔光加宽）
-        haloPaint
-          ..strokeWidth = (isHit ? 5.2 : 2.6) * (0.65 + 0.35 * near)
-          ..color = (isHit ? const Color(0xFFFFD878) : const Color(0xFFD4A246)).withValues(
-            alpha: (0.16 * tier * depthVis * boost).clamp(0.0, 0.62),
-          );
-        canvas.drawLine(prev.position, cur.position, haloPaint);
-
-        // 内层纤细金箔线
-        linePaint
-          ..strokeWidth = (0.85 + 0.45 * near) * widthBoost
-          ..color = Color.lerp(
-            isHit ? const Color(0xFFFFF8DF) : const Color(0xFFFFEEBD),
-            const Color(0xFFE7CC8E),
-            isHit ? haze * 0.35 : haze,
-          )!.withValues(alpha: (0.36 * tier * depthVis * boost).clamp(0.0, 0.92));
-        canvas.drawLine(prev.position, cur.position, linePaint);
-
-        prev = cur;
-      }
-
-      // 2. 沿金线点缀细碎金点（近大亮、远小淡）
-      final dotSteps = (b * 0.16).round().clamp(28, 72);
-      final baseR = (rIdx == 0 ? 1.15 : 1.0) * (isHit ? 1.25 : 1.0);
-      for (var i = 0; i < dotSteps; i++) {
-        final ecc = (i / dotSteps) * math.pi * 2;
-        final pose = OrbitPose.projectTrack(orbit, track, ecc);
-        final k = pose.scale;
-        final near = ((k - 0.68) / 0.75).clamp(0.0, 1.0);
-        dotPaint.color = const Color(0xFFFFF1C6)
-            .withValues(alpha: (0.46 * tier * (0.42 + 0.58 * near) * boost).clamp(0.0, 0.95));
-        canvas.drawCircle(pose.position, baseR * k, dotPaint);
-      }
-    }
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final img = cache.ensure(
-      stageSize: size,
-      dpr: dpr,
-      orbit: orbit,
-      dragActive: dragActive,
-      highlightedTrackId: highlightedTrackId,
-    );
-    if (img != null) {
-      canvas.drawImageRect(
-        img,
-        Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
-        cache.bounds,
-        Paint()..filterQuality = FilterQuality.none,
-      );
-    }
-
-    // 3. 磁吸落点微光环（清楚标示松手吸附在轨道上的位置，仅拖拽吸附时实时画 3 个圆）
-    if (snapPoint != null) {
-      final p = snapPoint!;
-      canvas.drawCircle(
-        p,
-        16,
-        Paint()
-          ..style = PaintingStyle.fill
-          ..color = const Color(0x38FFE7A0),
-      );
-      canvas.drawCircle(
-        p,
-        11,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6
-          ..color = const Color(0xE0FFF4CC),
-      );
-      canvas.drawCircle(
-        p,
-        3.2,
-        Paint()
-          ..style = PaintingStyle.fill
-          ..color = const Color(0xFFFFFAF0),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_OrbitTracksPainter old) =>
-      old.cache != cache ||
-      old.dpr != dpr ||
-      old.orbit != orbit ||
-      old.dragActive != dragActive ||
-      old.highlightedTrackId != highlightedTrackId ||
-      old.snapPoint != snapPoint;
-}
-
-/// 拖拽星球时浮现在三条轨道右侧边缘的容量徽章（方案 2A：平时完全隐藏，拖动时淡入显示 `1/3`、`2/3`、`3/3` / `x/4` / `x/7`）。
-class _OrbitCapacityBadges extends StatelessWidget {
-  const _OrbitCapacityBadges({required this.orbit, required this.stageWidth, required this.layout, required this.drag});
-
-  final OrbitGeometry orbit;
-  final double stageWidth;
-  final OrbitLayout layout;
-  final _OrbitDragState? drag;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = drag != null;
-    final snappedId = (drag != null && drag!.snap.snapped) ? drag!.snap.track.id : null;
-    final previewLayout = drag?.preview?.layout;
-    final evictedCount = drag?.preview == null ? 0 : drag!.preview!.changes.where((c) => c.evicted).length;
-
-    return AnimatedOpacity(
-      duration: Motion.fast,
-      curve: Motion.curve,
-      opacity: active ? 1.0 : 0.0,
-      child: Stack(
-        children: [
-          for (final track in OrbitTrack.all)
-            () {
-              final anchor = OrbitPose.badgeAnchor(orbit, track);
-              final isTarget = snappedId == track.id;
-              final isOrigin = drag?.originTrackId == track.id;
-              final curCount = layout.countOf(track.id);
-              final nextCount = previewLayout?.countOf(track.id) ?? curCount;
-              final willReplace = isTarget && !isOrigin && curCount >= track.capacity && evictedCount > 0;
-              final willAdd = isTarget && !isOrigin && !willReplace && nextCount != curCount;
-
-              final countText = willAdd
-                  ? '$curCount/${track.capacity} → $nextCount/${track.capacity}'
-                  : '$curCount/${track.capacity}';
-              final tag = isTarget
-                  ? (isOrigin
-                        ? tr('当前')
-                        : willReplace
-                        ? tr('替换')
-                        : tr('吸附'))
-                  : null;
-
-              final left = (anchor.dx + 12).clamp(12.0, math.max(12.0, stageWidth - 138.0)).toDouble();
-              final top = anchor.dy - 14;
-              return Positioned(
-                key: ValueKey('orbit-badge-${track.id}'),
-                left: left,
-                top: top,
-                child: AnimatedScale(
-                  duration: Motion.fast,
-                  scale: isTarget ? 1.06 : 0.96,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: isTarget
-                          ? (willReplace ? const Color(0xCC5A3310) : const Color(0xCC24355E))
-                          : const Color(0x9E162242),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: isTarget
-                            ? (willReplace ? const Color(0xE6FFD17A) : const Color(0xEBFFEAB0))
-                            : const Color(0x5CEAD7A6),
-                        width: isTarget ? 1.15 : 0.75,
-                      ),
-                      boxShadow: const [BoxShadow(color: Color(0x45081228), blurRadius: 12, offset: Offset(0, 4))],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: isTarget
-                                ? (willReplace ? const Color(0xFFFFC75F) : const Color(0xFFFFEEB4))
-                                : const Color(0xB8F5DFAA),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${track.label} $countText',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: isTarget ? FontWeight.w600 : FontWeight.w500,
-                            fontFeatures: const [ui.FontFeature.tabularFigures()],
-                            color: isTarget ? const Color(0xFFFFFCF0) : const Color(0xE0F2E8CF),
-                            height: 1.1,
-                          ),
-                        ),
-                        if (tag != null) ...[
-                          const SizedBox(width: 5),
-                          Text(
-                            tag,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: willReplace ? const Color(0xFFFFD37C) : const Color(0xFFFFE7A6),
-                              height: 1.1,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }(),
-        ],
-      ),
-    );
-  }
-}
-
 /// 天穹底部通用的 Liquid Glass 胶囊外壳（与左上角待办和浮空大窗统一清透白玻璃体系）。
 class _SkyGlassCapsule extends StatelessWidget {
   const _SkyGlassCapsule({super.key, required this.onTap, required this.child, this.circle = false});
@@ -3806,9 +3423,6 @@ class _PanelBubble extends StatelessWidget {
     );
   }
 }
-
-/// 太阳的半径（逻辑像素）：直径 160。
-const _sunRadius = 80.0;
 
 /// 左下角：“我”（打开设置）和连接状态的胶囊。浮在天穹上用 Liquid Glass，嵌在工作台左栏里用轻量半透白底。
 class _Footer extends StatelessWidget {
