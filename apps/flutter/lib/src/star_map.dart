@@ -263,7 +263,11 @@ StarMap buildStarMap({
     final questions = pending.where((p) => p.isAgentQuestion && p.subjectAgentId == a.id).toList();
     final reasons = <Reason>[];
     for (final q in questions) {
-      reasons.add(Reason(tr('在问你：{text}', {'text': _short(q.question)}), 1.0, threadId: q.subjectThreadId));
+      reasons.add(
+        q.isActionApproval
+            ? Reason(tr('高危操作等你批准：{tool}', {'tool': q.subjectTool ?? ''}), 1.0, threadId: q.subjectThreadId)
+            : Reason(tr('在问你：{text}', {'text': _short(q.question)}), 1.0, threadId: q.subjectThreadId),
+      );
     }
     for (final t in mine) {
       final due = t.dueMs;
