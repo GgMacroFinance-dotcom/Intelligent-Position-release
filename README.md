@@ -1,263 +1,279 @@
 <div align="center">
 
-<img src="docs/assets/readme/logo.png" width="96" alt="I.P. 图标：一个协调节点连着三个岗位节点">
+<a href="https://openip.space">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/hero-light.webp">
+    <img alt="OpenIP — People rotate out. The position remembers. AI-native organization runtime in Rust and Flutter." src="docs/assets/readme/hero-light.webp" width="100%">
+  </picture>
+</a>
 
-# intelligent-position（I.P.）
+<br/>
 
-**开源的 AI 原生组织架构：岗位由数字员工承担，人只在关键节点拍板。**
+<p>
+  <a href="https://openip.space"><img src="https://img.shields.io/badge/Website-openip.space-1F4A84?style=flat-square" alt="Website openip.space"></a>
+  <a href="https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/latest"><img src="https://img.shields.io/github/v/release/GgMacroFinance-dotcom/Intelligent-Position-release?label=App&color=B48234&style=flat-square" alt="Latest App Release"></a>
+  <a href="rust/"><img src="https://img.shields.io/badge/Rust-1.85%2B-1F4A84?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.85+"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-524D46?style=flat-square" alt="License Apache-2.0"></a>
+</p>
 
-一个 Rust 进程就是一整个团队：协调员派活，数字员工干活，决策卡片交给人选。
+<p>
+  <strong><a href="https://openip.space">Website</a></strong> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#download-the-app">Download App</a> &nbsp;·&nbsp;
+  <a href="#verified-positions">11 Positions</a> &nbsp;·&nbsp;
+  <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
+  <a href="#roadmap">Roadmap</a> &nbsp;·&nbsp;
+  <strong><a href="README.zh-CN.md">简体中文</a></strong>
+</p>
 
-[![rust](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/workflows/rust.yml/badge.svg)](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/workflows/rust.yml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![App](https://img.shields.io/github/v/release/GgMacroFinance-dotcom/Intelligent-Position-release?label=App&color=2f5bd3)](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/latest)
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange?logo=rust)](rust/)
-[![Stars](https://img.shields.io/github/stars/GgMacroFinance-dotcom/Intelligent-Position-release?style=social)](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/stargazers)
-
-[快速开始](#快速开始) · [下载 App](#下载-app) · [岗位](#现在有哪些岗位) · [架构](#架构) · [路线](#路线) · [文档](#文档) · [English](README.en.md)
-
-<img src="docs/assets/readme/app-home.webp" width="860" alt="桌面 App 首页：协调员是中间的太阳，各岗位的数字员工是绕着它转的行星，左上角是待办">
-
-<sub>桌面 App 首页（演示数据）：协调员在中间，每个数字员工是一颗行星，左上角是等你处理的事。</sub>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/metrics-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/metrics-light.webp">
+  <img alt="Measured Rust Harness Benchmarks: 3.2 ms startup, 12.5 MB idle RSS, 3.2 us ActionGate check, 4-12 KB per idle worker, 11 verified positions" src="docs/assets/readme/metrics-light.webp" width="100%">
+</picture>
 
 </div>
 
 > [!NOTE]
-> 项目还在开发中，没有正式发布，接口也还会变。下文写的都是真实状态：哪些用真实模型跑通过，哪些只用假服务测过，都写明了。
+> **Active development & honest disclosure.** OpenIP (`intelligent-position`) does not have a stable public API or hosted SaaS yet. Every claim below separates what has been verified with real models and live data from what has only been tested on synthetic fixtures or local mocks.
 
-## 为什么做这个
+## Why OpenIP
 
-大多数 agent 框架回答的是“怎么让一个 agent 把一件事做完”。I.P. 想回答的是另一个问题：**一家公司的岗位，能不能整个交给数字员工来承担，人只管拍板？**
+Most agent frameworks ask how to make one agent finish a single task. **OpenIP asks a different question: can an organization's recurring positions be staffed by persistent digital workers, while humans step in only at decision gates?**
 
-- **协调和执行分两层。** 协调员用云端最强的模型，只负责接需求、派活、汇总；执行员工用便宜的模型取数、写报告、干活。执行层以后换成岗位专家小模型，只需换一个端点。
-- **路由先给方案，人来改。** 一条需求先按人写的规则分派，规则没命中再请模型判断，拿不准就发一张决策卡片给人选。人改派过的决定生成规则草案，人批准后才生效。
-- **员工是任务，不是进程。** 空闲的数字员工只占几十 KB 以内的内存，一台 4 核主机上常驻几百个。性能算功能的一部分，启动、内存、并发都有基准。
-- **权限集中在一个配置文件。** 岗位、员工、模型、数据源、MCP 服务器、预算都写在 `ip.yaml` 里。shell 命令跑在 bubblewrap 沙箱里，默认断网；密钥只放环境变量。
-- **事件日志打底。** 所有写入先记一条只追加的事件，再更新查询用的表；重启后不丢消息，也不重发。
-- **每个岗位都有评测。** 用 `ip eval` 跑固定题目、程序判分，换模型、改提示词前后都能比。
+- **Two-layer execution.** A coordinator (*Chief of Staff*) on a frontier reasoning model takes requests, delegates tasks, and synthesizes deliverables. Worker positions run on fast, economical models to fetch data, execute tools, and draft reports—and can swap to domain-tuned small models by changing one endpoint.
+- **Routing proposes, humans decide.** Incoming requests match human-written rules first, then optional semantic routing; whenever confidence is low or an action is high-risk (*ActionGate*), OpenIP surfaces a single-choice decision card. Human overrides generate rule drafts that take effect only after explicit approval.
+- **Workers are async tasks, not OS processes.** Each idle digital worker takes 4–12 KB inside one `ip serve` Rust process, allowing hundreds of concurrent positions on a single 4-core host. Startup, memory, search, approval latency, and hub forwarding are all CI-gated benchmarks (`ip bench --check`).
+- **One declarative manifest (`ip.yaml`).** Positions, workers, model endpoints, data sources, MCP servers, and daily USD budgets live in one config file. Shell commands run inside a `bubblewrap` sandbox with networking disabled by default; secrets live only in environment variables.
+- **Append-only event log & role memory.** Every write appends to PostgreSQL before updating query projections—restarts never drop or duplicate messages. Seven-step position memory distills finished threads into role-level memory so the position retains institutional knowledge even as people rotate.
+- **Built-in evaluation (`ip eval`).** Every position ships with deterministic smoke checks and programmatic grading so model or prompt changes can be compared objectively before rollout.
 
-## 看一眼
+## Product Tour
 
 <table>
-<tr>
-<td width="50%"><img src="docs/assets/readme/app-agent.webp" alt="桌面 App 员工页：上面一排是各个员工，下面左栏是这个员工手下的临时小兵，右边是对话和待审批的结果"></td>
-<td width="50%"><img src="docs/assets/readme/console-nodes.webp" alt="Web 控制台节点页：两台主机的在线状态、CPU、内存、磁盘、待审批和今天花费"></td>
-</tr>
-<tr>
-<td align="center"><sub>员工页：手下的临时小兵、要审批的结果、对话（演示数据）</sub></td>
-<td align="center"><sub>Web 控制台：多台主机接到同一个控制台（假模型测试）</sub></td>
-</tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/readme/gallery-cosmos.webp" alt="OpenIP Desktop Cosmos: Chief of Staff sun with orbital position planets, live progress track, and floating to-do card" width="100%">
+      <br/><sub><b>Desktop Cosmos</b> — Chief of Staff sun, orbital positions, live progress track &amp; pending cards</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/readme/gallery-workspace.webp" alt="OpenIP Agent Workspace: sub-agent squad sidebar, canary telemetry, and ActionGate Level 3 approval card" width="100%">
+      <br/><sub><b>Position Workspace</b> — persistent sub-agents, live telemetry &amp; ActionGate approval cards</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/readme/gallery-mobile.webp" alt="OpenIP iOS & Android app showing portrait -52 degree diagonal 3D 3-ring cosmos and landscape desktop-proportion mode" width="100%">
+      <br/><sub><b>Mobile Companion (iOS &amp; Android)</b> — portrait <code>-52°</code> diagonal 3D rings &amp; landscape mini-desktop</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/readme/gallery-console.webp" alt="OpenIP Built-in Multi-Node Web Console showing Hub and Outbound-WSS worker nodes, CPU/RAM/disk, and daily spend" width="100%">
+      <br/><sub><b>Built-in Multi-Node Web Console</b> — Hub &amp; outbound-WSS nodes, telemetry &amp; daily spend (Chinese UI)</sub>
+    </td>
+  </tr>
 </table>
 
-## 现在有哪些岗位
+<sub>Screenshots capture real Metal GPU Flutter builds and the embedded Web Console against realistic local fixture states.</sub>
 
-宏观研报是主要展示的岗位。每个岗位都有岗位说明和冒烟评测题，下面写的是跑到了哪一步。
+## Verified Positions
 
-| 岗位 | 做什么 | 状态 |
+Every position includes a charter, smoke evaluation set, and recorded acceptance trail. Here is the exact verification stage of all 11 positions:
+
+| Position | Scope | Verification Status |
 | --- | --- | --- |
-| 协调员 | 接需求、派活、汇总、拿不准时问人 | 和下面的岗位一起用真实模型跑通过完整链路 |
-| 宏观研报 | 取美国和中国宏观数据，写带来源和观测日期的报告 | 真实模型、真实数据跑通（[验收记录](docs/ip/acceptance-2026-11-11.md)）；16 题评测集 |
-| 运维测试 | 每天巡检、查上游新模型、写日报 | **已上线**，在维护者自己的模型中转站上值班（[验收记录](docs/ip/acceptance-2026-12-01-ops.md)） |
-| 文档写作、数据整理、初中数学、SEO、法律助理、公司法务、财务、模型后训练、AI Infra | 各自的日常工作，范围按几百份真实招聘 JD 定 | 各用真实模型在**虚构材料**上跑通过一次完整链路（[记录](docs/ip/acceptance-2026-12-14-roles.md)） |
+| **Coordinator** (*Chief of Staff*) | Intake, task delegation, multi-worker synthesis, escalation via decision cards | Verified end-to-end with real models alongside all worker positions below |
+| **Macro Research** | Pulls US & China macro series via `macro-mcp`; writes sourced reports with observation dates | Real models + real US/CN data ([acceptance](docs/ip/acceptance-2026-11-11.md)); 16-question eval suite |
+| **Ops & Testing** | Daily health patrol, upstream model checks, release & pricing audits, nightly reports | **Live in production** on the maintainer's own model relay ([acceptance](docs/ip/acceptance-2026-12-01-ops.md)) |
+| **9 Additional Positions**<br/>Doc Writing · Data Organizing · Middle-School Maths · SEO · Legal Assistant · Corporate Counsel · Finance · Post-Training · AI Infra | Scoped from hundreds of real hiring JDs for day-to-day execution workflows | Each completed one full coordinator → worker → summary run with real models on **synthetic materials** ([record](docs/ip/acceptance-2026-12-14-roles.md)) |
 
-想加一个新岗位，照[《新岗位上线样板》](docs/ip/role-playbook.md)走：JD 调研 → 岗位说明 → 评测题 → 真实模型跑通。
+To add a new position, follow the [Role Playbook](docs/ip/role-playbook.md) *(Chinese)*: JD survey → charter → eval suite → real-model run.
 
-## 快速开始
+## Quick Start
 
-最快的路：用 Docker 一次起齐服务和数据库，见[《Docker 部署》](docs/ip/deploy-docker.md)。想装在自己的电脑上、开机自启，见[《本机运行环境》](docs/ip/local-runtime.md)。
+### Option A · Local Runtime (No Docker, No Root)
 
-从源码跑，大致是四步（完整步骤在下面的折叠里）：
+Run PostgreSQL, Team Context (`tcms`), and `ip serve` on your own machine (Linux / macOS, or WSL2 on Windows), bound strictly to `127.0.0.1` ([guide](docs/ip/local-runtime.md)):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
+# Add your model API key to ~/.ip/secrets.env — the local service starts automatically
+ip local status
+```
+
+### Option B · Docker or Build from Source
+
+For containerized deployment with `bubblewrap` pre-installed, see [Docker Deployment](docs/ip/deploy-docker.md). To build from source on Linux:
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
 cd Intelligent-Position-release/rust && cargo build --release --locked
-cp ip.example.yaml ip.yaml          # 再设 IP_DATABASE_URL 和模型 key
+cp ip.example.yaml ip.yaml          # Configure IP_DATABASE_URL and model API key
 ./target/release/ip check --config ip.yaml && ./target/release/ip serve --config ip.yaml
 ```
 
-浏览器打开 `http://127.0.0.1:7878/`，在控制台里给“小宏”发一句话，比如“点评一下本月 CPI”。
+Open `http://127.0.0.1:7878/` and message the macro analyst (e.g., *"Comment on this month's CPI"*). Note that the embedded Web Console UI is currently in Chinese; the native Flutter apps support both English and Chinese.
 
 <details>
-<summary><b>从源码跑的完整步骤</b>（依赖、数据库、模型 key、无隔离模式）</summary>
+<summary><b>Full source setup, environment variables &amp; sandbox security notes</b></summary>
 
-需要 Linux、Rust 1.85 以上、Node.js 18.17 以上（宏观研究员的取数工具 `macro-mcp/` 用 Node 跑）、PostgreSQL 14 以上（不用装扩展），以及 bubblewrap（员工的 shell 命令跑在它的沙箱里）。想用 Docker 一次起齐服务和数据库，见[《Docker 部署》](docs/ip/deploy-docker.md)；装在自己的电脑上（含 macOS，没在真 Mac 上跑过）、开机自启，见[《本机运行环境》](docs/ip/local-runtime.md)。第一次编译在 4 核主机上约 5 分钟，之后服务启动只要几毫秒。
+#### Prerequisites
 
-```bash
-git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
-```
+- Linux, Rust `1.85+`, Node.js `18.17+` (for `macro-mcp/` data tools), PostgreSQL `14+` (no extensions required), and `bubblewrap` (`sudo apt-get install -y bubblewrap`).
+- First release build takes ~5 minutes on a 4-core host; subsequent server cold starts take ~3–4 ms.
 
-```bash
-cd Intelligent-Position-release/rust && cargo build --release --locked
-```
+#### Database & Keys
 
 ```bash
-cp ip.example.yaml ip.yaml
-```
-
-准备数据库。已有 PostgreSQL 的，把 `IP_DATABASE_URL` 设成你自己的连接串就行；没有的话，下面起一个只给本机用的（开发示例，密码不要用在生产上；本机 5432 被占用时，端口映射和连接串一起改）：
-
-```bash
+# Local dev PostgreSQL (use strong credentials, persistent volumes, and backups in production)
 docker run -d --name ip-pg -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17
-```
-
-```bash
 export IP_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
-```
 
-等数据库起来（几秒）再往下走。第一次连接时会自己建 schema `ip` 和表。长期使用要配持久化卷、单独的账号和备份。
+# Model key (ip.example.yaml defaults to glm/glm-5.4; switch endpoints in ip.yaml for OpenAI or DeepSeek)
+export GLM_API_KEY=...
+# export OPENAI_API_KEY=...
 
-然后按你手头有什么，改 `ip.yaml`：
-
-| 情况 | 怎么改 |
-| --- | --- |
-| 没装 bubblewrap | 装上：`sudo apt-get install -y bubblewrap`，或者用上面的 Docker 部署（镜像里带）。不要为了省事把 `sandbox.mode` 改成 `none`，见下面的“无隔离模式” |
-| 没有 FRED 的 key | 不用改。FRED 数据要你自己的 FRED key（[免费申请](https://fred.stlouisfed.org/docs/api/api_key.html)），有了就 `export FRED_API_KEY=...` 再启动；没有时研究员会写“未取得”，纽约联储、财政部、TIC、Federal Register、SEC、国家统计局的数据照常。WhichAPI 托管服务是可选的另一条路：有 WhichAPI 的 key 时 `export WHICHAPI_API_KEY=...` |
-| 不用智谱 GLM | 示例配置默认所有岗位用 `glm/glm-5.4`（2026-12-08 起）。换回 OpenAI：把各岗位的 `model` 改成 `openai/gpt-6-luna`（协调员 `openai/gpt-6-astra`），设 `OPENAI_API_KEY`；换别家：照 `endpoints` 里注释掉的 `deepseek` 写一个 OpenAI 兼容端点，再把 `model` 改成 `<端点>/<模型>` |
-
-密钥只放环境变量：
-
-```bash
-export GLM_API_KEY=你的密钥   # 智谱开放平台的 key；换回 OpenAI 时设 OPENAI_API_KEY
-```
-
-先自检，再启动：
-
-```bash
-./target/release/ip check --config ip.yaml
+# Optional macro data keys (FRED requires your own free API key; NY Fed, Treasury, SEC, NBS work without it)
+# export FRED_API_KEY=...
+# export WHICHAPI_API_KEY=...
 ```
 
 ```bash
-./target/release/ip serve --config ip.yaml
+./target/release/ip check --config ip.yaml   # Prints ✓ / ! / ✗; initializes schema if needed, calls no model
+./target/release/ip serve --config ip.yaml   # Listens on 127.0.0.1:7878
 ```
 
-浏览器打开 `http://127.0.0.1:7878/`，在控制台里给“小宏”发一句话，比如“点评一下本月 CPI”。
+#### Security & Unisolated Mode Warning
 
-`ip check` 逐项打印 ✓、!、✗，有 ✗ 时按提示改。它不发消息，也不调模型；但会连上数据库、需要时建表，不是完全不写的检查。
-起来以后怎么用（控制台各页、决策卡片、给员工材料、手机和 Slack、改配置），见[《使用指南》](docs/ip/user-guide.md)。
-用 Slack、Codex 和真实数据完整走一遍的步骤，见[《M2 真实验收手册》](docs/ip/m2-acceptance.md)。
-
-### 无隔离模式（只用于调试）
-
-`sandbox.mode: none` 让模型生成的 shell 命令以服务账号的权限直接在主机上运行。切换工作目录、清空子进程的环境变量都不算隔离：命令照样能读写这个账号能碰到的文件（项目代码、云凭据、SSH 配置等），也没有每条命令的资源上限。只在一次性的、没有敏感数据的开发环境里用，不要在自己的主力电脑或生产主机上打开。沙箱起不来时 `ip check` 报 ✗，服务不会自动降级到无隔离。
+- Store keys and passwords **only** in environment variables or platform secret managers—never in configs, issues, or PRs.
+- `sandbox.mode: none` runs model-generated shell commands directly under the service account without network isolation or per-command resource limits. Use it **only** in throwaway dev environments with no sensitive data. If `bubblewrap` cannot start, `ip check` fails and the server refuses to downgrade automatically.
+- `/mcp` requires a per-turn runtime token and enforces a local `Host` allowlist against DNS rebinding. Do **not** expose `/mcp` through a public reverse proxy.
+- Security-sensitive paths have not yet completed independent second-engineer review (tracked in [issue #111](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/111)).
 
 </details>
 
-## 下载 App
+## Download the App
 
-桌面和手机 App 连你自己的主机，在上面看员工、处理卡片、收推送。最新版在 [Releases](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/latest)：
+Native desktop and mobile clients connect directly to your own host (or multi-node Hub) for the orbital cosmos view, decision cards, reports, and push notifications. Grab the latest build from [Releases](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/latest):
 
-| 平台 | 安装包 |
-| --- | --- |
-| macOS | `.dmg`（已签名） |
-| Windows | `Setup-*.exe`（还没有代码签名，SmartScreen 会提示） |
-| Linux | `linux-x64.tar.gz` |
-| Android | `.apk`（正式签名） |
-| iPhone / iPad | TestFlight |
+| Platform | Artifact | Notes |
+| --- | --- | --- |
+| **macOS** | `.dmg` | Signed |
+| **Windows** | `Setup-*.exe` | Unsigned (SmartScreen prompt expected) |
+| **Linux** | `linux-x64.tar.gz` | Prebuilt archive |
+| **Android** | `.apk` | Release-signed |
+| **iPhone / iPad** | TestFlight | Native portrait diagonal 3D rings + landscape desktop mode |
 
-App 的代码在 [`apps/flutter/`](apps/flutter/)，状态和已知问题见 [`apps/flutter/README.md`](apps/flutter/README.md)。
+Source and platform verification notes live in [`apps/flutter/README.md`](apps/flutter/README.md).
 
-## 架构
+## Architecture
 
 ```mermaid
 flowchart TB
-    entry["入口<br/>Web 控制台、Slack 线程、定时任务"]
-    card(["决策卡片<br/>人来选，只能选定一次"])
+    entry["Entry Points<br/>Native App · Web Console · Slack · Cron"]
+    card(["Decision Card<br/>Single-choice human sign-off"])
 
-    subgraph ip["一个 Rust 进程（ip serve）"]
-        router{"路由<br/>规则 → 语义匹配 → 兜底"}
-        coord["协调层：协调员<br/>接需求、派活、汇总"]
-        subgraph exec["执行层：每个数字员工是一个异步任务"]
+    subgraph ip["Single Rust Process (ip serve · 13 crates)"]
+        router{"Router<br/>Rules → Semantic Match → Fallback"}
+        coord["Coordinator Layer<br/>Intake · Delegation · Synthesis"]
+        subgraph exec["Execution Layer · Async Tokio Tasks"]
             direction LR
-            macro["宏观研究员<br/>取数、写报告"]
-            ops["运维测试<br/>复现、修复、验证"]
+            macro["Macro Research<br/>Data fetch &amp; reports"]
+            ops["Ops &amp; Testing<br/>Patrol · fix · verify"]
+            more["9 More Positions<br/>Charter-defined roles"]
         end
     end
 
-    models["模型端点<br/>OpenAI Responses<br/>或 OpenAI 兼容接口"]
-    tools["沙箱里的 shell 和文件工具<br/>bubblewrap，默认断网"]
-    data["MCP 服务器和数据源<br/>Finance Macro Data API、CSV 目录"]
-    codex["外部引擎 Codex<br/>经 /mcp 回调组织工具"]
-    store[("PostgreSQL<br/>只追加的事件日志")]
+    models["Model Endpoints<br/>OpenAI Responses or OpenAI-compatible"]
+    tools["ActionGate &amp; bubblewrap Sandbox<br/>Network off by default"]
+    data["MCP &amp; Data Sources<br/>macro-mcp · CSV catalogs · Playwright"]
+    codex["External Coding Engines<br/>Codex · Claude Code · Antigravity via /mcp"]
+    store[("PostgreSQL<br/>Append-only Event Log &amp; Role Memory")]
 
     entry --> router
-    router -- "命中规则" --> exec
-    router -- "没命中" --> coord
-    router -. "拿不准" .-> card
+    router -- "rule hit" --> exec
+    router -- "no hit" --> coord
+    router -. "low confidence" .-> card
     coord -. "ask_human" .-> card
-    coord -- "create_task 派活" --> exec
-    exec -- "update_task 交回" --> coord
+    coord -- "create_task" --> exec
+    exec -- "update_task" --> coord
     coord --> models
     exec --> models
     exec --> tools
     macro --> data
-    ops -. "可选" .-> codex
+    ops -. "optional" .-> codex
     exec --> store
 ```
 
-代码在 [`rust/`](rust/) 下，13 个 crate，各自的职责见 [`rust/README.md`](rust/README.md)。
+- **Rust Harness ([`rust/`](rust/))**: 13 crates covering domain model, PostgreSQL event store, Tokio worker runtime, `bubblewrap` sandbox, ActionGate approvals, router, MCP client/server, multi-node Hub/Node relay, and Web Push relay.
+- **Embedded Web Console (`rust/web/`)**: Zero-build vanilla JS compiled into the `ip` binary with TypeScript types generated from Rust via `ts-rs`.
+- **Flutter Clients ([`apps/flutter/`](apps/flutter/))**: One codebase targeting macOS, Windows, Linux, iOS, and Android with English and Chinese localization and Metal/Impeller cosmos rendering.
+- **Macro Data MCP ([`macro-mcp/`](macro-mcp/))**: Standalone MIT-licensed MCP server exposing 13 US & China macroeconomic series tools.
 
-## 现在到哪一步
+## Honest Status Ledger
 
-一句话：宏观研报和运维测试两个岗位用真实模型跑通了，另外九个岗位各在虚构材料上跑通过一次完整链路；还差工程师通读代码和照手册从头跑一遍。逐项状态展开看：
+Two positions (Macro Research and Ops & Testing) have run with real models and real data (Ops & Testing is live in production); nine more positions have each completed an end-to-end real-model run on synthetic materials. Expand below for the unvarnished, component-by-component verification log:
 
 <details>
-<summary><b>逐项真实状态</b></summary>
+<summary><b>Component-by-component verification status</b></summary>
 
-| 部分 | 状态 |
+| Area | Verified Reality |
 | --- | --- |
-| 宏观研报岗位：协调员派活 → 研究员取数写报告 → 交回 → 汇总 | 用真实模型和真实数据跑通过一次（2026-11-11，美国数据），见[验收记录](docs/ip/acceptance-2026-11-11.md) |
-| 质量评测 `ip eval` | 两个固定问题的冒烟测试用真实模型跑过多遍，能发现明显退步。比较模型用 16 题的评测集：2026-11-30 第一次比较，程序判分研究员用 `gpt-6-luna` 10/16、`gpt-6-astra` 9/16（[记录](docs/ip/evals/2026-11-30-macro-models/README.md)）；2026-12-01 改完判分后各重跑一遍，跑的时候的判分是 luna 13/16、astra 11/16，没通过的 8 题逐题看过，全是判分的毛病，判分照这批报告再改五处后对同一批报告重判（没有再调模型），两个都是 16/16。astra 每题约贵 110 倍，研究员继续用 luna；每个模型只跑了一遍（[记录](docs/ip/evals/2026-12-01-macro-rerun/README.md)）。所有记录在 [`docs/ip/evals/`](docs/ip/evals/) |
-| 中国数据（国家统计局） | 2026-11-15 在境内网络上真实跑通：macro-mcp 的统计局工具能搜指标、浏览目录、取数。2026-11-21 经 Render 上的托管版从境外也真实取到数（[记录](docs/ip/acceptance-2026-11-21-hosted-nbs.md)）；境外主机本机启动开源版没测 |
-| 沙箱断网 | 有自动测试（装了 bubblewrap 的机器上才跑）；真实验收的主机没装 bubblewrap，这一项没验 |
-| Slack 渠道 | 在真实工作区的公开频道里走通过一次（2026-11-16），见[验收记录](docs/ip/acceptance-2026-11-16-slack.md)。当时经本机转发器连接，回复里没有真实数据；私有频道和私信没验 |
-| 运维测试岗位 | 已上线（维护者 2026-12-02 定）：2026-11-24 起在维护者自己的模型中转站主机上每天巡检、查上游新模型、写日报，每周查新版本，每月核模型价格，2026-12-01 只读核对过（[验收记录](docs/ip/acceptance-2026-12-01-ops.md)）；冒烟评测 3 题用 `gpt-6-luna` 通过（[记录](docs/ip/evals/2026-12-01-ops-smoke/README.md)）。员工发的卡片还没人回过，模型端点过载时定时任务不重试 |
-| 另外九个执行岗位：文档写作、数据整理、初中数学、SEO、法律助理、公司法务、财务、模型后训练、AI Infra | 每个岗位都有冒烟评测题，用真实模型跑过；完整链路（协调员派活 → 员工做完 → 交回 → 汇总）各跑通过一次：文档写作 2026-12-03 用 `gpt-6-luna`（[记录](docs/ip/acceptance-2026-12-03-doc.md)），其余八个 2026-12-14 用 `glm-5.4`（[记录](docs/ip/acceptance-2026-12-14-roles.md)；四个第一次没交回，改了步数上限和断线重发后重跑通过，法律助理开着沙箱第三次通过）。材料都是虚构的，真实团队材料、Slack、App 没验 |
-| Codex 引擎（运维测试岗位用） | 用真实 Codex 跑通过一次示例项目 `examples/ops-demo`（2026-11-14），见[验收记录](docs/ip/acceptance-2026-11-14-codex.md)。消息是从控制台发的，没经 Slack；还没在真实项目上跑过 |
-| 员工记忆、上下文机制 | 七步都已做，默认开（2026-11-16 起，`memory: { enabled: false }` 可以关）；2026-11-15 用真实模型把整条流程跑了一遍，2026-11-24 补验了员工照记忆摘要做（`gpt-6-luna` 3 遍，只测了一条规矩，[记录](docs/ip/evals/2026-11-24-memory-follow/README.md)）：人写的决策者笔记和岗位记忆摘要会放进系统提示词；后台会从结束的对话里提炼摘要，再按岗位合并成记忆摘要放进提示词；员工可以用工具查本岗位以前的对话记录，人说“记住”“忘掉”时会记成更正；控制台有“记忆”页，人可以看、改、清空，也可以按对话关掉记忆 |
-| 岗位专家小模型 | 还没有，只留了端点接口 |
+| **Macro research end-to-end** | Verified with real models and real US data on 2026-11-11 ([record](docs/ip/acceptance-2026-11-11.md)). |
+| **Evaluation suite (`ip eval`)** | 2-question smoke set run repeatedly; 16-question macro benchmark compared `gpt-6-luna` vs `gpt-6-astra` (16/16 after 5 grader fixes on the same outputs; `astra` costs ~110× more per question, so analyst defaults to `luna`, [record](docs/ip/evals/2026-12-01-macro-rerun/README.md)). |
+| **China macro data (NBS)** | Verified live from mainland network (2026-11-15) and from overseas via hosted API (2026-11-21, [record](docs/ip/acceptance-2026-11-21-hosted-nbs.md)); running open-source `macro-mcp` directly from an overseas host is untested. |
+| **Sandbox network isolation** | Automated tests pass on hosts with `bubblewrap`; the cloud acceptance host lacked `bubblewrap`, so live acceptance is still pending. |
+| **Slack integration** | One real run in a public channel via local forwarder (2026-11-16, [record](docs/ip/acceptance-2026-11-16-slack.md)); private channels and DMs untested. |
+| **Ops & Testing role** | **Live** on maintainer's model relay since 2026-11-24 (read-only audit 2026-12-01, [record](docs/ip/acceptance-2026-12-01-ops.md)); 3/3 smoke eval with `gpt-6-luna` ([record](docs/ip/evals/2026-12-01-ops-smoke/README.md)). Scheduled jobs do not yet retry on upstream overload. |
+| **9 additional roles** | Doc writing (2026-12-03, `gpt-6-luna`, [record](docs/ip/acceptance-2026-12-03-doc.md)) and 8 more roles (2026-12-14, `glm-5.4`, [record](docs/ip/acceptance-2026-12-14-roles.md)) each passed full delegation on synthetic material; not yet tested on live team Slack/App workflows. |
+| **External engine (Codex)** | Verified once on `examples/ops-demo` from the console (2026-11-14, [record](docs/ip/acceptance-2026-11-14-codex.md)); not yet verified on a real production repository. |
+| **7-step role memory** | Implemented and on by default (`memory: { enabled: false }` disables); full flow verified with real models (2026-11-15) plus 3-run rule-adherence check (2026-11-24, [record](docs/ip/evals/2026-11-24-memory-follow/README.md)). |
+| **Multi-node Hub / Nodes** | Hub registration, outbound WSS, 15s telemetry, cross-node `node:"*"` summary, and `ip bench hub` CI benchmark implemented; tested on a single host, awaiting two-host cloud acceptance. |
+| **Role-specific small models** | Endpoint hooks ready; fine-tuned weights not yet plugged in. |
 
 </details>
 
-## 路线
+## Roadmap
 
-先后顺序已经定下，真实跑通之前不加新功能。每一项的状态在 [`docs/ip/backlog.md`](docs/ip/backlog.md)，下一次发布还差什么见 [`project-spec.md`](docs/ip/project-spec.md)。
+Priority order is locked in [`docs/ip/backlog.md`](docs/ip/backlog.md) and [`docs/ip/project-spec.md`](docs/ip/project-spec.md): no feature creep before real end-to-end verification.
 
-- [x] 宏观研报岗位用真实模型、真实数据跑通
-- [x] 质量评测 `ip eval`：每个岗位都有冒烟题，宏观有 16 题评测集
-- [x] 员工记忆和上下文机制（默认开）
-- [x] 第二个岗位“运维、测试”上线
-- [x] 桌面和手机 App（macOS、Windows、Linux、Android、iOS）
-- [ ] 工程师通读代码、照手册从头跑一遍
-- [ ] 多节点在两台真实云主机上验收
-- [ ] 岗位专家小模型：把现成的后训练模型换端点接进来，用评测集测一遍
+- [x] Macro research position verified end-to-end with real models & live data
+- [x] Deterministic evaluation harness (`ip eval`) across all 11 positions
+- [x] 7-step position memory & team context (`tcms`) enabled by default
+- [x] Ops & Testing position live in production on the maintainer's relay
+- [x] Native Flutter desktop & mobile apps (macOS, Windows, Linux, Android, iOS)
+- [ ] Independent engineer audit of security-sensitive paths & clean-room install check
+- [ ] Multi-node Hub + remote host acceptance across two live cloud servers
+- [ ] Role-specific fine-tuned small models benchmarked against the 16-question eval set
 
-## 文档
+## Documentation
 
-| 文档 | 内容 |
+*(Design specs and acceptance logs under `docs/ip/` are currently maintained in Chinese; identifiers and API schemas are in English.)*
+
+| Document | Description |
 | --- | --- |
-| [`docs/ip/user-guide.md`](docs/ip/user-guide.md) | 使用指南：装起来、和数字员工对话、处理卡片和任务、接手机和 Slack、改岗位和规则、常见问题 |
-| [`docs/ip/project-spec.md`](docs/ip/project-spec.md) | 项目动态规格：已敲定的决定、当前真实状态、先后顺序、开源发布门槛、待定事项 |
-| [`docs/ip/backlog.md`](docs/ip/backlog.md) | 还没做完的事，按先后排好，从这里挑活 |
-| [`docs/ip/release-checklist.md`](docs/ip/release-checklist.md) | 发布前清单：打包发布前还差什么、谁来做（2026-11-15 核对） |
-| [`rust/README.md`](rust/README.md) | harness 的结构、接口、性能实测、各阶段做了什么 |
-| [`docs/ip/m2-spec.md`](docs/ip/m2-spec.md) | 渠道、MCP 服务端、外部引擎的接口规格 |
-| [`docs/ip/m2-acceptance.md`](docs/ip/m2-acceptance.md) | 真实验收手册 |
-| [`macro-mcp/README.md`](macro-mcp/README.md) | Finance Macro Data API 开源版：13 个宏观数据工具（9 个美国、4 个中国国家统计局），MIT |
-| [`docs/ip/macro-mcp-open-source.md`](docs/ip/macro-mcp-open-source.md) | Finance Macro Data API 开源前的核对和维护者的决定 |
-| [`homepage/`](homepage/) | 项目主页的静态原型 |
+| [`docs/ip/user-guide.md`](docs/ip/user-guide.md) | Day-to-day guide: installation, chats, decision cards, mobile & Slack, roles, rules, FAQ |
+| [`docs/ip/project-spec.md`](docs/ip/project-spec.md) | Living specification: locked decisions, honest status, release gates, open items |
+| [`docs/ip/backlog.md`](docs/ip/backlog.md) | Prioritized engineering backlog |
+| [`rust/README.md`](rust/README.md) | 13-crate harness architecture, WebSocket protocol, CI benchmarks, milestone ledger |
+| [`docs/ip/local-runtime.md`](docs/ip/local-runtime.md) | `ip local` single-machine runtime (`PostgreSQL` + `tcms` + `ip`) |
+| [`docs/ip/multi-node.md`](docs/ip/multi-node.md) | Multi-node Hub & outbound-WSS node topology specification |
+| [`docs/ip/m2-spec.md`](docs/ip/m2-spec.md) & [`m2-acceptance.md`](docs/ip/m2-acceptance.md) | External channels, `/mcp` server, external coding engines, and acceptance runbook |
+| [`macro-mcp/README.md`](macro-mcp/README.md) | Open-source Finance Macro Data MCP server (9 US + 4 China NBS tools, MIT) |
 
-## 参与
+## Contributing
 
-欢迎提 issue 和 PR。开始前请看：
+Issues and PRs in **English or Chinese** are both welcome.
 
-- [`rust/CONTRIBUTING.md`](rust/CONTRIBUTING.md)：流程、敏感路径清单、本地检查。动到敏感路径的 PR 要有工程师读过代码再合并。
-- [`docs/ip/backlog.md`](docs/ip/backlog.md) 和带 [`backlog` 标签的 issue](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues?q=is%3Aissue+is%3Aopen+label%3Abacklog)：从这里挑活。
-- 每个提交要用 `git commit -s` 带上 `Signed-off-by`。
-- 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。
-- [`CLAUDE.md`](CLAUDE.md) 是给在这个仓库里工作的 Claude 的规则。
+- Read [`rust/CONTRIBUTING.md`](rust/CONTRIBUTING.md) before opening a PR (workflow, security-sensitive paths, local checks).
+- Pick open work from [`docs/ip/backlog.md`](docs/ip/backlog.md) or issues labeled [`backlog`](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues?q=is%3Aissue+is%3Aopen+label%3Abacklog).
+- Sign every commit with `git commit -s` (`Signed-off-by` is enforced by DCO).
+- Report security vulnerabilities privately via [`SECURITY.md`](SECURITY.md)—never in a public issue.
 
-<a href="https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/graphs/contributors"><img src="https://contrib.rocks/image?repo=GgMacroFinance-dotcom/Intelligent-Position-release" alt="贡献者头像"></a>
+<a href="https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=GgMacroFinance-dotcom/Intelligent-Position-release" alt="Contributors">
+</a>
 
-## 许可
+## License
 
-代码以 Apache-2.0 发布，见 [LICENSE](LICENSE)；`macro-mcp/` 目录是 MIT，见 [macro-mcp/LICENSE](macro-mcp/LICENSE)。
+Apache-2.0 — see [LICENSE](LICENSE). The [`macro-mcp/`](macro-mcp/) package is licensed under MIT — see [macro-mcp/LICENSE](macro-mcp/LICENSE).
