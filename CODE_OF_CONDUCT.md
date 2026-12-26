@@ -1,19 +1,59 @@
-# 行为准则
+# Code of Conduct
+
+This project adopts the [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/). Below is a concise summary; the linked specification is authoritative.
+
+## Our Pledge
+
+Everyone is entitled to a harassment-free experience in this community regardless of age, body size, disability, ethnicity, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, religion, or sexual identity and orientation.
+
+## Expected Behavior
+
+- Be welcoming, respectful, and considerate of differing viewpoints and experiences.
+- Give and gracefully accept constructive feedback.
+- Own mistakes, apologize when appropriate, and learn from them.
+- Act in the best interest of the overall community, not just yourself.
+
+## Unacceptable Behavior
+
+- Sexualized language or imagery, and unwelcome sexual attention or advances of any kind.
+- Trolling, insulting or derogatory comments, and personal or political attacks.
+- Public or private harassment.
+- Publishing others' private information (such as physical or email addresses) without explicit permission.
+- Any other conduct that could reasonably be considered inappropriate in a professional setting.
+
+## Scope
+
+This Code of Conduct applies across all project spaces—including repository issues, pull requests, discussions, and any other forum representing the project.
+
+## Reporting
+
+If you experience or witness unacceptable behavior, report it privately through GitHub: open the **Security** tab of this repository, click **Report a vulnerability**, and prefix the title with `Code of Conduct:`. Reports are visible only to you and the maintainers, will be handled confidentially, and will be acknowledged within **7 days**.
+
+## Enforcement
+
+Maintainers may remove, edit, or reject comments, commits, issues, and other contributions that violate this Code of Conduct, and may temporarily or permanently ban contributors when necessary. Escalation tiers (Correction, Warning, Temporary Ban, Permanent Ban) follow the Contributor Covenant 2.1 enforcement guidelines.
+
+---
+
+<details>
+<summary><b>中文版（行为准则）</b></summary>
+
+### 行为准则
 
 本项目采用 [Contributor Covenant 2.1](https://www.contributor-covenant.org/zh-cn/version/2/1/code_of_conduct/)。下面是要点，完整条文以链接里的为准。
 
-## 我们的承诺
+#### 我们的承诺
 
 不论年龄、体型、残障、族裔、性别认同与表达、经验水平、教育程度、社会经济地位、国籍、外貌、种族、宗教或性取向，每个人在这里都应该不受骚扰地参与。
 
-## 希望看到的
+#### 希望看到的
 
 - 对人友善，尊重不同的看法和经历。
 - 给出和接受有建设性的批评。
 - 自己错了就承认，并从中学习。
 - 以对整个社区最好的方式做事，而不只是对自己。
 
-## 不能接受的
+#### 不能接受的
 
 - 带性意味的言语或图像，以及任何形式的性骚扰。
 - 挑衅、侮辱、贬损的评论，人身攻击或政治攻击。
@@ -21,14 +61,16 @@
 - 未经明确同意，公开他人的住址、邮箱等私人信息。
 - 其他在职业场合明显不合适的行为。
 
-## 适用范围
+#### 适用范围
 
 适用于这个项目的所有空间：仓库里的 issue、PR、讨论区，以及以项目名义活动的其他场合。
 
-## 举报
+#### 举报
 
 遇到或看到不能接受的行为，请用 GitHub 的私下报告联系维护者：在仓库页面点 Security，再点 Report a vulnerability，标题开头写“行为准则”。报告只有你和维护者看得到。举报内容会保密处理，维护者会在 7 天内确认收到。
 
-## 处理
+#### 处理
 
 维护者有权删除、编辑或拒绝不符合本准则的评论、提交、issue 和其他贡献，必要时暂时或永久禁止参与。处理的分级（纠正、警告、临时禁止、永久禁止）按 Contributor Covenant 2.1 的执行指南。
+
+</details>
