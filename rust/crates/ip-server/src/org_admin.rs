@@ -365,8 +365,19 @@ pub async fn create_role(app: &App, role: Role) -> Result<Role, String> {
 pub async fn update_role(app: &App, role: Role) -> Result<Role, String> {
     let id = role.id.clone();
     change(app, |_base, current, overlay| {
-        if !current.roles.iter().any(|r| r.id == role.id) {
+        let mut role = role;
+        let Some(stored) = current.roles.iter().find(|r| r.id == role.id) else {
             return Err(format!("找不到岗位 {}", role.id));
+        };
+        // 控制台把看到的整个岗位改完发回来，里面没动过的模型和预算可能是默认模型顶替过的。
+        if let Some(shown) = shown(current).roles.iter().find(|r| r.id == role.id) {
+            keep_stored(&mut role.model.default, &shown.model.default, &stored.model.default);
+            keep_stored(&mut role.model.escalate, &shown.model.escalate, &stored.model.escalate);
+            keep_stored(
+                &mut role.budget_per_day_usd,
+                &shown.budget_per_day_usd,
+                &stored.budget_per_day_usd,
+            );
         }
         overlay.roles.retain(|r| r.id != role.id);
         overlay.roles.push(role);
@@ -469,11 +480,17 @@ pub async fn update_agent(app: &App, id: &AgentId, patch: AgentPatch) -> Result<
             (&mut next.specialty, patch.specialty),
             (&mut next.charm_style, patch.charm_style),
             (&mut next.charm_tone, patch.charm_tone),
-            (&mut next.model, patch.model),
         ] {
             if value.is_some() {
                 *field = non_empty(value);
             }
+        }
+        if patch.model.is_some() {
+            let mut model = non_empty(patch.model);
+            if let Some(shown) = shown(current).agents.iter().find(|a| a.id == id.as_str()) {
+                keep_stored(&mut model, &shown.model, &next.model);
+            }
+            next.model = model;
         }
         overlay.agents.retain(|a| a.id != id.as_str());
         overlay.agents.push(next);
@@ -650,8 +667,22 @@ fn looks_changed(a: &AgentConfig, b: &AgentConfig) -> bool {
     a.celestial_style != b.celestial_style || a.charm_style != b.charm_style || a.charm_tone != b.charm_tone
 }
 
+/// 存下的组织在控制台里看到的样子：不在了的端点换成了默认模型（只有桌面版会换，见 `fall_back_to_default_model`）。
+fn shown(stored: &Config) -> Config {
+    let mut shown = stored.clone();
+    shown.fall_back_to_default_model();
+    shown
+}
+
+/// 发回来的和看到的一样，就是没改：留着存下的，换回原来的提供商时照旧。
+fn keep_stored<T: Clone + PartialEq>(sent: &mut T, shown: &T, stored: &T) {
+    if sent == shown {
+        sent.clone_from(stored);
+    }
+}
+
 /// 一次组织改动：在改动的副本上做 `edit`，拼出完整配置整份校验，再让运行时、路由、存储跟上，推 `org_changed`。
-/// `edit` 拿到 ip.yaml 原样、现在生效的配置和改动的副本。
+/// `edit` 拿到 ip.yaml 原样、存下的配置（端点不在了的模型没换成默认模型）和改动的副本。
 async fn change(
     app: &App,
     edit: impl FnOnce(&Config, &Config, &mut Overlay) -> Result<(), String>,
@@ -669,12 +700,17 @@ async fn change(
     // 给 `edit` 看的是存下的样子；下面比较和启动员工用换过端点的（桌面版，没有默认模型时一样）。
     edit(&admin.base, &current, &mut next_overlay)?;
     let (mut current, mut next) = (current, next_overlay.apply(&admin.base));
+    let budgets = |config: &Config| -> HashMap<RoleId, Option<f64>> {
+        let roles = config.roles.iter();
+        roles.map(|r| (r.id.clone(), r.budget_per_day_usd)).collect()
+    };
+    let (budgets_before, budgets_after) = (budgets(&current), budgets(&next));
     let unpriced = current.fall_back_to_default_model();
-    // 导入的岗位算不了花费时只去掉预算；人在线新设的预算不能悄悄不生效。
+    // 导入的岗位算不了花费时只去掉预算；人在线新设、改过的预算不能悄悄不生效。
     if let Some(role) = next
         .fall_back_to_default_model()
         .into_iter()
-        .find(|r| !unpriced.contains(r))
+        .find(|r| !unpriced.contains(r) || budgets_before.get(r) != budgets_after.get(r))
     {
         return Err(format!(
             "岗位 {role} 设了每日预算，但它用的模型没有登记价格，算不了花费；去掉预算，或者换一个有价格的模型"

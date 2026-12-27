@@ -53,7 +53,15 @@ pub async fn save(app: &App, spec: RouterSpec, accepted_draft: Option<String>) -
     let spec = router.spec().clone();
     let _guard = app.rules_lock.lock().await;
     crate::pack::check_restarted(app)?;
-    let value = serde_json::to_value(&spec).map_err(|e| e.to_string())?;
+    let mut stored = spec.clone();
+    // 语义匹配的模型是默认模型顶替的、人没改时，存原来的，换回原来的提供商时照旧（和岗位一样，见 `org_admin`）。
+    if let Some(semantic) = &mut stored.semantic
+        && app.router().spec().semantic.as_ref().map(|s| &s.model) == Some(&semantic.model)
+        && let Some(model) = replaced_model(app).await?
+    {
+        semantic.model = model;
+    }
+    let value = serde_json::to_value(&stored).map_err(|e| e.to_string())?;
     app.runtime
         .store()
         .put_setting(SPEC_KEY, value)
@@ -67,6 +75,23 @@ pub async fn save(app: &App, spec: RouterSpec, accepted_draft: Option<String>) -
         store_drafts(app, &drafts).await?;
     }
     Ok(spec)
+}
+
+/// 桌面版：现在这套规则存下的语义匹配模型，它可能被默认模型顶替了。没有默认模型时不会顶替，回 `None`。
+async fn replaced_model(app: &App) -> Result<Option<String>, String> {
+    let Some(admin) = app.org_admin.as_ref().filter(|a| a.base.default_model.is_some()) else {
+        return Ok(None);
+    };
+    let from_yaml = || admin.base.router.semantic.as_ref().map(|s| s.model.clone());
+    if !app.rules_from_console.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(from_yaml());
+    }
+    let saved = app.runtime.store().setting(SPEC_KEY).await.map_err(|e| e.to_string())?;
+    let spec: Option<RouterSpec> = saved
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    Ok(spec.and_then(|s| s.semantic).map(|s| s.model))
 }
 
 pub async fn drafts(app: &App) -> Result<Vec<RuleDraft>, String> {
