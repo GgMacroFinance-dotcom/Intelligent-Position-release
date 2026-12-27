@@ -20,7 +20,8 @@ async fn sh(tb: &Toolbox, command: &str, timeout: u64) -> ToolOutput {
 
 /// 后台起一个子进程，每 50 毫秒往 `beat` 里加一行。子进程是另一个 PowerShell，也要自己先载入模块，
 /// 否则第一次 `Add-Content` 可能要十几秒（见 `powershell::PRELUDE`）。
-const HEARTBEAT: &str = r#"Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility; while (1) { Add-Content beat x; Start-Sleep -Milliseconds 50 }'; while (-not (Test-Path beat)) { Start-Sleep -Milliseconds 50 }"#;
+/// 等到真的写进字才算起来了：文件先建好、后写字，刚建好就结束会留下空文件。
+const HEARTBEAT: &str = r#"Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility; while (1) { Add-Content beat x; Start-Sleep -Milliseconds 50 }'; while (-not ((Test-Path beat) -and (Get-Item beat).Length)) { Start-Sleep -Milliseconds 50 }"#;
 
 /// 后台子进程确实跑起来过，而且已经不在写了。
 async fn assert_beat_stopped(dir: &Path) {
@@ -131,7 +132,7 @@ async fn dropping_the_call_kills_the_whole_tree() {
     let call = sh(&tb, &command, 60);
     let beat = dir.path().join("beat");
     let started = async {
-        while !beat.exists() {
+        while !std::fs::metadata(&beat).is_ok_and(|m| m.len() > 0) {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
