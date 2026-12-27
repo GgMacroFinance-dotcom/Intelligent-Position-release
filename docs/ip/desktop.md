@@ -235,9 +235,9 @@ C4 第一个 PR 去掉了 App Sandbox，并在 GitHub 的 Mac 上测了（工作
 
 shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershell.exe -NoProfile -NonInteractive`），不要求装 PowerShell 7。工具说明按平台写，让模型知道该写哪种命令。输出和 `>` 写出的文件都改成 UTF-8（5.1 默认是系统代码页和 UTF-16）；环境变量清空，只带一份系统变量的名单。
 
-**shell 在 Windows 上默认不执行，也不告诉模型有它**，要调用方用 `Toolbox::allow_unisolated_shell` 显式打开。C3 做好 6.2 的硬规则以后才打开，在那之前只有测试里开。
+**shell 在 Windows 上默认不执行，也不告诉模型有它**，要调用方用 `Toolbox::allow_unisolated_shell` 显式打开。C3 做好 6.2 的硬规则以后才打开，在那之前只有测试和 `ip eval --unisolated-shell` 能开，配置文件里写不了。
 
-各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有，C6 要用几个常用岗位实际跑一遍。
+各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有。2026-12-27 用真模型在 `windows-latest` 上跑了运维、文档、数据三个岗位的冒烟评测，7/8，员工会自己改写成 PowerShell，没过的一题在 Linux 上也不过（[记录](evals/2026-12-27-windows-roles/README.md)）。说明里写死 `python3` 的四个岗位没跑，做 I.P. 包时定怎么办（[#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265)）。
 
 ### 6.2 什么时候先问人
 
