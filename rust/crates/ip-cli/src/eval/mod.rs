@@ -48,6 +48,9 @@ pub struct EvalArgs {
     /// 每题最多等多久（秒）。
     #[arg(long, default_value_t = 900)]
     timeout_secs: u64,
+    /// Windows 上没有隔离，默认不给员工 shell。加上这个就直接执行，不问人：只在用完就扔的机器上用。
+    #[arg(long)]
+    unisolated_shell: bool,
     /// 不跑题：读之前 `--out` 写的结果（可以给好几份），把里面的任务题合起来重新算进度估计准不准。
     #[arg(long, conflicts_with = "config")]
     rescore: Vec<PathBuf>,
@@ -365,6 +368,7 @@ async fn run_async(args: EvalArgs) -> anyhow::Result<()> {
     let mut config = ip_server::Config::load(config_path)?;
     let dir = std::env::temp_dir().join(format!("ip-eval-{}", ThreadId::new()));
     config.data_dir = dir.clone();
+    config.unisolated_shell = args.unisolated_shell;
     config.channels.clear();
     config.schedules.clear();
     // 评测里的对话刚结束就要能提炼，不等它凉下来。后台的定时提炼不启动（这里不调 `start_memory`），只在 `remember` 这一步跑。

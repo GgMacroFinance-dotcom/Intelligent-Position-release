@@ -66,7 +66,9 @@ async fn fixture(turns: Vec<ScriptedTurn>, config: RuntimeConfig) -> Fixture {
         runtime: Runtime::new(store, models, config),
         workspace: tempfile::tempdir().unwrap(),
     };
-    let toolbox = Toolbox::new(f.workspace.path(), Sandbox::None, Limits::default()).unwrap();
+    let toolbox = Toolbox::new(f.workspace.path(), Sandbox::None, Limits::default())
+        .unwrap()
+        .allow_unisolated_shell();
     f.runtime.add_role(role());
     f.runtime
         .spawn_agent(AgentSetup {
@@ -183,7 +185,6 @@ fn rules_parse_and_match() {
 }
 
 #[tokio::test]
-#[cfg_attr(windows, ignore = "Windows 上还不能执行 shell 命令")]
 async fn approved_action_runs_after_the_human_says_yes() {
     let f = fixture(
         vec![
@@ -272,7 +273,6 @@ async fn unanswered_card_times_out_as_denied() {
 }
 
 #[tokio::test]
-#[cfg_attr(windows, ignore = "Windows 上还不能执行 shell 命令")]
 async fn unmatched_tools_run_without_a_card() {
     let f = fixture(
         vec![shell("echo x > ok.txt"), ScriptedTurn::Text("好了".into())],

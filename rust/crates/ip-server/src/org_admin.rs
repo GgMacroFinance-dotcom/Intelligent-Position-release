@@ -199,6 +199,8 @@ pub fn merge_at_startup(base: &Config, overlay: Overlay) -> (Config, Overlay) {
 pub struct AgentFactory {
     pub data_dir: PathBuf,
     pub sandbox: Sandbox,
+    /// 见 [`Config::unisolated_shell`]。
+    pub unisolated_shell: bool,
     pub mcp: Option<Arc<ip_mcp::McpHub>>,
     pub data: Option<Arc<ip_data::DataHub>>,
     pub engines: BTreeMap<String, Arc<dyn ip_runtime::engine::Engine>>,
@@ -230,7 +232,10 @@ impl AgentFactory {
                     ws
                 }
             };
-            let toolbox = Toolbox::new(&ws, self.sandbox.clone(), Limits::default())?;
+            let mut toolbox = Toolbox::new(&ws, self.sandbox.clone(), Limits::default())?;
+            if self.unisolated_shell {
+                toolbox = toolbox.allow_unisolated_shell();
+            }
             (Some(toolbox), Some(ws))
         } else {
             (None, None)

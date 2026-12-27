@@ -344,6 +344,9 @@ impl App {
             .await
             .context("工具沙箱不可用；开发机上可在配置里写 sandbox: { mode: none }（macOS 上写 mode: seatbelt）")?;
         match &sandbox {
+            Sandbox::None if cfg!(windows) && !config.unisolated_shell => {
+                tracing::warn!("Windows 上没有隔离，数字员工的 shell 命令一律不执行")
+            }
             Sandbox::None => tracing::warn!("工具沙箱已关闭：数字员工的 shell 命令直接在本机执行"),
             _ => {
                 for missing in sandbox.missing_limits() {
@@ -459,6 +462,7 @@ impl App {
         let factory = crate::org_admin::AgentFactory {
             data_dir: config.data_dir.clone(),
             sandbox: sandbox.clone(),
+            unisolated_shell: config.unisolated_shell,
             mcp: mcp.clone(),
             data: data.clone(),
             engines,
