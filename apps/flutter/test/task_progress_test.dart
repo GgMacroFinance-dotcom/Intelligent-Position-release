@@ -487,7 +487,7 @@ void main() {
       final nightly = snap.routines.firstWhere((r) => r.id == 'demo-rt-nightly');
       await state.triggerRoutineNow(nightly, nowMs: 100_200_000);
       snap = state.taskProgressSnapshot(bodies: bodies, nowMs: 100_200_000);
-      expect(snap.activeRuns.first.title, '每日用量与报错晚报');
+      expect(snap.activeRuns.first.title, '每日用量晚报');
       expect(snap.activeRuns.first.kind, TaskTrackKind.routine);
       expect(snap.routines.firstWhere((r) => r.id == 'demo-rt-nightly').status, RoutineStatus.running);
 
@@ -495,7 +495,7 @@ void main() {
       state.completeLocalProgressRun(snap.activeRuns.first.id, nowMs: 100_500_000);
       snap = state.taskProgressSnapshot(bodies: bodies, nowMs: 100_500_000);
       expect(snap.routines.firstWhere((r) => r.id == 'demo-rt-nightly').status, RoutineStatus.done);
-      expect(snap.completedToday.any((c) => c.title == '每日用量与报错晚报'), isTrue);
+      expect(snap.completedToday.any((c) => c.title == '每日用量晚报'), isTrue);
 
       // 解除受阻任务。
       expect(snap.topSummaryEta, contains('blocked'));
@@ -555,7 +555,7 @@ void main() {
       expect(find.byKey(const ValueKey('top-task-hud-eta')), findsOneWidget);
       expect(find.byKey(const ValueKey('top-task-hud-routine-count')), findsNothing);
       expect(find.textContaining('+'), findsNothing);
-      expect(find.text('写 10 月 CPI 点评'), findsNothing);
+      expect(find.text('写产品更新公告'), findsNothing);
       expect(find.descendant(of: hud, matching: find.byType(CelestialBody)), findsAtLeastNWidgets(1));
       expect(find.descendant(of: hud, matching: find.byType(StoneCharm)), findsAtLeastNWidgets(1));
       // 全部活跃并发项（含组长与运行中小兵）全部骑在单轨上，无任何折叠，且水平中心彼此错开不重叠。
@@ -604,13 +604,13 @@ void main() {
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
-      final firstSeg = find.byKey(const ValueKey('top-task-seg-demo-run-cpi'));
+      final firstSeg = find.byKey(const ValueKey('top-task-seg-demo-run-draft'));
       expect(firstSeg, findsOneWidget);
       await mouse.moveTo(tester.getCenter(firstSeg));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 180));
-      expect(find.byKey(const ValueKey('hud-hover-task-demo-run-cpi')), findsOneWidget);
-      expect(find.text('写 10 月 CPI 点评'), findsOneWidget);
+      expect(find.byKey(const ValueKey('hud-hover-task-demo-run-draft')), findsOneWidget);
+      expect(find.text('写产品更新公告'), findsOneWidget);
 
       // 3. 点击顶部进度条原地替换为等宽「小组进程」下拉卷帘：左缘与总宽严格等于顶条、顶缘齐平待办、绝不越界压到待办；
       //    内含紧凑星轨长廊、统一跨度伴飞小兵、接下来今日日程与底部收起拉手。
@@ -635,7 +635,7 @@ void main() {
       expect(find.text('100%'), findsNothing);
       expect(find.byKey(const ValueKey('squad-card-macro-1')), findsOneWidget);
       expect(find.textContaining('宏观研究组', findRichText: true), findsAtLeastNWidgets(1));
-      expect(find.textContaining('写 10 月 CPI 点评', findRichText: true), findsAtLeastNWidgets(1));
+      expect(find.textContaining('写产品更新公告', findRichText: true), findsAtLeastNWidgets(1));
       expect(find.textContaining('~14 min left', findRichText: true), findsAtLeastNWidgets(1));
       expect(find.text('接下来 · 今日日程'), findsOneWidget);
       expect(find.text('17:00'), findsOneWidget);
@@ -684,7 +684,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 180));
       expect(find.byKey(const ValueKey('planet-hover-eta-macro-1')), findsOneWidget);
-      expect(find.text('写 10 月 CPI 点评'), findsOneWidget);
+      expect(find.text('写产品更新公告'), findsOneWidget);
 
       await h.stop(tester);
     });

@@ -18,7 +18,8 @@ intelligent-position 的 App，一份 Dart 代码出 Android、iOS、macOS、Win
 - **管理**（F-18，只给“管理”权限的设备，在设置里）：**设备**页添加设备（6 位配对码、二维码、配对链接）、改名、改权限、吊销；**定时任务**页看下次和上次运行，立即运行一次；**记忆**页按岗位改决策者笔记和岗位记忆摘要，删更正，抹掉、关掉对话的记忆，清空；**路由规则**页试一试、采纳或忽略规则草案、编辑整套规则（条件、交给谁、顺序、语义匹配、兜底）。
 - **系统通知**（F-16）：App 不在前台（手机切到别的 App、桌面窗口没有焦点）时，主机发来的通知弹成系统通知，同一件事的新通知替换旧的，在别处处理过了就撤掉；点通知去那个对话，没有对话的去待办。通知哪些事、带不带预览、静音、按岗位关，在设置的“通知”页改，存在主机上（和控制台“设备与通知”页是同一份设置）。连上主机后才向系统要通知权限。手机锁屏、App 被系统关掉以后要靠下面的锁屏推送。
 - **桌面托盘**（F-17，macOS、Windows、Linux）：关窗口只是藏到托盘，连接不断，照样弹通知；从托盘菜单“退出”才真的退出。托盘提示“N 件待办”，macOS、Linux 图标旁边再显示数字。托盘菜单里勾“开机启动”：Linux、Windows 开机后只在托盘里，不弹窗口；macOS 要 13 以上，在“系统设置 > 通用 > 登录项”里也能关。点托盘图标、点通知、再打开一次 App 都把开着的那个窗口叫出来，不另起一个。Linux 的托盘要桌面支持 AppIndicator（GNOME 要装 AppIndicator 扩展）。
-- **本机模式**（G-4，macOS、Windows、Linux，还不能用）：第一次打开选“在这台电脑上用”，App 拉起随包带的内核 `ip desktop` 当子进程，自己连上，不用配对；内核意外退出时自动重启一次，再退出就显示原因、“重启”和“打开日志”；托盘“退出”等内核停好才退，App 崩了内核也会跟着退。约定见 [`desktop.md`](../../docs/ip/desktop.md) 4.1。现在的安装包不带内核，所以看不到这个入口；填模型 key 和导入 I.P. 包在引导页（G-5）。
+- **本机模式**（G-4，macOS、Windows、Linux，还不能用）：第一次打开选“在这台电脑上用”，App 拉起随包带的内核 `ip desktop` 当子进程，自己连上，不用配对；内核意外退出时自动重启一次，再退出就显示原因、“重启”和“打开日志”；托盘“退出”等内核停好才退，App 崩了内核也会跟着退。约定见 [`desktop.md`](../../docs/ip/desktop.md) 4.1。现在的安装包不带内核，所以看不到这个入口。
+- **引导页**（G-5，和本机模式一起）：第一次用本机模式分三步：选模型、填 key，可以“试一下”；导入 I.P. 包，可以跳过；进和协调员的对话。没导入时各页显示“还没有数字员工”和导入入口。导入现在只到选文件，预览和写入等 G-7。
 - **扫码配对**（F-19，Android、iOS、macOS）：“连接主机”页点“扫配对二维码”，扫控制台或 App“设备”页上的码，扫到后和手填一样先确认主机再配对。相机画面在本机解码（纯 Dart 的 zxing2），不用谷歌的 ML Kit。第一次扫时系统会要相机权限。
 - **锁屏推送**（F-21，Android 和 iPhone）：App 被系统关掉、手机锁屏以后也能收到通知。连上主机、有了通知权限后，App 向推送中转（`rust/crates/ip-relay`）登记系统的推送令牌（Android 是 FCM，iPhone 是 APNs）和这台手机自己的 Web Push 公钥，再把中转给的地址告诉主机；主机照旧发加密的 Web Push，中转原样转给 FCM 或 APNs，手机用自己的私钥解开，中转看不到内容。Android 由原生代码（`android/app/src/main/kotlin/…/IpPush.kt`）解密、弹通知，“已在别处处理”直接撤掉原来那条。iPhone 由通知扩展（`ios/NotificationService/`）解密、改写苹果送来的通知，解不开时显示“有一条新通知”；App 在后台还连着时自己弹过的同一件事，推送到了只替换、不再响铃；“已在别处处理”撤掉原来那条，换成一条不响铃、不亮屏的（iOS 不让通知扩展什么都不显示）。设置里“这台设备的通知”里有“锁屏推送”开关，关掉会删掉主机上的订阅和手机上的密钥。Android 要谷歌 Play 服务；构建时没给推送参数、iPhone 版没用开发者账号签名（见下）就没有这个功能。
 - 断线自动重连（500 毫秒起翻倍，最多 8 秒），带上次的事件序号让主机补发断开期间的事件；补不上就整个重新拉。App 从后台回到前台时马上重连。主机吊销了这台设备（401）时不再重连，提示重新配对。
@@ -99,6 +100,8 @@ cd ../apps/flutter && dart run tool/gen_protocol.dart
 | `lib/src/push/lock_push.dart` | 锁屏推送（F-21）：向推送中转登记、`subscribe_push`、令牌变了换地址、开关；原生那一半：Android 在 `android/app/src/main/kotlin/dev/intelligent_position/ip_app/`（`IpPush.kt` 收 FCM、存密钥、弹通知，`WebPushCrypto.kt` 解密）；iPhone 在 `ios/`（`Runner/IpPush.swift` 要 APNs 令牌、方法通道、点通知，`Shared/` 是 App 和通知扩展共用的解密、钥匙串、通知改写，`NotificationService/` 是通知扩展） |
 | `lib/src/desktop/` | 桌面的托盘和窗口（`shell.dart`）、开机启动（`autostart.dart`）（F-17）；只开一个、`--hidden` 在 `linux/runner/`、`windows/runner/` 里，macOS 的开机启动在 `macos/Runner/MainFlutterWindow.swift` |
 | `lib/src/desktop/kernel.dart` | “本机”模式的内核子进程（G-4）：找程序和数据目录、握手、看护、退出；界面在 `lib/src/ui/local_page.dart` |
+| `lib/src/desktop/model_setup.dart` | 能选的模型提供商、“试一下”的请求和报错、交给内核的环境变量（G-5）；界面在 `lib/src/ui/onboarding_page.dart`、`model_form.dart` |
+| `lib/src/ipctx.dart` | 选 I.P. 包时的初步检查（G-5）；界面和没有员工时的空状态在 `lib/src/ui/import_pack.dart` |
 | `lib/src/l10n/` | 界面语言（F-26）：`l10n.dart` 的 `tr()` 把中文原文换成现在的语言，`en.dart` 是英文对照表 |
 | `lib/src/app_state.dart` | App 的状态：连接、员工、对话、审批、任务、哪些员工正在处理或上一轮失败 |
 | `lib/src/local_task_progress.dart` | 本地任务进度池：没连主机时（演示、测试）派发、例行、完成和解除阻塞，`app_state.dart` 只留门面 |
@@ -138,6 +141,8 @@ dart compile exe tool/fake_kernel.dart -o /tmp/openip-kernel
 OPENIP_KERNEL=/tmp/openip-kernel flutter run -d linux
 OPENIP_KERNEL=/tmp/openip-kernel flutter test integration_test/local_mode_test.dart -d linux
 ```
+
+加 `FAKE_KERNEL=empty` 看没导入 I.P. 包时的样子；别的毛病见 `tool/fake_kernel.dart` 开头。测试加 `OPENIP_SHOTS=<目录>` 会存每一步的截图。
 
 `OPENIP_KERNEL` 只有调试版认。发布版只认安装目录里的内核。CI 的 `flutter-desktop` 工作流在 Linux、macOS、Windows 上各跑一遍这个测试，并核对没有残留进程。
 
@@ -181,7 +186,7 @@ flutter build linux --release
 
 CI 的 `flutter` 工作流在 PR 改到 `apps/flutter/` 或 `rust/web/src/types/` 时跑上面这些（只用 Linux）。安装包只在手动触发或打 `app-v*` 标签时打：Linux（tar.gz）、Android（APK，配了发布密钥的 secrets 时用正式密钥签名，没配时是调试签名）、Windows（Inno Setup 安装包，没有代码签名）；手动触发可选 `build=apk` 单独打 Android 安装包。打标签时这几个包挂到同名 Release；手动触发时填 `release_tag`（比如 `app-v0.8.0`），可以补挂到一个已有的 Release，不会新建。签名公证的 macOS 包和 TestFlight 走 `app-release` 工作流，iOS 能不能编过看 `flutter-ios` 工作流。
 
-依赖只用和 Apache-2.0 兼容的许可（BSD、MIT、Apache-2.0），`tool/check_licenses.dart` 按每个包的 LICENSE 正文查，认不出的就失败。现在的直接依赖：`flutter_secure_storage`、`flutter_markdown_plus`、`markdown`、`url_launcher`、`flutter_local_notifications`（都是 BSD-3-Clause），`tray_manager`、`window_manager`（MIT），扫码用的 `camera`、`zxing2`（BSD-3-Clause）和 `camera_macos`（MIT）。按包放行的例外只有 `dbus`（MPL-2.0，`flutter_local_notifications` 在 Linux 上用，原样使用）。Android 原生那边另有两个 Gradle 依赖：`com.google.firebase:firebase-messaging`（Apache-2.0，运行时要手机上闭源的谷歌 Play 服务）和 `androidx.core`（Apache-2.0）；只在测试时用的 `junit`（EPL-1.0）不进 App。
+依赖只用和 Apache-2.0 兼容的许可（BSD、MIT、Apache-2.0），`tool/check_licenses.dart` 按每个包的 LICENSE 正文查，认不出的就失败。现在的直接依赖：`flutter_secure_storage`、`flutter_markdown_plus`、`markdown`、`url_launcher`、`flutter_local_notifications`（都是 BSD-3-Clause），`tray_manager`、`window_manager`（MIT），扫码用的 `camera`、`zxing2`（BSD-3-Clause）和 `camera_macos`（MIT），拖文件用的 `desktop_drop`（Apache-2.0）。按包放行的例外只有 `dbus`（MPL-2.0，`flutter_local_notifications` 在 Linux 上用，原样使用）。Android 原生那边另有两个 Gradle 依赖：`com.google.firebase:firebase-messaging`（Apache-2.0，运行时要手机上闭源的谷歌 Play 服务）和 `androidx.core`（Apache-2.0）；只在测试时用的 `junit`（EPL-1.0）不进 App。
 
 ## 连真主机的端到端测试
 

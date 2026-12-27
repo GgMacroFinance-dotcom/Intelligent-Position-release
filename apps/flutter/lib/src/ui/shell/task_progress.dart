@@ -452,7 +452,7 @@ class TaskSquadGroup {
   /// 岗位写了的小组正式名称（`squad_name`，m2-spec D-60）；没写时为空。
   final String? squadName;
 
-  /// 小组展示名：岗位写了 `squad_name` 就用它；否则用岗位名加“组”（如 `宏观研究组`），没有明确岗位名时退回组长名。
+  /// 小组展示名：岗位写了 `squad_name` 就用它；否则用岗位名加“组”（如 `内容组`），没有明确岗位名时退回组长名。
   String get squadDisplayName {
     final official = squadName?.trim();
     if (official != null && official.isNotEmpty) return official;

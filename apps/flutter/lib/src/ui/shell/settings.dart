@@ -13,6 +13,7 @@ import '../admin/memory_page.dart';
 import '../admin/rules_page.dart';
 import '../admin/schedules_page.dart';
 import '../common.dart';
+import '../import_pack.dart';
 import '../local_page.dart';
 import '../me_page.dart';
 import '../skin/skin.dart';
@@ -21,7 +22,7 @@ import 'node_picker.dart';
 import 'system_bars.dart';
 import 'tokens.dart';
 
-enum SettingsTab { general, notify, appearance, devices, schedules, memory, rules, about }
+enum SettingsTab { general, importPack, notify, appearance, devices, schedules, memory, rules, about }
 
 /// 设置里的外观选择（浅色、深色、跟随系统），存在内存里。默认深色（2026-11-24 维护者定：背景默认是黑的）。
 final themeChoice = ValueNotifier<ThemeMode>(ThemeMode.dark);
@@ -93,6 +94,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       padding: const EdgeInsets.fromLTRB(10, 18, 10, 18),
       children: [
         item(SettingsTab.general, Icons.tune, tr('通用')),
+        if (state.localMode) item(SettingsTab.importPack, Icons.inventory_2_outlined, tr('导入')),
         item(SettingsTab.notify, Icons.notifications_none, tr('通知')),
         item(SettingsTab.appearance, Icons.palette_outlined, tr('外观')),
         if (admin) ...[
@@ -237,6 +239,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
 
   String _title(SettingsTab t) => switch (t) {
     SettingsTab.general => tr('通用'),
+    SettingsTab.importPack => tr('导入'),
     SettingsTab.notify => tr('通知'),
     SettingsTab.appearance => tr('外观'),
     SettingsTab.devices => tr('设备'),
@@ -247,7 +250,16 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   };
 
   Widget _body(SettingsTab t) => switch (t) {
+    // 本机还没有员工时，管理的几页没有东西可管，指到导入。
+    SettingsTab.schedules when AppScope.of(context).noStaff => NoStaffHint(detail: tr('有了员工以后，在这里安排定时要做的事。')),
+    SettingsTab.memory when AppScope.of(context).noStaff => NoStaffHint(detail: tr('有了员工以后，每个岗位记住的东西在这里看和改。')),
+    SettingsTab.rules when AppScope.of(context).noStaff => NoStaffHint(detail: tr('有了员工以后，在这里定哪类消息交给谁。')),
     SettingsTab.general => const _GeneralPane(),
+    SettingsTab.importPack => ListView(
+      children: [
+        SettingsGroup(title: tr('I.P. 包'), children: const [SizedBox(height: 8), ImportPanel()]),
+      ],
+    ),
     SettingsTab.notify => ListView(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       children: const [NotifySection()],
@@ -553,7 +565,9 @@ class _AboutPane extends StatelessWidget {
           title: 'intelligent-position',
           children: [
             Text(
-              tr('AI 原生组织架构：岗位由数字员工承担，人只在关键节点拍板。这个 App 连你自己的主机（ip serve）。'),
+              AppScope.of(context).localMode
+                  ? tr('AI 原生组织架构：岗位由数字员工承担，人只在关键节点拍板。现在数字员工就在这台电脑上运行。')
+                  : tr('AI 原生组织架构：岗位由数字员工承担，人只在关键节点拍板。这个 App 连你自己的主机（ip serve）。'),
               style: TextStyle(color: s.inkSecondary, fontSize: 13.5, height: 1.5),
             ),
             const SizedBox(height: 12),

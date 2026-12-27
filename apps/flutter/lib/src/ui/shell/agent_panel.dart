@@ -18,6 +18,7 @@ import '../../protocol/models.dart';
 import '../../star_map.dart';
 import '../chat_page.dart' show ThreadView;
 import '../common.dart';
+import '../import_pack.dart' show showImportPack;
 import '../progress_bar.dart' show ProgressDetails, showsHeadBar;
 import '../report.dart' show openReport;
 import '../roles_page.dart' show usd;
@@ -672,6 +673,10 @@ class _EmptyChatArea extends StatelessWidget {
         title = tr('未连接主机');
         detail = host.isEmpty ? tr('还没有连上主机，先在设置里检查连接。') : tr('当前无法连上 {host}，连上后就能和幕僚长对话。', {'host': host});
       }
+    } else if (state.localMode) {
+      icon = Icons.wb_sunny_outlined;
+      title = state.noStaff ? tr('还没有数字员工') : tr('还没有幕僚长');
+      detail = tr('幕僚长接下你的需求，再分派给合适的同事。带幕僚长（协调岗位）的 I.P. 包导入以后，就能在这里直接对话。');
     } else {
       icon = Icons.wb_sunny_outlined;
       title = tr('还没有配置幕僚长');
@@ -720,6 +725,14 @@ class _EmptyChatArea extends StatelessWidget {
                         style: TextStyle(fontSize: 12.5, color: s.warning),
                       ),
                     ],
+                    if (!disconnected && state.localMode) ...[
+                      const SizedBox(height: 14),
+                      FilledButton(
+                        key: const ValueKey('import-pack'),
+                        onPressed: () => showImportPack(context),
+                        child: Text(tr('导入 I.P. 包')),
+                      ),
+                    ],
                     if (disconnected) ...[
                       const SizedBox(height: 14),
                       FilledButton.icon(
@@ -750,7 +763,11 @@ class _EmptyChatArea extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    disconnected ? tr('连接主机后即可发消息…') : tr('配置幕僚长后即可发消息…'),
+                    disconnected
+                        ? tr('连接主机后即可发消息…')
+                        : state.localMode
+                        ? tr('有了幕僚长后即可发消息…')
+                        : tr('配置幕僚长后即可发消息…'),
                     style: TextStyle(fontSize: 13.5, color: s.inkTertiary),
                   ),
                 ),

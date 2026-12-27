@@ -100,7 +100,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
       _modelCtrl.text = roles.first.model;
     } else {
       _roleMode = _RoleMode.createNew;
-      _modelCtrl.text = state.allRoles.isNotEmpty ? state.allRoles.first.model : 'openai/gpt-6-luna';
+      _modelCtrl.text = state.allRoles.isNotEmpty ? state.allRoles.first.model : state.defaultModel;
     }
   }
 
@@ -183,7 +183,7 @@ class _CreateBotModalState extends State<CreateBotModal> {
       existingRoleId: creatingRole ? null : (_selectedRoleId ?? existingRoles.first.id),
       newRoleName: creatingRole ? _roleNameCtrl.text.trim() : null,
       newRoleDescription: creatingRole ? _roleDescCtrl.text.trim() : null,
-      modelDefault: _modelCtrl.text.trim().isEmpty ? 'openai/gpt-6-luna' : _modelCtrl.text.trim(),
+      modelDefault: _modelCtrl.text.trim().isEmpty ? AppScope.read(context).defaultModel : _modelCtrl.text.trim(),
       modelEscalate: _escalateCtrl.text.trim().isEmpty ? null : _escalateCtrl.text.trim(),
       budgetPerDayUsd: budget,
       tools: _tools,
@@ -1126,7 +1126,7 @@ class _RoleAndAdvancedSection extends StatelessWidget {
                     _CompactField(
                       key: const ValueKey('create-bot-model-input'),
                       controller: modelCtrl,
-                      hintText: 'openai/gpt-6-luna',
+                      hintText: AppScope.of(context).defaultModel,
                     ),
                   ],
                 ),
