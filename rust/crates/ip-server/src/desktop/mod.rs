@@ -28,6 +28,7 @@ pub(crate) use team::Team;
 
 use crate::App;
 use crate::app::Host;
+use crate::pack::{BackupFn, Importer};
 
 /// App 选的模型放在这个环境变量里（`docs/ip/desktop.md` 4.1）。
 pub const MODEL_ENV: &str = "OPENIP_MODEL";
@@ -110,10 +111,10 @@ pub enum ShellApproval {
 }
 
 /// 起好了、还没开始接请求的内核。
-struct Kernel {
-    app: App,
-    listener: TcpListener,
-    ready: Ready,
+pub(crate) struct Kernel {
+    pub app: App,
+    pub listener: TcpListener,
+    pub ready: Ready,
 }
 
 /// 启动，就绪时调一次 `on_ready`，一直服务到 `stop` 完成，然后正常停下（正在做的一轮最多等 60 秒）。
@@ -153,7 +154,7 @@ pub async fn run(
     Ok(())
 }
 
-async fn start(home: &Home, model: Option<&str>) -> Result<Kernel, StartError> {
+pub(crate) async fn start(home: &Home, model: Option<&str>) -> Result<Kernel, StartError> {
     let config = settings::load(home.dir(), model)?;
     home.prepare_databases().await?;
     // 两个库互不相干，沙箱要起一个子进程试，一起做。
@@ -167,6 +168,14 @@ async fn start(home: &Home, model: Option<&str>) -> Result<Kernel, StartError> {
         e => StartError::db(format!("{}：{e}", home.database().display())),
     })?;
     let team = Arc::new(team?);
+    let reviewer = team.reviewer()?;
+    // 上次导入断在一半：两个库对不上，先退回导入以前。
+    if crate::pack::recover(&store, Some(&reviewer))
+        .await
+        .map_err(|e| StartError::db(format!("上次导入 I.P. 包没做完，也没能退回：{e}")))?
+    {
+        tracing::warn!("上次导入 I.P. 包断在一半，已经退回导入以前的样子");
+    }
     let (effective, overlay) = crate::org_admin::merge_strictly(&config, &store)
         .await
         .map_err(StartError::config)?;
@@ -197,7 +206,8 @@ async fn start(home: &Home, model: Option<&str>) -> Result<Kernel, StartError> {
     };
     let app = App::assemble(&config, models, host)
         .await
-        .map_err(|e| StartError::config(format!("{e:#}")))?;
+        .map_err(|e| StartError::config(format!("{e:#}")))?
+        .with_pack_import(Importer::new(reviewer, home.context_repo(), import_backup(home)));
     app.runtime().set_mcp_url(crate::mcp_url(addr));
     Ok(Kernel {
         app,
@@ -210,6 +220,20 @@ async fn start(home: &Home, model: Option<&str>) -> Result<Kernel, StartError> {
             protocol: crate::events::PROTOCOL_VERSION,
             shell_approval,
         },
+    })
+}
+
+/// 导入 I.P. 包前备份，回备份放在哪。
+fn import_backup(home: &Home) -> BackupFn {
+    let dir = home.dir().to_path_buf();
+    Box::new(move || {
+        let dir = dir.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || home::back_up_before_import(&dir))
+                .await
+                .map_err(|e| e.to_string())?
+                .map(|to| to.display().to_string())
+        })
     })
 }
 

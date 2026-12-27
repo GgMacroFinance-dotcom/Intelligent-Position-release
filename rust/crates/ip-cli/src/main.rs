@@ -6,6 +6,7 @@
 mod bench;
 mod desktop;
 mod eval;
+mod export;
 // 只有服务器用的子命令（多节点、看护 PostgreSQL 的本机运行环境）不在 Windows 上编译（docs/ip/desktop.md 6.1）。
 #[cfg(unix)]
 mod local;
@@ -57,6 +58,9 @@ enum Command {
     /// 岗位的决策者笔记和记忆摘要：查看、写入、清空。服务在运行时也能用，下一轮对话生效。
     #[command(subcommand)]
     Context(ContextCommand),
+    /// 把岗位、员工、路由规则、岗位记忆和团队上下文导出成一个 I.P. 包（.ipctx，docs/ip/desktop.md 第 5 节），
+    /// 在桌面版里导入。不带密钥、对话和历史。服务在运行时也能用。
+    Export(export::ExportArgs),
     /// 存储相关操作。
     #[command(subcommand)]
     Store(StoreCommand),
@@ -257,6 +261,10 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(context(command)),
+        Command::Export(args) => tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?
+            .block_on(export::run(args)),
         Command::Store(command) => tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -22,6 +22,7 @@ ip-engines = { path = "crates/ip-engines" }
 ip-server = { path = "crates/ip-server" }
 ip-data = { path = "crates/ip-data" }
 ip-relay = { path = "crates/ip-relay" }
+ip-pack = { path = "crates/ip-pack" }
 
 anyhow = "1"
 rmcp = { version = "3.11", default-features = false, features = [
@@ -47,7 +48,7 @@ rustls-native-certs = "0.8"
 # TCMS 用同一个小版本，两边编进一个可执行文件时只链接一份 SQLite；升级要两个仓库一起升。
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 # 团队上下文系统编进 `ip desktop`（docs/ip/desktop.md 8.2），钉到具体提交。升级时看它的 rusqlite 还是不是同一个小版本。
-tcms-embed = { git = "https://github.com/GgMacroFinance-dotcom/Team-context-management-system", rev = "395aca27e2edf6305eb7790a2670ae15d860663c" }
+tcms-embed = { git = "https://github.com/GgMacroFinance-dotcom/Team-context-management-system", rev = "a9ca755a3bf081cea258421703905e1186e988ce" }
 serde-saphyr = "2"
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }

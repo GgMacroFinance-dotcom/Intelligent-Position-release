@@ -56,6 +56,9 @@ Map<String, Object?> toolCall(String name, Map<String, Object?> args) => {
   ],
 };
 
+/// 这台机器上员工的命令有没有隔离（6.2）：macOS 有 Seatbelt，Windows 没有，Linux 看有没有装 bubblewrap，测试按没装算。
+final isolated = Platform.isMacOS;
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   CosmosBackdrop.animate = false;
@@ -76,6 +79,8 @@ void main() {
         'reason': '人说的',
         'draft': {'title': '报告用中文写', 'body': '所有报告用中文。', 'kind': 'decision', 'scope': 'org'},
       }),
+      // 有隔离时（Seatbelt），不高危的命令不问就执行。
+      if (isolated) toolCall('shell', {'command': 'echo safe > safe.txt'}),
       toolCall('shell', {'command': command}),
       {'content': '都办好了'},
     ]);
@@ -123,7 +128,10 @@ agents: [{ id: lead-1, role: lead, name: 小协, tools: true }]
     // 没看全不能批准，展开后才能；批准以前命令没有执行。
     final approve = k('action-approval-approve');
     await pumpUntil(tester, () => approve.evaluate().isNotEmpty, '审批卡片');
-    expect(state.pendingApprovals.single.reason, endsWith(command));
+    final reason = state.pendingApprovals.single.reason;
+    expect(reason, endsWith(command));
+    expect(reason, startsWith(isolated ? '为什么问你：递归或强制删除' : '这台电脑上没有隔离'));
+    expect(File('${home.path}/data/workspaces/lead-1/safe.txt').existsSync(), isolated);
     expect(tester.widget<FilledButton>(approve).onPressed, isNull);
     await tap(tester, k('action-approval-expand'));
     expect(tester.widget<FilledButton>(approve).onPressed, isNotNull);

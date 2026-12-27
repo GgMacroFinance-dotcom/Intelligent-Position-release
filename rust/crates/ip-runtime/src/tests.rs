@@ -93,11 +93,15 @@ fn human() -> Author {
     Author::human("张三")
 }
 
+/// 等一轮里的下一个事件最多等多久。只用来防卡死，所以给得宽：Windows 上员工第一次执行命令要冷启动 PowerShell，
+/// CI 机器上平时约 5 秒，见过三十几秒的。
+pub(crate) const TURN_WAIT: Duration = Duration::from_secs(120);
+
 /// 收事件直到某个员工的一轮结束，返回收到的全部事件。
 async fn until_agent_turn_end(rx: &mut broadcast::Receiver<RuntimeEvent>, agent: &str) -> Vec<RuntimeEvent> {
     let mut seen = Vec::new();
     loop {
-        let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        let e = tokio::time::timeout(TURN_WAIT, rx.recv())
             .await
             .expect("等待事件超时")
             .unwrap();
@@ -113,7 +117,7 @@ async fn until_agent_turn_end(rx: &mut broadcast::Receiver<RuntimeEvent>, agent:
 async fn until_turn_end(rx: &mut broadcast::Receiver<RuntimeEvent>) -> Vec<RuntimeEvent> {
     let mut seen = Vec::new();
     loop {
-        let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        let e = tokio::time::timeout(TURN_WAIT, rx.recv())
             .await
             .expect("等待事件超时")
             .unwrap();

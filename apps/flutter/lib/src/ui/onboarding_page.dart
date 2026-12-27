@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../l10n/l10n.dart';
+import '../pack_import.dart';
 import 'common.dart';
 import 'import_pack.dart';
 import 'model_form.dart';
@@ -57,8 +58,8 @@ class OnboardingPage extends StatelessWidget {
                       const SizedBox(height: 20),
                       FilledButton(
                         key: const ValueKey('onboarding-skip-import'),
-                        onPressed: state.finishOnboarding,
-                        child: Text(tr('先跳过，以后再导入')),
+                        onPressed: state.packImport.busy ? null : state.finishOnboarding,
+                        child: Text(state.packImport.stage == ImportStage.done ? tr('开始用') : tr('先跳过，以后再导入')),
                       ),
                     ],
                   },

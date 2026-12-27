@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
 import '../../protocol/client.dart';
+import '../../version.dart';
 import '../admin/devices_page.dart';
 import '../admin/memory_page.dart';
 import '../admin/rules_page.dart';
@@ -258,6 +259,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     SettingsTab.importPack => ListView(
       children: [
         SettingsGroup(title: tr('I.P. 包'), children: const [SizedBox(height: 8), ImportPanel()]),
+        const _ExportGroup(),
       ],
     ),
     SettingsTab.notify => ListView(
@@ -471,6 +473,7 @@ class _GeneralPane extends StatelessWidget {
             ),
           ],
         ),
+        if (state.isAdmin) const _ExportGroup(),
         SettingsGroup(
           title: tr('断开'),
           children: [
@@ -488,6 +491,27 @@ class _GeneralPane extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 把这台主机的岗位、记忆和团队上下文装成 I.P. 包（desktop.md 5.2）。
+class _ExportGroup extends StatelessWidget {
+  const _ExportGroup();
+
+  @override
+  Widget build(BuildContext context) => SettingsGroup(
+    title: tr('导出'),
+    children: [
+      SettingsRow(
+        label: tr('导出 I.P. 包'),
+        detail: tr('包里有内部的提示词、岗位记忆和团队资料。先看清楚有什么，再存成文件'),
+        trailing: OutlinedButton(
+          key: const ValueKey('export-pack'),
+          onPressed: AppScope.of(context).connected ? () => showExportPack(context) : null,
+          child: Text(tr('导出…')),
+        ),
+      ),
+    ],
+  );
 }
 
 class _AppearancePane extends StatelessWidget {
@@ -571,7 +595,7 @@ class _AboutPane extends StatelessWidget {
               style: TextStyle(color: s.inkSecondary, fontSize: 13.5, height: 1.5),
             ),
             const SizedBox(height: 12),
-            SettingsRow(label: tr('版本'), trailing: ValuePill('0.8.2')),
+            SettingsRow(label: tr('版本'), trailing: const ValuePill(kAppVersion)),
             SettingsRow(label: tr('许可'), trailing: ValuePill('Apache-2.0')),
           ],
         ),

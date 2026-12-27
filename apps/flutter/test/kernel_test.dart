@@ -109,7 +109,7 @@ void main() {
     expect(a.state, KernelState.running);
   });
 
-  test('就绪那一行看不懂、协议版本不一样、一直不说话：都算失败，并且关掉那个进程', () async {
+  test('就绪那一行看不懂、协议或程序的版本不一样、一直不说话：都算失败，并且关掉那个进程', () async {
     final garbage = kernel('garbage');
     await garbage.start();
     await until(() => garbage.state == KernelState.failed, '看不懂');
@@ -122,6 +122,12 @@ void main() {
     expect(other.failure!.code, KernelFailure.protocol);
     await other.stop();
 
+    final older = kernel('version');
+    await older.start();
+    await until(() => older.state == KernelState.failed, '版本不一样');
+    expect(older.failure!.code, KernelFailure.version);
+    await older.stop();
+
     final silent = kernel('silent', startTimeout: const Duration(seconds: 2));
     await silent.start();
     await until(() => silent.state == KernelState.failed, '不说话');
@@ -129,7 +135,7 @@ void main() {
     expect(silent.failure!.detail, contains('假内核启动'));
     await silent.stop();
 
-    // 三个都退干净了，数据目录的锁能再拿到。
+    // 几个都退干净了，数据目录的锁能再拿到。
     final ok = kernel('');
     await ok.start();
     await until(() => ok.state == KernelState.running || ok.state == KernelState.failed, '再起一个');

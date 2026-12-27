@@ -13,6 +13,8 @@ import 'ipctx.dart';
 import 'l10n/l10n.dart';
 import 'local_task_progress.dart';
 import 'notifications.dart';
+import 'pack_client.dart';
+import 'pack_import.dart';
 import 'pairing.dart';
 import 'progress.dart';
 import 'protocol/client.dart';
@@ -49,9 +51,15 @@ class AppState extends ChangeNotifier {
     this.modelKeys,
     this.modelTester = testModel,
     this.pickPack = pickPackWithSystemDialog,
+    this.savePack = savePackWithSystemDialog,
+    PackClientFactory? packClientFactory,
   }) : assert(kernel == null || modelKeys != null),
+       _packClientFactory = packClientFactory ?? PackClient.new,
        _clientFactory = clientFactory ?? ((h, t) => IpClient(wsUri: h.wsUri, token: t)),
-       _pairer = pairer ?? claimPairing;
+       _pairer = pairer ?? claimPairing {
+    // 导入走到哪一步，各页都从这里看（引导页的按钮、设置、空状态打开的框）。
+    packImport.addListener(notifyListeners);
+  }
 
   final HostStore store;
 
@@ -80,9 +88,24 @@ class AppState extends ChangeNotifier {
   /// 模型 key 存哪；和 [kernel] 一起给，启动内核时从同一份里读。
   final ModelKeyStore? modelKeys;
 
-  /// “试一下”和选 I.P. 包，测试里换掉。
+  /// “试一下”、选和存 I.P. 包，测试里换掉。
   final ModelTester modelTester;
   final PackPicker pickPack;
+  final PackSaver savePack;
+  final PackClientFactory _packClientFactory;
+
+  /// 正在导入的 I.P. 包。只有本机模式能导入。
+  late final PackImport packImport = PackImport(
+    client: () => localMode ? packClient : null,
+    // 写完的时候人可能已经切去别的主机了，那时不能把内核又起起来。
+    restart: () async => localMode ? await kernel!.restart() : null,
+  );
+
+  /// 现在连着的主机的导入、导出接口；没连上时为 null。
+  PackClient? get packClient {
+    final (h, token) = (host, _token);
+    return h == null || token == null || !connected ? null : _packClientFactory(h.address, token);
+  }
 
   /// 正在用这台电脑上的内核，不是连别的主机。
   bool localMode = false;
@@ -243,6 +266,7 @@ class AppState extends ChangeNotifier {
     onboarding = null;
     k.removeListener(_onKernel);
     localMode = false;
+    packImport.reset();
     await _disconnect();
     _reset();
     host = null;
@@ -276,6 +300,7 @@ class AppState extends ChangeNotifier {
   /// 现在连的主机；没配对过时为空，显示“连接主机”页。
   HostEntry? host;
   IpClient? _client;
+  String? _token;
   final _subs = <StreamSubscription<Object?>>[];
 
   ConnStatus status = ConnStatus.closed;
@@ -1808,6 +1833,7 @@ class AppState extends ChangeNotifier {
     rejected = null;
     final client = _clientFactory(entry.address, token);
     _client = client;
+    _token = token;
     nodes = [];
     node = null;
     _restoreNodePending = true;
@@ -1830,6 +1856,7 @@ class AppState extends ChangeNotifier {
     _subs.clear();
     final c = _client;
     _client = null;
+    _token = null;
     _presenceTimer?.cancel();
     _presenceTimer = null;
     _progressTimer?.cancel();
@@ -2635,6 +2662,7 @@ class AppState extends ChangeNotifier {
     _progressTicker?.cancel();
     _presenceTimer?.cancel();
     kernel?.removeListener(_onKernel);
+    packImport.dispose();
     unawaited(_disconnect());
     unawaited(contentionFeed.close());
     super.dispose();

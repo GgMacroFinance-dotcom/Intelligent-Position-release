@@ -193,6 +193,14 @@ void main() {
       expect(LinuxAutoStart.quote(r'/a"b$c\d'), r'"/a\"b\$c\\d"');
     });
 
+    test('从 AppImage 里跑：记 AppImage 文件的路径，不记临时挂载的', () {
+      const env = {'APPIMAGE': '/home/me/IP.AppImage', 'APPDIR': '/tmp/.mount_IPabc'};
+      expect(installedExecutable('/tmp/.mount_IPabc/ip_app', env), '/home/me/IP.AppImage');
+      // 从别的 AppImage 里打开装好的 App，环境变量是别人的。
+      expect(installedExecutable('/opt/intelligent-position/ip_app', env), '/opt/intelligent-position/ip_app');
+      expect(installedExecutable('/usr/bin/ip_app', const {}), '/usr/bin/ip_app');
+    });
+
     test('Windows：用 reg 改当前用户的 Run 键', () async {
       final calls = <List<String>>[];
       var exists = false;
