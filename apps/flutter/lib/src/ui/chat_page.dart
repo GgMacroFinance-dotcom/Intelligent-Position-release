@@ -12,6 +12,7 @@ import '../attachments.dart';
 import '../protocol/client.dart';
 import '../protocol/models.dart';
 import 'common.dart';
+import 'import_pack.dart';
 import 'inbox_page.dart' show ApprovalCard;
 import 'shell/run_controls.dart' show ComposerStopButton;
 import 'shell/tokens.dart';
@@ -90,6 +91,22 @@ class _ThreadViewState extends State<ThreadView> {
     return _cache[key] ??= MessageTile(key: ValueKey(m.id), message: m, who: who);
   }
 
+  /// 本机模式一次对话都还没有时，协调员的欢迎消息：写好的固定文字，不调模型、不进历史（desktop.md 第 7 节）。
+  Widget? _welcome(AppState state, String agentId) {
+    if (!state.localMode || state.threads.isNotEmpty) return null;
+    final role = state.agents.where((a) => a.id == agentId).firstOrNull?.role;
+    if (!state.roles.any((r) => r.id == role && r.coordinator)) return null;
+    return Padding(
+      key: const ValueKey('welcome'),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: _Bubble(
+        who: state.agentName(agentId),
+        note: tr('欢迎'),
+        child: Text(tr('你好，有什么要做的直接写在下面。我来看该交给哪位同事，做完了把结果汇总给你；要你拿主意的事会先问你。')),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -130,12 +147,17 @@ class _ThreadViewState extends State<ThreadView> {
         : fixed != null
         ? tr('写点什么给 {name}，开始新对话。', {'name': state.agentName(fixed)})
         : (state.agents.isEmpty ? tr('主机上没有数字员工。') : tr('选一位员工，或者交给自动分派，开始新对话。'));
+    final welcome = id == null && fixed != null ? _welcome(state, fixed) : null;
     return Column(
       children: [
         if (id != null && state.memoryOff != null) ThreadMemoryBar(threadId: id, off: state.memoryOff!.contains(id)),
         Expanded(
           child: items.isEmpty
-              ? EmptyHint(emptyHint)
+              ? (state.noStaff
+                    ? NoStaffHint(detail: tr('导入以后，在这里和他们对话、派活。'))
+                    : welcome != null
+                    ? Align(alignment: Alignment.bottomLeft, child: welcome)
+                    : EmptyHint(emptyHint))
               // 倒过来排：最新的在底部，来了新内容自动停在底部，往上翻时不会被拽下来。
               : ListView.builder(
                   controller: _scroll,
@@ -635,7 +657,7 @@ class _ComposerState extends State<Composer> {
     final current = fixed ?? state.currentAgent;
     // 当前选的员工不在名单里（名单还没加载）时先显示自动分派。
     final value = state.agents.any((a) => a.id == current) ? current : null;
-    final canSend = state.connected && !_sending && !state.attachmentsUploading;
+    final canSend = state.connected && !state.noStaff && !_sending && !state.attachmentsUploading;
     // 这个对话里正在做一轮的员工：固定员工的面板看他自己，否则看这个对话最近接手的那位（m2-spec D-49）。
     final tid = state.threadId;
     final runner = fixed ?? (tid == null ? null : state.threadAgent[tid]);
@@ -685,13 +707,16 @@ class _ComposerState extends State<Composer> {
                   child: TextField(
                     controller: _text,
                     focusNode: _focus,
+                    enabled: !state.noStaff,
                     minLines: 1,
                     maxLines: 8,
                     textInputAction: TextInputAction.newline,
                     keyboardType: TextInputType.multiline,
                     style: TextStyle(color: s.ink, fontSize: 15, height: 1.4),
                     decoration: InputDecoration(
-                      hintText: value == null
+                      hintText: state.noStaff
+                          ? tr('还没有数字员工，先导入 I.P. 包或自己新建岗位')
+                          : value == null
                           ? tr('写给员工……（自动分派）')
                           : tr('写给 {name}……', {'name': state.agentName(value)}),
                       filled: false,
@@ -708,8 +733,12 @@ class _ComposerState extends State<Composer> {
                       message: tr('附件：图片、文字等，每个最大 {n} MiB', {'n': maxAttachmentBytes ~/ 1024 ~/ 1024}),
                       child: IconButton(
                         key: const ValueKey('composer-attach'),
-                        onPressed: state.connected ? _attach : null,
-                        icon: Icon(Icons.add, size: 20, color: state.connected ? s.inkSecondary : s.inkTertiary),
+                        onPressed: state.connected && !state.noStaff ? _attach : null,
+                        icon: Icon(
+                          Icons.add,
+                          size: 20,
+                          color: state.connected && !state.noStaff ? s.inkSecondary : s.inkTertiary,
+                        ),
                         visualDensity: VisualDensity.compact,
                       ),
                     ),
@@ -738,7 +767,7 @@ class _ComposerState extends State<Composer> {
                                     child: Text(tr('{name}（{id}）', {'name': a.name, 'id': a.role})),
                                   ),
                               ],
-                              onChanged: state.connected ? state.chooseAgent : null,
+                              onChanged: state.connected && !state.noStaff ? state.chooseAgent : null,
                             ),
                           ),
                         ),

@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart';
 
 import 'attachments.dart';
 import 'desktop/kernel.dart';
+import 'desktop/model_setup.dart';
 import 'host.dart';
+import 'ipctx.dart';
 import 'l10n/l10n.dart';
 import 'local_task_progress.dart';
 import 'notifications.dart';
@@ -26,6 +28,9 @@ import 'ui/shell/planet_importance.dart';
 import 'ui/shell/sub_agent.dart';
 import 'ui/shell/task_progress.dart';
 
+/// 第一次在这台电脑上用时的引导（docs/ip/desktop.md 第 7 节）。第 3 步就是对话页，不在这里。
+enum OnboardingStep { model, importPack }
+
 typedef ClientFactory = IpClient Function(HostAddress host, String token);
 typedef Pairer = Future<Claimed> Function(HostAddress host, String code);
 
@@ -40,7 +45,11 @@ class AppState extends ChangeNotifier {
     this.lockPush,
     this.prefs,
     this.kernel,
-  }) : _clientFactory = clientFactory ?? ((h, t) => IpClient(wsUri: h.wsUri, token: t)),
+    this.modelKeys,
+    this.modelTester = testModel,
+    this.pickPack = pickPackWithSystemDialog,
+  }) : assert(kernel == null || modelKeys != null),
+       _clientFactory = clientFactory ?? ((h, t) => IpClient(wsUri: h.wsUri, token: t)),
        _pairer = pairer ?? claimPairing;
 
   final HostStore store;
@@ -67,25 +76,126 @@ class AppState extends ChangeNotifier {
   /// 随包带的内核；手机上、安装包没带内核时为 null，只能连已有主机。
   final KernelSupervisor? kernel;
 
+  /// 模型 key 存哪；和 [kernel] 一起给，启动内核时从同一份里读。
+  final ModelKeyStore? modelKeys;
+
+  /// “试一下”和选 I.P. 包，测试里换掉。
+  final ModelTester modelTester;
+  final PackPicker pickPack;
+
   /// 正在用这台电脑上的内核，不是连别的主机。
   bool localMode = false;
+
+  /// 引导走到哪一步；不在引导里时为 null。
+  OnboardingStep? onboarding;
+
+  /// 本机模式选好的模型；还没选过时为 null。
+  ModelSetup? model;
+
+  /// 以前存的 key 读不出来时，写在选模型那一步上面的话。
+  String? modelNote;
+
+  /// 安全存储读不出来、没法回到以前的主机时，写在“连接主机”页最上面的话。
+  String? storageNote;
+
+  /// 走完引导以后要不要直接打开协调员的对话：等员工名单拉到才知道有没有协调员。
+  bool _openChiefWhenLoaded = false;
+
+  /// 这一次连上以后，员工、对话这些已经拉完一遍。
+  bool _loaded = false;
+
+  /// 本机的组织是空的：没导入 I.P. 包，也没自己建员工。各页据此显示空状态（desktop.md 7.1）。
+  bool get noStaff => localMode && _loaded && allAgents.isEmpty;
+
+  /// 新建岗位时预填的模型。
+  String get defaultModel => (localMode ? model?.slot : null) ?? 'openai/gpt-6-luna';
 
   static const _localModeKey = 'local.mode';
 
   /// 界面上写主机的地方用：本机模式不写随机端口。
   String get hostLabel => localMode ? tr('本机') : host?.address.origin.host ?? '';
 
-  /// 改成在这台电脑上用：记下来，下次打开直接进；内核起来后自动连上。
+  /// 改成在这台电脑上用。还没选过模型时先走引导，选好了才起内核；选过的直接起，起来后自动连上。
   Future<void> useThisComputer() async {
     final k = kernel;
     if (k == null || localMode) return;
+    modelNote = null;
+    try {
+      model = ModelSetup.fromEnv(await modelKeys!.load());
+    } catch (e) {
+      model = null;
+      modelNote = storageProblem(tr('系统的安全存储读不出来，key 要重新填。'), e);
+    }
+    if (model == null) {
+      onboarding = OnboardingStep.model;
+      notifyListeners();
+      return;
+    }
+    await _rememberLocal();
+    await _enterLocal(k);
+  }
+
+  /// 选好（或换了）模型：存进安全存储，再起内核或重启它。存不进去时抛错，什么都不变；
+  /// [once] 是人选了“这次先用，不存”。
+  Future<void> useModel(ModelSetup setup, {bool once = false}) async {
+    final k = kernel!;
+    final keys = modelKeys!;
+    if (once) {
+      keys.useOnce(setup.toEnv());
+    } else {
+      await keys.save(setup.toEnv());
+    }
+    model = setup;
+    modelNote = null;
+    if (localMode) {
+      // 不等内核停好：界面上看得到“正在停止”“正在启动”。
+      unawaited(k.restart());
+    } else {
+      onboarding = OnboardingStep.importPack;
+      await _rememberLocal();
+      await _enterLocal(k);
+    }
+    notifyListeners();
+  }
+
+  /// 选模型那一步不想在这台电脑上用了：回到以前的主机或“连接主机”页。
+  Future<void> cancelOnboarding() async {
+    onboarding = null;
+    await _forgetLocal();
+    await _connectSaved();
+    notifyListeners();
+  }
+
+  /// 引导走完，进主界面；有协调员的话直接打开和它的对话。
+  void finishOnboarding() {
+    onboarding = null;
+    _openChiefWhenLoaded = true;
+    notifyListeners();
+  }
+
+  /// 主界面在员工名单拉到以后来取一次：要不要打开协调员的对话。
+  bool takeOpenChief() {
+    if (!_openChiefWhenLoaded || !_loaded) return false;
+    _openChiefWhenLoaded = false;
+    return true;
+  }
+
+  /// 记下来，下次打开直接进本机模式。
+  Future<void> _rememberLocal() async {
     try {
       await prefs?.write(_localModeKey, 'on');
     } catch (e) {
       // 存不下只是下次打开要再选一次。
       debugPrint('存不下本机模式：$e');
     }
-    await _enterLocal(k);
+  }
+
+  Future<void> _forgetLocal() async {
+    try {
+      await prefs?.delete(_localModeKey);
+    } catch (e) {
+      debugPrint('存不下本机模式：$e');
+    }
   }
 
   Future<void> _enterLocal(KernelSupervisor k) async {
@@ -95,18 +205,16 @@ class AppState extends ChangeNotifier {
     localMode = true;
     k.addListener(_onKernel);
     notifyListeners();
-    await k.start();
+    // 不等内核起来：界面先显示“正在启动”。
+    unawaited(k.start());
   }
 
   /// 不在这台电脑上用了：停掉内核，回到以前配对过的主机；没有就去“连接主机”页。数据目录不动。
   Future<void> leaveThisComputer() async {
     final k = kernel;
     if (k == null || !localMode) return;
-    try {
-      await prefs?.delete(_localModeKey);
-    } catch (e) {
-      debugPrint('存不下本机模式：$e');
-    }
+    await _forgetLocal();
+    onboarding = null;
     k.removeListener(_onKernel);
     localMode = false;
     await _disconnect();
@@ -602,7 +710,7 @@ class AppState extends ChangeNotifier {
           id: generateUniqueSlug(roleName, prefix: 'role', existingIds: roleIds),
           name: roleName,
           description: desc.isNotEmpty ? desc : tr('{roleName}的岗位职责', {'roleName': roleName}),
-          model: draft.modelDefault.trim().isNotEmpty ? draft.modelDefault.trim() : 'openai/gpt-6-luna',
+          model: draft.modelDefault.trim().isNotEmpty ? draft.modelDefault.trim() : defaultModel,
           escalateModel: escalate.isEmpty ? null : escalate,
           budgetPerDayUsd: (budget != null && budget > 0) ? budget : null,
         );
@@ -661,7 +769,7 @@ class AppState extends ChangeNotifier {
       final displayRole = rawRoleName.isNotEmpty ? rawRoleName : trimmedName;
       roleId = generateUniqueSlug(displayRole, prefix: 'role', existingIds: existingRoleIds);
       final desc = (draft.newRoleDescription ?? '').trim();
-      final model = draft.modelDefault.trim().isNotEmpty ? draft.modelDefault.trim() : 'openai/gpt-6-luna';
+      final model = draft.modelDefault.trim().isNotEmpty ? draft.modelDefault.trim() : defaultModel;
       final escalate = (draft.modelEscalate ?? '').trim();
       final budget = draft.budgetPerDayUsd;
       createdRole = Role(
@@ -1208,34 +1316,34 @@ class AppState extends ChangeNotifier {
         id: 'demo-sub-${first.agentId}-1',
         parentAgentId: first.agentId,
         name: tr('检索兵'),
-        specialty: tr('负责抓取原始公告、财报附注与外部公开数据，输出带页码的核验摘录给组长。'),
+        specialty: tr('负责查找原始资料和公开信息，输出带出处的摘录给组长。'),
         charm: StoneCharmStyle.crescent,
         tone: StoneCharmTone.gold,
         lifecycle: SubAgentLifecycle.persistent,
         status: SubAgentStatus.running,
-        currentAction: tr('比对 Q4 公告口径中'),
+        currentAction: tr('比对两版资料中'),
         tools: true,
         tokenEstimate: 3820,
         createdAtMs: ts - 180000,
         steps: [
           SubAgentStep(
             id: 's1-1',
-            title: tr('拉取近 4 季公告原文（3 个来源）'),
-            detail: tr('已完成公告目录索引，提取营收与毛利率对照表。'),
+            title: tr('找齐原始资料（3 个来源）'),
+            detail: tr('已完成资料目录，提取要点对照表。'),
             atMs: ts - 140000,
             kind: SubAgentStepKind.tool,
           ),
           SubAgentStep(
             id: 's1-2',
-            title: tr('交叉核验同比口径差异'),
-            detail: tr('发现一处一次性补贴并表调整，正在补标注释。'),
+            title: tr('交叉核对前后说法'),
+            detail: tr('发现一处日期前后不一致，正在补标注释。'),
             atMs: ts - 60000,
             kind: SubAgentStepKind.tool,
           ),
           SubAgentStep(
             id: 's1-3',
             title: tr('阶段摘录已就绪，待组长汇总'),
-            detail: tr('已生成 12 行结构化核心指标，准备在全部核验完毕后回传给「{agentName}」。', {'agentName': first.agentName}),
+            detail: tr('已整理 12 条要点，准备在全部核验完毕后回传给「{agentName}」。', {'agentName': first.agentName}),
             atMs: ts - 20000,
             kind: SubAgentStepKind.report,
           ),
@@ -1247,7 +1355,7 @@ class AppState extends ChangeNotifier {
         id: 'demo-sub-${first.agentId}-2',
         parentAgentId: first.agentId,
         name: tr('核对兵'),
-        specialty: tr('核查数据单位、折线口径与表格加总，输出干净图表草稿。'),
+        specialty: tr('核对表格的单位和加总，输出干净的表格草稿。'),
         charm: StoneCharmStyle.starlet,
         lifecycle: SubAgentLifecycle.persistent,
         status: SubAgentStatus.idle,
@@ -1276,15 +1384,15 @@ class AppState extends ChangeNotifier {
         tone: StoneCharmTone.gold,
         lifecycle: SubAgentLifecycle.ephemeral,
         status: SubAgentStatus.running,
-        currentAction: tr('并行检索行业基准值'),
+        currentAction: tr('并行查找同类做法'),
         tools: true,
         tokenEstimate: 940,
         createdAtMs: ts - 45000,
         steps: [
           SubAgentStep(
             id: 's3-1',
-            title: tr('并行检索 5 家可比公司毛利率中位数'),
-            detail: tr('已拉取 4 家，正在补齐最后一家数据。'),
+            title: tr('并行查找 5 个同类产品的写法'),
+            detail: tr('已找到 4 个，正在补最后一个。'),
             atMs: ts - 15000,
             kind: SubAgentStepKind.tool,
           ),
@@ -1600,14 +1708,23 @@ class AppState extends ChangeNotifier {
         if (t != null) _alertTapped(t.isEmpty ? null : t);
       } catch (_) {}
     }
-    final k = kernel;
-    if (k != null && await _localModeSaved()) {
-      // 不等内核起来：界面先显示“正在启动”。
-      unawaited(_enterLocal(k));
+    await _openSaved();
+    ready = true;
+    notifyListeners();
+  }
+
+  /// 回到上次用的：本机，或者配对过的主机。
+  Future<void> _openSaved() async {
+    if (kernel != null && await _localModeSaved()) {
+      await useThisComputer();
     } else {
       await _connectSaved();
     }
-    ready = true;
+  }
+
+  /// “连接主机”页上的“重试”：装好或解锁了密钥环以后再读一次。
+  Future<void> retryStorage() async {
+    await _openSaved();
     notifyListeners();
   }
 
@@ -1619,12 +1736,18 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 连上次用的那台主机；没配对过时什么都不做。
+  /// 连上次用的那台主机；没配对过时什么都不做。安全存储读不出来时留下 [storageNote]，不抛错：
+  /// 抛出去的话 App 打开后一直是空白窗口。
   Future<void> _connectSaved() async {
-    final hosts = await store.hosts();
-    if (hosts.isEmpty) return;
-    final token = await store.token(hosts.first.address);
-    if (token != null) _connect(hosts.first, token);
+    storageNote = null;
+    try {
+      final hosts = await store.hosts();
+      if (hosts.isEmpty) return;
+      final token = await store.token(hosts.first.address);
+      if (token != null) _connect(hosts.first, token);
+    } catch (e) {
+      storageNote = storageProblem(tr('系统的安全存储读不出来，不知道以前连过哪台主机。'), e);
+    }
   }
 
   /// 配对：先确认安全存储能用，再用一次性的配对码换令牌，存好后连上。
@@ -1632,7 +1755,7 @@ class AppState extends ChangeNotifier {
     try {
       await store.probe();
     } catch (e) {
-      throw PairingError(tr('系统的安全存储用不了，令牌没地方放：{e}', {'e': e}));
+      throw PairingError(storageProblem(tr('系统的安全存储用不了，令牌没地方放。'), e));
     }
     final claimed = await _pairer(address, code);
     final entry = HostEntry(address: address, deviceName: claimed.device.name, trusted: trusted);
@@ -1691,6 +1814,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _reset() {
+    _loaded = false;
     me = null;
     _orgRequestsOnHost = true;
     roles = [];
@@ -1950,6 +2074,7 @@ class AppState extends ChangeNotifier {
       if (_client != c) return;
       if (!_agentForNewChosen) agentForNew = hasRules || agents.isEmpty ? null : agents.first.id;
       loadError = null;
+      _loaded = true;
       notifyListeners();
       if (threadId != null) await _loadThread();
     } on RequestError catch (e) {
