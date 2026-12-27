@@ -405,7 +405,7 @@ Linux 上：
 
 - 内核和 App 放在同一个安装目录或 `.app` 包里，不从网上另外下载。
 - 升级和卸载前先让内核退出，否则 Windows 上文件被占用：App 开着时安装器照旧提示先关掉；App 关了、内核还在收尾时，安装器等它，最多 70 秒，不强行结束。卸载默认保留数据目录，Windows、Linux 上会说在哪；macOS 是把 App 拖进废纸篓，没有地方提示。
-- 安装包目标 100 MB 以内。现在 App 的安装包 Windows 约 12 MB、macOS 约 25 MB，内核加 TCMS 在 Linux 上约 37 MB（gzip 以后约 16 MB），Windows、macOS 上没量过。
+- 安装包目标 100 MB 以内。2026-12-27 的测试包：Windows 20 MB，macOS 52 MB（两种架构），Linux 的 `.deb` 18 MB、AppImage 24 MB。内核里还没有 TCMS，加上以后每种架构约多 3 MB。
 - 第一版只在“设置 → 关于”里查 GitHub Releases，有新版时给链接。
 
 ## 11. 安全要点
