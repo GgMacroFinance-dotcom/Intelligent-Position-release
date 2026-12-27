@@ -339,6 +339,9 @@ impl Sandbox {
                 own_process_group(&mut cmd);
                 cmd
             }
+            #[cfg(windows)]
+            Self::None => crate::powershell::command(workspace, script),
+            #[cfg(unix)]
             Self::None => {
                 let mut cmd = Command::new("/bin/sh");
                 cmd.args(["-c", script])
@@ -360,7 +363,7 @@ pub(crate) fn own_process_group(cmd: &mut Command) {
     cmd.process_group(0);
 }
 
-/// Windows 没有进程组，要用 Job Object（docs/ip/desktop.md 6.1），还没做。
+/// Windows 没有进程组，`ProcessTree` 用 Job Object。
 #[cfg(windows)]
 pub(crate) fn own_process_group(_: &mut Command) {}
 

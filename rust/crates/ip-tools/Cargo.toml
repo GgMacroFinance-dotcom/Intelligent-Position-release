@@ -17,7 +17,7 @@ tracing.workspace = true
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
 
-# 文件工具按句柄逐级打开（src/safe_fs/windows.rs）。
+# 文件工具按句柄逐级打开（src/safe_fs/windows.rs），用 Job Object 结束进程树（src/process_tree.rs）。
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Wdk_Foundation",
@@ -25,7 +25,10 @@ windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
 ] }
 
 [dev-dependencies]

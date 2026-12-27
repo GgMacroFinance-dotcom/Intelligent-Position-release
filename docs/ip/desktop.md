@@ -222,9 +222,13 @@ App 和内核在同一个安装包里，版本必须一致。现在两边的版�
 两处最要小心，都在敏感路径里：
 
 - **文件工具的边界**（`safe_fs.rs`）。它靠 `openat` 从工作目录的文件描述符逐级往下开，防止符号链接把员工带出工作目录。这是文件工具唯一的防线，Win32 没有对应的接口。Windows 分支改用 NT 的 `NtCreateFile`，从工作目录的句柄一次打开一个名字，拒绝重解析点（符号链接、junction，指向里面的也不跟），还要挡住盘符、UNC 路径、`CON` 这类设备名和 `文件:流` 写法。不能退回到“先检查路径再打开”。做法已在 GitHub 的 `windows-latest` 上用攻击测试验证（`safe_fs/windows_tests.rs`，包括目录在打开之后被原地改成 junction），没在 Windows 10/11 的真电脑上跑过。
-- **结束整棵进程树**。Unix 用进程组，Windows 用 Job Object，内核退出时一起结束。
+- **结束整棵进程树**。Unix 用进程组，Windows 用 Job Object，内核退出时一起结束。子进程先挂起着起，放进 job 再让它跑，不会有漏在外面的。
 
-shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershell.exe -NoProfile -NonInteractive`），不要求装 PowerShell 7。工具说明按平台写，让模型知道该写哪种命令。各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有，C6 要用几个常用岗位实际跑一遍。
+shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershell.exe -NoProfile -NonInteractive`），不要求装 PowerShell 7。工具说明按平台写，让模型知道该写哪种命令。输出和 `>` 写出的文件都改成 UTF-8（5.1 默认是系统代码页和 UTF-16）；环境变量清空，只带一份系统变量的名单。
+
+**shell 在 Windows 上默认不执行，也不告诉模型有它**，要调用方用 `Toolbox::allow_unisolated_shell` 显式打开。C3 做好 6.2 的硬规则以后才打开，在那之前只有测试里开。
+
+各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有，C6 要用几个常用岗位实际跑一遍。
 
 ### 6.2 什么时候先问人
 

@@ -112,7 +112,7 @@ async fn bad_calls_are_reported_to_model() {
     assert!(!out.ok && out.output.contains("参数不合法"), "{}", out.output);
     let out = tb.call("read_file", "not json").await;
     assert!(!out.ok);
-    // Windows 上还没有 shell。
+    // Windows 上默认不给 shell。
     assert_eq!(tb.specs().len(), if cfg!(windows) { 4 } else { 5 });
 }
 
