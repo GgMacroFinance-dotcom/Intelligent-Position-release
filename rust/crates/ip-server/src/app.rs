@@ -56,6 +56,8 @@ pub struct App {
     pub(crate) hub: Option<Arc<crate::hub::Hub>>,
     /// 节点连总控（D-68）：写了 `node:` 时才有，服务启动时（[`App::start_node_link`]）开始连。
     pub(crate) node_link: Option<Arc<crate::node_link::NodeLink>>,
+    /// 导入 I.P. 包（`docs/ip/desktop.md` 5.4）。只有桌面版有，`ip serve` 没有。
+    pub(crate) pack: Option<Arc<crate::pack::Importer>>,
     /// 数据目录（`data_dir`）：节点状态里的磁盘量它所在的文件系统（D-68 第 2 步）。不按配置启动时用当前目录。
     pub(crate) data_dir: Option<Arc<std::path::Path>>,
 }
@@ -90,6 +92,7 @@ impl App {
             push: Arc::new(crate::webpush::WebPush::new(store, None)),
             hub: None,
             node_link: None,
+            pack: None,
             data_dir: None,
         }
     }
@@ -105,6 +108,13 @@ impl App {
     #[must_use]
     pub fn with_node_link(mut self, link: crate::node_link::NodeLink) -> Self {
         self.node_link = Some(Arc::new(link));
+        self
+    }
+
+    /// 打开导入 I.P. 包的接口（桌面版启动时调）。
+    #[must_use]
+    pub fn with_pack_import(mut self, importer: crate::pack::Importer) -> Self {
+        self.pack = Some(Arc::new(importer));
         self
     }
 
@@ -467,6 +477,14 @@ impl App {
             data: data.clone(),
             engines,
         };
+        // 导入 I.P. 包时换上的提示词、时区和填的价格（`docs/ip/desktop.md` 5.4）。
+        rc.org_prompt.clone_from(&effective.org_prompt);
+        rc.utc_offset_minutes = effective.utc_offset_minutes()?;
+        for (name, ep) in &effective.endpoints {
+            for (model, price) in &ep.prices {
+                models.set_price(format!("{name}/{model}"), *price);
+            }
+        }
         let org = effective.org();
         let runtime = Runtime::new(store, models, rc);
         // 上次进程留下的高危操作卡片：等它的那一轮已经不在了，按拒绝结掉（D-67）。

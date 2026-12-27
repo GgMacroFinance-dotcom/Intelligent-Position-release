@@ -40,9 +40,9 @@ pub enum Op {
         approval: Approval,
         reply: oneshot::Sender<Result<Seq>>,
     },
-    PutSetting {
-        key: String,
-        value: serde_json::Value,
+    /// 几项设置一起写：要么都成，要么都不成。
+    PutSettings {
+        values: Vec<(String, serde_json::Value)>,
         reply: oneshot::Sender<Result<Seq>>,
     },
     ResolveApproval {
@@ -335,8 +335,8 @@ async fn run_batch(
             Op::PutApproval { approval, reply } => {
                 step!(transaction, cache, finishes, reply, |c| put_approval(&c, &approval))
             }
-            Op::PutSetting { key, value, reply } => {
-                step!(transaction, cache, finishes, reply, |c| put_setting(&c, &key, &value))
+            Op::PutSettings { values, reply } => {
+                step!(transaction, cache, finishes, reply, |c| put_settings(&c, &values))
             }
             Op::ResolveApproval { id, choice, by, reply } => {
                 step!(transaction, cache, finishes, reply, |c| resolve_approval(
@@ -949,6 +949,15 @@ async fn put_thread_memory(c: &Tx<'_, '_>, m: &crate::ThreadMemory) -> Result<()
     )
     .await?;
     Ok(())
+}
+
+/// 返回最后一项的事件序号。
+async fn put_settings(c: &Tx<'_, '_>, values: &[(String, serde_json::Value)]) -> Result<Seq> {
+    let mut last = 0;
+    for (key, value) in values {
+        last = put_setting(c, key, value).await?;
+    }
+    Ok(last)
 }
 
 async fn put_setting(c: &Tx<'_, '_>, key: &str, value: &serde_json::Value) -> Result<Seq> {

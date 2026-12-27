@@ -23,6 +23,7 @@ pub mod node_wire;
 pub mod notify;
 mod org_admin;
 mod origin;
+pub mod pack;
 pub mod protocol;
 mod reports;
 mod routing;
@@ -67,6 +68,7 @@ pub fn router(app: Option<App>) -> Router {
             .route("/sw.js", get(console::service_worker))
             .merge(mcp::routes(&app))
             .merge(node_routes(&app))
+            .merge(pack::routes(&app))
             .merge(
                 Router::new()
                     .route("/ws", get(ws::handler))

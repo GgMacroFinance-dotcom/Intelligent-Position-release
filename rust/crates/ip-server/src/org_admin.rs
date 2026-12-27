@@ -26,7 +26,7 @@ use crate::App;
 use crate::config::{AgentConfig, Config};
 use crate::schedule::{ScheduleSpec, ScheduleView};
 
-const KEY: &str = "org.console";
+pub(crate) const KEY: &str = "org.console";
 
 /// 控制台改过的组织，叠在 ip.yaml 上。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -49,6 +49,14 @@ pub struct Overlay {
     /// 删掉的 ip.yaml 里的定时任务。
     #[serde(default)]
     pub removed_schedules: Vec<String>,
+    /// 导入 I.P. 包时换上的组织提示词和时区（`docs/ip/desktop.md` 5.4）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utc_offset: Option<String>,
+    /// 导入时填的模型价格，键是 `<端点>/<模型>`。端点不在了的不管。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prices: BTreeMap<String, ip_models::Price>,
 }
 
 /// 控制台建的或改过的一位员工。没有工作目录这一项：在线建的员工用默认工作目录。
@@ -112,6 +120,19 @@ impl Overlay {
     /// ip.yaml 加上这些改动。不校验，调用方接着调 [`Config::validate`]。
     pub fn apply(&self, base: &Config) -> Config {
         let mut c = base.clone();
+        if let Some(prompt) = &self.org_prompt {
+            c.org_prompt.clone_from(prompt);
+        }
+        if self.utc_offset.is_some() {
+            c.utc_offset.clone_from(&self.utc_offset);
+        }
+        for (model, price) in &self.prices {
+            if let Some((ep, model)) = model.split_once('/')
+                && let Some(ep) = c.endpoints.get_mut(ep)
+            {
+                ep.prices.insert(model.into(), *price);
+            }
+        }
         c.roles
             .retain(|r| !self.removed_roles.iter().any(|x| x == r.id.as_str()));
         for role in &self.roles {
@@ -155,19 +176,21 @@ impl Overlay {
     }
 }
 
-/// 读存下的改动；没有或读不出来时是空的（读不出来记一条警告）。
-pub async fn load(store: &Store) -> Overlay {
+/// 读存下的改动；没有时是空的。
+pub async fn read(store: &Store) -> Result<Overlay, String> {
     match store.setting(KEY).await {
-        Ok(Some(v)) => serde_json::from_value(v).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "控制台改过的组织读不出来，这次只用 ip.yaml");
-            Overlay::default()
-        }),
-        Ok(None) => Overlay::default(),
-        Err(e) => {
-            tracing::warn!(error = %e, "读控制台改过的组织失败，这次只用 ip.yaml");
-            Overlay::default()
-        }
+        Ok(Some(v)) => serde_json::from_value(v).map_err(|e| format!("控制台改过的组织读不出来：{e}")),
+        Ok(None) => Ok(Overlay::default()),
+        Err(e) => Err(format!("读控制台改过的组织失败：{e}")),
     }
+}
+
+/// 启动时读存下的改动；读不出来记一条警告，当作没有。
+pub async fn load(store: &Store) -> Overlay {
+    read(store).await.unwrap_or_else(|e| {
+        tracing::warn!("{e}，这次只用 ip.yaml");
+        Overlay::default()
+    })
 }
 
 /// 启动时：ip.yaml 加上存下的改动，整份校验通过就用合并后的，否则记警告、只用 ip.yaml（改动先不删，
@@ -627,6 +650,7 @@ async fn change(
         .as_ref()
         .ok_or("这台主机不是按 ip.yaml 启动的，不能在线改组织")?;
     let mut overlay = admin.overlay.lock().await;
+    crate::pack::check_restarted(app)?;
     // 和保存路由规则互斥：两边都会换掉路由。
     let _rules = app.rules_lock.lock().await;
     let current = overlay.apply(&admin.base);

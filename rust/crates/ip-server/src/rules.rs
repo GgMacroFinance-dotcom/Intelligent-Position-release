@@ -9,7 +9,7 @@ use ip_router::{Router, RouterSpec, RuleDraft, draft_rule};
 
 use crate::App;
 
-const SPEC_KEY: &str = "router.spec";
+pub(crate) const SPEC_KEY: &str = "router.spec";
 const DRAFTS_KEY: &str = "router.drafts";
 /// 最多保留的草案数，多了丢最旧的。
 const MAX_DRAFTS: usize = 20;
@@ -43,6 +43,7 @@ pub async fn save(app: &App, spec: RouterSpec, accepted_draft: Option<String>) -
     let router = build(app, spec)?;
     let spec = router.spec().clone();
     let _guard = app.rules_lock.lock().await;
+    crate::pack::check_restarted(app)?;
     let value = serde_json::to_value(&spec).map_err(|e| e.to_string())?;
     app.runtime
         .store()

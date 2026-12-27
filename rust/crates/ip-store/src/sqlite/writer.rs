@@ -146,7 +146,13 @@ fn apply(batch: &mut Batch<'_>, op: Op) {
         Op::PutTask { task, reply } => batch.step(reply, |c| put_task(c, &task)),
         Op::PutTaskIf { task, expected, reply } => batch.step(reply, |c| put_task_if(c, &task, expected)),
         Op::PutApproval { approval, reply } => batch.step(reply, |c| put_approval(c, &approval)),
-        Op::PutSetting { key, value, reply } => batch.step(reply, |c| put_setting(c, &key, &value)),
+        Op::PutSettings { values, reply } => batch.step(reply, |c| {
+            let mut last = 0;
+            for (key, value) in &values {
+                last = put_setting(c, key, value)?;
+            }
+            Ok(last)
+        }),
         Op::ResolveApproval { id, choice, by, reply } => {
             batch.step(reply, |c| resolve_approval(c, &id, choice, &by));
         }

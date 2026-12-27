@@ -2595,6 +2595,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ip-pack"
+version = "0.8.0"
+dependencies = [
+ "ip-router",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror",
+ "unicode-normalization",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "ip-relay"
 version = "0.8.0"
 dependencies = [
@@ -2661,6 +2675,7 @@ dependencies = [
  "ip-engines",
  "ip-mcp",
  "ip-models",
+ "ip-pack",
  "ip-router",
  "ip-runtime",
  "ip-store",
@@ -2672,6 +2687,7 @@ dependencies = [
  "reqwest",
  "rmcp",
  "roxmltree",
+ "rusqlite",
  "serde",
  "serde-saphyr",
  "serde_json",
@@ -4643,7 +4659,7 @@ dependencies = [
 [[package]]
 name = "tcms-core"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "comrak",
  "regex",
@@ -4658,7 +4674,7 @@ dependencies = [
 [[package]]
 name = "tcms-embed"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "axum",
  "serde_json",
@@ -4676,7 +4692,7 @@ dependencies = [
 [[package]]
 name = "tcms-git"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "gix",
  "thiserror",
@@ -4686,7 +4702,7 @@ dependencies = [
 [[package]]
 name = "tcms-index"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "serde",
  "tcms-core",
@@ -4698,7 +4714,7 @@ dependencies = [
 [[package]]
 name = "tcms-mcp"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "axum",
  "http",
@@ -4717,7 +4733,7 @@ dependencies = [
 [[package]]
 name = "tcms-pack"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "serde",
  "tcms-core",
@@ -4727,7 +4743,7 @@ dependencies = [
 [[package]]
 name = "tcms-review"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "axum",
  "getrandom 0.4.3",
@@ -4753,7 +4769,7 @@ dependencies = [
 [[package]]
 name = "tcms-search"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "serde",
  "tantivy",
@@ -4765,7 +4781,7 @@ dependencies = [
 [[package]]
 name = "tcms-store"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "getrandom 0.4.3",
  "rusqlite",
@@ -4780,7 +4796,7 @@ dependencies = [
 [[package]]
 name = "tcms-write"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=26af7e8a752a4e7ad8986307d083ec7720e67869#26af7e8a752a4e7ad8986307d083ec7720e67869"
 dependencies = [
  "serde",
  "serde_json",

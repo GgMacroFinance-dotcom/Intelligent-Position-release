@@ -22,6 +22,7 @@ ip-engines = { path = "crates/ip-engines" }
 ip-server = { path = "crates/ip-server" }
 ip-data = { path = "crates/ip-data" }
 ip-relay = { path = "crates/ip-relay" }
+ip-pack = { path = "crates/ip-pack" }
 
 anyhow = "1"
 rmcp = { version = "3.11", default-features = false, features = [
@@ -47,7 +48,7 @@ rustls-native-certs = "0.8"
 # TCMS 用同一个小版本，两边编进一个可执行文件时只链接一份 SQLite；升级要两个仓库一起升。
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 # 团队上下文系统编进 `ip desktop`（docs/ip/desktop.md 8.2），钉到具体提交。升级时看它的 rusqlite 还是不是同一个小版本。
-tcms-embed = { git = "https://github.com/GgMacroFinance-dotcom/Team-context-management-system", rev = "fc499c329691af1c169b7c8a252d510fd1c4189b" }
+tcms-embed = { git = "https://github.com/GgMacroFinance-dotcom/Team-context-management-system", rev = "26af7e8a752a4e7ad8986307d083ec7720e67869" }
 serde-saphyr = "2"
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
