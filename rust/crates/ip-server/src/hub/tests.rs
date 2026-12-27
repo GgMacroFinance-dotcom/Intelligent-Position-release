@@ -208,11 +208,12 @@ async fn rename_labels_and_revoke() {
 #[test]
 fn node_events_are_rate_limited() {
     let mut bucket = session::Bucket::new();
+    // 时间由测试给：慢机器上取 5000 次就超过 1 毫秒，按真实时间会多补出一个来。
+    let now = std::time::Instant::now();
     // 一下子最多 5000 个，之后按每秒 1000 个补
-    assert!((0..5000).all(|_| bucket.take()));
-    assert!(!bucket.take());
-    std::thread::sleep(Duration::from_millis(20));
-    assert!(bucket.take());
+    assert!((0..5000).all(|_| bucket.take_at(now)));
+    assert!(!bucket.take_at(now));
+    assert!(bucket.take_at(now + Duration::from_millis(20)));
 }
 
 // ---- 起一个总控，用假节点走一遍 ----
@@ -746,17 +747,14 @@ async fn node_alerts_are_relayed_with_the_node_name() {
 async fn offline_nodes_raise_an_alert_that_is_withdrawn_when_they_return() {
     use crate::notify::{AlertKind, Outgoing};
     let s = start(None).await;
-    s.app
-        .hub
-        .as_ref()
-        .unwrap()
-        .set_offline_alert_after(Duration::from_millis(300));
+    let hub = s.app.hub.clone().unwrap();
     let mut admin = console(s.addr).await;
     next_json(&mut admin).await;
     let (node_id, token) = invite_and_join(&s, &mut admin, 1, "北京节点").await;
     let mut rx = s.app.notifier.subscribe();
 
-    // 断开马上连回来：不发
+    // 断开马上连回来：不发。等得久一点，慢机器上重连一次可能要几百毫秒。
+    hub.set_offline_alert_after(Duration::from_secs(2));
     let (node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
     drop(node);
     until(&mut admin, |v| {
@@ -764,10 +762,11 @@ async fn offline_nodes_raise_an_alert_that_is_withdrawn_when_they_return() {
     })
     .await;
     let (node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    tokio::time::sleep(Duration::from_millis(2300)).await;
     assert!(rx.try_recv().is_err(), "很快连回来的不该发离线通知");
 
     // 断开不回来：发一条，要人处理
+    hub.set_offline_alert_after(Duration::from_millis(300));
     drop(node);
     let Outgoing::Alert(a) = next_outgoing(&mut rx, |o| matches!(o, Outgoing::Alert(_))).await else {
         unreachable!()
