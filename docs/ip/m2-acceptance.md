@@ -5,7 +5,7 @@
 
 ## 0. 准备
 
-- [ ] **主机。** 选一台独立 Linux x86_64 测试机或 Linux 虚拟机。原生运行需要 Git、Rust（仓库声明最低 1.85）、C/C++ 构建工具、Node.js 18.17 以上、bubblewrap 和 PostgreSQL 14 以上。Docker 路线按[部署说明](deploy-docker.md#要求)准备 Docker Engine 和 Compose，数据库由 Compose 启动。两条路线都要让普通用户能建用户命名空间；Ubuntu 24.04 遇到限制时，按部署说明在专用测试机上处理。保留 `sandbox.mode: bubblewrap` 与 `sandbox.network: false`。
+- [ ] **主机。** 选一台独立 Linux x86_64 测试机或 Linux 虚拟机。原生运行需要 Git、Rust（仓库声明最低 1.89）、C/C++ 构建工具、Node.js 18.17 以上、bubblewrap 和 PostgreSQL 14 以上。Docker 路线按[部署说明](deploy-docker.md#要求)准备 Docker Engine 和 Compose，数据库由 Compose 启动。两条路线都要让普通用户能建用户命名空间；Ubuntu 24.04 遇到限制时，按部署说明在专用测试机上处理。保留 `sandbox.mode: bubblewrap` 与 `sandbox.network: false`。
 - [ ] **网络。** 从服务实际运行的位置确认能访问 OpenAI、Slack（包括 Socket Mode 的 WebSocket）、WhichAPI 和要用的官方数据源。记下直连或代理。国家统计局在境外不一定能直连，准备一个能取数的环境，或按第 4 节核对美国数据并记录差异。
 - [ ] **账号。** 真实 OpenAI 账号可用示例中的 `gpt-6-astra` 和 `gpt-6-luna`，并为 Codex 准备可用的 API 凭证。Slack 准备一位同事、两个测试频道（一个在准入名单内、一个在名单外）和一个专用测试应用。用 [Slack manifest](../../rust/examples/slack/manifest.yaml) 建并安装应用，确认 Socket Mode、事件订阅、交互和 bot 权限已启用。在两个频道都把机器人拉进去，这样第 4 节才能验证准入规则。
 - [ ] **凭证。** 原生运行把凭证注入启动终端的环境；Docker 把凭证填到被 Git 忽略的 `rust/.env`。配置文件里只写变量名。

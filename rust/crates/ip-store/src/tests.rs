@@ -33,6 +33,7 @@ both_backends! {
     task_conditional_put_rejects_stale_versions,
     approval_resolves_exactly_once,
     settings_overwrite_and_survive_reopen,
+    settings_written_together_all_or_nothing,
     engine_sessions_upsert_without_events_and_survive_reopen,
     team_threads_upsert_without_events_and_survive_reopen,
     threads_remember_the_last_agent_who_replied,
@@ -361,6 +362,49 @@ async fn settings_overwrite_and_survive_reopen(backend: Backend) {
         store.setting("router.spec").await.unwrap(),
         Some(serde_json::json!({"rules": [1]}))
     );
+}
+
+async fn settings_written_together_all_or_nothing(backend: Backend) {
+    use serde_json::json;
+    let db = TestDb::on(backend);
+    let store = db.open().await;
+    let before = store.put_setting("a", json!(1)).await.unwrap();
+    let last = store
+        .put_settings(vec![("a".into(), json!(2)), ("b".into(), json!({"x": 1}))])
+        .await
+        .unwrap();
+    assert_eq!(last, before + 2, "每项一条事件");
+    assert_eq!(store.setting("a").await.unwrap(), Some(json!(2)));
+    assert_eq!(store.setting("b").await.unwrap(), Some(json!({"x": 1})));
+
+    // 用触发器让 `bad` 写不进去：第二项失败时，第一项也不留下。
+    match backend {
+        Backend::Postgres => pg(&store)
+            .reader()
+            .await
+            .unwrap()
+            .batch_execute(
+                "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+                 CREATE TRIGGER refuse BEFORE INSERT ON settings FOR EACH ROW WHEN (NEW.key = 'bad') EXECUTE FUNCTION refuse()",
+            )
+            .await
+            .unwrap(),
+        Backend::Sqlite => rusqlite::Connection::open(db.sqlite_path())
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE INSERT ON settings WHEN NEW.key = 'bad'
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )
+            .unwrap(),
+    }
+    let failed = store
+        .put_settings(vec![("a".into(), json!(3)), ("bad".into(), json!(1))])
+        .await;
+    assert!(failed.is_err());
+    assert_eq!(store.setting("a").await.unwrap(), Some(json!(2)));
+    assert_eq!(store.setting("bad").await.unwrap(), None);
+    // 写入任务还好好的。
+    store.put_setting("a", json!(4)).await.unwrap();
 }
 
 async fn engine_sessions_upsert_without_events_and_survive_reopen(backend: Backend) {

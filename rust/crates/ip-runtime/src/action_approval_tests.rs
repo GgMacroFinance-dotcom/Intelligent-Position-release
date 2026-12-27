@@ -19,10 +19,10 @@ use crate::action_approval::{ActionApprovalConfig, Rule, glob};
 use crate::tests::TURN_WAIT;
 use crate::{AgentSetup, Runtime, RuntimeConfig, RuntimeEvent};
 
-struct Fixture {
+pub(crate) struct Fixture {
     _dir: tempfile::TempDir,
-    runtime: Runtime,
-    workspace: tempfile::TempDir,
+    pub runtime: Runtime,
+    pub workspace: tempfile::TempDir,
 }
 
 fn role() -> Role {
@@ -44,7 +44,7 @@ fn role() -> Role {
     }
 }
 
-fn config(rules: &[&str], timeout_secs: Option<u64>) -> RuntimeConfig {
+pub(crate) fn config(rules: &[&str], timeout_secs: Option<u64>) -> RuntimeConfig {
     let mut roles = BTreeMap::new();
     roles.insert("ops".into(), rules.iter().map(|r| r.to_string()).collect());
     RuntimeConfig {
@@ -57,7 +57,7 @@ fn config(rules: &[&str], timeout_secs: Option<u64>) -> RuntimeConfig {
     }
 }
 
-async fn fixture(turns: Vec<ScriptedTurn>, config: RuntimeConfig) -> Fixture {
+pub(crate) async fn fixture(turns: Vec<ScriptedTurn>, config: RuntimeConfig) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let store = ip_store::testing::store_at(dir.path().join("ip.db")).await;
     let mut models = ModelRegistry::new();
@@ -89,7 +89,7 @@ async fn fixture(turns: Vec<ScriptedTurn>, config: RuntimeConfig) -> Fixture {
     f
 }
 
-fn shell(command: &str) -> ScriptedTurn {
+pub(crate) fn shell(command: &str) -> ScriptedTurn {
     ScriptedTurn::ToolCalls(vec![ToolCall {
         id: "c1".into(),
         name: "shell".into(),
@@ -98,7 +98,7 @@ fn shell(command: &str) -> ScriptedTurn {
 }
 
 /// 等到一张还没选的高危操作卡片发出来。
-async fn next_card(rx: &mut broadcast::Receiver<RuntimeEvent>) -> Approval {
+pub(crate) async fn next_card(rx: &mut broadcast::Receiver<RuntimeEvent>) -> Approval {
     loop {
         let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
             .await
@@ -113,7 +113,7 @@ async fn next_card(rx: &mut broadcast::Receiver<RuntimeEvent>) -> Approval {
     }
 }
 
-async fn until_turn_end(rx: &mut broadcast::Receiver<RuntimeEvent>) {
+pub(crate) async fn until_turn_end(rx: &mut broadcast::Receiver<RuntimeEvent>) {
     loop {
         let e = tokio::time::timeout(TURN_WAIT, rx.recv())
             .await
@@ -126,12 +126,12 @@ async fn until_turn_end(rx: &mut broadcast::Receiver<RuntimeEvent>) {
 }
 
 /// 人在卡片上选：和 ip-server 的 `resolve_approval` 一样，先记进存储，再叫醒那一轮。
-async fn choose(rt: &Runtime, card: &Approval, choice: u32) -> bool {
+pub(crate) async fn choose(rt: &Runtime, card: &Approval, choice: u32) -> bool {
     let resolved = rt.store().resolve_approval(&card.id, choice, "张三").await.unwrap();
     rt.answer_action(&resolved)
 }
 
-async fn tool_result(rt: &Runtime, thread: &ThreadId) -> (bool, String) {
+pub(crate) async fn tool_result(rt: &Runtime, thread: &ThreadId) -> (bool, String) {
     rt.store()
         .thread_messages(thread, None, 50)
         .await

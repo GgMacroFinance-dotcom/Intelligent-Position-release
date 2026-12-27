@@ -486,12 +486,15 @@ impl Worker {
     /// 依次交给组织工具、数据工具、MCP、工作目录工具；谁认得这个名字谁执行。
     async fn call_tool(&self, thread: &ThreadId, call: &ToolCall) -> ToolOutput {
         let (name, args) = (call.name.as_str(), call.arguments.as_str());
-        // 配成要先问人的操作（D-67）：停在这里等人批准，拒绝或超时就不执行。
-        if let crate::action_approval::Decision::Denied { reason } = self
-            .shared
-            .check_action(&self.agent, thread, name, &prompt::arguments_value(args))
-            .await
-        {
+        // 配成要先问人的操作（D-67）：停在这里等人批准，拒绝或超时就不执行。桌面版的 shell 另有一条关不掉的规则。
+        let args_value = prompt::arguments_value(args);
+        let decision = match &self.toolbox {
+            Some(toolbox) if name == "shell" && self.shared.config.shell_guard => {
+                self.shared.check_shell(&self.agent, thread, toolbox, &args_value).await
+            }
+            _ => self.shared.check_action(&self.agent, thread, name, &args_value).await,
+        };
+        if let crate::action_approval::Decision::Denied { reason } = decision {
             return crate::action_approval::denied(&reason);
         }
         if let Some(out) = self.org.call(&self.shared, &self.agent, thread, name, args).await {
@@ -619,8 +622,12 @@ impl Worker {
         task: Option<String>,
         anchor: Option<&MessageId>,
     ) -> team::TeamContext {
+        let source = match &self.org.team_local {
+            Some(local) => team::Source::Local(local),
+            None => team::Source::Mcp(self.org.mcp.as_deref()),
+        };
         team::fetch(
-            self.org.mcp.as_deref(),
+            source,
             &self.shared.store,
             &self.shared.config.team_context,
             &self.shared.team_openings,

@@ -77,6 +77,29 @@ pub async fn handler(
     upgrade.on_upgrade(move |socket| session(app, socket, resume, caller))
 }
 
+/// 给 `/ws` 以外、只给“管理”权限用的 HTTP 接口：来源、令牌和权限的规则和 `/ws` 一样，令牌只从请求头取。
+pub(crate) fn admin_only(app: &App, headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
+    crate::origin::check(headers, app.token.is_some(), &app.allowed_origins)
+        .map_err(|reason| (StatusCode::FORBIDDEN, reason.to_string()))?;
+    let given = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    let device = app.devices.authenticate(given);
+    if let Some(expected) = &app.token
+        && device.is_none()
+        && !constant_time_eq(given.as_bytes(), expected.as_bytes())
+    {
+        return Err((StatusCode::UNAUTHORIZED, "需要访问令牌".into()));
+    }
+    let (_, scope) = current(app, &Caller { device, hub: None }).map_err(|e| (StatusCode::UNAUTHORIZED, e))?;
+    if scope != Scope::Admin {
+        return Err((StatusCode::FORBIDDEN, DAILY_DENIED.into()));
+    }
+    Ok(())
+}
+
 /// 这个连接是谁：共用令牌（或本机不设令牌）时 `device` 为空。经总控转来的请求（D-68）`hub` 有值、`device` 为空。
 #[derive(Clone)]
 pub(crate) struct Caller {
@@ -669,6 +692,15 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
         Request::WhoAmI => {
             let device = device.and_then(|d| app.devices.list().into_iter().find(|i| i.id == d.id));
             to_json(serde_json::to_value(crate::protocol::WhoAmI { device, scope }))
+        }
+        Request::OpenContextReview => {
+            let team = app
+                .team
+                .as_ref()
+                .ok_or("这台主机没有内置的审核页，请打开团队上下文系统自己的审核页")?;
+            to_json(serde_json::to_value(crate::protocol::ReviewLink {
+                url: team.review_url()?,
+            }))
         }
         Request::ListDevices => to_json(serde_json::to_value(app.devices.list())),
         Request::CreatePairing { name, link_base } => {

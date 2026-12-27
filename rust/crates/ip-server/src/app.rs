@@ -56,8 +56,24 @@ pub struct App {
     pub(crate) hub: Option<Arc<crate::hub::Hub>>,
     /// 节点连总控（D-68）：写了 `node:` 时才有，服务启动时（[`App::start_node_link`]）开始连。
     pub(crate) node_link: Option<Arc<crate::node_link::NodeLink>>,
+    /// 导入 I.P. 包（`docs/ip/desktop.md` 5.4）。只有桌面版有，`ip serve` 没有。
+    pub(crate) pack: Option<Arc<crate::pack::Importer>>,
     /// 数据目录（`data_dir`）：节点状态里的磁盘量它所在的文件系统（D-68 第 2 步）。不按配置启动时用当前目录。
     pub(crate) data_dir: Option<Arc<std::path::Path>>,
+    /// 编在同一个进程里的团队上下文和它的审核页，只有 `ip desktop` 有（`docs/ip/desktop.md` 8.2、8.3）。
+    pub(crate) team: Option<Arc<crate::desktop::Team>>,
+}
+
+/// 组装服务时，`ip serve` 和 `ip desktop` 不一样的部分。
+pub(crate) struct Host {
+    pub token: Option<String>,
+    pub store: Store,
+    pub sandbox: Sandbox,
+    /// ip.yaml 加上控制台改过的，已经校验过。
+    pub effective: Config,
+    pub overlay: crate::org_admin::Overlay,
+    /// 只有桌面版有：编在进程里的团队上下文。有它时 shell 的硬规则也打开（`docs/ip/desktop.md` 6.2）。
+    pub team: Option<Arc<crate::desktop::Team>>,
 }
 
 impl App {
@@ -90,7 +106,9 @@ impl App {
             push: Arc::new(crate::webpush::WebPush::new(store, None)),
             hub: None,
             node_link: None,
+            pack: None,
             data_dir: None,
+            team: None,
         }
     }
 
@@ -105,6 +123,13 @@ impl App {
     #[must_use]
     pub fn with_node_link(mut self, link: crate::node_link::NodeLink) -> Self {
         self.node_link = Some(Arc::new(link));
+        self
+    }
+
+    /// 打开导入 I.P. 包的接口（桌面版启动时调）。
+    #[must_use]
+    pub fn with_pack_import(mut self, importer: crate::pack::Importer) -> Self {
+        self.pack = Some(Arc::new(importer));
         self
     }
 
@@ -272,6 +297,13 @@ impl App {
         *self.router.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(router);
     }
 
+    /// 开始监听以后启动后台的活：定时任务、记忆提炼、通知。
+    pub(crate) fn start_background(&self) {
+        self.start_schedules();
+        self.start_memory();
+        self.start_notifications();
+    }
+
     /// 停掉外部渠道和员工，再关闭 MCP 连接。
     pub async fn shutdown(&self) {
         for handle in self.channels.lock().await.drain(..) {
@@ -302,48 +334,44 @@ impl App {
             Some(var) => Some(env(var).with_context(|| "auth_token_env 指定的访问令牌")?),
             None => None,
         };
-        let allowed_origins = config.allowed_origins()?;
-
-        let mut models = ModelRegistry::new();
-        let in_use = config.endpoints_in_use();
-        for (name, ep) in &config.endpoints {
-            let mut oc = OpenAiConfig::new(&ep.base_url);
-            if let Some(var) = &ep.api_key_env {
-                match env(var) {
-                    Ok(key) => oc.api_key = Some(key),
-                    // 启动配置里没有岗位用它（比如示例里备用的 OpenAI 端点）：照样登记，不带 key，
-                    // 以后在控制台把岗位换到它上面时，调用会被服务商以 401 拒绝，错误写进那一轮。
-                    Err(_) if !in_use.contains(name) => {
-                        tracing::warn!("端点 {name} 没有 API key（环境变量 {var} 未设置），现在没有岗位用它");
-                    }
-                    Err(e) => return Err(e.context(format!("端点 {name} 的 API key"))),
-                }
-            }
-            if let Some(n) = ep.max_concurrency {
-                oc.max_concurrency = n.max(1);
-            }
-            oc.api = ep.api;
-            oc.reasoning_effort = ep.reasoning_effort.clone();
-            oc.images = ep.images;
-            let client = OpenAiCompatible::new(oc).with_context(|| format!("创建端点 {name}"))?;
-            models.insert(name.clone(), Arc::new(client));
-            for (model, price) in &ep.prices {
-                models.set_price(format!("{name}/{model}"), *price);
-            }
-        }
-
         std::fs::create_dir_all(&config.data_dir)
             .with_context(|| format!("创建数据目录 {}", config.data_dir.display()))?;
         let db = config
             .database
             .resolve(&|var| std::env::var(var).ok())
             .map_err(anyhow::Error::msg)?;
+        let models = models(config)?;
         let store = Store::connect(&db).await.context("连接数据库")?;
-
         let sandbox = crate::sandbox_setup::tool_sandbox(config)
             .await
             .context("工具沙箱不可用；开发机上可在配置里写 sandbox: { mode: none }（macOS 上写 mode: seatbelt）")?;
+        // 控制台在线改过的组织（D-42）：合并到 ip.yaml 上，整份校验通过才用。
+        let overlay = crate::org_admin::load(&store).await;
+        let (effective, overlay) = crate::org_admin::merge_at_startup(config, overlay);
+        let host = Host {
+            token,
+            store,
+            sandbox,
+            effective,
+            overlay,
+            team: None,
+        };
+        Self::assemble(config, models, host).await
+    }
+
+    /// 起好存储和沙箱以后的部分，`ip serve` 和 `ip desktop` 共用。`config` 是 ip.yaml 原样。
+    pub(crate) async fn assemble(config: &Config, models: ModelRegistry, host: Host) -> anyhow::Result<Self> {
+        let Host {
+            token,
+            store,
+            sandbox,
+            effective,
+            overlay,
+            team,
+        } = host;
+        let allowed_origins = config.allowed_origins()?;
         match &sandbox {
+            Sandbox::None if team.is_some() => tracing::warn!("没有可用的隔离：数字员工的每条 shell 命令都先问人"),
             Sandbox::None if cfg!(windows) && !config.unisolated_shell => {
                 tracing::warn!("Windows 上没有隔离，数字员工的 shell 命令一律不执行")
             }
@@ -381,11 +409,14 @@ impl App {
         }
 
         let mut rc = RuntimeConfig {
-            org_prompt: config.org_prompt.clone(),
-            memory: config.memory.clone(),
-            team_context: config.team_context.clone(),
-            action_approvals: config.action_approvals.clone(),
-            utc_offset_minutes: config.utc_offset_minutes()?,
+            org_prompt: effective.org_prompt.clone(),
+            memory: effective.memory.clone(),
+            team_context: effective.team_context.clone(),
+            team_local: team.as_ref().map(crate::desktop::Team::backend),
+            action_approvals: effective.action_approvals.clone(),
+            // 桌面版的硬规则（`docs/ip/desktop.md` 6.2）和“没有隔离也执行 shell”绑在一起：后者开了前者一定开。
+            shell_guard: team.is_some(),
+            utc_offset_minutes: effective.utc_offset_minutes()?,
             ..RuntimeConfig::default()
         };
         if let Some(n) = config.max_steps {
@@ -456,13 +487,10 @@ impl App {
             tracing::info!(role = %role, engine = ec.label(), subscription = ec.auth() == ip_engines::AuthMode::Subscription, "岗位使用外部引擎");
             engines.insert(role.clone(), engine);
         }
-        // 控制台在线改过的组织（D-42）：合并到 ip.yaml 上，整份校验通过才用。
-        let overlay = crate::org_admin::load(&store).await;
-        let (effective, overlay) = crate::org_admin::merge_at_startup(config, overlay);
         let factory = crate::org_admin::AgentFactory {
             data_dir: config.data_dir.clone(),
             sandbox: sandbox.clone(),
-            unisolated_shell: config.unisolated_shell,
+            unisolated_shell: config.unisolated_shell || team.is_some(),
             mcp: mcp.clone(),
             data: data.clone(),
             engines,
@@ -501,6 +529,7 @@ impl App {
             .with_schedules(effective.schedules()?)
             .with_workspaces(workspaces);
         app.mcp = mcp;
+        app.team = team;
         app.data_dir = Some(Arc::from(config.data_dir.as_path()));
         app.org_admin = Some(Arc::new(crate::org_admin::OrgAdmin {
             base: config.clone(),
@@ -556,6 +585,38 @@ impl App {
             .set_sub_agent_host(Some(Arc::new(crate::org_admin::SubAgentHost(app.clone()))));
         Ok(app)
     }
+}
+
+/// 按 `endpoints` 建模型端点，key 从环境变量读。
+pub(crate) fn models(config: &Config) -> anyhow::Result<ModelRegistry> {
+    let mut models = ModelRegistry::new();
+    let in_use = config.endpoints_in_use();
+    for (name, ep) in &config.endpoints {
+        let mut oc = OpenAiConfig::new(&ep.base_url);
+        if let Some(var) = &ep.api_key_env {
+            match env(var) {
+                Ok(key) => oc.api_key = Some(key),
+                // 启动配置里没有岗位用它（比如示例里备用的 OpenAI 端点）：照样登记，不带 key，
+                // 以后在控制台把岗位换到它上面时，调用会被服务商以 401 拒绝，错误写进那一轮。
+                Err(_) if !in_use.contains(name) => {
+                    tracing::warn!("端点 {name} 没有 API key（环境变量 {var} 未设置），现在没有岗位用它");
+                }
+                Err(e) => return Err(e.context(format!("端点 {name} 的 API key"))),
+            }
+        }
+        if let Some(n) = ep.max_concurrency {
+            oc.max_concurrency = n.max(1);
+        }
+        oc.api = ep.api;
+        oc.reasoning_effort = ep.reasoning_effort.clone();
+        oc.images = ep.images;
+        let client = OpenAiCompatible::new(oc).with_context(|| format!("创建端点 {name}"))?;
+        models.insert(name.clone(), Arc::new(client));
+        for (model, price) in &ep.prices {
+            models.set_price(format!("{name}/{model}"), *price);
+        }
+    }
+    Ok(models)
 }
 
 /// 按配置建 Slack 渠道和它的接入设置。`env` 读环境变量（测试里可以换掉）。

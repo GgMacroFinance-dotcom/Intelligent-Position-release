@@ -13,7 +13,7 @@
 <p>
   <a href="https://openip.space"><img src="https://img.shields.io/badge/Website-openip.space-1F4A84?style=flat-square" alt="Website openip.space"></a>
   <a href="https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/latest"><img src="https://img.shields.io/github/v/release/GgMacroFinance-dotcom/Intelligent-Position-release?label=App&color=B48234&style=flat-square" alt="Latest App Release"></a>
-  <a href="rust/"><img src="https://img.shields.io/badge/Rust-1.85%2B-1F4A84?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.85+"></a>
+  <a href="rust/"><img src="https://img.shields.io/badge/Rust-1.89%2B-1F4A84?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.89+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-524D46?style=flat-square" alt="License Apache-2.0"></a>
 </p>
 
@@ -119,7 +119,7 @@ Open `http://127.0.0.1:7878/` and message the macro analyst (e.g., *"Comment on 
 
 #### Prerequisites
 
-- Linux, Rust `1.85+`, Node.js `18.17+` (for `macro-mcp/` data tools), PostgreSQL `14+` (no extensions required), and `bubblewrap` (`sudo apt-get install -y bubblewrap`).
+- Linux, Rust `1.89+`, Node.js `18.17+` (for `macro-mcp/` data tools), PostgreSQL `14+` (no extensions required), and `bubblewrap` (`sudo apt-get install -y bubblewrap`).
 - First release build takes ~5 minutes on a 4-core host; subsequent server cold starts take ~3–4 ms.
 
 #### Database & Keys

@@ -39,6 +39,7 @@ use tokio::sync::oneshot;
 #[cfg(any(test, feature = "import-sqlite"))]
 pub use import::ImportReport;
 pub use segment::{index_text, match_query, tokens};
+pub use sqlite::{SCHEMA_VERSION as SQLITE_SCHEMA_VERSION, file as sqlite_file};
 use tls::TlsMode;
 
 /// 全库搜索时参与相关度排序的最近命中条数。SQLite 时是 2000；PostgreSQL 的 `ts_rank`
@@ -536,12 +537,13 @@ impl Store {
 
     /// 写一项设置（如控制台保存的路由规则）。整体覆盖，每次写都记一条事件，可追溯历史版本。
     pub async fn put_setting(&self, key: impl Into<String>, value: serde_json::Value) -> Result<Seq> {
+        self.put_settings(vec![(key.into(), value)]).await
+    }
+
+    /// 几项设置一起写：要么都写进去，要么都没写。每项各记一条事件，返回最后一条的序号。
+    pub async fn put_settings(&self, values: Vec<(String, serde_json::Value)>) -> Result<Seq> {
         let (reply, receive) = oneshot::channel();
-        self.inner.writer.send(writer::Op::PutSetting {
-            key: key.into(),
-            value,
-            reply,
-        })?;
+        self.inner.writer.send(writer::Op::PutSettings { values, reply })?;
         receive.await.map_err(|_| StoreError::Closed)?
     }
 
