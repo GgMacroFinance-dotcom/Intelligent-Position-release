@@ -12,12 +12,17 @@ mod file_tests;
 mod fs;
 mod jail;
 mod paths;
+#[cfg(windows)]
+mod powershell;
+mod process_tree;
 mod safe_fs;
 mod sandbox;
 mod shell;
 // shell、沙箱和符号链接的测试都要 Unix；两边都跑的文件工具测试在 `file_tests`，Windows 的在 `safe_fs/windows_tests.rs`。
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(all(test, windows))]
+mod windows_shell_tests;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -90,6 +95,8 @@ pub struct Toolbox {
     limits: Limits,
     /// 文件工具能不能用 `openat2`。只有测试会关掉它，验证逐级打开那条路。
     openat2: bool,
+    /// 允许在没有隔离的 Windows 上执行 shell，见 [`Toolbox::allow_unisolated_shell`]。
+    unisolated_shell: bool,
 }
 
 impl Toolbox {
@@ -107,6 +114,7 @@ impl Toolbox {
             sandbox,
             limits,
             openat2: true,
+            unisolated_shell: false,
         })
     }
 
@@ -115,6 +123,18 @@ impl Toolbox {
     pub(crate) fn without_openat2(mut self) -> Self {
         self.openat2 = false;
         self
+    }
+
+    /// Windows 上允许 `shell` 执行命令。Windows 第一版没有隔离，命令以用户自己的身份跑，能读写他的全部文件，
+    /// 所以默认不开：**只有保证每条命令都先问过人的调用方才能开**（docs/ip/desktop.md 6.2，C3 做）。别的系统上没有作用。
+    #[must_use]
+    pub fn allow_unisolated_shell(mut self) -> Self {
+        self.unisolated_shell = true;
+        self
+    }
+
+    pub(crate) fn shell_enabled(&self) -> bool {
+        cfg!(unix) || self.unisolated_shell
     }
 
     pub fn workspace(&self) -> &Path {
@@ -128,8 +148,8 @@ impl Toolbox {
     /// 发给模型的工具定义。
     pub fn specs(&self) -> Vec<ToolSpec> {
         let mut specs = self.all_specs();
-        // Windows 上 `shell` 还不能执行（见 `shell::run`），不告诉模型有它。
-        if cfg!(windows) {
+        // 执行不了就不告诉模型有它。
+        if !self.shell_enabled() {
             specs.retain(|s| s.name != "shell");
         }
         specs
@@ -202,6 +222,13 @@ impl Toolbox {
 
     /// `shell` 的说明。有资源上限时写进去，命令被上限挡住（fork 失败、写文件被 SIGXFSZ 终止、
     /// /tmp 写满）时模型知道是怎么回事，改用更省的办法。
+    #[cfg(windows)]
+    fn shell_description(&self) -> String {
+        crate::powershell::DESCRIPTION.into()
+    }
+
+    /// 同上，Unix 的写法。
+    #[cfg(unix)]
     fn shell_description(&self) -> String {
         let mut d =
             String::from("在工作目录里用 /bin/sh 执行一条命令，返回合并后的 stdout/stderr 和退出码。没有网络。");

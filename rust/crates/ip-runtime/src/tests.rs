@@ -71,8 +71,11 @@ async fn fixture(turns: Vec<ScriptedTurn>, config: RuntimeConfig) -> Fixture {
 
 impl Fixture {
     fn spawn(&self, id: &str, with_tools: bool) {
-        let toolbox =
-            with_tools.then(|| Toolbox::new(self.workspace.path(), Sandbox::None, Limits::default()).unwrap());
+        let toolbox = with_tools.then(|| {
+            Toolbox::new(self.workspace.path(), Sandbox::None, Limits::default())
+                .unwrap()
+                .allow_unisolated_shell()
+        });
         self.runtime
             .spawn_agent(AgentSetup {
                 agent: agent(id),
@@ -201,12 +204,12 @@ fn sent_at_is_utc_date_weekday_and_minute() {
 }
 
 #[tokio::test]
-#[cfg_attr(windows, ignore = "Windows 上还不能执行 shell 命令")]
 async fn tool_calls_are_executed_and_fed_back() {
     let call = ToolCall {
         id: "c1".into(),
         name: "shell".into(),
-        arguments: r#"{"command":"echo 数据已下载 > data.txt && cat data.txt"}"#.into(),
+        // `;` 在 sh 和 PowerShell 里都行，Windows PowerShell 5.1 没有 `&&`。
+        arguments: r#"{"command":"echo 数据已下载 > data.txt; cat data.txt"}"#.into(),
     };
     let f = fixture(
         vec![
@@ -256,7 +259,7 @@ async fn tool_calls_are_executed_and_fed_back() {
         panic!("{second:?}")
     };
     assert_eq!(tool_call_id, "c1");
-    assert!(content.starts_with("数据已下载\n"), "{content}");
+    assert!(content.replace("\r\n", "\n").starts_with("数据已下载\n"), "{content}");
 }
 
 #[tokio::test]
@@ -1410,7 +1413,6 @@ async fn failure_of_a_former_assignee_does_not_block_a_reassigned_task() {
 
 /// 运维测试岗位的流程骨架：跑测试失败 → 最小修改 → 复跑通过 → 写报告。用的是 examples/ops-demo。
 #[tokio::test]
-#[cfg_attr(windows, ignore = "Windows 上还不能执行 shell 命令")]
 async fn ops_reproduces_fixes_and_verifies() {
     let call = |id: &str, name: &str, args: serde_json::Value| {
         ScriptedTurn::ToolCalls(vec![ToolCall {
