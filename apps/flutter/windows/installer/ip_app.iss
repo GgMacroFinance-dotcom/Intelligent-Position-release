@@ -1,7 +1,7 @@
-﻿; Windows 安装程序（Inno Setup 6）。CI 里这样调用（见 .github/workflows/flutter.yml）：
+﻿; Windows 安装程序（Inno Setup 6）。tool/package/windows.ps1 这样调用：
 ;   iscc /DAppVersion=0.8.0 /DBuildNumber=123 /DSourceDir=<Release 目录> /DOutputDir=<输出目录> ip_app.iss
 ; 0.8.0 先发未签名的安装包（维护者 2026-12-02 定），安装时 SmartScreen 会提示，点“更多信息 → 仍要运行”。
-; 带内核的包（desktop-package.yml）里，SourceDir 还有内核 ip.exe，和 ip_app.exe 放在同一个目录（docs/ip/desktop.md 4.1）。
+; SourceDir 里还有内核 ip.exe，和 ip_app.exe 放在同一个目录（docs/ip/desktop.md 4.1）。
 ; 默认装给当前用户（不用管理员），装到 %LOCALAPPDATA%\Programs；安装时也可以选装给所有用户。
 
 #ifndef AppVersion
@@ -49,7 +49,7 @@ WizardStyle=modern
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; Release 目录里是 ip_app.exe、内核 ip.exe（带内核的包）、Flutter 引擎、插件 dll、data\，CI 已把 VC++ 运行库（msvcp140 等）拷进去。
+; Release 目录里是 ip_app.exe、内核 ip.exe、Flutter 引擎、插件 dll、data\，CI 已把 VC++ 运行库（msvcp140 等）拷进去。
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

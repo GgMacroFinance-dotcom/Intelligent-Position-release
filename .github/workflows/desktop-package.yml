@@ -1,9 +1,8 @@
 name: desktop-package
 
 # 桌面版的安装包（docs/ip/desktop.md 第 10 节，backlog G-8）：App 和内核 ip 打进同一个包，再在三个系统上装好、打开、查内核、卸载。
-# 现在只出测试包，留成 Actions 的产物，不挂 Release、不签名：
-# - 内核还没有 `ip desktop`（C3），带了它的 App 会显示还不能用的“本机”入口。C3 合并后再让 flutter.yml、app-release.yml 发这里的包；
-# - Windows 没有代码签名证书；macOS 只做临时签名，不用仓库里的苹果证书。
+# PR 里和手动触发时只出测试包，留成 Actions 的产物。发布时 flutter.yml 调用它（workflow_call），把 Windows、Linux 的包挂到 Release。
+# Windows 没有代码签名；这里的 macOS 包只做临时签名，签名公证的在 app-release.yml 打。
 on:
   pull_request:
     paths:
@@ -13,7 +12,16 @@ on:
       - "apps/flutter/linux/**"
       - "apps/flutter/macos/**"
       - "apps/flutter/windows/**"
+      # App 拉起的内核命令（4.1）变了，也在装好的包里查一遍。
+      - "rust/crates/ip-cli/src/desktop.rs"
+      - "rust/crates/ip-server/src/desktop/**"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      skip_macos:
+        description: 不打临时签名的 macOS 包
+        type: boolean
+        default: false
 
 concurrency:
   group: desktop-package-${{ github.ref }}
@@ -81,7 +89,7 @@ jobs:
         run: tool/package/linux.sh ../../rust/target/release/ip ${{ github.run_number }} "$RUNNER_TEMP/dist"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-linux-${{ matrix.arch }}-TEST
+          name: desktop-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/dist/
           compression-level: 0
           retention-days: 14
@@ -131,7 +139,7 @@ jobs:
         run: tool/package/windows.ps1 -Kernel ../../rust/target/release/ip.exe -Build ${{ github.run_number }} -Out "$env:RUNNER_TEMP/dist"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-windows-x64-UNSIGNED-TEST
+          name: desktop-windows-x64-unsigned
           path: ${{ runner.temp }}/dist/
           compression-level: 0
           retention-days: 14
@@ -141,6 +149,7 @@ jobs:
         run: tool/package/test_windows.ps1 -Installer (Get-ChildItem "$env:RUNNER_TEMP/dist/*.exe").FullName
 
   macos:
+    if: ${{ !inputs.skip_macos }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -172,7 +181,7 @@ jobs:
           (cd "$RUNNER_TEMP/dist" && shasum -a 256 "$name" > "$name.sha256" && ls -l)
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-macos-UNSIGNED-TEST
+          name: desktop-macos-adhoc-TEST
           path: ${{ runner.temp }}/dist/
           compression-level: 0
           retention-days: 14
@@ -192,7 +201,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: desktop-macos-UNSIGNED-TEST
+          name: desktop-macos-adhoc-TEST
           path: ${{ runner.temp }}/dist
       - name: Install, open, uninstall
         run: |

@@ -398,9 +398,12 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 | macOS 13 以上，Apple 芯片和 Intel | `.dmg`，内核合成两种架构 | Developer ID 加公证，已有 | 带内核的包还没用苹果证书签过、没公证过 |
 | Linux x64、arm64 | AppImage、`.deb` | 可选 GPG | — |
 
-打包脚本和安装测试在 `apps/flutter/tool/package/`，由工作流 `desktop-package` 跑：打包，再在三个系统上装好、打开、查内核、卸载。现在只出测试包（Actions 的产物，留 14 天，没有正式签名），**不挂 Release**。
+打包脚本和安装测试在 `apps/flutter/tool/package/`，由工作流 `desktop-package` 跑：打包，再在三个系统上装好、打开、查内核、卸载。PR 里只出测试包（Actions 的产物，留 14 天，没有正式签名）。
 
-**还没验收的**：内核还没有 `ip desktop`（C3），现在只用不带配置的 `ip serve` 查装好的内核跑得起来、`/healthz` 的版本对。C3 合并后，`check_kernel.py` 会自己改查 `ip desktop` 的就绪、`/healthz` 和退出。到那时再让发布用的工作流（`flutter`、`app-release`）改发这里的包：现在就带上内核，App 会显示一个还不能用的“本机”入口。
+发布时打 `app-v*` 标签：`flutter` 调用 `desktop-package`，测过的 Windows、Linux 包挂到同名的 Release 草稿；`app-release` 把两种架构的内核放进 App，签名、公证后也挂上去，再在两种芯片的 Mac 上装一遍。草稿由维护者公开。第一次用这套发布前：
+
+- C9 真机验收做完，维护者同意发布；
+- README 下载表里 Linux 一行从 `linux-x64.tar.gz` 改成 AppImage 和 `.deb`（x64、arm64），以后不再出 `tar.gz`。
 
 **Windows 签名（2026-12-27 查的）。** 原来写“买证书，否则会被 SmartScreen 拦住”，不准确：[微软说](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)签了名的新程序照样先提示，信誉靠下载量慢慢积累，EV 证书也不再例外。签名的好处是显示发布者名字，而且信誉能跟着证书带到下一版；没签名的每一版都从头积累。能选的（[微软的比较](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)）：
 
@@ -421,7 +424,7 @@ Linux 上：
 - 内核和 App 放在同一个安装目录或 `.app` 包里，不从网上另外下载。
 - 升级和卸载前先让内核退出，否则 Windows 上文件被占用：App 开着时安装器照旧提示先关掉；App 关了、内核还在收尾时，安装器等它，最多 70 秒，不强行结束。卸载默认保留数据目录，Windows、Linux 上会说在哪；macOS 是把 App 拖进废纸篓，没有地方提示。
 - 安装包目标 100 MB 以内。2026-12-27 的测试包：Windows 20 MB，macOS 52 MB（两种架构），Linux 的 `.deb` 18 MB、AppImage 24 MB。内核里还没有 TCMS，加上以后每种架构约多 3 MB。
-- 第一版只在“设置 → 关于”里查 GitHub Releases，有新版时给链接。
+- 第一版只在“设置 → 关于”里查 GitHub Releases，有新版时给链接。还没做。
 
 ## 11. 安全要点
 
