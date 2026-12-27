@@ -95,6 +95,9 @@ class AppState extends ChangeNotifier {
   /// 以前存的 key 读不出来时，写在选模型那一步上面的话。
   String? modelNote;
 
+  /// 安全存储读不出来、没法回到以前的主机时，写在“连接主机”页最上面的话。
+  String? storageNote;
+
   /// 走完引导以后要不要直接打开协调员的对话：等员工名单拉到才知道有没有协调员。
   bool _openChiefWhenLoaded = false;
 
@@ -121,7 +124,7 @@ class AppState extends ChangeNotifier {
       model = ModelSetup.fromEnv(await modelKeys!.load());
     } catch (e) {
       model = null;
-      modelNote = tr('以前存的 key 读不出来，要重新填：{e}', {'e': e});
+      modelNote = storageProblem(tr('系统的安全存储读不出来，key 要重新填。'), e);
     }
     if (model == null) {
       onboarding = OnboardingStep.model;
@@ -1705,13 +1708,23 @@ class AppState extends ChangeNotifier {
         if (t != null) _alertTapped(t.isEmpty ? null : t);
       } catch (_) {}
     }
-    final k = kernel;
-    if (k != null && await _localModeSaved()) {
+    await _openSaved();
+    ready = true;
+    notifyListeners();
+  }
+
+  /// 回到上次用的：本机，或者配对过的主机。
+  Future<void> _openSaved() async {
+    if (kernel != null && await _localModeSaved()) {
       await useThisComputer();
     } else {
       await _connectSaved();
     }
-    ready = true;
+  }
+
+  /// “连接主机”页上的“重试”：装好或解锁了密钥环以后再读一次。
+  Future<void> retryStorage() async {
+    await _openSaved();
     notifyListeners();
   }
 
@@ -1723,12 +1736,18 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 连上次用的那台主机；没配对过时什么都不做。
+  /// 连上次用的那台主机；没配对过时什么都不做。安全存储读不出来时留下 [storageNote]，不抛错：
+  /// 抛出去的话 App 打开后一直是空白窗口。
   Future<void> _connectSaved() async {
-    final hosts = await store.hosts();
-    if (hosts.isEmpty) return;
-    final token = await store.token(hosts.first.address);
-    if (token != null) _connect(hosts.first, token);
+    storageNote = null;
+    try {
+      final hosts = await store.hosts();
+      if (hosts.isEmpty) return;
+      final token = await store.token(hosts.first.address);
+      if (token != null) _connect(hosts.first, token);
+    } catch (e) {
+      storageNote = storageProblem(tr('系统的安全存储读不出来，不知道以前连过哪台主机。'), e);
+    }
   }
 
   /// 配对：先确认安全存储能用，再用一次性的配对码换令牌，存好后连上。
@@ -1736,7 +1755,7 @@ class AppState extends ChangeNotifier {
     try {
       await store.probe();
     } catch (e) {
-      throw PairingError(tr('系统的安全存储用不了，令牌没地方放：{e}', {'e': e}));
+      throw PairingError(storageProblem(tr('系统的安全存储用不了，令牌没地方放。'), e));
     }
     final claimed = await _pairer(address, code);
     final entry = HostEntry(address: address, deviceName: claimed.device.name, trusted: trusted);

@@ -918,7 +918,10 @@ const Map<String, String> en = {
   '任务执行完毕，结果已整理就绪，等待你的审批验收后归档。': 'The task is done and the results are ready. Waiting for your approval to archive.',
 
   // ── 连接、对话状态（app_state、client）──
-  '系统的安全存储用不了，令牌没地方放：{e}': "The system's secure storage is unavailable, so the token cannot be stored: {e}",
+  '系统的安全存储用不了，令牌没地方放。': "The system's secure storage is unavailable, so the token cannot be stored.",
+  '系统的安全存储读不出来，不知道以前连过哪台主机。':
+      "The system's secure storage could not be read, so the hosts you paired before are unknown.",
+  '这台电脑上可能没有密钥环服务：装上 GNOME 钥匙串（gnome-keyring）或 KWallet，重新登录后再试。': 'This computer may have no keyring service. Install GNOME Keyring (gnome-keyring) or KWallet, log in again and retry.',
   '自动分派给 {name}。{routedReason}': 'Routed to {name}. {routedReason}',
   '路由拿不准，已在“待办”里发起决策卡片，选定岗位后员工会接着处理。':
       'Routing was unsure, so a decision card is waiting in To-do. Once you pick a role, an agent takes it from there.',
@@ -1220,8 +1223,8 @@ const Map<String, String> en = {
   '保存并重启内核': 'Save and restart',
   '填模型 key': 'Enter model key',
   '还没选': 'Not chosen yet',
-  '系统的安全存储用不了，key 没存：{e}': "Your system's secure storage is unavailable, so the key was not saved: {e}",
-  '以前存的 key 读不出来，要重新填：{e}': 'The saved key could not be read. Enter it again: {e}',
+  '系统的安全存储用不了，key 没存。': "Your system's secure storage is unavailable, so the key was not saved.",
+  '系统的安全存储读不出来，key 要重新填。': "Your system's secure storage could not be read. Enter the key again.",
   '有了员工以后，等你处理的事会显示在这里。': 'Once you have agents, anything that needs you shows up here.',
   '有了员工以后，派给他们的任务会显示在这里。': 'Once you have agents, the tasks you give them show up here.',
   '有了员工以后，每个岗位和它的花费会显示在这里。': 'Once you have agents, each role and what it spends shows up here.',

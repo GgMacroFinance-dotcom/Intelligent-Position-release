@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../desktop/model_setup.dart';
 import '../l10n/l10n.dart';
+import '../storage.dart';
 import 'common.dart';
 
 class ModelForm extends StatefulWidget {
@@ -127,7 +128,7 @@ class _ModelFormState extends State<ModelForm> {
         setState(() {
           _testFailed = false;
           _unsaved = setup;
-          _error = tr('系统的安全存储用不了，key 没存：{e}', {'e': e});
+          _error = storageProblem(tr('系统的安全存储用不了，key 没存。'), e);
         });
       }
     } finally {

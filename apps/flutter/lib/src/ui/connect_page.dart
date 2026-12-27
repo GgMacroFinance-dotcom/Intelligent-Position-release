@@ -128,6 +128,7 @@ class _ConnectPageState extends State<ConnectPage> {
     final theme = Theme.of(context);
     final canScan = AppScope.of(context).scanner != null;
     final canRunHere = AppScope.of(context).kernel != null;
+    final storageNote = AppScope.of(context).storageNote;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -139,6 +140,22 @@ class _ConnectPageState extends State<ConnectPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (storageNote != null) ...[
+                      SelectableText(
+                        storageNote,
+                        key: const ValueKey('storage-note'),
+                        style: TextStyle(color: theme.colorScheme.error, height: 1.5),
+                      ),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton(
+                          key: const ValueKey('storage-retry'),
+                          onPressed: _busy ? null : () => AppScope.read(context).retryStorage(),
+                          child: Text(tr('重试')),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (canRunHere) ...[
                       Text(tr('在这台电脑上用'), style: theme.textTheme.headlineSmall),
                       const SizedBox(height: 8),

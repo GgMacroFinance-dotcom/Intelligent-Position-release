@@ -20,10 +20,16 @@ import 'package:ip_app/src/ui/shell/cosmos.dart';
 import 'fake_host.dart';
 
 class Harness {
-  Harness({QrScanner? scanner, LockPush? lockPush, KernelSupervisor? kernel, SecretStore? keyStore}) {
+  Harness({
+    QrScanner? scanner,
+    LockPush? lockPush,
+    KernelSupervisor? kernel,
+    SecretStore? keyStore,
+    SecretStore? hostStore,
+  }) {
     installDefaults(host);
     state = AppState(
-      store: HostStore(secrets),
+      store: HostStore(hostStore ?? secrets),
       notifier: notifier,
       scanner: scanner,
       lockPush: lockPush,
@@ -34,7 +40,7 @@ class Harness {
         if (testFailure case final f?) throw f;
       },
       pickPack: () async => pickedPack,
-      prefs: secrets,
+      prefs: hostStore ?? secrets,
       clientFactory: (h, token) => IpClient(wsUri: h.wsUri, token: token, connector: host.connect),
       pairer: (h, code) async {
         paired.add((h, code));

@@ -263,7 +263,7 @@ shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershe
 2. **导入 I.P. 包。** 选文件或把文件拖进窗口，走 5.4 的预览和确认。旁边给一个“去哪下载 I.P. 包”的链接。可以跳过。
 3. **进对话页。** 导入的包里有协调员时，显示一条欢迎消息，是写好的固定文字，不调模型。
 
-key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windows 凭据管理器、macOS 钥匙串、Linux Secret Service）。有些 Linux 桌面没有 Secret Service，这时不能悄悄改存明文，提示用户装一个，或者每次启动时重新填。改 key 要重启内核，由 App 自动做。
+key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windows 凭据管理器、macOS 钥匙串、Linux Secret Service）。有些 Linux 桌面没有 Secret Service，这时不能悄悄改存明文，提示用户装一个，或者每次启动时重新填。打开 App 时读不出来也不能停在空白窗口：进“连接主机”页，写明原因和装什么，可以重试。改 key 要重启内核，由 App 自动做。
 
 **C5 做到哪（2026-12-27）。** 三步都有了，在 Linux 版 App 里对着假内核和假的模型服务走通。没验的：
 

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/app_state.dart';
 import 'package:ip_app/src/desktop/kernel.dart';
 import 'package:ip_app/src/desktop/model_setup.dart';
+import 'package:ip_app/src/host.dart';
 import 'package:ip_app/src/storage.dart';
 import 'package:ip_app/src/ui/import_pack.dart';
 
@@ -22,6 +23,14 @@ class BrokenStore implements SecretStore {
   Future<void> write(String key, String value) => throw StateError('没有 Secret Service');
   @override
   Future<void> delete(String key) => throw StateError('没有 Secret Service');
+}
+
+/// 锁着的钥匙串：读写都报错，解开以后和平常一样。
+class LockedStore extends MemorySecretStore {
+  bool locked = true;
+
+  @override
+  Future<String?> read(String key) => locked ? throw StateError('Libsecret error') : super.read(key);
 }
 
 Finder k(String key) => find.byKey(ValueKey(key));
@@ -175,7 +184,7 @@ void main() {
 
   testWidgets('安全存储用不了：说明白，不悄悄存；选“这次先用”只放内存', (tester) async {
     final (h, kernel) = await open(tester, keyStore: BrokenStore());
-    expect(find.textContaining('以前存的 key 读不出来'), findsOneWidget);
+    expect(find.textContaining('系统的安全存储读不出来，key 要重新填'), findsOneWidget);
     await tester.enterText(k('model-key'), 'sk-new');
     await tap(tester, k('model-save'));
     expect(find.textContaining('key 没存'), findsOneWidget);
@@ -186,6 +195,32 @@ void main() {
     expect('${h.secrets.values}', isNot(contains('sk-new')));
     await h.stop(tester);
   });
+
+  testWidgets('打开 App 时安全存储读不出来：不是空白窗口，写明原因，能重试', (tester) async {
+    final secrets = LockedStore();
+    await HostStore(secrets..locked = false)
+        .save(HostEntry(address: HostAddress.parse('https://ip.example.com'), deviceName: '电脑'), 'ipd_abc');
+    secrets.locked = true;
+    final h = Harness(hostStore: secrets);
+    await h.start(tester, size: desktop);
+    expect(find.text('连接主机'), findsOneWidget);
+    expect(find.textContaining('不知道以前连过哪台主机'), findsOneWidget);
+    expect(find.textContaining('gnome-keyring'), findsOneWidget);
+    expect(find.textContaining('Libsecret error'), findsOneWidget);
+
+    // 还没装好：话还在。
+    await tap(tester, k('storage-retry'));
+    expect(k('storage-note'), findsOneWidget);
+    expect(h.state.host, isNull);
+
+    // 装好了：回到以前的主机，不用重新配对。
+    secrets.locked = false;
+    await tap(tester, k('storage-retry'));
+    expect(h.state.storageNote, isNull);
+    expect(h.state.host?.address.text, 'https://ip.example.com');
+    expect(h.paired, isEmpty);
+    await h.stop(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('设置里换模型：key 留空就沿用，存好后重启内核；缺 key 起不来时能当场填', (tester) async {
     final kernel = FakeKernel()..instant = true;

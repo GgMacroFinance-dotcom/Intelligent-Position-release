@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'host.dart';
@@ -14,6 +15,14 @@ abstract class SecretStore {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
   Future<void> delete(String key);
+}
+
+/// 安全存储用不了时给人看的话。Linux 上多半是没有 Secret Service，写明装什么；[what] 说这次受影响的是什么。
+String storageProblem(String what, Object error) {
+  final hint = defaultTargetPlatform == TargetPlatform.linux
+      ? tr('这台电脑上可能没有密钥环服务：装上 GNOME 钥匙串（gnome-keyring）或 KWallet，重新登录后再试。')
+      : '';
+  return '$what${hint.isEmpty ? '' : '\n$hint'}\n$error';
 }
 
 class SystemSecretStore implements SecretStore {
