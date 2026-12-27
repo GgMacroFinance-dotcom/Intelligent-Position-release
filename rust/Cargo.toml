@@ -43,7 +43,8 @@ deadpool-postgres = { version = "0.14", default-features = false, features = ["r
 tokio-postgres-rustls = { version = "0.14", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
-# 只用来读旧的 SQLite 库，导入 PostgreSQL（`ip store import-sqlite`）。
+# 桌面版的存储（docs/ip/desktop.md 8.1），也用来读旧的 SQLite 库导入 PostgreSQL（`ip store import-sqlite`）。
+# TCMS 用同一个小版本，两边编进一个可执行文件时只链接一份 SQLite；升级要两个仓库一起升。
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde-saphyr = "2"
 thiserror = "2"

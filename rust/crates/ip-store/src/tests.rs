@@ -1,6 +1,62 @@
 use ip_core::{Author, Message, ThreadId};
 
 use super::*;
+use crate::testing::{Backend, TestDb};
+
+/// 每个用例对两种后端各生成一个测试：`tests::postgres::<用例>` 和 `tests::sqlite::<用例>`。
+/// 新用例写成 `async fn 名字(backend: Backend)` 再加进清单；漏加的话编译器会报函数没人用。
+macro_rules! both_backends {
+    ($($name:ident),* $(,)?) => {
+        mod postgres {
+            $(#[tokio::test]
+            async fn $name() {
+                super::$name(super::Backend::Postgres).await;
+            })*
+        }
+        mod sqlite {
+            $(#[tokio::test]
+            async fn $name() {
+                super::$name(super::Backend::Sqlite).await;
+            })*
+        }
+    };
+}
+
+both_backends! {
+    finds_chinese_and_english_text,
+    filters_by_thread,
+    duplicate_id_fails_alone,
+    concurrent_appends_are_batched_and_ordered,
+    pages_a_thread_and_survives_reopen,
+    lists_recent_threads_with_preview,
+    tasks_upsert_and_filter,
+    task_conditional_put_rejects_stale_versions,
+    approval_resolves_exactly_once,
+    settings_overwrite_and_survive_reopen,
+    engine_sessions_upsert_without_events_and_survive_reopen,
+    team_threads_upsert_without_events_and_survive_reopen,
+    threads_remember_the_last_agent_who_replied,
+    nul_characters_are_stored_as_replacement_characters,
+    channel_bindings_claim_once_and_fill_in_the_agent,
+    stashed_envelopes_survive_reopen_until_settled,
+    channel_inbox_deliveries_and_cursors,
+    thread_memories_upsert_per_role_and_survive_reopen,
+    memory_notes_are_kept_per_role_until_applied,
+    forgotten_thread_memories_keep_their_row_but_lose_their_content,
+    turns_record_and_summarize,
+    plans_upsert_keep_first_and_count_revisions,
+    attachments_keep_their_bytes_and_messages_keep_only_the_reference,
+    documents_keep_the_text_they_were_turned_into,
+    deleted_attachments_keep_only_their_description,
+}
+
+/// 直接查 PostgreSQL 的表用。
+fn pg(store: &Store) -> &crate::pg::Reader {
+    match &store.inner.reads {
+        Reads::Postgres(reader) => reader,
+        Reads::Sqlite(_) => panic!("不是 PostgreSQL"),
+    }
+}
 
 fn text(thread: &str, at_ms: i64, body: &str) -> Message {
     let mut message = Message::text(ThreadId::from(thread), Author::human("张三"), body);
@@ -8,9 +64,8 @@ fn text(thread: &str, at_ms: i64, body: &str) -> Message {
     message
 }
 
-#[tokio::test]
-async fn finds_chinese_and_english_text() {
-    let store = crate::testing::store().await;
+async fn finds_chinese_and_english_text(backend: Backend) {
+    let store = TestDb::on(backend).open().await;
     store
         .append_message(text("t1", 1, "请帮我整理一下本周的销售报表"))
         .await
@@ -45,9 +100,8 @@ async fn finds_chinese_and_english_text() {
     assert!(hits("，").await.is_empty());
 }
 
-#[tokio::test]
-async fn filters_by_thread() {
-    let store = crate::testing::store().await;
+async fn filters_by_thread(backend: Backend) {
+    let store = TestDb::on(backend).open().await;
     store.append_message(text("a", 1, "合同草稿")).await.unwrap();
     store.append_message(text("b", 2, "合同终稿")).await.unwrap();
     let hits = store.search("合同", Some(&ThreadId::from("b")), 10).await.unwrap();
@@ -55,9 +109,8 @@ async fn filters_by_thread() {
     assert_eq!(hits[0].thread_id.as_str(), "b");
 }
 
-#[tokio::test]
-async fn duplicate_id_fails_alone() {
-    let store = crate::testing::store().await;
+async fn duplicate_id_fails_alone(backend: Backend) {
+    let store = TestDb::on(backend).open().await;
     let first = text("t", 1, "第一条");
     let mut copy = text("t", 2, "复制");
     copy.id = first.id.clone();
@@ -78,9 +131,8 @@ async fn duplicate_id_fails_alone() {
     assert_eq!(events.len(), 2, "失败的写入不应留下事件");
 }
 
-#[tokio::test]
-async fn concurrent_appends_are_batched_and_ordered() {
-    let store = crate::testing::store().await;
+async fn concurrent_appends_are_batched_and_ordered(backend: Backend) {
+    let store = TestDb::on(backend).open().await;
     let tasks: Vec<_> = (0..1000)
         .map(|i| {
             let store = store.clone();
@@ -97,9 +149,8 @@ async fn concurrent_appends_are_batched_and_ordered() {
     assert_eq!(store.last_seq().await.unwrap(), 1000);
 }
 
-#[tokio::test]
-async fn pages_a_thread_and_survives_reopen() {
-    let db = crate::testing::TestDb::new();
+async fn pages_a_thread_and_survives_reopen(backend: Backend) {
+    let db = TestDb::on(backend);
     {
         let store = db.open().await;
         for i in 1..=5 {
@@ -113,9 +164,8 @@ async fn pages_a_thread_and_survives_reopen() {
     assert_eq!(earlier.iter().map(|m| m.at_ms).collect::<Vec<_>>(), [2, 3]);
 }
 
-#[tokio::test]
-async fn lists_recent_threads_with_preview() {
-    let store = crate::testing::store().await;
+async fn lists_recent_threads_with_preview(backend: Backend) {
+    let store = TestDb::on(backend).open().await;
     store.append_message(text("旧", 1, "第一条")).await.unwrap();
     let hello = text("新", 2, "你好");
     store.append_message(hello.clone()).await.unwrap();
@@ -156,7 +206,7 @@ fn task(id: &str, status: ip_core::TaskStatus, updated: i64) -> ip_core::Task {
 
 #[tokio::test]
 async fn task_lookups_use_indexes() {
-    let store = crate::testing::store().await;
+    let store = TestDb::on(Backend::Postgres).open().await;
     let with = |id: &str, thread: Option<&str>, origin: Option<&str>| ip_core::Task {
         thread_id: thread.map(ThreadId::from),
         origin_thread_id: origin.map(ThreadId::from),
@@ -174,11 +224,11 @@ async fn task_lookups_use_indexes() {
     assert_eq!(ids(store.tasks_from_thread(&"o2".into()).await.unwrap()), ["c"]);
 
     // 表达式索引只在查询的写法和建索引时一字不差才用得上：关掉顺序扫描，看规划器挑没挑这两条索引。
-    let client = store.reader().await.unwrap();
+    let client = pg(&store).reader().await.unwrap();
     client.batch_execute("SET enable_seqscan = off").await.unwrap();
     for (sql, index) in [
-        (crate::TASK_BY_THREAD_SQL, "tasks_by_thread"),
-        (crate::TASKS_FROM_THREAD_SQL, "tasks_by_origin_thread"),
+        (crate::pg::TASK_BY_THREAD_SQL, "tasks_by_thread"),
+        (crate::pg::TASKS_FROM_THREAD_SQL, "tasks_by_origin_thread"),
     ] {
         let plan: Vec<String> = client
             .query(&format!("EXPLAIN {sql}"), &[&"t-a"])
@@ -193,10 +243,9 @@ async fn task_lookups_use_indexes() {
     client.batch_execute("RESET enable_seqscan").await.unwrap();
 }
 
-#[tokio::test]
-async fn tasks_upsert_and_filter() {
+async fn tasks_upsert_and_filter(backend: Backend) {
     use ip_core::TaskStatus::*;
-    let store = crate::testing::store().await;
+    let store = TestDb::on(backend).open().await;
     store.put_task(task("a", Open, 1)).await.unwrap();
     store.put_task(task("b", InProgress, 2)).await.unwrap();
     store.put_task(task("a", Done, 3)).await.unwrap();
@@ -210,10 +259,9 @@ async fn tasks_upsert_and_filter() {
 }
 
 /// #111 第 1 条：按版本条件写任务。拿旧版本写不进去，也不留下 `task.put` 事件。
-#[tokio::test]
-async fn task_conditional_put_rejects_stale_versions() {
+async fn task_conditional_put_rejects_stale_versions(backend: Backend) {
     use ip_core::TaskStatus::*;
-    let store = crate::testing::store().await;
+    let store = TestDb::on(backend).open().await;
     store.put_task(task("a", Open, 1)).await.unwrap();
     let (read, v1) = store.task_versioned(&"a".into()).await.unwrap().unwrap();
     assert_eq!(read.status, Open);
@@ -241,10 +289,9 @@ async fn task_conditional_put_rejects_stale_versions() {
     assert!(store.task(&"zz".into()).await.unwrap().is_none());
 }
 
-#[tokio::test]
-async fn approval_resolves_exactly_once() {
+async fn approval_resolves_exactly_once(backend: Backend) {
     use ip_core::{Approval, ApprovalOption, ApprovalState, ApprovalSubject};
-    let store = crate::testing::store().await;
+    let store = TestDb::on(backend).open().await;
     let card = Approval {
         id: "c1".into(),
         question: "这条消息交给谁？".into(),
@@ -295,9 +342,8 @@ async fn approval_resolves_exactly_once() {
     ));
 }
 
-#[tokio::test]
-async fn settings_overwrite_and_survive_reopen() {
-    let db = crate::testing::TestDb::new();
+async fn settings_overwrite_and_survive_reopen(backend: Backend) {
+    let db = TestDb::on(backend);
     {
         let store = db.open().await;
         assert_eq!(store.setting("router.spec").await.unwrap(), None);
@@ -317,9 +363,8 @@ async fn settings_overwrite_and_survive_reopen() {
     );
 }
 
-#[tokio::test]
-async fn engine_sessions_upsert_without_events_and_survive_reopen() {
-    let db = crate::testing::TestDb::new();
+async fn engine_sessions_upsert_without_events_and_survive_reopen(backend: Backend) {
+    let db = TestDb::on(backend);
     let (agent, thread) = (ip_core::AgentId::from("ops-1"), ThreadId::from("t1"));
     {
         let store = db.open().await;
@@ -366,9 +411,8 @@ async fn engine_sessions_upsert_without_events_and_survive_reopen() {
     assert_eq!(store.engine_session(&agent, &"t2".into()).await.unwrap(), None);
 }
 
-#[tokio::test]
-async fn team_threads_upsert_without_events_and_survive_reopen() {
-    let db = crate::testing::TestDb::new();
+async fn team_threads_upsert_without_events_and_survive_reopen(backend: Backend) {
+    let db = TestDb::on(backend);
     let (agent, thread) = (ip_core::AgentId::from("a1"), ThreadId::from("t1"));
     {
         let store = db.open().await;
@@ -394,13 +438,13 @@ async fn team_threads_upsert_without_events_and_survive_reopen() {
 
 #[tokio::test]
 async fn migrations_run_once_and_reopening_is_harmless() {
-    let db = crate::testing::TestDb::new();
+    let db = TestDb::on(Backend::Postgres);
     // 两个连接同时打开：迁移在 advisory lock 下只跑一次，谁都不报错。
     let (a, b) = tokio::join!(db.open(), db.open());
     a.append_message(text("t1", 1, "第一次")).await.unwrap();
     drop((a, b));
     let store = db.open().await;
-    let client = store.reader().await.unwrap();
+    let client = pg(&store).reader().await.unwrap();
     let versions: i64 = client
         .query_one("SELECT COUNT(*) FROM schema_migrations", &[])
         .await
@@ -416,9 +460,8 @@ fn by_agent(thread: &str, at_ms: i64, agent: &str, body: &str) -> Message {
     message
 }
 
-#[tokio::test]
-async fn threads_remember_the_last_agent_who_replied() {
-    let store = crate::testing::store().await;
+async fn threads_remember_the_last_agent_who_replied(backend: Backend) {
+    let store = TestDb::on(backend).open().await;
     store.append_message(text("t", 1, "帮我看看 CPI")).await.unwrap();
     let last = |store: &Store| {
         let store = store.clone();
@@ -440,7 +483,7 @@ async fn threads_remember_the_last_agent_who_replied() {
 /// 迁移 2 之前就有的对话：升级时按消息补上最后回复的员工。
 #[tokio::test]
 async fn migration_backfills_the_last_agent_of_old_threads() {
-    let db = crate::testing::TestDb::new();
+    let db = TestDb::on(Backend::Postgres);
     let store = db.open().await;
     store
         .append_message(by_agent("t1", 1, "macro-1", "第一版"))
@@ -453,7 +496,7 @@ async fn migration_backfills_the_last_agent_of_old_threads() {
     store.append_message(text("t1", 3, "人说的")).await.unwrap();
     store.append_message(text("t2", 4, "没人回")).await.unwrap();
     // 退回迁移 1 的样子，再打开一次让迁移 2 重新跑。
-    store
+    pg(&store)
         .reader()
         .await
         .unwrap()
@@ -473,9 +516,8 @@ async fn migration_backfills_the_last_agent_of_old_threads() {
     assert_eq!(agent("t2"), None);
 }
 
-#[tokio::test]
-async fn nul_characters_are_stored_as_replacement_characters() {
-    let store = crate::testing::store().await;
+async fn nul_characters_are_stored_as_replacement_characters(backend: Backend) {
+    let store = TestDb::on(backend).open().await;
     store.append_message(text("t1", 1, "工具输出\0二进制")).await.unwrap();
     let messages = store.thread_messages(&"t1".into(), None, 10).await.unwrap();
     assert_eq!(messages.len(), 1);
@@ -489,9 +531,8 @@ async fn rejects_bad_schema_names() {
     assert!(matches!(Store::connect(&config).await, Err(StoreError::Config(_))));
 }
 
-#[tokio::test]
-async fn channel_bindings_claim_once_and_fill_in_the_agent() {
-    let db = crate::testing::TestDb::new();
+async fn channel_bindings_claim_once_and_fill_in_the_agent(backend: Backend) {
+    let db = TestDb::on(backend);
     let b = crate::Binding {
         channel: "slack".into(),
         conversation: "T1/C1/1.0".into(),
@@ -547,10 +588,9 @@ async fn channel_bindings_claim_once_and_fill_in_the_agent() {
     assert_eq!(store.binding("slack", "other").await.unwrap(), None);
 }
 
-#[tokio::test]
-async fn stashed_envelopes_survive_reopen_until_settled() {
+async fn stashed_envelopes_survive_reopen_until_settled(backend: Backend) {
     use crate::{Envelope, Settle};
-    let db = crate::testing::TestDb::new();
+    let db = TestDb::on(backend);
     let store = db.open().await;
     assert!(store.stash_envelope("slack", "env-1", "{\"a\":1}").await.unwrap());
     assert!(store.stash_envelope("slack", "env-2", "{\"a\":2}").await.unwrap());
@@ -596,9 +636,8 @@ async fn stashed_envelopes_survive_reopen_until_settled() {
     assert_eq!(store.pending_envelopes("email", 10).await.unwrap().len(), 1);
 }
 
-#[tokio::test]
-async fn channel_inbox_deliveries_and_cursors() {
-    let store = crate::testing::store().await;
+async fn channel_inbox_deliveries_and_cursors(backend: Backend) {
+    let store = TestDb::on(backend).open().await;
     let before = store.last_seq().await.unwrap();
     assert!(store.remember_inbound("slack", "msg:C1:1.0").await.unwrap());
     assert!(!store.remember_inbound("slack", "msg:C1:1.0").await.unwrap());
@@ -645,11 +684,10 @@ async fn channel_inbox_deliveries_and_cursors() {
     assert_eq!(store.last_seq().await.unwrap(), before);
 }
 
-#[tokio::test]
-async fn thread_memories_upsert_per_role_and_survive_reopen() {
+async fn thread_memories_upsert_per_role_and_survive_reopen(backend: Backend) {
     use crate::{MemoryStatus, ThreadMemory};
 
-    let db = crate::testing::TestDb::new();
+    let db = TestDb::on(backend);
     let store = db.open().await;
     for (thread, at) in [("t-old", 100), ("t-mid", 200), ("t-new", 300)] {
         store.append_message(text(thread, at, "你好")).await.unwrap();
@@ -797,9 +835,8 @@ async fn thread_memories_upsert_per_role_and_survive_reopen() {
     assert_eq!(picked(55, 10).await, ["t-new"]);
 }
 
-#[tokio::test]
-async fn memory_notes_are_kept_per_role_until_applied() {
-    let db = crate::testing::TestDb::new();
+async fn memory_notes_are_kept_per_role_until_applied(backend: Backend) {
+    let db = TestDb::on(backend);
     let store = db.open().await;
     let (macro_role, ops): (ip_core::RoleId, ip_core::RoleId) = ("macro".into(), "ops".into());
     let a = store
@@ -839,11 +876,10 @@ async fn memory_notes_are_kept_per_role_until_applied() {
     assert_eq!(store.memory_notes(&ops, 0, 10).await.unwrap().len(), 1);
 }
 
-#[tokio::test]
-async fn forgotten_thread_memories_keep_their_row_but_lose_their_content() {
+async fn forgotten_thread_memories_keep_their_row_but_lose_their_content(backend: Backend) {
     use crate::{MemoryStatus, ThreadMemory};
 
-    let store = crate::testing::store().await;
+    let store = TestDb::on(backend).open().await;
     let memory = |role: &str, thread: &str| ThreadMemory {
         role_id: role.into(),
         thread_id: thread.into(),
@@ -921,10 +957,9 @@ fn turn(agent: &str, role: &str, thread: &str, started: i64, finished: i64, step
     }
 }
 
-#[tokio::test]
-async fn turns_record_and_summarize() {
+async fn turns_record_and_summarize(backend: Backend) {
     use ip_core::{Approval, ApprovalOption, ApprovalState, ApprovalSubject, TaskStatus::*};
-    let store = crate::testing::store().await;
+    let store = TestDb::on(backend).open().await;
     let before = store.last_seq().await.unwrap();
     store
         .record_turn(turn("r1", "macro", "t1", 100, 200, 3, true))
@@ -1031,10 +1066,9 @@ async fn turns_record_and_summarize() {
     assert_eq!(times, [(ThreadId::from("t1"), 150), (ThreadId::from("t1"), 320)]);
 }
 
-#[tokio::test]
-async fn plans_upsert_keep_first_and_count_revisions() {
+async fn plans_upsert_keep_first_and_count_revisions(backend: Backend) {
     use ip_core::{PlanStep, PlanStepStatus::*};
-    let store = crate::testing::store().await;
+    let store = TestDb::on(backend).open().await;
     let step = |s: &str, status, needs_human| PlanStep {
         step: s.into(),
         status,
@@ -1113,10 +1147,9 @@ async fn plans_upsert_keep_first_and_count_revisions() {
     assert!(store.plans_for_threads(&[]).await.unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn attachments_keep_their_bytes_and_messages_keep_only_the_reference() {
+async fn attachments_keep_their_bytes_and_messages_keep_only_the_reference(backend: Backend) {
     use ip_core::{Attachment, Author, Message};
-    let store = crate::testing::store().await;
+    let store = TestDb::on(backend).open().await;
     let png = Attachment {
         id: "att-1".into(),
         name: "图.png".into(),
@@ -1157,10 +1190,9 @@ async fn attachments_keep_their_bytes_and_messages_keep_only_the_reference() {
     assert!(plain.get("attachments").is_none(), "没有附件时不写这一项：{plain}");
 }
 
-#[tokio::test]
-async fn documents_keep_the_text_they_were_turned_into() {
+async fn documents_keep_the_text_they_were_turned_into(backend: Backend) {
     use ip_core::{Attachment, MIME_DOCX, MIME_PDF};
-    let store = crate::testing::store().await;
+    let store = TestDb::on(backend).open().await;
     let doc = |id: &str, mime: &str| Attachment {
         id: id.into(),
         name: format!("{id}.bin"),
@@ -1205,10 +1237,9 @@ async fn documents_keep_the_text_they_were_turned_into() {
 }
 
 /// 删除附件（D-61）：只留说明，内容和转出来的文字清空；读不到内容、不能再发，删过的再删不改删除人。
-#[tokio::test]
-async fn deleted_attachments_keep_only_their_description() {
+async fn deleted_attachments_keep_only_their_description(backend: Backend) {
     use ip_core::{Attachment, MIME_PDF};
-    let store = crate::testing::store().await;
+    let store = TestDb::on(backend).open().await;
     let pdf = Attachment {
         id: "pdf".into(),
         name: "季报.pdf".into(),
@@ -1256,14 +1287,20 @@ async fn deleted_attachments_keep_only_their_description() {
         store.delete_attachment(&"pdf".into(), "管理员乙", 9).await.unwrap(),
         Some(pdf)
     );
-    let row = store
-        .query_one(
-            "SELECT deleted_ms, deleted_by, length(data) FROM attachments WHERE id = 'pdf'",
-            &[],
-        )
-        .await
-        .unwrap();
-    assert_eq!(row.get::<_, Option<i64>>(0), Some(5));
-    assert_eq!(row.get::<_, Option<String>>(1).as_deref(), Some("管理员甲"));
-    assert_eq!(row.get::<_, i32>(2), 0, "内容清空了");
+    let sql = "SELECT deleted_ms, deleted_by, length(data) FROM attachments WHERE id = 'pdf'";
+    let row: (Option<i64>, Option<String>, i32) = match &store.inner.reads {
+        Reads::Postgres(reader) => {
+            let row = reader.query_one(sql, &[]).await.unwrap();
+            (row.get(0), row.get(1), row.get(2))
+        }
+        Reads::Sqlite(reader) => reader
+            .read(move |c| Ok(c.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?))
+            .await
+            .unwrap(),
+    };
+    assert_eq!(
+        row,
+        (Some(5), Some("管理员甲".into()), 0),
+        "删除时刻和人不变，内容清空了"
+    );
 }

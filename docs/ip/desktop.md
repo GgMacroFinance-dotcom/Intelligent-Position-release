@@ -1,6 +1,6 @@
 # 桌面版（OpenIP 个人版）：下载即用的桌面软件
 
-> 2026-12-26 写，桌面版第 0 步（C0）的规格，backlog G 组。**写规格时代码一行没写；C6 已经开始，见 6.1。**
+> 2026-12-26 写，桌面版第 0 步（C0）的规格，backlog G 组。写规格时代码一行没写，做到哪一步见 [backlog](backlog.md) 的 G 组；C6 见 6.1。
 > 现状按 release 仓库 `main` 5e6d73a、TCMS 仓库 `main` 747a4d8 的代码核对。Windows、macOS 上的行为没有实测，是读代码和配置得出的，第 9 节列了要先试的。
 > 每条决定标了来源：**已定** 是维护者定的；**建议** 是方案或这份规格提的，维护者还没逐条确认，合并前可以改。
 
@@ -316,6 +316,8 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 
 ### 8.1 `ip-store` 的 SQLite 后端（C1）
 
+已实现（2026-12-27，只在 Linux 上测过），代码在 `rust/crates/ip-store/src/sqlite/`。
+
 - `Store` 的公开方法和类型不变，调用方只在打开时选后端。两种后端各有自己的迁移文件和 SQL，不做一套“通用 SQL”。
 - 用已经在依赖里的 `rusqlite`（自带 SQLite，MIT）。一个写线程，同时到达的写合并成一个事务；读走连接池，WAL 模式。2026-11-22 之前的 SQLite 版就是这个做法，可以从现有的导入代码和迁移方案反推。
 - 语义要和 PostgreSQL 一致：`events.seq` 按提交顺序递增，渠道和 `/ws` 续传都靠它；一个请求失败不影响同一批的其他请求。
@@ -323,6 +325,15 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 - 同一套存储测试对两种后端各跑一遍。
 - 基准：`ip bench store --check` 加 SQLite 一项，5 万条消息搜索 p95 不超过 10 ms。以前的 SQLite 版是 5.4 ms，目标现实。
 - PostgreSQL 的行为和基准不能变差。
+
+实现时定的：
+
+- 打开用 `Store::open_sqlite(<文件>)`。表结构版本记在 `user_version`；比程序新时返回 `StoreError::SchemaTooNew`，文件里有别的表（如 2026-11 以前的旧 `ip.db`）时也拒绝，两种情况都不改文件。4.1 的错误代码和 4.3 的迁移前备份由 C3 接上。
+- `synchronous=FULL`：提交返回时已经落盘，断电不丢，和 PostgreSQL 的默认一样。
+- 写事务用 `BEGIN IMMEDIATE`，另一个进程同时写同一个文件时排队，最多等 5 秒。磁盘满等错误会让整批写入一起失败并报错，之后的写入照常。
+- FTS5 用 `ascii` 分词器，正好还原 `segment.rs` 切好的词，不去变音符号，和 PostgreSQL 搜到的一样；相关度用 bm25，PostgreSQL 用 `ts_rank`，排序会有细微差别。
+- 删掉的附件、记忆不再读得到，但文件不会变小，旧内容在空闲页被重用前仍留在磁盘上。
+- 实测（4 核云主机，`ip bench store`）：5 万条消息搜索 p95 2.5 ms，写入约 1.2 万条/秒，文件 107 MB（含 2 万个任务等其他基准数据）。
 
 ### 8.2 TCMS（C2，在 TCMS 仓库）
 
