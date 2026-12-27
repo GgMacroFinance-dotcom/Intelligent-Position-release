@@ -22,7 +22,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{Choices, ExportOptions, Host, Report, export, import, listed_tools, preview};
 use crate::App;
-use crate::config::Config;
 
 /// 把本机没有的端点换成默认模型。
 pub type FillModels = Box<super::FillFn>;

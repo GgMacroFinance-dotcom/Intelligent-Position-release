@@ -63,6 +63,7 @@ pub async fn run(args: ExportArgs) -> anyhow::Result<()> {
         context: args.context.as_deref(),
         listed_tools: pack::connect_and_list_tools(&config).await,
         tool_notes,
+        ..ExportOptions::default()
     };
     let exported = pack::export(&config, &store, options).await?;
 

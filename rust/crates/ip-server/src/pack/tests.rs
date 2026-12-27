@@ -814,7 +814,7 @@ async fn app_flow_over_http() {
     assert_eq!(app.org().roles.len(), 1);
     let role = ip_core::Role {
         description: "改".into(),
-        ..(*app.org()).roles[0].clone()
+        ..app.org().roles[0].clone()
     };
     assert!(org_admin::update_role(&app, role).await.unwrap_err().contains("重启"));
     let rules = crate::rules::save(&app, ip_router::RouterSpec::default(), None).await;
