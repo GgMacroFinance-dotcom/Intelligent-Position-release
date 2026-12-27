@@ -144,8 +144,18 @@ class DesktopShell {
     }
   }
 
+  bool _quitting = false;
+
+  /// 真的退出：窗口先藏起来，等本机内核停好（正在做的一轮最多等 60 秒）再走，不留残余进程。
   Future<void> quit() async {
+    if (_quitting) return;
+    _quitting = true;
     state.removeListener(_onState);
+    if (state.localMode) {
+      await window.hide();
+      await tray.setMenu([TrayItem('quitting', tr('正在退出，等员工做完手上这一轮…'), enabled: false)]);
+      await state.stopKernel();
+    }
     await tray.dispose();
     await window.quit();
   }

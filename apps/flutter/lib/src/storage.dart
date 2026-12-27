@@ -50,6 +50,24 @@ class MemorySecretStore implements SecretStore {
   Future<void> delete(String key) async => values.remove(key);
 }
 
+/// “本机”模式的模型 key：环境变量名 → 值，启动内核时经环境变量交给它（docs/ip/desktop.md 4.1），不写进配置文件。
+/// 填 key 的界面在引导页（C5）。
+class ModelKeyStore {
+  ModelKeyStore(this._secrets);
+
+  final SecretStore _secrets;
+
+  static const _key = 'local.model_env';
+
+  /// 没存过时为空；安全存储读不出来时抛错，不当成没填。
+  Future<Map<String, String>> load() async {
+    final text = await _secrets.read(_key);
+    return text == null ? {} : (jsonDecode(text) as Map).cast<String, String>();
+  }
+
+  Future<void> save(Map<String, String> env) => _secrets.write(_key, jsonEncode(env));
+}
+
 /// 配对过的一台主机。令牌另外存，不在这里。
 class HostEntry {
   const HostEntry({required this.address, required this.deviceName, this.trusted = false});

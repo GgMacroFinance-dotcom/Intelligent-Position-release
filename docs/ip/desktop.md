@@ -86,7 +86,7 @@
 
 ### 4.1 App 和内核怎么接
 
-命令：`ip desktop --home <数据目录>`。
+命令：`ip desktop --home <数据目录>`。内核程序叫 `ip`（Windows 上 `ip.exe`），Windows、Linux 上和 App 的可执行文件放同一个目录，macOS 上在 `.app/Contents/Helpers/`。App 找不到它时没有“本机”模式，只能连已有主机。
 
 1. App 起子进程，模型 key 经环境变量交给它，不写命令行参数、不落盘。
 2. 内核绑定 `127.0.0.1:0`，生成 32 字节随机令牌，就绪后往标准输出写**一行** JSON，之后标准输出不再写别的：
@@ -97,7 +97,7 @@
 
    日志只写标准错误和 `logs/`，令牌不进日志。
 3. App 核对 `version` 和 `protocol`（4.2），再带令牌连 `/ws`。桌面模式必须有令牌：现在 `ip serve` 只听本机时可以不要令牌，`ip desktop` 不沿用这一条，因为同一台电脑上别的程序也连得到这个端口。
-4. 起不来时，标准输出写一行 `{"error":"<代码>","message":"<给人看的话>"}` 并以非零退出。代码至少分：数据目录被占用、数据库打不开、数据库版本比程序新、配置不对、缺模型 key。
+4. 起不来时，标准输出写一行 `{"error":"<代码>","message":"<给人看的话>"}` 并以非零退出。代码至少有：`home_locked`（数据目录被占用）、`db_open_failed`（数据库打不开）、`db_newer`（数据库版本比程序新）、`config_invalid`（配置不对）、`model_key_missing`（缺模型 key）。App 照原样显示 `message`；这样起不来的不自动重启。60 秒没就绪也算失败。
 5. **退出**：App 关掉内核的标准输入，内核读到 EOF 就正常停（等正在做的一轮，最多 60 秒，和 `ip local` 一致）。App 崩溃时管道也会断，内核同样会退，不留孤儿进程。用标准输入而不用信号，是因为 Windows 没有 SIGTERM，现在的 `shutdown_signal` 在 Windows 上只认 Ctrl-C。
 6. **看护**：内核意外退出时 App 自动重启一次；1 分钟内再退出就停下，显示原因、“重启”和“打开日志”。
 7. **只开一份**：内核在数据目录拿一把文件锁，拿不到就报“数据目录被占用”。
@@ -111,13 +111,13 @@ App 和内核在同一个安装包里，版本必须一致。现在两边的版�
 
 | 系统 | 位置 |
 | --- | --- |
-| Windows | `%APPDATA%\OpenIP` |
+| Windows | `%LOCALAPPDATA%\OpenIP` |
 | macOS | `~/Library/Application Support/OpenIP` |
 | Linux | `$XDG_DATA_HOME/openip`，没设时 `~/.local/share/openip` |
 
 目录里是 `ip.yaml`、`ip.db`、`tcms.db`、`context/`（上下文仓库）、`data/`（员工工作目录）、`logs/`、`backups/`。Unix 上目录权限 0700；Windows 上靠用户目录自带的 ACL。
 
-`%APPDATA%` 在域账号下会漫游，数据库和工作目录不该跟着漫游。建议改用 `%LOCALAPPDATA%\OpenIP`，C3 动手前定。
+目录由 App 定，经 `--home` 告诉内核。Windows 上不用方案里写的 `%APPDATA%`：它在域账号下会漫游，数据库和工作目录不该跟着漫游（C4 按建议先用 `%LOCALAPPDATA%`，C8 发版前还能改）。
 
 升级：内核启动时自己做迁移，迁移前把两个 SQLite 文件拷到 `backups/<版本>/`（用 SQLite 的备份接口，不直接拷正在写的文件），留最近 3 份。数据库版本比程序新时拒绝启动。
 
@@ -384,7 +384,7 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 | “工具”页的细节 | 按 7.3 | C10 前 |
 | 其余建议 | 见 2.2 | 审这份规格时 |
 | 我们自己做的 I.P. 包在哪下载 | 放本仓库的 GitHub Releases，和安装包分开发；具体做哪些岗位不在这份规格里定 | C7 前 |
-| Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | `%LOCALAPPDATA%` | C3 前 |
+| Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | C4 先按 `%LOCALAPPDATA%` 做了 | C8 前 |
 | 审核页怎么放 | 内核挂现有的网页 | C3 前 |
 | macOS、Linux 的“高危”默认清单 | C3 里提一份 | C3 |
 | 买 Windows 代码签名证书 | 买，否则普通用户会被 SmartScreen 拦住 | C8 前 |

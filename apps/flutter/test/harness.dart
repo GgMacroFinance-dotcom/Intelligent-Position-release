@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/main.dart';
 import 'package:ip_app/src/app_state.dart';
+import 'package:ip_app/src/desktop/kernel.dart';
 import 'package:ip_app/src/host.dart';
 import 'package:ip_app/src/notifications.dart';
 import 'package:ip_app/src/pairing.dart';
@@ -17,13 +18,14 @@ import 'package:ip_app/src/ui/shell/cosmos.dart';
 import 'fake_host.dart';
 
 class Harness {
-  Harness({QrScanner? scanner, LockPush? lockPush}) {
+  Harness({QrScanner? scanner, LockPush? lockPush, KernelSupervisor? kernel}) {
     installDefaults(host);
     state = AppState(
       store: HostStore(secrets),
       notifier: notifier,
       scanner: scanner,
       lockPush: lockPush,
+      kernel: kernel,
       prefs: secrets,
       clientFactory: (h, token) => IpClient(wsUri: h.wsUri, token: token, connector: host.connect),
       pairer: (h, code) async {

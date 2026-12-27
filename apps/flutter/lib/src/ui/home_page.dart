@@ -61,7 +61,7 @@ class ConnectionBanner extends StatelessWidget {
         true,
       ),
       _ when state.status == ConnStatus.connecting => (
-        tr('正在连接 {host}…', {'host': state.host?.address.text ?? ''}),
+        tr('正在连接 {host}…', {'host': state.localMode ? state.hostLabel : state.host?.address.text ?? ''}),
         false,
       ),
       _ when state.status == ConnStatus.closed => (tr('连接断开了，正在重连…'), false),
@@ -81,7 +81,9 @@ class ConnectionBanner extends StatelessWidget {
             Expanded(
               child: Text(text, style: TextStyle(color: bad ? scheme.onErrorContainer : scheme.onSecondaryContainer)),
             ),
-            if (state.rejected != null)
+            if (state.rejected != null && state.localMode)
+              TextButton(onPressed: () => state.kernel?.restart(), child: Text(tr('重启内核')))
+            else if (state.rejected != null)
               TextButton(onPressed: () => AppScope.read(context).forgetHost(), child: Text(tr('重新配对'))),
           ],
         ),

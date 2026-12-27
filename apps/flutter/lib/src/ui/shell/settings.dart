@@ -13,6 +13,7 @@ import '../admin/memory_page.dart';
 import '../admin/rules_page.dart';
 import '../admin/schedules_page.dart';
 import '../common.dart';
+import '../local_page.dart';
 import '../me_page.dart';
 import '../skin/skin.dart';
 import '../skin/skin_picker.dart';
@@ -99,7 +100,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             padding: const EdgeInsets.fromLTRB(10, 16, 10, 6),
             child: Text(tr('管理'), style: TextStyle(color: s.inkTertiary, fontSize: 12.5)),
           ),
-          item(SettingsTab.devices, Icons.devices_outlined, tr('设备')),
+          // 本机内核只听 127.0.0.1，别的设备连不上，不给配对。
+          if (!state.localMode) item(SettingsTab.devices, Icons.devices_outlined, tr('设备')),
           item(SettingsTab.schedules, Icons.schedule_outlined, tr('定时任务')),
           item(SettingsTab.memory, Icons.psychology_outlined, tr('记忆')),
           item(SettingsTab.rules, Icons.alt_route, tr('路由规则')),
@@ -425,6 +427,7 @@ class _GeneralPane extends StatelessWidget {
       ConnStatus.connecting => tr('正在连接…'),
       ConnStatus.closed => state.rejected != null ? tr('被主机拒绝') : tr('断开了，正在重连'),
     };
+    if (state.localMode) return ListView(children: const [LocalSettings()]);
     return ListView(
       children: [
         SettingsGroup(
