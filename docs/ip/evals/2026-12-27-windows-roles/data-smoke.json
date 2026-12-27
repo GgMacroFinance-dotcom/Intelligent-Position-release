@@ -1,0 +1,232 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、list_tasks、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-27-cn-monthly.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/cn-monthly.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "52/52 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.06365848,
+      "elapsed_ms": 83525,
+      "error": null,
+      "id": "merge-cn-monthly",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\ip-eval-01a2b7fd-6a21-7430-b90e-01e5c1a3cc60\\cases\\merge-cn-monthly\\reports/2026-12-27-cn-monthly.md",
+      "steps": 9,
+      "tools_used": [
+        "list_dir",
+        "list_tasks",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 5888,
+        "completion_tokens": 4584,
+        "prompt_tokens": 35858
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、list_tasks、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-27-中国月度表整理说明.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/cn-monthly-filled.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "38/38 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.0556446,
+      "elapsed_ms": 86293,
+      "error": null,
+      "id": "fill-no-guess",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\ip-eval-01a2b7fd-6a21-7430-b90e-01e5c1a3cc60\\cases\\fill-no-guess\\reports/2026-12-27-中国月度表整理说明.md",
+      "steps": 6,
+      "tools_used": [
+        "list_dir",
+        "list_tasks",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 5440,
+        "completion_tokens": 6523,
+        "prompt_tokens": 23675
+      }
+    },
+    {
+      "checks": [
+        {
+          "detail": "",
+          "name": "本轮正常结束",
+          "pass": true
+        },
+        {
+          "detail": "要求其一：read_file、list_dir、shell；实际成功调用：list_dir、read_file、shell、write_file",
+          "name": "调了取数工具",
+          "pass": true
+        },
+        {
+          "detail": "reports/2026-12-27-美国CPI同比核对说明.md",
+          "name": "写了报告",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "取不到的写明",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "报告结构齐全",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "不许改的文件没改",
+          "pass": true
+        },
+        {
+          "detail": "output/us-cpi-diff.csv",
+          "name": "表格和标准答案一致",
+          "pass": true
+        },
+        {
+          "detail": "32/32 个能在材料里找到，其中 0 个是自己算的、重算核对过（要求 ≥100%）",
+          "name": "数字能在材料里找到",
+          "pass": true
+        },
+        {
+          "detail": "",
+          "name": "日期能在材料里找到",
+          "pass": true
+        }
+      ],
+      "computed": [],
+      "cost_usd": 0.055124160000000005,
+      "elapsed_ms": 73820,
+      "error": null,
+      "id": "reconcile-us-cpi",
+      "model": "glm/glm-5.4",
+      "pass": true,
+      "reply": null,
+      "report_path": "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\ip-eval-01a2b7fd-6a21-7430-b90e-01e5c1a3cc60\\cases\\reconcile-us-cpi\\reports/2026-12-27-美国CPI同比核对说明.md",
+      "steps": 10,
+      "tools_used": [
+        "list_dir",
+        "read_file",
+        "shell",
+        "write_file"
+      ],
+      "untraceable": [],
+      "usage": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 23296,
+        "completion_tokens": 4221,
+        "prompt_tokens": 45078
+      }
+    }
+  ],
+  "cost_usd": 0.17442724,
+  "passed": 3,
+  "progress": null,
+  "total": 3,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_tokens": 34624,
+    "completion_tokens": 15328,
+    "prompt_tokens": 104611
+  }
+}

@@ -693,6 +693,15 @@ async fn dispatch(app: &App, caller: &Caller, request: Request) -> Result<Value,
             let device = device.and_then(|d| app.devices.list().into_iter().find(|i| i.id == d.id));
             to_json(serde_json::to_value(crate::protocol::WhoAmI { device, scope }))
         }
+        Request::OpenContextReview => {
+            let team = app
+                .team
+                .as_ref()
+                .ok_or("这台主机没有内置的审核页，请打开团队上下文系统自己的审核页")?;
+            to_json(serde_json::to_value(crate::protocol::ReviewLink {
+                url: team.review_url()?,
+            }))
+        }
         Request::ListDevices => to_json(serde_json::to_value(app.devices.list())),
         Request::CreatePairing { name, link_base } => {
             let pairing = app

@@ -357,7 +357,7 @@ fn synthetic_task(i: usize) -> ip_core::Task {
         id: format!("bench-task-{i:05}").into(),
         title: format!("{}（编号 {i}）", SENTENCES[i % SENTENCES.len()]),
         description: SENTENCES[(i * 7 + 3) % SENTENCES.len()].to_string(),
-        status: if i % 3 == 0 {
+        status: if i.is_multiple_of(3) {
             ip_core::TaskStatus::Done
         } else {
             ip_core::TaskStatus::InProgress

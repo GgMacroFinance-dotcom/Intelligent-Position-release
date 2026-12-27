@@ -551,6 +551,8 @@ async fn daily_devices_only_get_daily_requests() {
         json!({"type": "create_agent", "agent_id": "x", "role": "macro", "name": "x"}),
         json!({"type": "update_agent", "agent_id": "macro-1", "celestial_style": "mars"}),
         json!({"type": "delete_agent", "agent_id": "macro-1"}),
+        // 团队上下文审核页的登录码（docs/ip/desktop.md 8.3）
+        json!({"type": "open_context_review"}),
         // 在线改定时任务（D-46）
         json!({"type": "save_schedule", "schedule": {"id": "x", "cron": "0 9 * * *", "text": "x"}}),
         json!({"type": "set_schedule_enabled", "schedule_id": "x", "enabled": false}),

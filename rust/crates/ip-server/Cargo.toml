@@ -51,6 +51,7 @@ nix.workspace = true
 ip-store = { workspace = true, features = ["testing"] }
 ip-connectors = { workspace = true, features = ["fake"] }
 rmcp.workspace = true
+# 桌面版备份的测试要造旧版的库文件，导入的测试要让写入失败。
 rusqlite.workspace = true
 tempfile = "3"
 

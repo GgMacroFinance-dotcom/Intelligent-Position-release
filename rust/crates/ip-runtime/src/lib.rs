@@ -35,6 +35,9 @@ mod notices;
 mod plan_tools;
 pub mod progress;
 mod prompt;
+mod shell_guard;
+#[cfg(test)]
+mod shell_guard_tests;
 #[cfg(test)]
 mod stream_retry_tests;
 #[cfg(test)]
@@ -55,6 +58,7 @@ mod workspace_attachment_tests;
 pub use budget::{KEEP_ESCALATE_IMPORTANCE, TIGHT_SHARE};
 pub use gate::{ContentionEntry, ContentionKind, QueueDisposition, ResourceContention, RoleBudget};
 pub use gateway::TURN_TOKEN_GRACE;
+pub use shell_guard::high_risk;
 pub use work::{NewTask, TaskUpdate};
 
 use std::collections::HashMap;
@@ -87,6 +91,8 @@ pub struct RuntimeConfig {
     pub memory: memory::MemoryConfig,
     /// 接团队上下文系统的岗位（`docs/ip/team-context.md`）。
     pub team_context: team::TeamContextConfig,
+    /// 编在同一个进程里的团队上下文（桌面版，`docs/ip/desktop.md` 8.2）。有它时每个岗位都接，不看 `team_context.roles`。
+    pub team_local: Option<team::LocalTeam>,
     /// 任务最多能委派几层（员工在执行对话里继续往下派活时加一层）。
     pub max_delegation_depth: u32,
     /// 每个员工收件箱的容量；满了以后 `send` 会等待。
@@ -97,6 +103,9 @@ pub struct RuntimeConfig {
     pub utc_offset_minutes: i64,
     /// 哪些岗位的哪些操作要先问人（D-67）。
     pub action_approvals: action_approval::ActionApprovalConfig,
+    /// 桌面版的硬规则（`docs/ip/desktop.md` 6.2）：没有隔离时每条 `shell` 命令都先问人，有隔离时高危的先问。
+    /// 对所有岗位生效，和 `action_approvals` 写了什么无关；只能由程序打开，配置文件里没有这一项。
+    pub shell_guard: bool,
 }
 
 impl Default for RuntimeConfig {
@@ -108,11 +117,13 @@ impl Default for RuntimeConfig {
             context_budget_chars: 60_000,
             memory: memory::MemoryConfig::default(),
             team_context: team::TeamContextConfig::default(),
+            team_local: None,
             max_delegation_depth: 3,
             inbox_capacity: 64,
             event_capacity: 4096,
             utc_offset_minutes: 0,
             action_approvals: action_approval::ActionApprovalConfig::default(),
+            shell_guard: false,
         }
     }
 }
@@ -1072,12 +1083,21 @@ impl Runtime {
         Ok(n)
     }
 
-    /// 停止所有员工：关闭收件箱，等正在进行的一轮做完。
+    /// 不再等人批准：正在等的操作按没批准处理，之后要问人的一律直接拒绝，卡片都结掉。桌面版退出前调
+    /// （`docs/ip/desktop.md` 4.1）：App 已经关了，没有人能再点批准，等下去只会耗到 60 秒的上限。
+    pub async fn stop_asking(&self) {
+        self.shared.action_waiters.close();
+        if let Err(error) = self.expire_stale_actions().await {
+            tracing::warn!(%error, "退出前没能结掉等人批准的卡片，下次启动时再结");
+        }
+    }
+
     /// 装上建、删临时小兵的一方（D-59）。组长的 `spawn_sub_agent` 经它建小兵，小兵的任务结项后经它收起。
     pub fn set_sub_agent_host(&self, host: Option<Arc<dyn sub_agents::SubAgentHost>>) {
         *self.shared.sub_agent_host.write().unwrap_or_else(|p| p.into_inner()) = host;
     }
 
+    /// 停止所有员工：关闭收件箱，等正在进行的一轮做完。
     pub async fn shutdown(&self) {
         // 建小兵的一方一般拿着整个服务（也就拿着运行时）：先放掉，免得互相拿着谁都释放不了。
         self.set_sub_agent_host(None);

@@ -1,6 +1,7 @@
 //! 高危操作先问人的基准（`docs/ip/m2-spec.md` D-67）：配了规则的岗位，员工每调一次工具都先比对一遍规则，
 //! 算在热路径上。量的是没对上（绝大多数调用）时取规则加比对的开销：一个岗位 20 条规则，
 //! 工具名和命令各不相同，单线程 20 万次，取 5 次的中位数。对上以后要等人，开销不在这里。
+//! 另外量桌面版判断一条 shell 命令是不是高危的开销（`docs/ip/desktop.md` 6.2）：三条平常的命令，都不高危，每一类都要比完。
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -25,6 +26,7 @@ struct Report {
     rules: usize,
     ops: usize,
     check_p50_ns: f64,
+    high_risk_p50_ns: f64,
     target_ns: f64,
     pass: bool,
 }
@@ -84,12 +86,30 @@ fn measure() -> Report {
     }
     assert_eq!(hits, 0, "基准里的调用都不该对上规则");
     let check_p50_ns = round1(median(&samples));
+    let long = format!("python - <<'EOF'\n{}EOF", "print('本月 CPI 同比')\n".repeat(50));
+    let commands = [
+        "python analyze.py --input data/cpi.csv --out report.md",
+        "ls -la reports | head -20",
+        &long,
+    ];
+    samples.clear();
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        for i in 0..OPS {
+            let command = std::hint::black_box(commands[i % commands.len()]);
+            hits += usize::from(ip_runtime::high_risk(command).is_some());
+        }
+        samples.push(start.elapsed().as_secs_f64() * 1e9 / OPS as f64);
+    }
+    assert_eq!(hits, 0, "基准里的命令都不该是高危的");
+    let high_risk_p50_ns = round1(median(&samples));
     Report {
         benchmark: "approvals",
         rules: RULES,
         ops: OPS,
         check_p50_ns,
+        high_risk_p50_ns,
         target_ns: TARGET_NS,
-        pass: check_p50_ns <= TARGET_NS,
+        pass: check_p50_ns <= TARGET_NS && high_risk_p50_ns <= TARGET_NS,
     }
 }

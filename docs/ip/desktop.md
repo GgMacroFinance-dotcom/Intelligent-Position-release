@@ -98,16 +98,25 @@
 2. 内核绑定 `127.0.0.1:0`，生成 32 字节随机令牌，就绪后往标准输出写**一行** JSON，之后标准输出不再写别的：
 
    ```json
-   {"ready":1,"port":51234,"token":"<64 位十六进制>","version":"0.9.0","protocol":1}
+   {"ready":1,"port":51234,"token":"<64 位十六进制>","version":"0.9.0","protocol":1,"shell_approval":"every_command"}
    ```
 
-   日志只写标准错误和 `logs/`，令牌不进日志。
+   `shell_approval` 说员工的 shell 命令什么时候先问人（6.2）：`every_command` 是这台电脑上没有隔离，每条都问；`high_risk` 是有隔离，高危的才问。
+   日志只写标准错误和 `logs/`（每天一个文件，留 7 个），令牌不进日志。
 3. App 核对 `version` 和 `protocol`（4.2），再带令牌连 `/ws`。桌面模式必须有令牌：现在 `ip serve` 只听本机时可以不要令牌，`ip desktop` 不沿用这一条，因为同一台电脑上别的程序也连得到这个端口。
-4. 起不来时，标准输出写一行 `{"error":"<代码>","message":"<给人看的话>"}` 并以非零退出。代码至少有：`home_locked`（数据目录被占用）、`db_open_failed`（数据库打不开）、`db_newer`（数据库版本比程序新）、`config_invalid`（配置不对）、`model_key_missing`（缺模型 key）。App 照原样显示 `message`；这样起不来的不自动重启。60 秒没就绪也算失败。
-5. **退出**：App 关掉内核的标准输入，内核读到 EOF 就正常停（等正在做的一轮，最多 60 秒，和 `ip local` 一致）。App 崩溃时管道也会断，内核同样会退，不留孤儿进程。用标准输入而不用信号，是因为 Windows 没有 SIGTERM，现在的 `shutdown_signal` 在 Windows 上只认 Ctrl-C。
+4. 起不来时，标准输出写一行 `{"error":"<代码>","message":"<给人看的话>"}` 并以非零退出。代码至少有：`home_locked`（数据目录被占用）、`db_open_failed`（数据库打不开）、`db_newer`（数据库版本比程序新）、`config_invalid`（配置不对）、`model_key_missing`（没选模型或缺模型 key）、`home_unusable`（数据目录建不了、写不了，或者开不了本机端口）。App 照原样显示 `message`；这样起不来的不自动重启。60 秒没就绪也算失败。
+5. **退出**：App 关掉内核的标准输入，内核读到 EOF 就正常停（等正在做的一轮，最多 60 秒，和 `ip local` 一致）。App 崩溃时管道也会断，内核同样会退，不留孤儿进程。用标准输入而不用信号，是因为 Windows 没有 SIGTERM，现在的 `shutdown_signal` 在 Windows 上只认 Ctrl-C。退出时正在等人批准的操作按没批准处理，不用等它；还没就绪时读到 EOF 就马上退。
 6. **看护**：内核意外退出时 App 自动重启一次；1 分钟内再退出就停下，显示原因、“重启”和“打开日志”。
 7. **只开一份**：内核在数据目录拿一把文件锁，拿不到就报“数据目录被占用”。
 8. 关窗口藏到托盘，内核继续跑；托盘“退出”才关内核。开机自启沿用 App 现有的。电脑睡眠、关机期间错过的定时任务不补跑，和现在的规则一致。
+
+App 选的模型经环境变量 `OPENIP_MODEL` 交给内核，是一段 JSON：`{"endpoint":"glm","base_url":"https://…","api":"chat_completions","model":"glm-5.4","api_key_env":"GLM_API_KEY"}`，`base_url` 起的几个字段和 `ip.yaml` 的端点一样，key 放在 `api_key_env` 指的变量里。内核把它登记成端点，并当默认模型：
+
+- 岗位、员工、岗位记忆、语义分派写的端点不在时，用默认模型。只改这次启动生效的，存下的岗位不动，换回原来的端点就恢复。
+- 默认模型没登记价格时算不了花费，换用它的岗位每日预算不生效，日志里写明。在线给这样的岗位设预算会报错，不悄悄不生效。
+- 没选模型也能启动，前提是没有岗位要用它；有的话报 `model_key_missing`。
+
+数据目录里的 `ip.yaml` 可以没有，也可以是空的。下面这些由内核自己管，或者桌面版没有，写了就报 `config_invalid`，不悄悄忽略：`data_dir`、`database`、`auth_token_env`、`allowed_origins`、`sandbox`、`team_context`、`channels`、`engines`、`subscriptions`、`hub`、`node`。控制台存下的岗位合上去以后校验不过也报错，不退回空的组织。
 
 ### 4.2 版本
 
@@ -126,6 +135,8 @@ App 和内核在同一个安装包里，版本必须一致。现在两边的版�
 目录由 App 定，经 `--home` 告诉内核。Windows 上不用方案里写的 `%APPDATA%`：它在域账号下会漫游，数据库和工作目录不该跟着漫游（C4 按建议先用 `%LOCALAPPDATA%`，C8 发版前还能改）。
 
 升级：内核启动时自己做迁移，迁移前把两个 SQLite 文件拷到 `backups/<版本>/`（用 SQLite 的备份接口，不直接拷正在写的文件），留最近 3 份。数据库版本比程序新时拒绝启动。
+
+实现时定的：先看两个库的版本再动手，有一个比程序新就什么都不改。只要有一个要迁移，两个都备份，好对得上；备份没成就不迁移。同一个版本号下又要迁移时另存成 `<版本>-2`，不覆盖。`backups/` 里名字以数字开头的才算升级备份、会被清理，导入前的备份要用别的开头（比如 `import-`）。`context/` 是 git 仓库，迁移不改它，不在备份里。`--home` 指到一个已经有别的文件的目录时不改它的权限，只在日志里提醒。
 
 ### 4.4 macOS 去掉 App Sandbox（已定）
 
@@ -235,9 +246,9 @@ C4 第一个 PR 去掉了 App Sandbox，并在 GitHub 的 Mac 上测了（工作
 
 shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershell.exe -NoProfile -NonInteractive`），不要求装 PowerShell 7。工具说明按平台写，让模型知道该写哪种命令。输出和 `>` 写出的文件都改成 UTF-8（5.1 默认是系统代码页和 UTF-16）；环境变量清空，只带一份系统变量的名单。
 
-**shell 在 Windows 上默认不执行，也不告诉模型有它**，要调用方用 `Toolbox::allow_unisolated_shell` 显式打开。C3 做好 6.2 的硬规则以后才打开，在那之前只有测试里开。
+**shell 在 Windows 上默认不执行，也不告诉模型有它**，要调用方用 `Toolbox::allow_unisolated_shell` 显式打开。只有 `ip desktop`（同时打开 6.2 的硬规则）、测试和 `ip eval --unisolated-shell` 能开，配置文件里写不了。
 
-各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有，C6 要用几个常用岗位实际跑一遍。
+各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有。2026-12-27 用真模型在 `windows-latest` 上跑了运维、文档、数据三个岗位的冒烟评测，7/8，员工会自己改写成 PowerShell，没过的一题在 Linux 上也不过（[记录](evals/2026-12-27-windows-roles/README.md)）。说明里写死 `python3` 的四个岗位没跑，做 I.P. 包时定怎么办（[#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265)）。
 
 ### 6.2 什么时候先问人
 
@@ -253,7 +264,21 @@ shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershe
 - 第一版不做“以后都允许”。
 - 现在 15 分钟没人选就按拒绝处理。夜里跑的定时任务因此用不了 shell，打开这类任务时提醒。
 - 没有隔离时，批准的命令以用户自己的身份运行，能读写用户的全部文件，也能联网。引导页和卡片都要写明这一点。
-- “高危”的默认规则按通配匹配，换个写法就能绕过，它只是提醒，真正的边界是沙箱。默认清单在 C3 定。
+- “高危”的默认规则按写法匹配，换个写法就能绕过，它只是提醒，真正的边界是沙箱。
+
+C3 做成了内核里的硬规则（`ip-runtime` 的 `shell_guard.rs`）：看的是这位员工的命令实际上有没有隔离，不看系统名字，bubblewrap 或 Seatbelt 起不来时自动变成每条都问；`action_approvals` 只能让问的更多。内核给的卡片上是整条命令，不截断，超过 2 万字的直接不执行；看不见、会改变显示顺序的字符写成转义。命令去跑一个脚本文件时，卡片上只看得到脚本的名字，看不到内容。
+
+高危清单（**C3 提的，还没确认**，在 `shell_guard.rs` 的 `HIGH_RISK`，两处一起改）：
+
+| 哪一类 | 认哪些写法 |
+| --- | --- |
+| 递归或强制删除 | `rm` 带 `-r`、`-R`、`-f`，`find` 带 `-delete` 或 `-exec rm` |
+| 推送或丢弃 git 改动 | `git push`、`git clean`、`git filter-branch`、`git reset --hard` |
+| 用别的身份运行 | `sudo`、`su`、`doas` |
+| 覆盖磁盘或清空文件 | `dd of=`、`mkfs`、`shred`、`truncate`、`diskutil`、`fdisk`、`wipefs` |
+| 递归改权限或主人 | `chmod`、`chown`、`chgrp` 带 `-R` |
+| 改系统服务、定时任务，或控制别的程序 | `launchctl`、`systemctl`、`crontab`、`osascript`、`killall`、`pkill`、`shutdown`、`reboot` |
+| 把下载的内容直接当命令执行 | `curl`、`wget` 接管道到 `sh`、`bash`、`zsh`、`dash` |
 
 ## 7. 第一次打开
 
@@ -274,7 +299,7 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 
 ### 7.1 还没导入时
 
-内核照常启动，组织是空的：没有岗位、员工、路由规则，团队上下文是一个没有条目的新仓库。空的岗位和员工列表能通过现在的配置格式检查（用 `ip check` 试过），没试过空组织下的完整启动，C3 要加这个测试。
+内核照常启动，组织是空的：没有岗位、员工、路由规则，团队上下文是一个没有条目的新仓库。空的岗位和员工列表能通过现在的配置格式检查（用 `ip check` 试过），C3 加了空组织下完整启动的测试（`ip-cli/tests/desktop.rs`）。
 
 - 首页显示“还没有数字员工”，主按钮是“导入 I.P. 包”，下面是下载链接，次要入口是“自己新建岗位”（App 已有新建功能）。
 - 对话输入框停用并说明原因，不让用户发了消息才看到“还没有任何岗位”的报错。
@@ -341,8 +366,10 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 
 - 引用 `crates/tcms-embed`，用 `rusqlite` 0.41，和内核同一个版本，以后要两边一起升。
 - 内核的 `rust-version` 提到 1.89，`rmcp` 从 3.9.0 升到 3.11 以上。
-- 审核页还没有进程内的入口，要在 C3 里加。
+- 审核页的进程内入口在 C3 里加（[TCMS #87](https://github.com/GgMacroFinance-dotcom/Team-context-management-system/pull/87)）。
 - 员工只给 `Tcms::agent`；`Tcms::reviewer` 只在人点了批准以后用，这一条由内核守。
+
+C3 接上了（`ip-server` 的 `desktop/team.rs`、`ip-runtime` 的 `team::TeamBackend`）：每个岗位都接，不用配置；岗位属于哪个团队由上下文仓库的 `teams.yaml` 定。员工看到的是 `context_search`、`context_read`、`context_propose`，不带 `mcp__` 前缀。`share_memory`（岗位记忆提给团队）桌面版第一版不做。
 
 先改 TCMS 的 `docs/architecture.md` 和 `docs/spec.md`，再写代码。PostgreSQL 特有的几样要有替代：
 
@@ -364,7 +391,9 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 
 ### 8.3 审核页
 
-员工提的团队上下文修改要人批准。现在审核页由 `tcms serve` 提供，桌面版没有这个进程。建议内核把 TCMS 的审核页挂在自己的端口上，App 里点“审核”用系统浏览器打开，带一次性登录码；以后再做成 App 的原生页面。C3 动手前定。
+员工提的团队上下文修改要人批准。现在审核页由 `tcms serve` 提供，桌面版没有这个进程。建议内核把 TCMS 的审核页挂在自己的端口上，App 里点“审核”用系统浏览器打开，带一次性登录码；以后再做成 App 的原生页面。
+
+C3 按这个建议做了（**维护者还没确认**）：App 发 `/ws` 请求 `open_context_review`（要“管理”权限），回 `{"url":"http://127.0.0.1:<端口>/review#login=<登录码>"}`，马上用系统浏览器打开。登录码只能用一次、60 秒作废，不进日志；它放在 `#` 后面，浏览器不会发给服务器，也不进访问记录。连的是别的主机时回一句“没有内置的审核页”。App 里的“审核”按钮还没做。
 
 ## 9. 分步
 
@@ -373,7 +402,7 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 | C0 | 这份规格和 backlog 条目 | — | 规格合并 |
 | C1 | `ip-store` 加 SQLite 后端 | C0 | 两种后端都过全部存储测试；SQLite 搜索 p95 ≤ 10 ms |
 | C2 | TCMS 加 SQLite 后端和进程内接口 | C0 | TCMS 的测试对 SQLite 跑通，含越权读的测试；`tcms bench` 加 SQLite 一项 |
-| C3 | `ip desktop`：一个进程、数据目录、4.1 的启动和退出约定、6.2 的硬规则 | C1、C2 | 空目录到 `/healthz` 正常 1 秒内；父进程被强杀后内核自己退出；`ip bench startup` 加桌面模式 |
+| C3 | `ip desktop`：一个进程、数据目录、4.1 的启动和退出约定、6.2 的硬规则 | C1、C2 | 空目录到 `/healthz` 正常 1 秒内；父进程被强杀后内核自己退出；`ip bench startup` 加桌面模式。做好了，等合并，macOS、Windows 上没用真内核试过 |
 | C4 | App 的“本机”模式 | C3（可先用假内核） | 三个系统上各启动一次、对话一次、退出后没有残留进程 |
 | C5 | 引导页、没导入时的空状态 | C4（导入一步要 C7） | 没用过的人三步内开始对话；跳过导入时每个页面都指得到导入入口 |
 | C6 | Windows 原生支持 | C0 | `windows-latest` 上 `cargo test` 通过；文件边界的攻击测试通过；员工能跑一条 PowerShell 命令、写一份报告 |
@@ -420,6 +449,7 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 | 其余建议 | 见 2.2 | 审这份规格时 |
 | 我们自己做的 I.P. 包在哪下载 | 放本仓库的 GitHub Releases，和安装包分开发；具体做哪些岗位不在这份规格里定 | C7 前 |
 | Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | C4 先按 `%LOCALAPPDATA%` 做了 | C8 前 |
-| 审核页怎么放 | 内核挂现有的网页 | C3 前 |
-| macOS、Linux 的“高危”默认清单 | C3 里提一份 | C3 |
+| 审核页怎么放 | 内核挂现有的网页，C3 按这个做了（8.3） | 审 C3 的 PR 时 |
+| 换用没有价格的默认模型时，岗位的每日预算怎么办 | 不生效，写进日志（4.1）；App 里应该提示 | 审 C3 的 PR 时 |
+| macOS、Linux 的“高危”默认清单 | 见 6.2 的表，C3 按它做了 | 审 C3 的 PR 时 |
 | 买 Windows 代码签名证书 | 买，否则普通用户会被 SmartScreen 拦住 | C8 前 |

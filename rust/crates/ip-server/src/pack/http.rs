@@ -23,8 +23,6 @@ use serde::{Deserialize, Serialize};
 use super::{Choices, ExportOptions, Exported, Host, Report, export, import, listed_tools, preview};
 use crate::App;
 
-/// 把本机没有的端点换成默认模型。
-pub type FillModels = Box<super::FillFn>;
 /// 导入前备份两个数据库和团队上下文，回备份放在哪。
 pub type BackupFn = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync>;
 
@@ -33,7 +31,6 @@ pub struct Importer {
     tcms: tcms_embed::Reviewer,
     /// 团队上下文仓库在哪，导出时读。
     context: PathBuf,
-    fill_models: FillModels,
     backup: BackupFn,
     /// 预览过、等人确认的那一个包。只留最近一个。
     waiting: tokio::sync::Mutex<Option<(String, Arc<Opened>)>>,
@@ -42,11 +39,10 @@ pub struct Importer {
 }
 
 impl Importer {
-    pub fn new(tcms: tcms_embed::Reviewer, context: PathBuf, fill_models: FillModels, backup: BackupFn) -> Self {
+    pub fn new(tcms: tcms_embed::Reviewer, context: PathBuf, backup: BackupFn) -> Self {
         Self {
             tcms,
             context,
-            fill_models,
             backup,
             waiting: tokio::sync::Mutex::default(),
             imported: AtomicBool::new(false),
@@ -204,7 +200,6 @@ async fn collect(app: &App, name: String) -> Result<Exported, Failure> {
                 .as_ref()
                 .map(|hub| listed_tools(hub, &admin.base))
                 .unwrap_or_default(),
-            fill_models: app.pack.as_ref().map(|p| &*p.fill_models),
             ..ExportOptions::default()
         },
     )
@@ -301,6 +296,5 @@ fn host<'a>(app: &'a App, importer: &'a Importer) -> Result<Host<'a>, Failure> {
         base: &admin.base,
         store: app.runtime.store(),
         tcms: Some(&importer.tcms),
-        fill_models: &*importer.fill_models,
     })
 }

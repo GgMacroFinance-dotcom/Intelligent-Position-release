@@ -31,8 +31,6 @@ pub struct ExportOptions<'a> {
     /// MCP 服务器当时列出的工具（[`listed_tools`]），给没写工具白名单的服务器用。
     pub listed_tools: BTreeMap<String, Vec<String>>,
     pub tool_notes: BTreeMap<String, ToolNote>,
-    /// 桌面版的岗位可以写着本机没有的端点，查合不合法时先换上默认模型。包里带的还是原来写的。
-    pub fill_models: Option<&'a super::FillFn>,
 }
 
 /// 导出的结果。`pack` 里像密钥的内容**已经抹掉**；`findings` 不为空时，要人改掉原文、
@@ -49,9 +47,8 @@ pub async fn export(base: &Config, store: &Store, options: ExportOptions<'_>) ->
     let overlay = crate::org_admin::read(store).await.map_err(anyhow::Error::msg)?;
     let config = overlay.apply(base);
     let mut effective = config.clone();
-    if let Some(fill) = options.fill_models {
-        fill(&mut effective);
-    }
+    // 桌面版的岗位可以写着本机没有的端点，查合不合法时先换上默认模型。包里带的还是原来写的。
+    effective.fall_back_to_default_model();
     effective
         .validate()
         .context("控制台改过的组织和现在的 ip.yaml 对不上，先改好再导出")?;

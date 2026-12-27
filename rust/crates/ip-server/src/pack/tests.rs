@@ -80,26 +80,6 @@ fn parse(yaml: &str) -> Config {
     config
 }
 
-/// 本机没有的端点换成默认模型（真的由 `ip desktop` 做，这里是同样效果的替身）。
-fn fill(config: &mut Config) {
-    let known: Vec<String> = config.endpoints.keys().cloned().collect();
-    let fix = |model: &mut String| {
-        if !model
-            .split_once('/')
-            .is_some_and(|(ep, _)| known.iter().any(|k| k == ep))
-        {
-            *model = "default/base".into();
-        }
-    };
-    for role in &mut config.roles {
-        fix(&mut role.model.default);
-        role.model.escalate.iter_mut().for_each(fix);
-    }
-    for agent in &mut config.agents {
-        agent.model.iter_mut().for_each(fix);
-    }
-}
-
 fn git(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
         .arg("-C")
@@ -159,8 +139,10 @@ impl Desktop {
         })
         .await
         .unwrap();
+        let mut config = parse(yaml);
+        config.default_model = Some("default/base".into());
         Self {
-            config: parse(yaml),
+            config,
             store: db.open().await,
             reviewer: tcms.reviewer("我").unwrap(),
             tcms,
@@ -174,7 +156,6 @@ impl Desktop {
             base: &self.config,
             store: &self.store,
             tcms: Some(&self.reviewer),
-            fill_models: &fill,
         }
     }
 
@@ -193,7 +174,7 @@ impl Desktop {
     /// 重启以后生效的组织。
     async fn effective(&self) -> Config {
         let mut c = org_admin::read(&self.store).await.unwrap().apply(&self.config);
-        fill(&mut c);
+        c.fall_back_to_default_model();
         c.validate().unwrap();
         c
     }
@@ -392,13 +373,14 @@ async fn import_into_an_empty_desktop() {
     assert_eq!(now.roles.len(), 2);
     assert_eq!(now.agents.len(), 3);
     assert_eq!(now.agents[2].lead.as_deref(), Some("macro-1"));
-    // 换上的模型没有价格：预算去掉，并说明。
+    // 换上的模型没有价格：预算不生效，并说明。
     assert_eq!(done.missing_prices.len(), 1);
     assert_eq!(done.missing_prices[0].model, "default/base");
     assert_eq!(now.roles[1].budget_per_day_usd, None);
-    // 存下的还是包里写的模型：以后配上这个端点就用得上。
+    // 存下的还是包里写的模型和预算：以后配上这个端点、有了价格就用得上。
     let stored = org_admin::read(&desktop.store).await.unwrap();
     assert_eq!(stored.roles[1].model.default, "openai/gpt-6-luna");
+    assert_eq!(stored.roles[1].budget_per_day_usd, Some(2.0));
     // 定时任务停着。
     assert_eq!(now.schedules.len(), 1);
     assert!(!now.schedules[0].enabled);
@@ -446,20 +428,18 @@ async fn import_into_an_empty_desktop() {
         }
     }
 
-    // 从桌面版再导出：和原来的包一样，只有来源和去掉的预算不同。
+    // 从桌面版再导出：和原来的包一样，只有来源不同。
     let back = export(
         &desktop.config,
         &desktop.store,
         ExportOptions {
             context: Some(&desktop.dir.path().join("context")),
-            fill_models: Some(&fill),
             ..ExportOptions::default()
         },
     )
     .await
     .unwrap();
     let mut expected = opened.pack.org.clone();
-    expected.roles[1].budget_per_day_usd = None;
     expected.tool_needs.clear();
     assert_eq!(back.pack.org, expected);
     assert_eq!(back.pack.router, opened.pack.router);
@@ -732,46 +712,38 @@ async fn app_flow_over_http() {
     let dir = tempfile::tempdir().unwrap();
     let (_store, out) = exported(dir.path()).await;
     let bytes = out.pack.write(Cursor::new(Vec::new())).unwrap().into_inner();
-    let desktop = Desktop::new().await;
-    let (_db, database) = crate::config::test_database();
-    let yaml = format!("{DESKTOP}\nroles: [{{ id: old, description: 原来的, model: {{ default: default/base }} }}]\n");
-    let mut config = parse(&yaml);
-    config.database = database;
-    config.data_dir = desktop.dir.path().join("data");
-
-    let backups = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let place = tempfile::tempdir().unwrap();
+    std::fs::write(
+        place.path().join("ip.yaml"),
+        "roles: [{ id: old, description: 原来的, model: { default: glm/glm-5.4 } }]\n",
+    )
+    .unwrap();
+    // 真的桌面版内核，只是不起后台任务；模型地址连不上，这里不调模型。
     let start = async || {
-        let count = backups.clone();
-        let importer = Importer::new(
-            desktop.tcms.reviewer("我").unwrap(),
-            desktop.dir.path().join("context"),
-            Box::new(fill),
-            Box::new(move || {
-                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                Box::pin(async { Ok("backups/import-1".to_string()) })
-            }),
-        );
-        let app = crate::App::from_config(&config)
-            .await
-            .unwrap()
-            .with_pack_import(importer);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        let home = crate::desktop::Home::open(place.path()).unwrap();
+        let model =
+            r#"{"endpoint":"glm","base_url":"http://127.0.0.1:9/v4","api":"chat_completions","model":"glm-5.4"}"#;
+        let kernel = crate::desktop::start(&home, Some(model)).await.unwrap();
+        let base = format!("http://127.0.0.1:{}", kernel.ready.port);
+        let app = kernel.app;
         let router = crate::router(Some(app.clone()));
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        (app, base)
+        let server = tokio::spawn(async move { axum::serve(kernel.listener, router).await.unwrap() });
+        (home, app, base, kernel.ready.token, server)
     };
-    let (app, base) = start().await;
+    let (home, app, base, token, server) = start().await;
     let http = reqwest::Client::new();
-    let post = |path: &str| http.post(format!("{base}{path}"));
+    let anyone = |path: &str| http.post(format!("{base}{path}"));
+    let post = |path: &str| anyone(path).bearer_auth(&token);
 
-    // “日常”权限的设备、别的网页都不行。
+    // 没有令牌的、“日常”权限的设备、别的网页都不行。
     let now = ip_core::now_ms();
     let pairing = app.devices.create_pairing("手机", None, now).await.unwrap();
     let claimed = app.devices.claim(&pairing.code, now).await.unwrap();
     app.devices.set_scope(&claimed.device.id, Scope::Daily).await.unwrap();
     for path in ["/pack/preview", "/pack/import", "/pack/export"] {
-        let req = post(path)
+        let req = anyone(path).json(&json!({"id": "x", "name": "x"}));
+        assert_eq!(req.send().await.unwrap().status(), 401, "{path}");
+        let req = anyone(path)
             .bearer_auth(&claimed.token)
             .json(&json!({"id": "x", "name": "x"}));
         assert_eq!(req.send().await.unwrap().status(), 403, "{path}");
@@ -801,7 +773,7 @@ async fn app_flow_over_http() {
     assert_eq!(seen["report"]["roles"].as_array().unwrap().len(), 2, "{seen}");
     let wrong = post("/pack/import").json(&json!({"id": "别的"})).send().await.unwrap();
     assert_eq!(wrong.status(), 409);
-    assert_eq!(backups.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(!place.path().join("backups").exists());
 
     let done = post("/pack/import")
         .json(&json!({"id": seen["id"]}))
@@ -810,8 +782,8 @@ async fn app_flow_over_http() {
         .unwrap();
     assert_eq!(done.status(), 200);
     let done: serde_json::Value = done.json().await.unwrap();
-    assert_eq!(done["backup"], "backups/import-1");
-    assert_eq!(backups.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let backup = Path::new(done["backup"].as_str().unwrap());
+    assert!(backup.join("ip.db").is_file() && backup.join("context/.git").is_dir());
 
     // 重启以前：运行中的不变，也不能改组织、改规则、再导一次。
     assert_eq!(app.org().roles.len(), 1);
@@ -829,26 +801,28 @@ async fn app_flow_over_http() {
         .unwrap();
     assert_eq!(again.status(), 409);
 
-    // 重启以后生效。模型要本机有的才启动得了，这里把岗位换成默认模型（桌面版启动时会做）。
-    let mut overlay = org_admin::read(app.runtime.store()).await.unwrap();
-    for role in &mut overlay.roles {
-        role.model.default = "default/base".into();
-    }
-    let value = serde_json::to_value(&overlay).unwrap();
-    app.runtime.store().put_setting(org_admin::KEY, value).await.unwrap();
-    app.shutdown().await;
-    let (app, base) = start().await;
+    // 重启以后生效，岗位用默认模型。
+    let restart = async |home, app: crate::App, server: tokio::task::JoinHandle<()>| {
+        app.close();
+        app.shutdown().await;
+        server.abort();
+        drop((home, app));
+    };
+    restart(home, app, server).await;
+    let (home, app, base, token, server) = start().await;
+    assert!(app.org().roles.iter().all(|r| r.model.default == "glm/glm-5.4"));
     assert_eq!(app.org().roles.len(), 3);
     assert_eq!(app.router().spec().rules.len(), 2);
 
     // 从桌面版再导出：先看会有什么，团队上下文也在里面。
-    let get = http.get(format!("{base}/pack/export"));
+    let get = http.get(format!("{base}/pack/export")).bearer_auth(&token);
     let what: serde_json::Value = get.send().await.unwrap().json().await.unwrap();
     assert_eq!(what["roles"].as_array().unwrap().len(), 3, "{what}");
     assert_eq!(what["findings"], json!([]));
     assert!(what["context"].as_u64().unwrap() > 0, "{what}");
     let resp = http
         .post(format!("{base}/pack/export"))
+        .bearer_auth(&token)
         .json(&json!({"name": "我的"}))
         .send()
         .await
@@ -857,5 +831,5 @@ async fn app_flow_over_http() {
     let opened = ip_pack::read(Cursor::new(resp.bytes().await.unwrap())).unwrap();
     assert_eq!(opened.pack.org.roles.len(), 3);
     assert!(opened.pack.context.contains_key("role-macro-researcher/口径.md"));
-    app.shutdown().await;
+    restart(home, app, server).await;
 }

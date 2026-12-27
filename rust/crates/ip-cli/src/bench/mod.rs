@@ -25,6 +25,11 @@ use serde::Serialize;
 const TARGET_READY_MS: f64 = 100.0;
 /// 服务空闲常驻内存的目标上限。
 const TARGET_RSS_MB: f64 = 40.0;
+/// 桌面版内核（`ip desktop`）从启动到健康检查返回 200 的目标上限：空目录要建两个库和一个 git 仓库
+/// （`docs/ip/desktop.md` 第 9 节 C3）。
+const TARGET_DESKTOP_READY_MS: f64 = 1000.0;
+/// 桌面版内核空闲常驻内存的目标上限：多了团队上下文和它的检索索引。
+const TARGET_DESKTOP_RSS_MB: f64 = 60.0;
 
 #[derive(Args)]
 pub struct BenchArgs {
@@ -44,7 +49,7 @@ pub struct BenchArgs {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Which {
-    /// 服务启动时间和空闲常驻内存。
+    /// 启动时间和空闲常驻内存：`ip serve` 和桌面版的 `ip desktop`（空目录、已有数据各测一遍）。
     Startup,
     /// 识别并改写员工回复里的报告。
     Deliver,
@@ -80,7 +85,21 @@ struct StartupReport {
     rss_mb: Option<f64>,
     target_ready_ms: f64,
     target_rss_mb: f64,
+    desktop: DesktopReport,
     pass: bool,
+}
+
+/// `ip desktop` 那一半。`new` 是空目录第一次启动，`again` 是同一个目录再启动。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopReport {
+    new_ready_ms: Vec<f64>,
+    median_new_ready_ms: f64,
+    again_ready_ms: Vec<f64>,
+    median_again_ready_ms: f64,
+    rss_mb: Option<f64>,
+    target_ready_ms: f64,
+    target_rss_mb: f64,
 }
 
 pub fn run(args: BenchArgs) -> anyhow::Result<()> {
@@ -134,7 +153,12 @@ fn startup(args: &BenchArgs) -> anyhow::Result<()> {
         }
     }
     let median_ready_ms = median(&ready_ms);
-    let pass = median_ready_ms <= TARGET_READY_MS && rss_mb.is_none_or(|rss| rss <= TARGET_RSS_MB);
+    let desktop = desktop_startup(args, &exe)?;
+    let pass = median_ready_ms <= TARGET_READY_MS
+        && rss_mb.is_none_or(|rss| rss <= TARGET_RSS_MB)
+        && desktop.median_new_ready_ms <= TARGET_DESKTOP_READY_MS
+        && desktop.median_again_ready_ms <= TARGET_DESKTOP_READY_MS
+        && desktop.rss_mb.is_none_or(|rss| rss <= TARGET_DESKTOP_RSS_MB);
     let report = StartupReport {
         benchmark: "startup",
         ready_ms,
@@ -142,6 +166,7 @@ fn startup(args: &BenchArgs) -> anyhow::Result<()> {
         rss_mb,
         target_ready_ms: TARGET_READY_MS,
         target_rss_mb: TARGET_RSS_MB,
+        desktop,
         pass,
     };
     println!("{}", serde_json::to_string(&report)?);
@@ -151,7 +176,37 @@ fn startup(args: &BenchArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 一个用 `ip serve --addr 127.0.0.1:0` 起的子进程，离开作用域时结束。
+fn desktop_startup(args: &BenchArgs, exe: &std::path::Path) -> anyhow::Result<DesktopReport> {
+    let root = std::env::temp_dir().join(format!("ip-bench-desktop-{}", std::process::id()));
+    let (mut new_ready_ms, mut again_ready_ms, mut rss_mb) = (Vec::new(), Vec::new(), None);
+    for run in 0..args.runs {
+        let home = root.join(run.to_string());
+        for samples in [&mut new_ready_ms, &mut again_ready_ms] {
+            let started = Instant::now();
+            let server = Server::spawn_desktop(exe, &home)?;
+            server.wait_healthy(Duration::from_secs(10))?;
+            samples.push(round1(started.elapsed().as_secs_f64() * 1000.0));
+        }
+        if run + 1 == args.runs {
+            let server = Server::spawn_desktop(exe, &home)?;
+            server.wait_healthy(Duration::from_secs(10))?;
+            std::thread::sleep(Duration::from_secs(args.settle_secs));
+            rss_mb = rss_mb_of(server.child.id());
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(DesktopReport {
+        median_new_ready_ms: median(&new_ready_ms),
+        new_ready_ms,
+        median_again_ready_ms: median(&again_ready_ms),
+        again_ready_ms,
+        rss_mb,
+        target_ready_ms: TARGET_DESKTOP_READY_MS,
+        target_rss_mb: TARGET_DESKTOP_RSS_MB,
+    })
+}
+
+/// 一个用 `ip serve --addr 127.0.0.1:0` 或 `ip desktop` 起的子进程，离开作用域时结束。
 struct Server {
     child: Child,
     addr: SocketAddr,
@@ -176,6 +231,32 @@ impl Server {
             .strip_prefix(ip_server::LISTENING_PREFIX)
             .ok_or_else(|| anyhow::anyhow!("unexpected first line from server: {line:?}"))?
             .parse()?;
+        Ok(Self { child, addr })
+    }
+
+    fn spawn_desktop(exe: &std::path::Path, home: &std::path::Path) -> anyhow::Result<Self> {
+        let mut child = Command::new(exe)
+            .arg("desktop")
+            .arg("--home")
+            .arg(home)
+            .env("RUST_LOG", "warn")
+            .env_remove(ip_server::desktop::MODEL_ENV)
+            // 标准输入断开它就退出，管道要一直开着。
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("kernel stdout missing"))?;
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line)?;
+        let ready: serde_json::Value = serde_json::from_str(&line)?;
+        let port = ready["port"]
+            .as_u64()
+            .ok_or_else(|| anyhow::anyhow!("kernel did not start: {line}"))?;
+        let addr = SocketAddr::from(([127, 0, 0, 1], u16::try_from(port)?));
         Ok(Self { child, addr })
     }
 

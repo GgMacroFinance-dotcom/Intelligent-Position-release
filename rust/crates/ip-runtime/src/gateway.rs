@@ -34,6 +34,8 @@ pub(crate) struct OrgTools {
     /// 这个岗位接团队上下文（TCMS）的 MCP 服务器名。转发 `context_read`、`context_propose` 时在请求的
     /// `_meta` 里带上对话 id（`docs/ip/team-context.md` 第 4 节），工具参数不变。
     pub team_server: Option<String>,
+    /// 编在同一个进程里的团队上下文（桌面版）；有它时每个岗位都接。
+    pub team_local: Option<crate::team::LocalTeam>,
 }
 
 impl OrgTools {
@@ -55,6 +57,7 @@ impl OrgTools {
             spawn: (setup.role.spawn_sub_agents && !setup.agent.is_sub_agent()).then(|| setup.role.sub_agent_limit()),
             hidden,
             team_server: team.map(|t| t.server.clone()),
+            team_local: config.team_local.clone(),
         }
     }
 
@@ -69,6 +72,9 @@ impl OrgTools {
         }
         if self.memory {
             tools.extend(memory_tools::specs());
+        }
+        if let Some(team) = &self.team_local {
+            tools.extend(team.specs());
         }
         if let Some(hub) = &self.data {
             tools.extend(hub.specs_for(role));
@@ -105,6 +111,11 @@ impl OrgTools {
         }
         if self.memory
             && let Some(out) = memory_tools::call(shared, me, thread, name, arguments).await
+        {
+            return Some(out);
+        }
+        if let Some(team) = &self.team_local
+            && let Some(out) = team.call(&shared.store, me, thread, name, arguments).await
         {
             return Some(out);
         }

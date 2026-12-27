@@ -36,8 +36,6 @@ pub struct Host<'a> {
     pub store: &'a Store,
     /// 内置的团队上下文；没有时包里的那一份跳过。
     pub tcms: Option<&'a tcms_embed::Reviewer>,
-    /// 把本机没有的端点换成默认模型，和启动时做的一样。只用来算，存下的岗位照包里写的。
-    pub fill_models: &'a super::FillFn,
 }
 
 /// 人在预览页选的。
@@ -46,7 +44,7 @@ pub struct Host<'a> {
 pub struct Choices {
     /// 这些项用包里的（[`Item::key`]）；没写的留本机的。
     pub take: BTreeSet<String>,
-    /// 给没有价格的模型填的价格，键是完整模型名。不填的话，用它的岗位没有每日预算。
+    /// 给没有价格的模型填的价格，键是完整模型名。不填的话，用它的岗位的每日预算不生效。
     pub prices: BTreeMap<String, Price>,
 }
 
@@ -120,7 +118,7 @@ pub struct Report {
     pub context: Option<ImportReport>,
     /// 包里的岗位要用、这台主机还没接的外部工具。
     pub missing_tools: Vec<ToolNeed>,
-    /// 设了每日预算、但在这台主机上用的模型没有价格的岗位。
+    /// 设了每日预算、但在这台主机上用的模型没有价格的岗位：预算存着，有了价格才生效。
     pub missing_prices: Vec<MissingPrice>,
     /// 没导入的东西和原因。
     pub skipped: Vec<Ignored>,
@@ -464,7 +462,7 @@ impl Draft<'_> {
         take
     }
 
-    /// 写进去了：记下写进本机的样子。它可能和包里的不完全一样（比如去掉了预算）。
+    /// 写进去了：记下写进本机的样子。它可能和包里的不完全一样（比如不当协调员）。
     fn wrote(&mut self, key: &str, local: &Value) {
         if let Some(h) = self.hashes.get_mut(key) {
             h.local = hash(local);
@@ -488,10 +486,10 @@ impl Draft<'_> {
         });
     }
 
-    /// 启动时实际生效的样子：换上本机有的模型。
+    /// 启动时实际生效的样子：换上本机有的模型。只用来算，存下的照包里写的。
     fn effective(&self, config: &Config) -> Config {
         let mut c = config.clone();
-        (self.host.fill_models)(&mut c);
+        c.fall_back_to_default_model();
         c
     }
 
@@ -564,7 +562,6 @@ impl Draft<'_> {
             if role.budget_per_day_usd.is_some()
                 && let Some(model) = self.unpriced(&role)
             {
-                role.budget_per_day_usd = None;
                 self.missing_prices.push(MissingPrice {
                     role: role.id.to_string(),
                     model,
@@ -616,7 +613,7 @@ impl Draft<'_> {
             // 小兵单独换的模型没有价格、岗位又有预算时，用岗位的模型。
             if let Some(model) = &agent.model {
                 let budgeted = self
-                    .config
+                    .effective(&self.config)
                     .roles
                     .iter()
                     .any(|r| r.id.as_str() == agent.role && r.budget_per_day_usd.is_some());
@@ -737,10 +734,12 @@ impl Draft<'_> {
                     semantic: Some(semantic.clone()),
                     ..RouterSpec::default()
                 };
-                let known = semantic
-                    .model
-                    .split_once('/')
-                    .is_some_and(|(ep, _)| self.config.endpoints.contains_key(ep));
+                // 端点不在时启动的那一步会换成默认模型；没有默认模型才用不了。
+                let known = self.config.default_model.is_some()
+                    || semantic
+                        .model
+                        .split_once('/')
+                        .is_some_and(|(ep, _)| self.config.endpoints.contains_key(ep));
                 match check(alone) {
                     Ok(()) if known => {
                         spec.semantic = Some(semantic.clone());

@@ -227,6 +227,9 @@ pub enum Request {
     ReadReport { agent_id: AgentId, path: String },
     /// 回复 `WhoAmI`：这个连接是哪台设备、有什么权限。
     WhoAmI,
+    /// 回复 `ReviewLink`：团队上下文审核页的地址，带一次性登录码。只有桌面版的内核有，要“管理”权限
+    /// （`docs/ip/desktop.md` 8.3）。人点了“审核”才能要，拿到马上用系统浏览器打开。
+    OpenContextReview,
     /// 回复 `DeviceInfo[]`：配对过的设备。以下设备管理的请求都要“管理”权限。
     ListDevices,
     /// 回复 `NewPairing`：生成一个 2 分钟内有效的 6 位配对码。`link_base` 是控制台的地址，给了就附上扫码地址和二维码。
@@ -597,6 +600,14 @@ pub struct WhoAmI {
     pub device: Option<crate::devices::DeviceInfo>,
     /// 这个连接的权限。共用令牌（或本机不设令牌）是“管理”。
     pub scope: crate::devices::Scope,
+}
+
+/// `open_context_review` 的回复。
+#[derive(Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ReviewLink {
+    /// 本机地址，里面的登录码只能用一次、60 秒作废。
+    pub url: String,
 }
 
 /// `read_report` 的回复。
