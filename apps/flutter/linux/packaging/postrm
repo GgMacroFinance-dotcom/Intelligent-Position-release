@@ -1,0 +1,6 @@
+#!/bin/sh
+# 卸载不动用户的数据，只说在哪（docs/ip/desktop.md 第 10 节）。
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  echo "数据还留着，不要了可以自己删 / Your data is kept in: ~/.local/share/openip"
+fi

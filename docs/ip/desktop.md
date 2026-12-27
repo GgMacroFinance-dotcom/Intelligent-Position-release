@@ -105,7 +105,7 @@
 
 ### 4.2 版本
 
-App 和内核在同一个安装包里，版本必须一致。现在两边的版本号各走各的（App 0.8.2，内核 workspace 0.8.0），所以 C8 起发版工作流要用同一个版本号构建两者，C4 期间先只比 `protocol`。不一致时拒绝连接，提示重新安装。
+App 和内核在同一个安装包里，版本必须一致。从 0.9.0 起两边共用一个版本号（之前 App 是 0.8.2，内核是 0.8.0），用 `apps/flutter/tool/package/version.sh <新版本>` 一起改，测试和打包脚本都会核对。App 比 `protocol`，也比 `version`，不一致时拒绝连接，提示重新安装。ToB 的内核跟着用这个版本号。
 
 ### 4.3 数据目录
 
@@ -382,11 +382,20 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 | 系统 | 包 | 签名 | 还缺 |
 | --- | --- | --- | --- |
 | Windows 10/11 x64 | 现有的 Inno Setup 安装器，装在用户目录、不要管理员权限 | 没签名，SmartScreen 会提示 | 代码签名证书，要维护者买 |
-| macOS 13 以上，Apple 芯片和 Intel | `.dmg` | Developer ID 加公证，已有 | 内核也要签名并合成两种架构；最低版本从 12 提到 13 |
-| Linux x64、arm64 | AppImage、`.deb` | 可选 GPG | 两种包和 arm64 版 App 都是新的 |
+| macOS 13 以上，Apple 芯片和 Intel | `.dmg`，内核合成两种架构 | Developer ID 加公证，已有 | 带内核的包还没用苹果证书签过、没公证过 |
+| Linux x64、arm64 | AppImage、`.deb` | 可选 GPG | — |
+
+打包脚本和安装测试在 `apps/flutter/tool/package/`，由工作流 `desktop-package` 跑：打包，再在三个系统上装好、打开、查内核、卸载。现在只出测试包（Actions 的产物，留 14 天，没有正式签名），**不挂 Release**。
+
+**还没验收的**：内核还没有 `ip desktop`（C3），现在只用不带配置的 `ip serve` 查装好的内核跑得起来、`/healthz` 的版本对。C3 合并后，`check_kernel.py` 会自己改查 `ip desktop` 的就绪、`/healthz` 和退出。到那时再让发布用的工作流（`flutter`、`app-release`）改发这里的包：现在就带上内核，App 会显示一个还不能用的“本机”入口。
+
+Linux 上：
+
+- `.deb` 装在 `/opt/intelligent-position`，依赖从可执行文件算出来，另外推荐装 `bubblewrap`（没有它每条 shell 命令都要先问人，6.2）和一个 Secret Service。
+- AppImage 用系统的 GTK 3、libsecret 和托盘库，不打进包里，因为托盘库依赖的 `libayatana-indicator` 是 GPL-3.0。缺的时候弹窗说缺哪个、怎么装。
 
 - 内核和 App 放在同一个安装目录或 `.app` 包里，不从网上另外下载。
-- 升级和卸载前先让内核退出，否则 Windows 上文件被占用。卸载默认保留数据目录，并告诉用户在哪。
+- 升级和卸载前先让内核退出，否则 Windows 上文件被占用：App 开着时安装器照旧提示先关掉；App 关了、内核还在收尾时，安装器等它，最多 70 秒，不强行结束。卸载默认保留数据目录，Windows、Linux 上会说在哪；macOS 是把 App 拖进废纸篓，没有地方提示。
 - 安装包目标 100 MB 以内。现在 App 的安装包 Windows 约 12 MB、macOS 约 25 MB，内核加 TCMS 在 Linux 上约 37 MB（gzip 以后约 16 MB），Windows、macOS 上没量过。
 - 第一版只在“设置 → 关于”里查 GitHub Releases，有新版时给链接。
 
