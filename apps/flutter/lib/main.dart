@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'src/app_state.dart';
 import 'src/desktop/autostart.dart';
+import 'src/desktop/kernel.dart';
 import 'src/desktop/shell.dart';
 import 'src/l10n/l10n.dart';
 import 'src/notifications.dart';
@@ -16,10 +17,20 @@ import 'src/storage.dart';
 import 'src/ui/common.dart';
 import 'src/ui/connect_page.dart';
 import 'src/ui/home_page.dart';
+import 'src/ui/local_page.dart';
 import 'src/ui/shell/settings.dart' show themeChoice;
 import 'src/ui/shell/system_bars.dart';
 import 'src/ui/shell/tokens.dart';
 import 'src/ui/skin/skin.dart';
+
+/// “本机”模式的内核（docs/ip/desktop.md 4.1）；这个平台或安装包没有时为 null。
+KernelSupervisor? _kernel() {
+  if (!isDesktop) return null;
+  final executable = bundledKernelPath();
+  final home = kernelHome();
+  if (executable == null || home == null) return null;
+  return KernelSupervisor(executable: executable, home: home, environment: ModelKeyStore(SystemSecretStore()).load);
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,6 +39,7 @@ void main() {
     prefs: SystemSecretStore(),
     notifier: LocalNotifier(),
     scanner: platformQrScanner(),
+    kernel: _kernel(),
     lockPush: switch (platformPushChannel()) {
       final channel? => LockPush(channel: channel, relay: Uri.parse(pushRelay), store: SystemSecretStore()),
       null => null,
@@ -143,7 +155,8 @@ class _RootState extends State<_Root> {
       });
     }
     _hadHost = hasHost;
-    // 换了主机时主界面整个重建，不带着上一台主机的页面状态。
-    return hasHost ? HomePage(key: ValueKey(state.host!.address)) : const ConnectPage();
+    if (!hasHost) return state.localMode ? const LocalPage() : const ConnectPage();
+    // 换了主机时主界面整个重建，不带着上一台主机的页面状态。本机内核重启后端口会变，不算换主机。
+    return HomePage(key: state.localMode ? const ValueKey('local') : ValueKey(state.host!.address));
   }
 }

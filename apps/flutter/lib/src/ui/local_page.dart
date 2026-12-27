@@ -1,0 +1,143 @@
+// “本机”模式的界面（docs/ip/desktop.md 4.1）：内核没起来时的整页，和设置“通用”里的本机一组。
+
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../desktop/kernel.dart';
+import '../l10n/l10n.dart';
+import 'common.dart';
+import 'shell/settings.dart';
+
+/// 用系统的文件管理器打开目录。
+Future<void> _openFolder(BuildContext context, String path) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final ok = await launchUrl(Uri.directory(path)).catchError((Object _) => false);
+  if (!ok) messenger?.showSnackBar(SnackBar(content: Text(tr('打不开 {path}', {'path': path}))));
+}
+
+String _stateLabel(KernelState s) => switch (s) {
+  KernelState.starting => tr('正在启动'),
+  KernelState.running => tr('在运行'),
+  KernelState.stopping => tr('正在停止'),
+  KernelState.stopped => tr('停着'),
+  KernelState.failed => tr('没起来'),
+};
+
+/// 选了“在这台电脑上用”、内核还没起来或起不来时的整页。
+class LocalPage extends StatelessWidget {
+  const LocalPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final kernel = state.kernel!;
+    final theme = Theme.of(context);
+    final failure = kernel.failure;
+    final busy = kernel.state != KernelState.failed && kernel.state != KernelState.stopped;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (busy) ...[
+                    const Center(child: SizedBox.square(dimension: 28, child: CircularProgressIndicator())),
+                    const SizedBox(height: 16),
+                    Text(_stateLabel(kernel.state), textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
+                  ] else ...[
+                    Text(tr('本机内核没在运行'), style: theme.textTheme.headlineSmall),
+                    if (failure != null) ...[
+                      const SizedBox(height: 12),
+                      SelectableText(failure.message, style: TextStyle(color: theme.colorScheme.error)),
+                      if (failure.detail.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          constraints: const BoxConstraints(maxHeight: 180),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: SingleChildScrollView(
+                            child: SelectableText(failure.detail, style: theme.textTheme.bodySmall),
+                          ),
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: 24),
+                    FilledButton(onPressed: kernel.restart, child: Text(tr('重启'))),
+                    const SizedBox(height: 12),
+                    OutlinedButton(onPressed: () => _openFolder(context, kernel.logs), child: Text(tr('打开日志'))),
+                  ],
+                  const SizedBox(height: 12),
+                  TextButton(onPressed: state.leaveThisComputer, child: Text(tr('改为连接已有主机'))),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 设置“通用”里，本机模式代替“主机”“这台设备”“断开”三组。
+class LocalSettings extends StatelessWidget {
+  const LocalSettings({super.key});
+
+  Future<void> _leave(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('改为连接已有主机？')),
+        content: Text(tr('这台电脑上的员工会停下来。数据留在本机，以后还能切回来。')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('停下并切换'))),
+        ],
+      ),
+    );
+    if (ok == true && context.mounted) {
+      Navigator.of(context).pop();
+      await AppScope.read(context).leaveThisComputer();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final kernel = state.kernel!;
+    return SettingsGroup(
+      title: tr('本机'),
+      children: [
+        SettingsRow(label: tr('内核'), trailing: ValuePill(_stateLabel(kernel.state))),
+        SettingsRow(label: tr('内核版本'), trailing: ValuePill(kernel.ready?.version ?? '—')),
+        SettingsRow(
+          label: tr('数据目录'),
+          detail: kernel.home,
+          trailing: OutlinedButton(onPressed: () => _openFolder(context, kernel.home), child: Text(tr('打开'))),
+        ),
+        SettingsRow(
+          label: tr('日志'),
+          trailing: OutlinedButton(onPressed: () => _openFolder(context, kernel.logs), child: Text(tr('打开日志'))),
+        ),
+        SettingsRow(
+          label: tr('重启内核'),
+          detail: tr('等员工做完手上这一轮再重启，最多 60 秒'),
+          trailing: OutlinedButton(
+            onPressed: kernel.state == KernelState.running ? kernel.restart : null,
+            child: Text(tr('重启')),
+          ),
+        ),
+        SettingsRow(
+          label: tr('改为连接已有主机'),
+          trailing: OutlinedButton(onPressed: () => _leave(context), child: Text(tr('切换'))),
+        ),
+      ],
+    );
+  }
+}

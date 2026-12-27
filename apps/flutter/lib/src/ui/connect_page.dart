@@ -127,6 +127,7 @@ class _ConnectPageState extends State<ConnectPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final canScan = AppScope.of(context).scanner != null;
+    final canRunHere = AppScope.of(context).kernel != null;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -138,6 +139,18 @@ class _ConnectPageState extends State<ConnectPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (canRunHere) ...[
+                      Text(tr('在这台电脑上用'), style: theme.textTheme.headlineSmall),
+                      const SizedBox(height: 8),
+                      Text(tr('数字员工就在这台电脑上运行，不用另外准备主机。'), style: TextStyle(color: theme.hintColor)),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        key: const ValueKey('use-this-computer'),
+                        onPressed: _busy ? null : () => AppScope.read(context).useThisComputer(),
+                        child: Text(tr('在这台电脑上用')),
+                      ),
+                      const SizedBox(height: 32),
+                    ],
                     Text(tr('连接主机'), style: theme.textTheme.headlineSmall),
                     const SizedBox(height: 8),
                     Text(

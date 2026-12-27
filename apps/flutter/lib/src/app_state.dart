@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'attachments.dart';
+import 'desktop/kernel.dart';
 import 'host.dart';
 import 'l10n/l10n.dart';
 import 'local_task_progress.dart';
@@ -38,6 +39,7 @@ class AppState extends ChangeNotifier {
     this.scanner,
     this.lockPush,
     this.prefs,
+    this.kernel,
   }) : _clientFactory = clientFactory ?? ((h, t) => IpClient(wsUri: h.wsUri, token: t)),
        _pairer = pairer ?? claimPairing;
 
@@ -59,6 +61,80 @@ class AppState extends ChangeNotifier {
   final SecretStore? prefs;
   final ClientFactory _clientFactory;
   final Pairer _pairer;
+
+  // ---------- “本机”模式（docs/ip/desktop.md 第 4 节） ----------
+
+  /// 随包带的内核；手机上、安装包没带内核时为 null，只能连已有主机。
+  final KernelSupervisor? kernel;
+
+  /// 正在用这台电脑上的内核，不是连别的主机。
+  bool localMode = false;
+
+  static const _localModeKey = 'local.mode';
+
+  /// 界面上写主机的地方用：本机模式不写随机端口。
+  String get hostLabel => localMode ? tr('本机') : host?.address.origin.host ?? '';
+
+  /// 改成在这台电脑上用：记下来，下次打开直接进；内核起来后自动连上。
+  Future<void> useThisComputer() async {
+    final k = kernel;
+    if (k == null || localMode) return;
+    try {
+      await prefs?.write(_localModeKey, 'on');
+    } catch (e) {
+      // 存不下只是下次打开要再选一次。
+      debugPrint('存不下本机模式：$e');
+    }
+    await _enterLocal(k);
+  }
+
+  Future<void> _enterLocal(KernelSupervisor k) async {
+    await _disconnect();
+    _reset();
+    host = null;
+    localMode = true;
+    k.addListener(_onKernel);
+    notifyListeners();
+    await k.start();
+  }
+
+  /// 不在这台电脑上用了：停掉内核，回到以前配对过的主机；没有就去“连接主机”页。数据目录不动。
+  Future<void> leaveThisComputer() async {
+    final k = kernel;
+    if (k == null || !localMode) return;
+    try {
+      await prefs?.delete(_localModeKey);
+    } catch (e) {
+      debugPrint('存不下本机模式：$e');
+    }
+    k.removeListener(_onKernel);
+    localMode = false;
+    await _disconnect();
+    _reset();
+    host = null;
+    notifyListeners();
+    await k.stop();
+    await _connectSaved();
+    notifyListeners();
+  }
+
+  /// 退出 App 前调：等内核停好。
+  Future<void> stopKernel() async => kernel?.stop();
+
+  void _onKernel() {
+    final k = kernel!;
+    final ready = k.ready;
+    if (k.state == KernelState.running && ready != null) {
+      // 每次启动端口和令牌都换，重启后要按新的重连。
+      unawaited(_disconnect());
+      _connect(HostEntry(address: HostAddress.parse('http://127.0.0.1:${ready.port}'), deviceName: ''), ready.token);
+    } else if (k.state == KernelState.failed || k.state == KernelState.stopped) {
+      unawaited(_disconnect());
+      _reset();
+      host = null;
+    }
+    notifyListeners();
+  }
 
   /// 读完存储之前为 false，界面先显示空白。
   bool ready = false;
@@ -106,7 +182,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// 每台主机各记一个：`ui.node:<主机地址>`。
-  String? get _nodePrefKey => host == null ? null : 'ui.node:${host!.address.text}';
+  String? get _nodePrefKey => host == null || localMode ? null : 'ui.node:${host!.address.text}';
 
   Future<void> _saveNode(String? id) async {
     final key = _nodePrefKey;
@@ -1524,13 +1600,31 @@ class AppState extends ChangeNotifier {
         if (t != null) _alertTapped(t.isEmpty ? null : t);
       } catch (_) {}
     }
-    final hosts = await store.hosts();
-    if (hosts.isNotEmpty) {
-      final token = await store.token(hosts.first.address);
-      if (token != null) _connect(hosts.first, token);
+    final k = kernel;
+    if (k != null && await _localModeSaved()) {
+      // 不等内核起来：界面先显示“正在启动”。
+      unawaited(_enterLocal(k));
+    } else {
+      await _connectSaved();
     }
     ready = true;
     notifyListeners();
+  }
+
+  Future<bool> _localModeSaved() async {
+    try {
+      return await prefs?.read(_localModeKey) == 'on';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 连上次用的那台主机；没配对过时什么都不做。
+  Future<void> _connectSaved() async {
+    final hosts = await store.hosts();
+    if (hosts.isEmpty) return;
+    final token = await store.token(hosts.first.address);
+    if (token != null) _connect(hosts.first, token);
   }
 
   /// 配对：先确认安全存储能用，再用一次性的配对码换令牌，存好后连上。
@@ -2389,6 +2483,7 @@ class AppState extends ChangeNotifier {
     _progressTimer?.cancel();
     _progressTicker?.cancel();
     _presenceTimer?.cancel();
+    kernel?.removeListener(_onKernel);
     unawaited(_disconnect());
     unawaited(contentionFeed.close());
     super.dispose();

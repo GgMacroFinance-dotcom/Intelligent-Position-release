@@ -1,0 +1,75 @@
+name: flutter-desktop
+
+# “本机”模式（docs/ip/desktop.md 第 4 节，backlog G-4）在三个系统的真 App 里各走一遍：拉起内核子进程、对话一次、
+# 停掉，再看有没有残留进程。内核是假的（apps/flutter/tool/fake_kernel.dart），真的 `ip desktop`（C3）做好后换掉。
+on:
+  pull_request:
+    paths:
+      - "apps/flutter/lib/src/desktop/**"
+      - "apps/flutter/lib/src/app_state.dart"
+      - "apps/flutter/lib/src/ui/local_page.dart"
+      - "apps/flutter/integration_test/local_mode_test.dart"
+      - "apps/flutter/test/kernel_test.dart"
+      - "apps/flutter/tool/fake_kernel.dart"
+      - "apps/flutter/pubspec.lock"
+      - ".github/workflows/flutter-desktop.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: flutter-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 和 flutter.yml 的 FLUTTER_VERSION 一起改。
+  FLUTTER_VERSION: 3.47.9
+
+defaults:
+  run:
+    shell: bash
+    working-directory: apps/flutter
+
+jobs:
+  local-mode:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, device: linux }
+          - { os: macos-latest, device: macos }
+          - { os: windows-latest, device: windows }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-3-dev libsecret-1-dev libayatana-appindicator3-dev ninja-build xvfb dbus-x11
+      - run: flutter pub get --enforce-lockfile
+      # 子进程的管道、文件锁、强杀在三个系统上不一样，单元测试也各跑一遍。
+      - name: Kernel process tests
+        run: flutter test test/kernel_test.dart
+      - name: Build fake kernel
+        run: |
+          mkdir -p build/kernel
+          dart compile exe tool/fake_kernel.dart -o build/kernel/openip-kernel.exe
+          kernel="$PWD/build/kernel/openip-kernel.exe"
+          if [ "$RUNNER_OS" = Windows ]; then kernel="$(cygpath -w "$kernel")"; fi
+          echo "OPENIP_KERNEL=$kernel" >> "$GITHUB_ENV"
+      - name: Local mode in the real app
+        run: |
+          run=()
+          if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a dbus-run-session --); fi
+          "${run[@]}" flutter test integration_test/local_mode_test.dart -d ${{ matrix.device }}
+      # 最后一个测试没停内核就关了 App：内核要自己退，5 秒内一个不剩。
+      - name: No kernel left behind
+        run: |
+          left() { if [ "$RUNNER_OS" = Windows ]; then tasklist | grep -i openip-kernel; else pgrep -fl 'kernel/openip-kernel'; fi; }
+          for _ in 1 2 3 4 5; do left > /dev/null || { echo "没有残留"; exit 0; }; sleep 1; done
+          left; exit 1
