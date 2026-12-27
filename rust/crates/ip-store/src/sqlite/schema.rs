@@ -1,7 +1,7 @@
 //! 打开连接和建表。表结构写在 `migrations/sqlite/` 下按编号排的 SQL 文件里，编译进二进制。
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 
@@ -16,6 +16,8 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
 /// 另一个进程（如 `ip context`）正在写时，最多等这么久。
 pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// 等锁时隔多久再试一次。
+const BUSY_RETRY: Duration = Duration::from_millis(1);
 /// 每条连接缓存多少条预编译语句。写线程一共约 50 条。
 const STATEMENT_CACHE: usize = 64;
 
@@ -25,9 +27,10 @@ pub(super) fn open_writer(path: &Path) -> Result<Connection> {
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    prepare(&conn)?;
+    prepare(&mut conn)?;
     // 先看版本再动别的：更新版本的程序建的库，一个字节都不改。
-    check_version(&conn)?;
+    // 放在一个只读事务里：分两次读的话，别的进程正好在中间建完表，会把它当成来路不明的文件。
+    check_version(&*conn.unchecked_transaction()?)?;
     enable_wal(&conn)?;
     // FULL：提交返回时已经落盘，断电也不丢，和 PostgreSQL 的默认一样。同时到达的写合并成一次落盘。
     conn.pragma_update(None, "synchronous", "FULL")?;
@@ -38,20 +41,40 @@ pub(super) fn open_writer(path: &Path) -> Result<Connection> {
 
 /// 打开一条只读连接。写连接还开着时才能用。
 pub(super) fn open_reader(path: &Path) -> Result<Connection> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-    prepare(&conn)?;
+    let mut conn =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    prepare(&mut conn)?;
     Ok(conn)
 }
 
-fn prepare(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(BUSY_TIMEOUT)?;
+fn prepare(conn: &mut Connection) -> Result<()> {
+    conn.busy_handler(Some(wait_for_lock(BUSY_TIMEOUT)))?;
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
     Ok(())
 }
 
+/// 锁被占着时 SQLite 会来问要不要再等；参数是这次等待里已经问过几次。
+///
+/// 不用自带的 `busy_timeout`：它越等越久，最后每 100 毫秒才试一次，另一个写连接提交后马上又开事务时，
+/// 总是错过中间那一小会儿，能一直等到超时。
+pub(super) fn wait_for_lock(timeout: Duration) -> impl FnMut(i32) -> bool + Send + 'static {
+    let mut started = Instant::now();
+    move |tried| {
+        if tried == 0 {
+            started = Instant::now();
+        }
+        // 按实际过去的时间算，不按次数：睡 1 毫秒实际多久，各系统不一样。
+        if started.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(BUSY_RETRY);
+        true
+    }
+}
+
 /// 换成 WAL 模式。两个进程同时第一次打开时，SQLite 为了避免死锁会不等 `busy_timeout` 直接报忙，所以自己重试。
 fn enable_wal(conn: &Connection) -> Result<()> {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     loop {
         match conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0)) {
             Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
