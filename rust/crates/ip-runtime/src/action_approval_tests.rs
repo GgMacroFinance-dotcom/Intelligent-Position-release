@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::action_approval::{ActionApprovalConfig, Rule, glob};
+use crate::tests::TURN_WAIT;
 use crate::{AgentSetup, Runtime, RuntimeConfig, RuntimeEvent};
 
 pub(crate) struct Fixture {
@@ -112,10 +113,9 @@ pub(crate) async fn next_card(rx: &mut broadcast::Receiver<RuntimeEvent>) -> App
     }
 }
 
-/// 只用来防卡死，所以给得宽：Windows 上这一轮要冷启动 PowerShell，CI 机器上平时约 5 秒，慢的时候超过 10 秒。
 pub(crate) async fn until_turn_end(rx: &mut broadcast::Receiver<RuntimeEvent>) {
     loop {
-        let e = tokio::time::timeout(Duration::from_secs(60), rx.recv())
+        let e = tokio::time::timeout(TURN_WAIT, rx.recv())
             .await
             .expect("等这一轮结束超时")
             .unwrap();
