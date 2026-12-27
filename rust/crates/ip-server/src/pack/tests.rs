@@ -833,3 +833,48 @@ async fn app_flow_over_http() {
     assert!(opened.pack.context.contains_key("role-macro-researcher/口径.md"));
     restart(home, app, server).await;
 }
+
+/// 单独发布的那几个包（`packs/`）都能打、能导入；几个包都导入时，一样的岗位和规则不问人用哪边的。
+#[tokio::test]
+async fn published_packs_import_side_by_side() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packs");
+    let desktop = Desktop::new().await;
+    let mut roles = 0;
+    for (i, name) in ["office", "macro", "math"].into_iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("context");
+        copy(&root.join(name).join("context"), &repo);
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "x"]);
+        let config = parse(&std::fs::read_to_string(root.join(name).join("ip.yaml")).unwrap());
+        let db = TestDb::on(Backend::Sqlite);
+        let options = ExportOptions {
+            name: name.into(),
+            context: Some(&repo),
+            source: Some(uuid::Uuid::from_u128(i as u128).to_string()),
+            ..ExportOptions::default()
+        };
+        let out = export(&config, &db.open().await, options).await.unwrap();
+        assert_eq!(out.findings, []);
+
+        let report = desktop.import(&reopen(&out.pack)).await;
+        let odd = |i: &&super::Item| !matches!(i.state, State::New | State::Same);
+        assert_eq!(
+            report.items.iter().filter(odd).collect::<Vec<_>>(),
+            [] as [&super::Item; 0],
+            "{name}"
+        );
+        assert_eq!(report.skipped, [], "{name}");
+        let context = report.context.unwrap();
+        assert!(
+            context.conflicts.is_empty() && context.skipped.is_empty(),
+            "{name}：{context:?}"
+        );
+        let now = desktop.effective().await;
+        assert!(now.roles.len() > roles, "{name}");
+        roles = now.roles.len();
+        assert!(now.schedules.iter().all(|s| !s.enabled));
+    }
+    assert_eq!(roles, 5);
+}

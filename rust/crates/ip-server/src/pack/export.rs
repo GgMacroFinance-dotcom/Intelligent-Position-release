@@ -31,6 +31,8 @@ pub struct ExportOptions<'a> {
     /// MCP 服务器当时列出的工具（[`listed_tools`]），给没写工具白名单的服务器用。
     pub listed_tools: BTreeMap<String, Vec<String>>,
     pub tool_notes: BTreeMap<String, ToolNote>,
+    /// 来源 id；省略时用这台主机自己的（第一次导出时生成）。
+    pub source: Option<String>,
 }
 
 /// 导出的结果。`pack` 里像密钥的内容**已经抹掉**；`findings` 不为空时，要人改掉原文、
@@ -100,7 +102,10 @@ pub async fn export(base: &Config, store: &Store, options: ExportOptions<'_>) ->
         None => {}
     }
     pack.manifest.exported_ms = ip_core::now_ms();
-    pack.manifest.source = source_id(store).await?;
+    pack.manifest.source = match options.source {
+        Some(id) => id,
+        None => source_id(store).await?,
+    };
     pack.manifest.name = options.name;
     pack.manifest.kernel = env!("CARGO_PKG_VERSION").into();
     pack.manifest.left_out = left_out(&config);

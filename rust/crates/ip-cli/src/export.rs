@@ -29,6 +29,10 @@ pub struct ExportArgs {
     /// 查到像密钥的内容时，抹掉再导出。不给这一项就停下，列出在哪，由你先改掉原文。
     #[arg(long)]
     redact_secrets: bool,
+    /// 只照配置文件打包，不连数据库，来源用这个固定的 id。做单独发布的 I.P. 包（packs/）时用：同一个包每次写一样的，
+    /// 用户以后导入新版时才认得出是同一个来源。
+    #[arg(long)]
+    source_id: Option<uuid::Uuid>,
 }
 
 fn pair(text: &str) -> Result<(String, String), String> {
@@ -40,12 +44,34 @@ fn pair(text: &str) -> Result<(String, String), String> {
     }
 }
 
+/// 用完就删的目录。
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> std::io::Result<Self> {
+        let dir = std::env::temp_dir().join(format!("ip-export-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub async fn run(args: ExportArgs) -> anyhow::Result<()> {
     if !args.out.extension().is_some_and(|e| e.eq_ignore_ascii_case("ipctx")) {
         bail!("--out 的后缀要是 .ipctx");
     }
     let config = ip_server::Config::load(&args.config)?;
-    let store = crate::open_store(&config).await?;
+    // 不连数据库时用一个空的临时库，导出的代码不用分两种情况。
+    let scratch = args.source_id.map(|_| Scratch::new()).transpose()?;
+    let store = match &scratch {
+        Some(dir) => ip_store::Store::open_sqlite(dir.0.join("ip.db")).await?,
+        None => crate::open_store(&config).await?,
+    };
 
     let mut tool_notes: BTreeMap<String, ToolNote> = BTreeMap::new();
     for (id, purpose) in args.tool_purposes {
@@ -63,6 +89,7 @@ pub async fn run(args: ExportArgs) -> anyhow::Result<()> {
         context: args.context.as_deref(),
         listed_tools: pack::connect_and_list_tools(&config).await,
         tool_notes,
+        source: args.source_id.map(|id| id.to_string()),
     };
     let exported = pack::export(&config, &store, options).await?;
 
