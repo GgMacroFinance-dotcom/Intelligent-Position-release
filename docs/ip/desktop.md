@@ -381,13 +381,22 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 
 | 系统 | 包 | 签名 | 还缺 |
 | --- | --- | --- | --- |
-| Windows 10/11 x64 | 现有的 Inno Setup 安装器，装在用户目录、不要管理员权限 | 没签名，SmartScreen 会提示 | 代码签名证书，要维护者买 |
+| Windows 10/11 x64 | 现有的 Inno Setup 安装器，装在用户目录、不要管理员权限 | 没签名，SmartScreen 会提示 | 代码签名，见下 |
 | macOS 13 以上，Apple 芯片和 Intel | `.dmg`，内核合成两种架构 | Developer ID 加公证，已有 | 带内核的包还没用苹果证书签过、没公证过 |
 | Linux x64、arm64 | AppImage、`.deb` | 可选 GPG | — |
 
 打包脚本和安装测试在 `apps/flutter/tool/package/`，由工作流 `desktop-package` 跑：打包，再在三个系统上装好、打开、查内核、卸载。现在只出测试包（Actions 的产物，留 14 天，没有正式签名），**不挂 Release**。
 
 **还没验收的**：内核还没有 `ip desktop`（C3），现在只用不带配置的 `ip serve` 查装好的内核跑得起来、`/healthz` 的版本对。C3 合并后，`check_kernel.py` 会自己改查 `ip desktop` 的就绪、`/healthz` 和退出。到那时再让发布用的工作流（`flutter`、`app-release`）改发这里的包：现在就带上内核，App 会显示一个还不能用的“本机”入口。
+
+**Windows 签名（2026-12-27 查的）。** 原来写“买证书，否则会被 SmartScreen 拦住”，不准确：[微软说](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)签了名的新程序照样先提示，信誉靠下载量慢慢积累，EV 证书也不再例外。签名的好处是显示发布者名字，而且信誉能跟着证书带到下一版；没签名的每一版都从头积累。能选的（[微软的比较](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)）：
+
+| 办法 | 花费 | 限制 |
+| --- | --- | --- |
+| [SignPath 基金会](https://signpath.org/terms) | 免费 | 只给开源项目，要申请；发布者显示成 SignPath Foundation；每次发布要人点批准；项目主页要有签名说明 |
+| OV 证书 | 一年 150–300 美元 | 要核验身份 |
+| Azure Artifact Signing | 一个月约 10 美元 | 个人只限美国、加拿大，公司另加欧盟、英国 |
+| 上 Microsoft Store | 免费 | MSIX 由商店签名，不会有 SmartScreen 提示；要改打包方式，没试过 |
 
 Linux 上：
 
@@ -418,4 +427,4 @@ Linux 上：
 | Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | C4 先按 `%LOCALAPPDATA%` 做了 | C8 前 |
 | 审核页怎么放 | 内核挂现有的网页 | C3 前 |
 | macOS、Linux 的“高危”默认清单 | C3 里提一份 | C3 |
-| 买 Windows 代码签名证书 | 买，否则普通用户会被 SmartScreen 拦住 | C8 前 |
+| Windows 代码签名 | 先申请 SignPath 基金会给开源项目的免费签名，不批再买 OV 证书，见第 10 节 | 对外发布前 |
