@@ -5,7 +5,7 @@
 #   (cd apps/flutter && flutter build linux --release)
 #   apps/flutter/tool/package/linux.sh <内核 ip> <构建号> <输出目录>
 #
-# 要系统里有 curl、dpkg-dev、file、desktop-file-utils。
+# 要系统里有 cargo、python3、curl、dpkg-dev、file、desktop-file-utils。
 set -euo pipefail
 
 [ $# -eq 3 ] || { echo "用法：$0 <内核 ip> <构建号> <输出目录>" >&2; exit 2; }
@@ -45,6 +45,7 @@ cp -a "$app/build/linux/$flutter_arch/release/bundle" "$bundle"
 install -m 755 "$kernel" "$bundle/ip"
 [ "$("$bundle/ip" --version)" = "ip $version" ] || { echo "内核是 $("$bundle/ip" --version)，应该是 $version：重新编一遍" >&2; exit 1; }
 install -m 644 "$app/../../LICENSE" "$bundle/LICENSE"
+python3 "$app/tool/package/kernel_licenses.py" "$(uname -m)-unknown-linux-gnu" "$bundle/LICENSES-kernel.txt"
 icons="$app/macos/Runner/Assets.xcassets/AppIcon.appiconset"
 
 # ---- .deb ----

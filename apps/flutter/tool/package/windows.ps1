@@ -16,6 +16,8 @@ $release = "$app\build\windows\x64\runner\Release"
 Copy-Item $Kernel "$release\ip.exe"
 if ((& "$release\ip.exe" --version) -ne "ip $version") { throw "内核不是 $version：重新编一遍" }
 Copy-Item "$app/../../LICENSE" "$release\LICENSE.txt"
+python -X utf8 "$PSScriptRoot/kernel_licenses.py" x86_64-pc-windows-msvc "$release\LICENSES-kernel.txt"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # VC++ 运行库按微软的可再发行条款随 App 放在同一目录，别人电脑上没装也能打开；内核也用它。
 foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
   Copy-Item "$env:WINDIR\System32\$dll" $release

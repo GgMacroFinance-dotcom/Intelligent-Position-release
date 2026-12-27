@@ -347,7 +347,7 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 - **SQLite 只能链接一份。** `rusqlite` 0.41 要 `libsqlite3-sys` 0.39，`sqlx-sqlite` 0.9.1 接受 0.30.1 到 0.41 以下，今天能共用 0.39；但 `rusqlite` 升到 0.44 就会冲突。C2 可以让 TCMS 也用 `rusqlite`，动手时定。
 - 内核的 release 构建是 `panic = "abort"`，TCMS 里的 panic 会带走整个内核，C2 要查一遍。
 - TCMS 要 Rust 1.89，内核写的是 1.85，要一起提。
-- TCMS 是 MIT，和 Apache-2.0 兼容，安装包里带上它的许可声明。
+- TCMS 是 MIT，和 Apache-2.0 兼容，安装包里带上它的许可声明。打包时 `kernel_licenses.py` 把编进内核的每个依赖的许可（含 TCMS）收成 `LICENSES-kernel.txt`。
 
 ### 8.3 审核页
 

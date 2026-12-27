@@ -22,6 +22,8 @@ lipo -create "$arm64" "$x86_64" -output "$app/Contents/Helpers/ip"
 chmod 755 "$app/Contents/Helpers/ip"
 [ "$("$app/Contents/Helpers/ip" --version)" = "ip $version" ] || { echo "内核不是 $version：重新编一遍" >&2; exit 1; }
 cp "$flutter/../../LICENSE" "$app/Contents/Resources/LICENSE"
+# 两种架构的依赖一样，收一次就行。
+python3 "$flutter/tool/package/kernel_licenses.py" aarch64-apple-darwin "$app/Contents/Resources/LICENSES-kernel.txt"
 
 options=(--force --sign "$identity")
 if [ "$identity" = - ]; then
