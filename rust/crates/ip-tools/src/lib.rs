@@ -2,18 +2,21 @@
 //!
 //! 每个数字员工有一个自己的工作目录（workspace）。`shell` 在 bubblewrap 沙箱里执行：
 //! 系统目录只读、工作目录可写、默认断网、环境变量全部清空（API key 永远不会进到工具进程里）。
-//! 文件工具在本进程里执行，从工作目录的文件描述符出发打开文件，边界检查和打开是同一步（见 `safe_fs`），
+//! 文件工具在本进程里执行，从打开着的工作目录出发打开文件，边界检查和打开是同一步（见 `safe_fs`），
 //! 拒绝绝对路径、`..` 和指向外部的符号链接，也不怕检查之后路径被换掉。
 //!
 //! 设计参考 codex 的 linux-sandbox（Apache-2.0），没有复制代码。
 
+#[cfg(test)]
+mod file_tests;
 mod fs;
 mod jail;
 mod paths;
 mod safe_fs;
 mod sandbox;
 mod shell;
-#[cfg(test)]
+// shell、沙箱和符号链接的测试都要 Unix；两边都跑的文件工具测试在 `file_tests`，Windows 的在 `safe_fs/windows_tests.rs`。
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::path::{Path, PathBuf};
@@ -99,7 +102,7 @@ impl Toolbox {
     }
 
     /// 测试用：文件工具不用 `openat2`，改为逐级 `O_NOFOLLOW` 打开。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn without_openat2(mut self) -> Self {
         self.openat2 = false;
         self
@@ -115,6 +118,15 @@ impl Toolbox {
 
     /// 发给模型的工具定义。
     pub fn specs(&self) -> Vec<ToolSpec> {
+        let mut specs = self.all_specs();
+        // Windows 上 `shell` 还不能执行（见 `shell::run`），不告诉模型有它。
+        if cfg!(windows) {
+            specs.retain(|s| s.name != "shell");
+        }
+        specs
+    }
+
+    fn all_specs(&self) -> Vec<ToolSpec> {
         vec![
             ToolSpec {
                 name: "shell".into(),

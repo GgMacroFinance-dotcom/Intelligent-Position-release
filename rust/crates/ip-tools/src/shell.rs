@@ -22,6 +22,10 @@ pub struct Args {
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
 pub async fn run(tb: &Toolbox, a: Args) -> ToolOutput {
+    // Windows 上还没有 PowerShell、结束进程树和“每条命令先问人”（docs/ip/desktop.md 第 6 节），在那之前一律不执行。
+    if cfg!(windows) {
+        return ToolOutput::err("Windows 上还不能执行 shell 命令");
+    }
     let timeout = a
         .timeout_secs
         .map(|s| Duration::from_secs(s.max(1)))
@@ -130,6 +134,10 @@ fn kill_tree(sandbox: &Sandbox, pid: Option<u32>) {
         && let Ok(pid) = i32::try_from(pid)
     {
         // 进程组号等于 sh 的 pid（process_group(0)）。组已不存在时返回 ESRCH，忽略。
+        #[cfg(unix)]
         let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGKILL);
+        // Windows 上 `run` 不启动进程，没有要结束的。
+        #[cfg(windows)]
+        let _ = pid;
     }
 }

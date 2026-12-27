@@ -14,6 +14,9 @@ pub enum PathError {
     Escapes(String),
     #[error("路径经过不能安全跟随的符号链接：{0}")]
     Symlink(String),
+    #[cfg(windows)]
+    #[error("Windows 上不能用这个文件名：{0}（{1}）")]
+    Name(String, &'static str),
     #[error("无法解析路径 {0}：{1}")]
     Io(String, String),
 }
@@ -30,4 +33,44 @@ pub fn relative(raw: &str) -> Result<PathBuf, PathError> {
         }
     }
     Ok(clean)
+}
+
+/// 一个路径段能不能在 Windows 上当文件名，不能时返回原因。
+///
+/// 文件工具在 Windows 上绕过 Win32 的路径解析、直接把名字交给 NT（见 `safe_fs` 的 `windows`），`CON` 不会真的打开
+/// 控制台，`x.` 也不会被改成 `x`。照样拒绝它们，因为建出来的文件别的程序打不开、删不掉，或者打开的是另一个东西。
+/// `:` 必须挡：`报告.md:x` 写的是藏在文件后面的数据流（NTFS 的 alternate data stream），资源管理器里看不到。
+#[cfg(any(windows, test))]
+pub(crate) fn windows_name_problem(name: &str) -> Option<&'static str> {
+    if name.is_empty() || name == "." || name == ".." {
+        return Some("不是文件名");
+    }
+    if name.contains(':') {
+        return Some("不能包含冒号：盘符和“文件:流”的写法都不行");
+    }
+    if name
+        .chars()
+        .any(|c| c < ' ' || matches!(c, '<' | '>' | '"' | '/' | '\\' | '|' | '?' | '*'))
+    {
+        return Some("不能包含控制字符和 < > \" / \\ | ? *");
+    }
+    if name.ends_with(['.', ' ']) {
+        return Some("不能以点或空格结尾");
+    }
+    // `NUL.txt`、`nul .txt` 和 `NUL` 一样是设备名。
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ');
+    let upper = stem.to_uppercase();
+    let numbered = |prefix: &str| {
+        upper.strip_prefix(prefix).is_some_and(|n| {
+            let mut chars = n.chars();
+            matches!(chars.next(), Some('0'..='9' | '¹' | '²' | '³')) && chars.next().is_none()
+        })
+    };
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || numbered("COM")
+        || numbered("LPT")
+    {
+        return Some("是系统保留的设备名");
+    }
+    None
 }

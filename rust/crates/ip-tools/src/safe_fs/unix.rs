@@ -1,26 +1,34 @@
-//! 在工作目录里打开文件和目录：边界检查和打开是同一步，不留符号链接竞态的窗口（#66）。
-//!
-//! 以前先把路径 canonicalize 检查一遍，再按路径打开。两步之间要是有别的进程（比如员工自己在 shell 里
-//! 起的后台命令）把某一级目录换成指向外部的符号链接，打开时就会跟着链接跑到工作目录外面。文件工具
-//! 在 harness 进程里执行，不在沙箱里，能读写服务账号能碰到的任何文件，所以这里是唯一的防线。
-//!
-//! 现在一律从工作目录的文件描述符出发：
+//! Unix 上的实现，一律从工作目录的文件描述符出发：
 //! - Linux 5.6 及以上用 `openat2(RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS)`。内核解析路径的每一步都保证
 //!   不离开工作目录：工作目录里指向内部的相对符号链接照常可用，绝对路径的符号链接、跑出去的 `..`、
 //!   `/proc` 里的魔法链接一律拒绝（`EXDEV` / `ELOOP`）。
 //! - 其他系统，或内核、seccomp 不让用 `openat2` 时，逐级 `openat(O_NOFOLLOW)`：一次只解析一个名字，
 //!   路径里任何一级是符号链接都拒绝。
-//!
-//! 打开之后的读、写、改都通过拿到的文件描述符进行，路径之后再被换掉也影响不到它。
-//! 这里全是同步系统调用，调用方要放到 `spawn_blocking` 里。
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
 
 use nix::errno::Errno;
 use nix::fcntl::{OFlag, openat};
 use nix::sys::stat::{Mode, mkdirat};
+
+use super::{Access, Listing, OpenError};
+
+/// 新建文件的权限，和 `std::fs::write` 一样，再由 umask 收紧。
+const FILE_MODE: nix::libc::mode_t = 0o666;
+
+impl From<Errno> for OpenError {
+    /// `EXDEV` 是 `openat2` 发现路径要离开工作目录，`ELOOP` 是碰上了不能跟随的符号链接。
+    fn from(e: Errno) -> Self {
+        match e {
+            Errno::EXDEV => Self::Escapes,
+            Errno::ELOOP => Self::Link,
+            e => Self::Io(e.into()),
+        }
+    }
+}
 
 /// 解析的起点：工作目录的文件描述符，以及用哪种办法往下打开。
 pub(crate) struct Root {
@@ -32,7 +40,7 @@ pub(crate) struct Root {
 
 /// 打开工作目录本身。工作目录的路径由 harness 决定，员工改不了它的上级目录。
 /// `allow_openat2` 为 false 时（只在测试里）强制逐级打开，验证不支持 `openat2` 的系统上同样安全。
-pub(crate) fn open_root(workspace: &Path, allow_openat2: bool) -> Result<Root, Errno> {
+pub(crate) fn open_root(workspace: &Path, allow_openat2: bool) -> Result<Root, OpenError> {
     let fd = nix::fcntl::open(
         workspace,
         OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
@@ -48,8 +56,55 @@ pub(crate) fn open_root(workspace: &Path, allow_openat2: bool) -> Result<Root, E
     Ok(Root { fd, beneath })
 }
 
-/// 打开工作目录里的 `rel`。`rel` 已由 `paths::relative` 清理过，只含普通路径段；空表示工作目录本身。
-pub(crate) fn open(root: &Root, rel: &Path, flags: OFlag, mode: Mode) -> Result<OwnedFd, Errno> {
+/// 打开工作目录里的一个文件。
+pub(crate) fn open_file(root: &Root, rel: &Path, access: Access) -> Result<File, OpenError> {
+    // openat2 要求不建文件时 mode 为 0。
+    let (flags, mode) = match access {
+        Access::Read => (OFlag::O_RDONLY, Mode::empty()),
+        // 目标若是符号链接，只有解析后仍在工作目录内才会跟随。
+        Access::Replace => (
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_TRUNC,
+            Mode::from_bits_truncate(FILE_MODE),
+        ),
+        Access::Edit => (OFlag::O_RDWR, Mode::empty()),
+    };
+    Ok(File::from(open(root, rel, flags, mode)?))
+}
+
+/// 列出一个目录，最多 `max` 项。
+pub(crate) fn list(root: &Root, rel: &Path, max: usize) -> Result<Listing, OpenError> {
+    let fd = open(root, rel, OFlag::O_RDONLY | OFlag::O_DIRECTORY, Mode::empty())?;
+    let mut dir = nix::dir::Dir::from_fd(fd)?;
+    let mut found = Vec::new();
+    let mut more = 0usize;
+    for entry in dir.iter() {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if name == b"." || name == b".." {
+            continue;
+        }
+        if found.len() >= max {
+            more += 1;
+            continue;
+        }
+        found.push((entry.file_name().to_owned(), entry.file_type()));
+    }
+    let entries = found
+        .into_iter()
+        .map(|(name, kind)| {
+            // 有的文件系统不报类型，查一下；不跟随符号链接，和以前一样指向目录的链接不加 `/`。
+            let is_dir = match kind {
+                Some(kind) => kind == nix::dir::Type::Directory,
+                None => nix::sys::stat::fstatat(&dir, name.as_c_str(), nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+                    .is_ok_and(|st| st.st_mode & nix::libc::S_IFMT == nix::libc::S_IFDIR),
+            };
+            (name.to_string_lossy().into_owned(), is_dir)
+        })
+        .collect();
+    Ok(Listing { entries, more })
+}
+
+fn open(root: &Root, rel: &Path, flags: OFlag, mode: Mode) -> Result<OwnedFd, Errno> {
     #[cfg(target_os = "linux")]
     if root.beneath {
         return linux::beneath(&root.fd, rel, flags, mode);
@@ -59,7 +114,7 @@ pub(crate) fn open(root: &Root, rel: &Path, flags: OFlag, mode: Mode) -> Result<
 
 /// 建好 `rel` 这一串目录（已存在的跳过）。每一级都先用 [`open`] 安全地打开上一级，再在它的
 /// 文件描述符里 `mkdirat` 一个名字，所以不会在工作目录外面建目录。
-pub(crate) fn create_dirs(root: &Root, rel: &Path) -> Result<(), Errno> {
+pub(crate) fn create_dirs(root: &Root, rel: &Path) -> Result<(), OpenError> {
     let dir_flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY;
     let mut current = open(root, Path::new(""), dir_flags, Mode::empty())?;
     let mut prefix = PathBuf::new();
@@ -70,11 +125,11 @@ pub(crate) fn create_dirs(root: &Root, rel: &Path) -> Result<(), Errno> {
             Err(Errno::ENOENT) => {
                 match mkdirat(&current, name, Mode::from_bits_truncate(0o777)) {
                     Ok(()) | Err(Errno::EEXIST) => {}
-                    Err(e) => return Err(e),
+                    Err(e) => return Err(e.into()),
                 }
                 open(root, &prefix, dir_flags, Mode::empty())?
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         };
     }
     Ok(())

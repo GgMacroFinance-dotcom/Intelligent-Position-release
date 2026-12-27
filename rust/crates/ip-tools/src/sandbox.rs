@@ -335,8 +335,8 @@ impl Sandbox {
                     .env_clear()
                     .env("PATH", SANDBOX_PATH)
                     .env("HOME", &real)
-                    .env("LANG", "C.UTF-8")
-                    .process_group(0);
+                    .env("LANG", "C.UTF-8");
+                own_process_group(&mut cmd);
                 cmd
             }
             Self::None => {
@@ -346,14 +346,23 @@ impl Sandbox {
                     .env_clear()
                     .env("PATH", SANDBOX_PATH)
                     .env("HOME", workspace)
-                    .env("LANG", "C.UTF-8")
-                    // 单独的进程组，超时时整组杀掉，不留后台子进程。
-                    .process_group(0);
+                    .env("LANG", "C.UTF-8");
+                own_process_group(&mut cmd);
                 cmd
             }
         }
     }
 }
+
+/// 单独的进程组，超时时整组杀掉，不留后台子进程。
+#[cfg(unix)]
+pub(crate) fn own_process_group(cmd: &mut Command) {
+    cmd.process_group(0);
+}
+
+/// Windows 没有进程组，要用 Job Object（docs/ip/desktop.md 6.1），还没做。
+#[cfg(windows)]
+pub(crate) fn own_process_group(_: &mut Command) {}
 
 /// macOS 自带的 sandbox-exec。
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
