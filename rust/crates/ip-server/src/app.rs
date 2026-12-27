@@ -62,6 +62,8 @@ pub struct App {
     pub(crate) data_dir: Option<Arc<std::path::Path>>,
     /// 编在同一个进程里的团队上下文和它的审核页，只有 `ip desktop` 有（`docs/ip/desktop.md` 8.2、8.3）。
     pub(crate) team: Option<Arc<crate::desktop::Team>>,
+    /// 接上的外部工具，“工具”页用，只有 `ip desktop` 有（`docs/ip/desktop.md` 7.3）。
+    pub(crate) tools: Option<Arc<crate::desktop::Tools>>,
 }
 
 /// 组装服务时，`ip serve` 和 `ip desktop` 不一样的部分。
@@ -74,6 +76,8 @@ pub(crate) struct Host {
     pub overlay: crate::org_admin::Overlay,
     /// 只有桌面版有：编在进程里的团队上下文。有它时 shell 的硬规则也打开（`docs/ip/desktop.md` 6.2）。
     pub team: Option<Arc<crate::desktop::Team>>,
+    /// 只有桌面版有：ip.yaml 里的和用户在“工具”页接的 MCP 服务器。有它时服务器都在后台连，不等它们。
+    pub tools: Option<crate::desktop::Tools>,
 }
 
 impl App {
@@ -109,6 +113,7 @@ impl App {
             pack: None,
             data_dir: None,
             team: None,
+            tools: None,
         }
     }
 
@@ -355,6 +360,7 @@ impl App {
             effective,
             overlay,
             team: None,
+            tools: None,
         };
         Self::assemble(config, models, host).await
     }
@@ -368,6 +374,7 @@ impl App {
             effective,
             overlay,
             team,
+            tools,
         } = host;
         let allowed_origins = config.allowed_origins()?;
         match &sandbox {
@@ -425,18 +432,21 @@ impl App {
         if let Some(n) = config.context_budget_chars {
             rc.context_budget_chars = n;
         }
-        let mcp = if config.mcp_servers.is_empty() {
+        let servers = tools.as_ref().map_or(&config.mcp_servers, |t| t.all());
+        let mcp = if servers.is_empty() {
             None
         } else {
             tracing::warn!("MCP 服务器以子进程运行，不在工具沙箱里，权限等同本服务");
-            let hub = Arc::new(ip_mcp::McpHub::connect(&config.mcp_servers).await?);
-            // 没连上的在后台重连（默认 5 次）；连上后员工的下一步就能用它的工具。
-            hub.spawn_reconnect(
-                &config.mcp_servers,
-                Arc::new(|var: &str| std::env::var(var).ok()),
-                ip_mcp::Reconnect::default(),
-            );
-            Some(hub)
+            let env: ip_mcp::EnvFn = Arc::new(|var: &str| std::env::var(var).ok());
+            let policy = ip_mcp::Reconnect::default();
+            Some(if tools.is_some() {
+                ip_mcp::McpHub::connect_in_background(servers, env, policy)?
+            } else {
+                let hub = Arc::new(ip_mcp::McpHub::connect(servers).await?);
+                // 没连上的在后台重连（默认 5 次）；连上后员工的下一步就能用它的工具。
+                hub.spawn_reconnect(servers, env, policy);
+                hub
+            })
         };
         let data = if config.data_sources.is_empty() {
             None
@@ -530,6 +540,7 @@ impl App {
             .with_workspaces(workspaces);
         app.mcp = mcp;
         app.team = team;
+        app.tools = tools.map(Arc::new);
         app.data_dir = Some(Arc::from(config.data_dir.as_path()));
         app.org_admin = Some(Arc::new(crate::org_admin::OrgAdmin {
             base: config.clone(),

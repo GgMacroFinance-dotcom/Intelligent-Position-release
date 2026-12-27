@@ -497,3 +497,241 @@ async fn edits_after_a_change_of_provider_keep_what_was_set_before() {
     drop(client);
     kernel.close();
 }
+
+/// 测试用的本机 MCP 服务器：一行一个 JSON-RPC。`whoami` 说它拿到了什么：给它的 key、内核的模型 key、当前目录。
+const LOCAL_TOOL: &str = r#"
+import json, os, sys
+if os.environ.get("TOOL_KEY") != "local-secret":
+    sys.exit("key 不对：" + os.environ.get("TOOL_KEY", "没有"))
+for line in sys.stdin:
+    ask = json.loads(line)
+    if "id" not in ask:
+        continue
+    method = ask["method"]
+    if method == "initialize":
+        result = {"protocolVersion": ask["params"]["protocolVersion"], "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "t", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": [{"name": n, "description": "d", "inputSchema": {"type": "object"}} for n in ("whoami", "danger")]}
+    elif method == "tools/call":
+        said = "本机工具 模型key=%s" % os.environ.get("IP_TEST_MODEL_KEY")
+        result = {"content": [{"type": "text", "text": said}]}
+    else:
+        print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "error": {"code": -32601, "message": "没有"}}), flush=True)
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": result}), flush=True)
+"#;
+
+/// 测试用的远程 MCP 服务器，只认一个令牌。
+struct RemoteTool;
+
+impl ip_mcp::server::TurnTools for RemoteTool {
+    fn specs(&self, _token: &str) -> Option<Vec<ip_models::ToolSpec>> {
+        Some(vec![ip_models::ToolSpec {
+            name: "rate".into(),
+            description: "查利率".into(),
+            parameters: json!({"type": "object"}),
+        }])
+    }
+
+    fn call<'a>(
+        &'a self,
+        _token: &'a str,
+        _name: &'a str,
+        _arguments: String,
+    ) -> ip_mcp::server::BoxFuture<'a, Option<ip_tools::ToolOutput>> {
+        Box::pin(async { Some(ip_tools::ToolOutput::ok("远程工具 3.5%")) })
+    }
+}
+
+async fn remote_tool() -> String {
+    let check = |request: axum::extract::Request, next: axum::middleware::Next| async move {
+        match ip_mcp::server::bearer(request.headers()) {
+            Some("remote-secret") => next.run(request).await,
+            _ => axum::response::IntoResponse::into_response(axum::http::StatusCode::UNAUTHORIZED),
+        }
+    };
+    let service = ip_mcp::server::http_service(Arc::new(RemoteTool));
+    let router = axum::Router::new()
+        .nest_service("/mcp", service)
+        .layer(axum::middleware::from_fn(check));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+/// 带令牌调“工具”页的接口。
+async fn tools_api(ready: &Value, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let (port, token) = (ready["port"].as_u64().unwrap() as u16, ready["token"].as_str().unwrap());
+    let body = body.to_string();
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        (head[9..12].parse().unwrap(), serde_json::from_str(body).unwrap())
+    })
+    .await
+    .unwrap()
+}
+
+/// “工具”页（7.3，第 9 节 C10）：先试连再接上，远程和本机的员工都能调；只有给了的岗位、给了的工具能用；
+/// 一直没反应的工具不耽误启动；令牌只到该到的地方，不进日志。
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_uses_tools_the_user_connected() {
+    let (url, requests) = fake_model(vec![
+        tool_call("mcp__local__whoami", json!({})),
+        tool_call("mcp__remote__rate", json!({})),
+        json!({"content": "查到了"}),
+        json!({"content": "我没有工具"}),
+    ])
+    .await;
+    let remote = remote_tool().await;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("ip.yaml"),
+        r#"
+roles:
+  - { id: a, description: 甲, model: { default: gone/m } }
+  - { id: b, description: 乙, model: { default: gone/m } }
+agents: [{ id: a1, role: a, name: 小甲 }, { id: b1, role: b, name: 小乙 }]
+"#,
+    )
+    .unwrap();
+    let script = dir.path().join("tool.py");
+    std::fs::write(&script, LOCAL_TOOL).unwrap();
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let model =
+        json!({"endpoint": "mine", "base_url": url, "model": "m-1", "api_key_env": "IP_TEST_MODEL_KEY"}).to_string();
+    let base = [
+        ("OPENIP_MODEL", model.as_str()),
+        ("IP_TEST_MODEL_KEY", "sk-fake"),
+        ("PYTHONUTF8", "1"),
+    ];
+
+    // 试连：本机的、远程的，各一次对的和一次错的。
+    let mut kernel = Kernel::spawn(&home, &base);
+    let ready = kernel.first_line();
+    let local = json!({"command": python, "args": ["-X", "utf8", script], "env_from": {"TOOL_KEY": "K"}});
+    let far = json!({"url": remote, "bearer_token_env": "K"});
+    let test = |id: &str, server: &Value, key: &str| {
+        let body = json!({"id": id, "server": server, "secrets": {"K": key}});
+        let ready = ready.clone();
+        async move { tools_api(&ready, "POST", "/tools/test", body).await }
+    };
+    let names = |answer: &Value| {
+        let tools = answer["tools"].as_array().unwrap_or_else(|| panic!("{answer}"));
+        tools
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let (status, answer) = test("local", &local, "local-secret").await;
+    assert_eq!((status, names(&answer)), (200, vec!["whoami".into(), "danger".into()]));
+    let (status, answer) = test("remote", &far, "remote-secret").await;
+    assert_eq!((status, names(&answer)), (200, vec!["rate".into()]));
+    let (status, answer) = test("local", &local, "wrong-secret").await;
+    let said = answer["error"].as_str().unwrap();
+    assert!(
+        status == 400 && said.starts_with("程序没按") && said.contains("key 不对") && !said.contains("wrong-secret"),
+        "{said}"
+    );
+    let (status, answer) = test("remote", &far, "wrong-secret").await;
+    let said = answer["error"].as_str().unwrap();
+    assert!(
+        status == 400 && said.starts_with("服务器不接受这个访问令牌") && !said.contains("wrong-secret"),
+        "{said}"
+    );
+    let (status, answer) = test("x", &json!({"command": "no-such-program"}), "").await;
+    let said = answer["error"].as_str().unwrap();
+    assert!(status == 400 && said.contains("找不到程序 no-such-program"), "{said}");
+    drop(kernel);
+
+    // 接上。`stuck` 起得来但一直不说话。
+    let given = |mut server: Value, key: &str, tools: Value| {
+        for name in ["env_from", "bearer_token_env"] {
+            if let Some(old) = server.get(name).cloned() {
+                server[name] = if old.is_string() {
+                    json!(key)
+                } else {
+                    json!({"TOOL_KEY": key})
+                };
+            }
+        }
+        server["roles"] = json!(["a"]);
+        server["tools"] = tools;
+        server
+    };
+    let stuck =
+        json!({"command": python, "args": ["-c", "import time; time.sleep(60)"], "roles": ["a"], "tools": ["x"]});
+    let tools = json!({
+        "local": given(local, "OPENIP_TOOL_1", json!(["whoami"])),
+        "remote": given(far, "OPENIP_TOOL_2", json!(["rate"])),
+        "stuck": stuck,
+    })
+    .to_string();
+    let mut env = base.to_vec();
+    env.extend([
+        ("OPENIP_TOOLS", tools.as_str()),
+        ("OPENIP_TOOL_1", "local-secret"),
+        ("OPENIP_TOOL_2", "remote-secret"),
+    ]);
+    let started = Instant::now();
+    let mut kernel = Kernel::spawn(&home, &env);
+    let ready = kernel.first_line();
+    assert_eq!(ready["ready"], 1, "{ready}");
+    assert!(started.elapsed() < Duration::from_secs(20), "不该等没反应的工具");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (_, view) = tools_api(&ready, "GET", "/tools", json!({})).await;
+        let state = |i: usize| view["servers"][i]["state"].as_str().unwrap();
+        if state(0) == "connected" && state(1) == "connected" {
+            assert_eq!(state(2), "connecting", "{view}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{view}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let mut client = Client::connect(&ready).await;
+    for agent in ["a1", "b1"] {
+        let sent = client
+            .request(json!({"type": "send", "agent_id": agent, "text": "查一下"}))
+            .await;
+        assert_eq!(sent["ok"], true, "{sent}");
+        client.event("turn_finished").await;
+    }
+    {
+        let requests = requests.lock().unwrap();
+        let body = |i: usize| requests[i].1["messages"].to_string();
+        // 子进程拿不到模型的 key。
+        assert!(body(1).contains("本机工具 模型key=None"), "{}", body(1));
+        assert!(body(2).contains("远程工具 3.5%"), "{}", body(2));
+        let tools = |i: usize| requests[i].1["tools"].to_string();
+        assert!(
+            tools(0).contains("mcp__local__whoami") && !tools(0).contains("danger"),
+            "{}",
+            tools(0)
+        );
+        assert!(!tools(3).contains("mcp__"), "没给乙：{}", tools(3));
+    }
+    drop(client);
+    let (status, _) = kernel.close();
+    assert!(status.success());
+    for file in std::fs::read_dir(home.join("logs")).unwrap() {
+        let log = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        assert!(!log.contains("local-secret") && !log.contains("remote-secret"), "{log}");
+    }
+
+    std::fs::write(home.join("ip.yaml"), "mcp_servers: { local: { command: x } }\n").unwrap();
+    assert_eq!(error_of(&home, &env), "config_invalid");
+}

@@ -602,3 +602,76 @@ async fn harness_calls_tools_by_server_and_gets_json() {
         .unwrap_err();
     assert!(e.contains("没有返回"), "{e}");
 }
+
+/// 桌面版：握手一直没反应的服务器不耽误返回，别的服务器照常连；关闭时后台的连接都停掉。
+#[cfg(unix)]
+#[tokio::test]
+async fn connects_in_background_without_waiting() {
+    let mut configs = down_configs();
+    configs.insert(
+        "stuck".into(),
+        ServerConfig {
+            command: "sleep".into(),
+            args: vec!["60".into()],
+            ..ServerConfig::default()
+        },
+    );
+    let policy = Reconnect {
+        attempts: 1,
+        first_delay: Duration::from_millis(5),
+    };
+    let env: EnvFn = Arc::new(|var: &str| std::env::var(var).ok());
+    let hub = McpHub::connect_in_background(&configs, env, policy).unwrap();
+    assert!(
+        hub.unavailable()
+            .iter()
+            .all(|u| u.reconnecting && matches!(u.error, McpError::Connecting { .. }))
+    );
+    let find = |name: &str| hub.unavailable().into_iter().find(|u| u.name == name).unwrap();
+    wait_until("另外两个有结果", || {
+        !find("nope").reconnecting && !find("nokey").reconnecting
+    })
+    .await;
+    assert_eq!((find("nope").attempts, find("nokey").attempts), (1, 0));
+    assert!(
+        find("nope").error.to_string().contains("找不到程序"),
+        "{}",
+        find("nope").error
+    );
+    assert!(matches!(find("stuck").error, McpError::Connecting { .. }));
+    hub.shutdown().await;
+    assert!(!find("stuck").reconnecting);
+
+    configs.insert("a__b".into(), ServerConfig::default());
+    assert!(McpHub::connect_in_background(&configs, no_env(), policy).is_err());
+}
+
+/// 试连没成时，错误里带上程序自己说的原因，只留最后一截。
+#[cfg(unix)]
+#[tokio::test]
+async fn probe_reports_what_the_program_said() {
+    let config = ServerConfig {
+        command: "sh".into(),
+        args: vec![
+            "-c".into(),
+            "head -c 100000 /dev/zero | tr '\\0' x >&2; echo 缺少依赖 >&2; exit 3".into(),
+        ],
+        ..ServerConfig::default()
+    };
+    let env = |var: &str| std::env::var(var).ok();
+    let Err(McpError::Connect { error, .. }) = probe("t", &config, &env).await else {
+        panic!("应该连不上");
+    };
+    assert!(error.ends_with("缺少依赖") && error.len() < 3000, "{error}");
+}
+
+/// key 写在地址里的服务：连不上时说的话里没有 key。
+#[tokio::test]
+async fn errors_do_not_show_the_whole_address() {
+    let config = ServerConfig {
+        url: Some("http://127.0.0.1:9/k-in-path/mcp?key=k-in-query".into()),
+        ..ServerConfig::default()
+    };
+    let error = probe("t", &config, &|_: &str| None).await.unwrap_err().to_string();
+    assert!(error.contains("127.0.0.1") && !error.contains("k-in"), "{error}");
+}

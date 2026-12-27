@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ip_server::desktop::{Home, MODEL_ENV, StartError};
+use ip_server::desktop::{Given, Home, StartError};
 use serde::Serialize;
 use tokio::sync::watch;
 use tracing_subscriber::prelude::*;
@@ -28,13 +28,12 @@ pub fn run(home: PathBuf) -> anyhow::Result<()> {
     if let Ok(exe) = std::env::current_exe() {
         ip_server::attachment_text::use_subprocess(exe);
     }
-    let model = std::env::var(MODEL_ENV).ok();
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let result = runtime.block_on(async {
         let ready = std::cell::Cell::new(false);
         let kernel = ip_server::desktop::run(
             &home,
-            model,
+            Given::from_env(),
             |line| {
                 print_line(line);
                 ready.set(true);
