@@ -219,6 +219,7 @@ const Map<String, String> en = {
   '已有岗位': 'Existing role',
   '新建岗位': 'New role',
   '已在主机上新建': 'Created on the host',
+  '已新建': 'Created',
   '已在本机新建（本地演示，主机上没有）': 'Created on this device (local demo, not on the host)',
   '{where}「{agentName}」（{celestialName}），落在星图外环': '{where}: "{agentName}" ({celestialName}), placed on the outer ring',
   '关闭新建 Bot 弹窗': 'Close the new bot dialog',

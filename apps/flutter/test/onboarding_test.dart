@@ -349,6 +349,7 @@ void main() {
     expect(k('import-preview'), findsOneWidget);
     expect(h.packs.imports, isEmpty, reason: '确认以前什么都不写');
     expect(find.text('团队上下文 4 条：新加 1，更新 0，不动 3'), findsOneWidget);
+    expect(find.textContaining('glm/glm-5.4（宏观研究员）'), findsOneWidget, reason: '写岗位的名字，不写代号');
     expect(find.textContaining('取宏观数据'), findsOneWidget);
     expect(find.text('https://example.com/macro'), findsOneWidget);
     expect(find.text('mcp_servers：导入不接受会执行程序的设置'), findsOneWidget);
