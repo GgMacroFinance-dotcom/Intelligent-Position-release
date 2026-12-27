@@ -46,10 +46,11 @@ sleep 3
 shot 4-old-paired
 grep -q '^pair$' "$work/host.log" && grep -q '^ws upgrade-test-token$' "$work/host.log" || { echo "旧版没配对上"; cat "$work/host.log"; exit 1; }
 osascript -e "tell application \"System Events\" to tell process \"intelligent-position\"
-  set position of window 1 to {120, 80}
-  set size of window 1 to {900, 640}
+  set position of window 1 to {60, 33}
+  set size of window 1 to {950, 640}
 end tell"
 sleep 1
+# 贴着菜单栏放：CI 的屏幕矮，放低了系统恢复窗口时会往上挪，和搬没搬过来无关。
 before="$(window)"
 quit_app
 echo "旧版窗口：$before"

@@ -2,7 +2,7 @@ name: flutter-macos
 
 # macOS 版 App 去掉 App Sandbox 之后的两件事（docs/ip/desktop.md 4.4，backlog G-4），只能在 Mac 上测：
 # 1. App 拉起的子进程还能用 sandbox-exec 把员工命令关起来（拿内核 ip-tools 自己的沙箱测试从 App 里跑一遍）；
-# 2. 老用户从开着沙箱的 0.8.2 升级，窗口位置和配对过的主机都还在。
+# 2. 老用户升级的测试脚本走得通（拿两个已经发布的版本试）。升级到新版要签名的包，在 app-release.yml 里测。
 on:
   pull_request:
     paths:
@@ -123,7 +123,6 @@ jobs:
             gh release download "app-v$v" --repo "$GITHUB_REPOSITORY" --pattern "*-macOS.dmg" --dir "$RUNNER_TEMP/$v"
             hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/mnt-$v" "$RUNNER_TEMP/$v"/*.dmg
           done
-      # 先拿两个已经发布的版本互相升级，确认测试脚本自己走得通。
       - name: Upgrade 0.8.0 to 0.8.2
         run: |
           tool/macos_upgrade/upgrade_test.sh "$RUNNER_TEMP/mnt-0.8.0/intelligent-position.app" \
