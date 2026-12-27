@@ -27,7 +27,16 @@ pub async fn load_saved(app: &App) {
     };
     let built = serde_json::from_value::<RouterSpec>(saved)
         .map_err(|e| e.to_string())
-        .and_then(|spec| build(app, spec));
+        .and_then(|mut spec| {
+            // 桌面版：语义匹配的端点不在了时用默认模型，和岗位一样。
+            let default = app.org_admin.as_ref().and_then(|a| a.base.default_model.as_ref());
+            if let (Some(semantic), Some(default)) = (&mut spec.semantic, default)
+                && app.runtime.models().resolve(&semantic.model).is_err()
+            {
+                semantic.model.clone_from(default);
+            }
+            build(app, spec)
+        });
     match built {
         Ok(router) => {
             app.set_router(router);

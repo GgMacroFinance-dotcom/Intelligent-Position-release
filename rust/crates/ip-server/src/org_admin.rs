@@ -155,6 +155,20 @@ impl Overlay {
     }
 }
 
+/// 桌面版启动时：ip.yaml 加上存下的改动，再把端点不在了的模型换成默认模型。和 [`merge_at_startup`] 不同，读不出来、
+/// 校验不过都报错，不悄悄只用 ip.yaml：桌面版的岗位都在改动里，那样用户看到的是一个空的 App。
+pub async fn merge_strictly(base: &Config, store: &Store) -> Result<(Config, Overlay), String> {
+    let overlay: Overlay = match store.setting(KEY).await.map_err(|e| e.to_string())? {
+        Some(v) => serde_json::from_value(v).map_err(|e| format!("存下的岗位和员工读不出来：{e}"))?,
+        None => Overlay::default(),
+    };
+    let mut merged = overlay.apply(base);
+    for role in merged.fall_back_to_default_model() {
+        tracing::warn!(%role, "岗位用的模型没有登记价格，算不了花费，它的每日预算不生效");
+    }
+    Ok((merged, overlay))
+}
+
 /// 读存下的改动；没有或读不出来时是空的（读不出来记一条警告）。
 pub async fn load(store: &Store) -> Overlay {
     match store.setting(KEY).await {
@@ -631,8 +645,20 @@ async fn change(
     let _rules = app.rules_lock.lock().await;
     let current = overlay.apply(&admin.base);
     let mut next_overlay = overlay.clone();
+    // 给 `edit` 看的是存下的样子；下面比较和启动员工用换过端点的（桌面版，没有默认模型时一样）。
     edit(&admin.base, &current, &mut next_overlay)?;
-    let next = next_overlay.apply(&admin.base);
+    let (mut current, mut next) = (current, next_overlay.apply(&admin.base));
+    let unpriced = current.fall_back_to_default_model();
+    // 导入的岗位算不了花费时只去掉预算；人在线新设的预算不能悄悄不生效。
+    if let Some(role) = next
+        .fall_back_to_default_model()
+        .into_iter()
+        .find(|r| !unpriced.contains(r))
+    {
+        return Err(format!(
+            "岗位 {role} 设了每日预算，但它用的模型没有登记价格，算不了花费；去掉预算，或者换一个有价格的模型"
+        ));
+    }
     next.validate().map_err(|e| e.to_string())?;
     let schedules = next.schedules().map_err(|e| e.to_string())?;
     let org = next.org();

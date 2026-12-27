@@ -2161,6 +2161,7 @@ sealed class Request {
       'list_reports' => RequestListReports.fromJson(j),
       'read_report' => RequestReadReport.fromJson(j),
       'who_am_i' => RequestWhoAmI.fromJson(j),
+      'open_context_review' => RequestOpenContextReview.fromJson(j),
       'list_devices' => RequestListDevices.fromJson(j),
       'create_pairing' => RequestCreatePairing.fromJson(j),
       'rename_device' => RequestRenameDevice.fromJson(j),
@@ -2729,6 +2730,15 @@ final class RequestWhoAmI extends Request {
 
   @override
   Map<String, Object?> toJson() => {'type': 'who_am_i'};
+}
+
+final class RequestOpenContextReview extends Request {
+  const RequestOpenContextReview();
+
+  factory RequestOpenContextReview.fromJson(Map<String, Object?> j) => const RequestOpenContextReview();
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'open_context_review'};
 }
 
 final class RequestListDevices extends Request {
@@ -3413,6 +3423,18 @@ final class ResourceContention {
     'queue': [for (final x in queue) x.toJson()],
     'budget': ?budget?.toJson(),
   };
+}
+
+/// `open_context_review` 的回复。
+final class ReviewLink {
+  const ReviewLink({required this.url});
+
+  factory ReviewLink.fromJson(Map<String, Object?> j) => ReviewLink(url: j['url'] as String);
+
+  /// 本机地址，里面的登录码只能用一次、60 秒作废。
+  final String url;
+
+  Map<String, Object?> toJson() => {'url': url};
 }
 
 /// 一个岗位。

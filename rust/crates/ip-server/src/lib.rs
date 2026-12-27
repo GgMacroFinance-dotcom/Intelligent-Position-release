@@ -11,6 +11,7 @@ pub mod channels;
 pub mod check;
 pub mod config;
 mod console;
+pub mod desktop;
 pub mod devices;
 pub mod events;
 pub mod host_status;
@@ -67,6 +68,7 @@ pub fn router(app: Option<App>) -> Router {
             .route("/sw.js", get(console::service_worker))
             .merge(mcp::routes(&app))
             .merge(node_routes(&app))
+            .merge(app.team.as_ref().map(|t| t.review_routes()).unwrap_or_default())
             .merge(
                 Router::new()
                     .route("/ws", get(ws::handler))
@@ -117,9 +119,7 @@ pub async fn serve(addr: SocketAddr, app: Option<App>) -> anyhow::Result<()> {
     println!("{LISTENING_PREFIX}{local}");
     tracing::info!(%local, "ip-server listening");
     if let Some(app) = &app {
-        app.start_schedules();
-        app.start_memory();
-        app.start_notifications();
+        app.start_background();
         app.start_node_link();
         app.start_hub_status();
     }
@@ -147,7 +147,8 @@ fn mcp_url(local: SocketAddr) -> String {
     }
 }
 
-async fn shutdown_signal() {
+/// 等到 Ctrl-C 或 SIGTERM（Windows 上只有 Ctrl-C）。
+pub async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };

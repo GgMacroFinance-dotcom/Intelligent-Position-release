@@ -2495,9 +2495,11 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "tracing-appender",
  "tracing-subscriber",
  "uuid",
 ]
@@ -2672,6 +2674,7 @@ dependencies = [
  "reqwest",
  "rmcp",
  "roxmltree",
+ "rusqlite",
  "serde",
  "serde-saphyr",
  "serde_json",
@@ -3146,18 +3149,6 @@ name = "nix"
 version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "74523f3a35e05aba87a1d978330aef40f67b0304ac79c1c00b294c9830543db6"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "cfg_aliases",
- "libc",
-]
-
-[[package]]
-name = "nix"
-version = "0.31.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
@@ -4422,6 +4413,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "symlink"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7973cce6668464ea31f176d85b13c7ab3bba2cb3b77a2ed26abd7801688010a"
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4643,7 +4640,7 @@ dependencies = [
 [[package]]
 name = "tcms-core"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "comrak",
  "regex",
@@ -4658,7 +4655,7 @@ dependencies = [
 [[package]]
 name = "tcms-embed"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "axum",
  "serde_json",
@@ -4676,7 +4673,7 @@ dependencies = [
 [[package]]
 name = "tcms-git"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "gix",
  "thiserror",
@@ -4686,7 +4683,7 @@ dependencies = [
 [[package]]
 name = "tcms-index"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "serde",
  "tcms-core",
@@ -4698,7 +4695,7 @@ dependencies = [
 [[package]]
 name = "tcms-mcp"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "axum",
  "http",
@@ -4717,7 +4714,7 @@ dependencies = [
 [[package]]
 name = "tcms-pack"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "serde",
  "tcms-core",
@@ -4727,7 +4724,7 @@ dependencies = [
 [[package]]
 name = "tcms-review"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "axum",
  "getrandom 0.4.3",
@@ -4753,7 +4750,7 @@ dependencies = [
 [[package]]
 name = "tcms-search"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "serde",
  "tantivy",
@@ -4765,7 +4762,7 @@ dependencies = [
 [[package]]
 name = "tcms-store"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "getrandom 0.4.3",
  "rusqlite",
@@ -4780,7 +4777,7 @@ dependencies = [
 [[package]]
 name = "tcms-write"
 version = "0.1.0"
-source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=fc499c329691af1c169b7c8a252d510fd1c4189b#fc499c329691af1c169b7c8a252d510fd1c4189b"
+source = "git+https://github.com/GgMacroFinance-dotcom/Team-context-management-system?rev=395aca27e2edf6305eb7790a2670ae15d860663c#395aca27e2edf6305eb7790a2670ae15d860663c"
 dependencies = [
  "serde",
  "serde_json",
@@ -5084,6 +5081,19 @@ dependencies = [
  "pin-project-lite",
  "tracing-attributes",
  "tracing-core",
+]
+
+[[package]]
+name = "tracing-appender"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56e3fe0775abb70cbc66b077673efaa6dcaaf562728ff553d61e82537737a554"
+dependencies = [
+ "crossbeam-channel",
+ "symlink",
+ "thiserror",
+ "time",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -6034,7 +6044,7 @@ dependencies = [
  "indexmap",
  "libc",
  "memchr",
- "nix 0.31.3",
+ "nix 0.32.0",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",

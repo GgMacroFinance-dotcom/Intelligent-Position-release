@@ -59,14 +59,14 @@ WebSocket 接口在 `/ws`。发一条消息：
 性能基准：
 
 ```sh
-cargo run --release -p ip-cli -- bench startup --check   # 启动时间、空闲内存
+cargo run --release -p ip-cli -- bench startup --check   # 启动时间、空闲内存：ip serve 和 ip desktop
 cargo run --release -p ip-cli -- bench store --check     # 5 万条消息写入与搜索，每轮读岗位上下文，找待提炼的对话，2 万个任务时按对话找任务；PostgreSQL 和 SQLite 各一遍
 cargo run --release -p ip-cli -- bench agents --check    # 500 个数字员工常驻与并发；连测 3 次，并发开销取中位数
 cargo run --release -p ip-cli -- bench team --check      # 每轮开头取团队上下文包的开销
 cargo run --release -p ip-cli -- bench deliver --check   # 发往渠道的回复里认报告、改写链接
 cargo run --release -p ip-cli -- bench progress --check  # 估一张员工进度表（list_progress）
 cargo run --release -p ip-cli -- bench gate --check      # 模型端点排队：没满时过一次，满了时按重要度放行一位
-cargo run --release -p ip-cli -- bench approvals --check # 高危操作先问人：每次工具调用比对岗位规则（开发机约 3.2 微秒，上限 20）
+cargo run --release -p ip-cli -- bench approvals --check # 高危操作先问人：每次工具调用比对岗位规则（开发机约 3.2 微秒，上限 20），桌面版判断一条命令是不是高危
 cargo run --release -p ip-cli -- bench hub --check       # 多节点：请求经总控转给节点、node:"*" 问所有节点多出来的耗时（上限 5 毫秒），节点事件经总控转给控制台的吞吐
 ```
 
@@ -121,12 +121,12 @@ ip local status
 | crate | 职责 | 阶段 |
 | --- | --- | --- |
 | `ip-core` | 领域模型：组织、岗位、数字员工、任务、消息、授权 | M0 |
-| `ip-store` | 只追加事件日志、专用写任务、中文全文搜索；两种后端：PostgreSQL（标准 PostgreSQL，不装扩展）给主机用，SQLite 给桌面版用（[`docs/ip/desktop.md`](../docs/ip/desktop.md) 8.1，还没接到命令上） | M0 |
+| `ip-store` | 只追加事件日志、专用写任务、中文全文搜索；两种后端：PostgreSQL（标准 PostgreSQL，不装扩展）给主机用，SQLite 给桌面版用（[`docs/ip/desktop.md`](../docs/ip/desktop.md) 8.1，`ip desktop` 用它） | M0 |
 | `ip-runtime` | 数字员工循环（M0）；上下文压缩、定时任务（M1）；决策者笔记、岗位记忆（提炼、合并、查记忆、更正）；接团队上下文系统 | M0 |
 | `ip-models` | 云端模型与可配置推理端点（本地 / 外接 GPU） | M0 |
 | `ip-tools` | shell、文件工具（含 `edit_file`）与 bubblewrap 沙箱 | M0 |
 | `ip-server` | `/healthz`、`/ws` 接口，`ip.yaml` 配置；多节点的总控（`src/hub/`）、节点连总控（`src/node_link.rs`）和两边共用的帧（`src/node_wire.rs`，[`docs/ip/multi-node.md`](../docs/ip/multi-node.md)） | M0 |
-| `ip-cli` | 命令行 `ip`：`serve`、`bench`；`ip local` 把一台电脑变成完整的运行环境（[`docs/ip/local-runtime.md`](../docs/ip/local-runtime.md)）；`ip node` 生成加入码、加入总控、离开（`src/node.rs`） | M0 |
+| `ip-cli` | 命令行 `ip`：`serve`、`bench`；`ip desktop` 是桌面版的内核，由 App 拉起（[`docs/ip/desktop.md`](../docs/ip/desktop.md) 第 4 节）；`ip local` 把一台电脑变成完整的运行环境（[`docs/ip/local-runtime.md`](../docs/ip/local-runtime.md)）；`ip node` 生成加入码、加入总控、离开（`src/node.rs`） | M0 |
 | `ip-router` | 消息 → 岗位 → 员工 / 模型的自动路由（规则 v1） | M1 |
 | `ip-mcp` | MCP 客户端（rmcp，stdio 子进程或远程 Streamable HTTP，按岗位授权，可按服务器限定交出哪些工具）；浏览器也走这里（Playwright MCP，见 [`docs/ip/browser.md`](../docs/ip/browser.md)）；服务端 `/mcp` 把组织工具开放给外部引擎（M2） | M1 |
 | `ip-data` | 数据源与只读取数工具（`data_catalog`、`data_series`，同比 / 环比），按岗位授权 | M1 |
@@ -141,7 +141,8 @@ ip local status
 - [x] 仓库与 CI：workspace、12 个 crate 骨架、GitHub Actions、基准框架、许可与贡献指南（#3）
 - [x] `ip-core`：组织、岗位、数字员工、对话、消息；岗位用 YAML 定义（#4）
 - [x] `ip-store`：建表、事件日志、批量写、中文搜索、`ip bench store`（#4）。2026-11-22 从 SQLite 换成 PostgreSQL（backlog D-6），旧库用 `ip store import-sqlite` 导入；2026-11-24 加了连外部库的 TLS（连接串里的 `sslmode`、`sslrootcert`，见 `docs/ip/deploy-docker.md`）
-- [x] `ip-store` 的 SQLite 后端，给桌面版用（backlog G-1，2026-12-27）：`Store::open_sqlite` 打开一个文件，其余方法和 PostgreSQL 一样；存储用例对两种后端各跑一遍，`ip bench store --check` 加了 SQLite 一项。还没有命令用它，等 `ip desktop`（G-3）。只在 Linux 上测过
+- [x] `ip-store` 的 SQLite 后端，给桌面版用（backlog G-1，2026-12-27）：`Store::open_sqlite` 打开一个文件，其余方法和 PostgreSQL 一样；存储用例对两种后端各跑一遍，`ip bench store --check` 加了 SQLite 一项。`ip desktop`（G-3）用它。只在 Linux 上测过
+- [x] 桌面版的内核 `ip desktop`（backlog G-3，2026-12-27，[`docs/ip/desktop.md`](../docs/ip/desktop.md) 第 4 节）：一个进程跑员工运行时和编进来的团队上下文，数据放 `--home` 指的目录（SQLite，迁移前自动备份），只听本机随机端口，就绪或起不来都往标准输出写一行 JSON，标准输入断开就退出。没有隔离时员工的每条 shell 命令都先问人，有隔离时高危的才问，配置关不掉；团队上下文的审核页由内核自己提供，App 用一次性登录码打开。`ip bench startup --check` 加了桌面模式。在 Linux 上用 `glm-5.4` 跑过一轮（批一条 shell 命令、提一条团队上下文），在 Chromium 里批准过一条提议（这一次模型是假的）；测试里的模型都是假的。没接过真的 App，macOS、Windows 上没用真模型跑过，没在 Seatbelt 下跑过
 - [x] `ip-models`：OpenAI 兼容端点（DeepSeek、vLLM、SGLang、llama.cpp 通用）、流式输出、工具调用、限流和重试、测试用脚本模型（#5）；调用方丢掉流（排队、重试退避、等响应头、读正文时都算）或收到协议结束事件时立即断开连接、交还并发名额（#68，用假 HTTP 服务测）
 - [x] 模型调用故障处理（E-11）：每次尝试等待响应头默认最多 30 秒，正常流式生成不受该时限限制。错误正文限时、限量读取；Chat Completions 意外断流报错，结束后的数据忽略。用假 HTTP 服务和流解析测试覆盖。
 - [x] `ip-tools`：shell 和文件工具；shell 跑在 bubblewrap 沙箱里（只读系统目录、断网、清空环境变量），超时整组终止，输出限长；文件工具从工作目录的文件描述符出发打开（Linux 用 `openat2(RESOLVE_BENEATH)`，其他系统逐级 `O_NOFOLLOW`），检查和打开是同一步，不怕检查后路径被换成指向外部的符号链接（#66，本机测试含并发换目录的压力测试）

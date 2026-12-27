@@ -51,6 +51,8 @@ ip-store = { workspace = true, features = ["testing"] }
 ip-connectors = { workspace = true, features = ["fake"] }
 rmcp.workspace = true
 tempfile = "3"
+# 桌面版备份的测试要造旧版的库文件。
+rusqlite.workspace = true
 
 [lints]
 workspace = true
