@@ -881,6 +881,15 @@ impl Runtime {
         Ok(agent)
     }
 
+    /// 手上还有工作（正在处理，或收件箱里还有没处理的）的员工，按 id 排。
+    pub fn busy_agents(&self) -> Vec<AgentId> {
+        let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());
+        let busy = agents.iter().filter(|(_, e)| e.pending.load(Ordering::Relaxed) > 0);
+        let mut ids: Vec<AgentId> = busy.map(|(id, _)| id.clone()).collect();
+        ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        ids
+    }
+
     /// 当前所有数字员工。
     pub fn agents(&self) -> Vec<Agent> {
         let agents = self.agents.read().unwrap_or_else(|p| p.into_inner());

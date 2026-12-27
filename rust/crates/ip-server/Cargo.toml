@@ -15,6 +15,7 @@ ip-mcp.workspace = true
 ip-data.workspace = true
 ip-engines.workspace = true
 ip-models.workspace = true
+ip-pack.workspace = true
 ip-router.workspace = true
 ip-runtime.workspace = true
 ip-store.workspace = true
@@ -50,9 +51,9 @@ nix.workspace = true
 ip-store = { workspace = true, features = ["testing"] }
 ip-connectors = { workspace = true, features = ["fake"] }
 rmcp.workspace = true
-tempfile = "3"
-# 桌面版备份的测试要造旧版的库文件。
+# 桌面版备份的测试要造旧版的库文件，导入的测试要让写入失败。
 rusqlite.workspace = true
+tempfile = "3"
 
 [lints]
 workspace = true

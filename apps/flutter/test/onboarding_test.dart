@@ -9,6 +9,7 @@ import 'package:ip_app/src/app_state.dart';
 import 'package:ip_app/src/desktop/kernel.dart';
 import 'package:ip_app/src/desktop/model_setup.dart';
 import 'package:ip_app/src/host.dart';
+import 'package:ip_app/src/pack_client.dart';
 import 'package:ip_app/src/storage.dart';
 import 'package:ip_app/src/ui/import_pack.dart';
 
@@ -32,6 +33,9 @@ class LockedStore extends MemorySecretStore {
   @override
   Future<String?> read(String key) => locked ? throw StateError('Libsecret error') : super.read(key);
 }
+
+/// 开头像 zip 的文件：能过 App 的粗查。
+final zip = XFile.fromData(Uint8List.fromList([0x50, 0x4b, 3, 4, 0]), path: '/tmp/a.ipctx');
 
 Finder k(String key) => find.byKey(ValueKey(key));
 
@@ -268,7 +272,7 @@ void main() {
     await h.stop(tester);
   });
 
-  testWidgets('选文件：不是 I.P. 包的说明白；是的话写明这个版本还不能导入', (tester) async {
+  testWidgets('选文件：不是 I.P. 包的说明白；内核说不行的照它的话显示', (tester) async {
     final (h, _) = await open(tester);
     await tester.enterText(k('model-key'), 'sk-new');
     await tap(tester, k('model-save'));
@@ -280,10 +284,138 @@ void main() {
     h.pickedPack = XFile.fromData(Uint8List.fromList([1, 2, 3, 4]), path: '/tmp/a.ipctx');
     await tap(tester, k('import-pick'));
     expect(k('import-error'), findsOneWidget);
-    h.pickedPack = XFile.fromData(Uint8List.fromList([0x50, 0x4b, 3, 4, 0]), path: '/tmp/a.ipctx');
+    expect(h.packs.connected, isEmpty, reason: '明显选错的不用传给内核');
+
+    h.pickedPack = zip;
+    h.packs.previewError = const PackError('路径不安全：../x');
     await tap(tester, k('import-pick'));
-    expect(k('import-error'), findsNothing);
-    expect(k('import-unsupported'), findsOneWidget);
+    expect(find.text('路径不安全：../x'), findsOneWidget);
+    expect(k('import-preview'), findsNothing);
+    await h.stop(tester);
+  });
+
+  testWidgets('导入：预览 → 选用哪边的、填价格 → 写入 → 重启内核 → 结果', (tester) async {
+    final (h, kernel) = await open(tester);
+    await tester.enterText(k('model-key'), 'sk-new');
+    await tap(tester, k('model-save'));
+    h.packs.report = {
+      'name': '宏观组',
+      'exported_ms': 1000,
+      'previous_ms': 2000,
+      'schedules': 2,
+      'roles': [
+        {
+          'id': 'macro',
+          'name': '宏观研究员',
+          'description': '写宏观研报，**先给结论**',
+          'model': 'openai/gpt-6-luna',
+          'uses': 'glm/glm-5.4',
+          'budget_per_day_usd': 3.0,
+          'agents': 1,
+          'agents_with_tools': 1,
+        },
+      ],
+      'items': [
+        {'key': 'role/macro', 'title': '岗位 宏观研究员', 'state': 'conflict', 'take': false},
+        {'key': 'agent/macro-1', 'title': '员工 小宏', 'state': 'removed', 'take': false},
+        {'key': 'rule/cpi', 'title': '规则 cpi', 'state': 'new', 'take': true},
+      ],
+      'context': {
+        'added': [
+          {'id': '1', 'scope': 'company', 'kind': 'fact', 'title': '口径'},
+        ],
+        'unchanged': 3,
+      },
+      'missing_tools': [
+        {
+          'id': 'macro-data',
+          'roles': ['macro'],
+          'purpose': '取宏观数据',
+          'homepage': 'https://example.com/macro',
+        },
+      ],
+      'missing_prices': [
+        {'role': 'macro', 'model': 'glm/glm-5.4'},
+      ],
+      'skipped': [
+        {'what': 'mcp_servers', 'why': '导入不接受会执行程序的设置'},
+      ],
+      'left_out': ['引擎 codex'],
+      'notes': [],
+    };
+    h.pickedPack = zip;
+    await tap(tester, k('import-pick'));
+    expect(h.packs.connected.last.$2, 'k50001', reason: '用这次启动的令牌');
+    expect(k('import-preview'), findsOneWidget);
+    expect(h.packs.imports, isEmpty, reason: '确认以前什么都不写');
+    expect(find.text('团队上下文 4 条：新加 1，更新 0，不动 3'), findsOneWidget);
+    expect(find.textContaining('取宏观数据'), findsOneWidget);
+    expect(find.text('https://example.com/macro'), findsOneWidget);
+    expect(find.text('mcp_servers：导入不接受会执行程序的设置'), findsOneWidget);
+    await tap(tester, find.text('岗位说明（1 个）'));
+    expect(find.textContaining('包里写的是 openai/gpt-6-luna，这里用 glm/glm-5.4'), findsOneWidget);
+    await tap(tester, k('import-role-macro'));
+    expect(find.text('写宏观研报，**先给结论**'), findsOneWidget, reason: '照原文显示，不当 Markdown');
+
+    // 默认留本机的；员工改成用包里的。
+    final agent = k('import-choice-agent/macro-1');
+    await tap(tester, find.descendant(of: agent, matching: find.text('用包里的')));
+    await tester.enterText(k('import-price-in-glm/glm-5.4'), '0.6');
+    await tester.enterText(k('import-price-out-glm/glm-5.4'), '很贵');
+    await tester.pump();
+    expect(find.text('要填数字'), findsOneWidget);
+    await tester.enterText(k('import-price-out-glm/glm-5.4'), '2.2');
+
+    // 内核没答应：留在预览，选过的还在。
+    h.packs.importError = const PackError('员工 macro-1 还在干活，等他们做完或停下再导入');
+    await tap(tester, k('import-confirm'));
+    expect(find.textContaining('还在干活'), findsOneWidget);
+    expect(kernel.starts, 1);
+    h.packs.importError = null;
+    await tap(tester, k('import-confirm'));
+    final (id, take, prices) = h.packs.imports.single;
+    expect(id, 'p1');
+    expect(take, {'agent/macro-1'});
+    expect((prices['glm/glm-5.4']!.input, prices['glm/glm-5.4']!.output), (0.6, 2.2));
+    expect(kernel.starts, 2, reason: '写完要重启内核');
+
+    expect(k('import-done'), findsOneWidget);
+    expect(find.textContaining('内核已经重启'), findsOneWidget);
+    expect(find.textContaining('/data/backups/import-1'), findsOneWidget);
+    await tap(tester, find.text('开始用'));
+    expect(h.state.onboarding, isNull);
+    await h.stop(tester);
+  });
+
+  testWidgets('导出：先看有什么；有像密钥的内容时要勾上抹掉才能存', (tester) async {
+    final (h, _) = await open(tester);
+    await tester.enterText(k('model-key'), 'sk-new');
+    await tap(tester, k('model-save'));
+    await tap(tester, k('onboarding-skip-import'));
+    h.packs.contentsJson = {
+      'roles': ['宏观研究员'],
+      'agents': 1,
+      'schedules': 0,
+      'memories': 1,
+      'context': 4,
+      'findings': [
+        {'place': '岗位 macro 的说明', 'count': 1},
+      ],
+      'left_out': ['引擎 codex'],
+      'notes': <String>[],
+    };
+    await h.openSettings(tester, page: '导入');
+    await tap(tester, k('export-pack'));
+    expect(find.text('岗位 1 个：宏观研究员'), findsOneWidget);
+    expect(find.text('岗位 macro 的说明：1 处'), findsOneWidget);
+    await tester.enterText(k('export-name'), '宏观/组');
+    await tap(tester, k('export-save'));
+    expect(h.packs.exports, isEmpty);
+    await tap(tester, k('export-redact'));
+    await tap(tester, k('export-save'));
+    expect(h.packs.exports, [('宏观/组', true)]);
+    expect(h.savedPacks.keys, ['宏观_组.ipctx']);
+    expect(k('export-saved'), findsOneWidget);
     await h.stop(tester);
   });
 

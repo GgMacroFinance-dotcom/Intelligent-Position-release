@@ -12,7 +12,7 @@ use ip_mcp::server::BoxFuture;
 use ip_models::ToolSpec;
 use ip_runtime::team::{LocalTeam, TeamBackend};
 use serde_json::{Map, Value};
-use tcms_embed::{AgentIdentity, LocalLogins, Options, ReviewPage, Tcms};
+use tcms_embed::{AgentIdentity, LocalLogins, Options, ReviewPage, Reviewer, Tcms};
 
 use super::StartError;
 
@@ -58,6 +58,13 @@ impl Team {
     pub fn review_url(&self) -> Result<String, String> {
         let address = self.address.get().ok_or("内核还没就绪")?;
         Ok(format!("http://{address}{}", self.logins.link()?))
+    }
+
+    /// 人的那一头，导入 I.P. 包时用。
+    pub fn reviewer(&self) -> Result<Reviewer, StartError> {
+        self.tcms
+            .reviewer(REVIEWER)
+            .map_err(|e| StartError::db(format!("团队上下文打不开：{e}")))
     }
 
     /// 退出前把攒着的使用次数写进库。

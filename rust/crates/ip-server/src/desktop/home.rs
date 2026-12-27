@@ -13,8 +13,10 @@ use ip_store::sqlite_file;
 
 use super::StartError;
 
-/// 升级备份最多留几份。
+/// 升级备份、导入前的备份各最多留几份。
 const KEEP_BACKUPS: usize = 3;
+/// 导入前的备份的名字开头。升级备份的名字以数字开头。
+const IMPORT_PREFIX: &str = "import-";
 
 /// 占着的数据目录，丢掉时放开。
 pub struct Home {
@@ -81,6 +83,60 @@ impl Home {
             .await
             .map_err(|e| StartError::db(format!("检查数据库出错：{e}")))?
     }
+}
+
+/// 导入 I.P. 包前的备份：两个库和团队上下文仓库，放在 `backups/import-<毫秒时间>/`。运行着也能做。回放在哪。
+pub(super) fn back_up_before_import(home: &Path) -> Result<PathBuf, String> {
+    let backups = home.join("backups");
+    let target = backups.join(format!("{IMPORT_PREFIX}{}", ip_core::now_ms()));
+    write_whole(&backups, &target, |partial| {
+        for name in ["ip.db", "tcms.db"] {
+            sqlite_file::backup(&home.join(name), &partial.join(name)).map_err(|e| e.to_string())?;
+        }
+        copy_repo(&home.join("context"), &partial.join("context")).map_err(|e| e.to_string())
+    })?;
+    prune(&backups, |name| name.starts_with(IMPORT_PREFIX));
+    Ok(target)
+}
+
+/// 先写进临时目录，都写完再改名：看得到的备份一定是完整的。
+fn write_whole(backups: &Path, target: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    std::fs::create_dir_all(backups).map_err(|e| e.to_string())?;
+    let partial = backups.join(".partial");
+    if partial.exists() {
+        std::fs::remove_dir_all(&partial).map_err(|e| e.to_string())?;
+    }
+    std::fs::create_dir(&partial).map_err(|e| e.to_string())?;
+    write(&partial)?;
+    std::fs::rename(&partial, target).map_err(|e| e.to_string())
+}
+
+/// 拷一份 git 仓库。`objects` 最后拷：里面的文件只加不改，先拷的引用指到的提交一定在。
+fn copy_repo(from: &Path, to: &Path) -> std::io::Result<()> {
+    fn copy(from: &Path, to: &Path, skip: Option<&Path>) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let (path, kind) = (entry.path(), entry.file_type()?);
+            if skip == Some(path.as_path()) {
+                continue;
+            }
+            let target = to.join(entry.file_name());
+            if kind.is_dir() {
+                copy(&path, &target, skip)?;
+            } else if kind.is_file() {
+                match std::fs::copy(&path, &target) {
+                    // 正好被 git 收走的临时文件。
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    done => drop(done?),
+                }
+            }
+        }
+        Ok(())
+    }
+    let objects = Path::new(".git").join("objects");
+    copy(from, to, Some(&from.join(&objects)))?;
+    copy(&from.join(&objects), &to.join(&objects), None)
 }
 
 /// 建目录，只有自己能进（Windows 上靠用户目录自带的权限）。已经有的目录只在是空的、或者是我们的（有 `lock`）时收紧，
@@ -166,35 +222,28 @@ fn back_up(databases: &[Database], found: &[Option<i64>], backups: &Path, releas
     let Some(target) = target else {
         return Ok(());
     };
-    // 先写进临时目录，都写完再改名：看得到的备份一定是完整的。
-    let partial = backups.join(".partial");
-    if partial.exists() {
-        std::fs::remove_dir_all(&partial).map_err(|e| e.to_string())?;
-    }
-    std::fs::create_dir(&partial).map_err(|e| e.to_string())?;
-    for (db, version) in databases.iter().zip(found) {
-        if version.is_some() {
-            sqlite_file::backup(&db.path, &partial.join(db.name())).map_err(|e| e.to_string())?;
+    write_whole(backups, &target, |partial| {
+        for (db, version) in databases.iter().zip(found) {
+            if version.is_some() {
+                sqlite_file::backup(&db.path, &partial.join(db.name())).map_err(|e| e.to_string())?;
+            }
         }
-    }
-    std::fs::rename(&partial, &target).map_err(|e| e.to_string())?;
+        Ok(())
+    })?;
     tracing::info!("升级数据库前备份到了 {}", target.display());
-    prune(backups);
+    // 名字以数字开头的才是升级备份，导入前的备份另算。
+    prune(backups, |name| name.starts_with(|c: char| c.is_ascii_digit()));
     Ok(())
 }
 
-/// 只留最近几份升级备份。名字以数字开头的才是升级备份，别的（导入前的备份）不动。
-fn prune(backups: &Path) {
+/// 名字符合 `kind` 的备份只留最近几份，别的不动。
+fn prune(backups: &Path, kind: impl Fn(&str) -> bool) {
     let Ok(entries) = std::fs::read_dir(backups) else {
         return;
     };
     let mut old: Vec<_> = entries
         .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with(|c: char| c.is_ascii_digit())
-        })
+        .filter(|e| kind(&e.file_name().to_string_lossy()))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     old.sort();
@@ -287,6 +336,44 @@ mod tests {
             prepare(&databases(known), &backups, release).unwrap();
         }
         assert_eq!(names(&backups), ["1.1.0-2", "1.2.0", "1.3.0", "import-1"]);
+    }
+
+    #[test]
+    fn backs_up_everything_before_an_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        database(&home.join("ip.db"), 1, "员工");
+        database(&home.join("tcms.db"), 1, "索引");
+        std::fs::create_dir_all(home.join("context/.git/objects/ab")).unwrap();
+        for (path, text) in [
+            ("context/company/口径.md", "口径"),
+            ("context/.git/HEAD", "ref"),
+            ("context/.git/objects/ab/cd", "对象"),
+        ] {
+            std::fs::create_dir_all(home.join(path).parent().unwrap()).unwrap();
+            std::fs::write(home.join(path), text).unwrap();
+        }
+        std::fs::create_dir_all(home.join("backups/1.0.0")).unwrap();
+        for _ in 0..4 {
+            let to = back_up_before_import(home).unwrap();
+            assert_eq!(read(&to.join("ip.db")), "员工");
+            assert_eq!(read(&to.join("tcms.db")), "索引");
+            assert_eq!(
+                std::fs::read_to_string(to.join("context/company/口径.md")).unwrap(),
+                "口径"
+            );
+            assert_eq!(
+                std::fs::read_to_string(to.join("context/.git/objects/ab/cd")).unwrap(),
+                "对象"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let names = names(&home.join("backups"));
+        assert_eq!(
+            (names.len(), names[0].as_str()),
+            (4, "1.0.0"),
+            "导入前的备份留 3 份，升级备份不动"
+        );
     }
 
     #[test]
