@@ -316,8 +316,8 @@ fn recomputes(number: &Number, operands: &[&Number], times: bool) -> bool {
             };
             let diff = |x: f64, y: f64| Some(x - y);
             let sum = |x: f64, y: f64| Some(x + y);
-            let share = |x: f64, y: f64| (y.abs() > 1e-12).then(|| x / y * 100.0);
-            let change = |x: f64, y: f64| (y.abs() > 1e-12).then(|| (x - y) / y * 100.0);
+            let share = |x: f64, y: f64| (y.abs() > 1e-12).then_some(x / y * 100.0);
+            let change = |x: f64, y: f64| (y.abs() > 1e-12).then_some((x - y) / y * 100.0);
             if (times && i < j && multiplies_to(v, slack, a, b))
                 || within(&diff, 1.0)
                 || within(&diff, 100.0)
