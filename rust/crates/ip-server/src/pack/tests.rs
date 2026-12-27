@@ -840,7 +840,7 @@ async fn published_packs_import_side_by_side() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packs");
     let desktop = Desktop::new().await;
     let mut roles = 0;
-    for (i, name) in ["office", "macro", "math"].into_iter().enumerate() {
+    for (i, (name, entries)) in [("office", 3), ("macro", 6), ("math", 5)].into_iter().enumerate() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("context");
         copy(&root.join(name).join("context"), &repo);
@@ -857,6 +857,7 @@ async fn published_packs_import_side_by_side() {
         };
         let out = export(&config, &db.open().await, options).await.unwrap();
         assert_eq!(out.findings, []);
+        assert_eq!(super::count_entries(&out.pack.context), entries, "{name}");
 
         let report = desktop.import(&reopen(&out.pack)).await;
         let odd = |i: &&super::Item| !matches!(i.state, State::New | State::Same);

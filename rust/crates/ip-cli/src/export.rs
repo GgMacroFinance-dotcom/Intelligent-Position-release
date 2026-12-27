@@ -110,12 +110,12 @@ pub async fn run(args: ExportArgs) -> anyhow::Result<()> {
     let roles: Vec<&str> = p.org.roles.iter().map(|r| r.name.as_deref().unwrap_or(&r.id)).collect();
     println!("  岗位 {} 个：{}", roles.len(), roles.join("、"));
     println!(
-        "  员工 {} 位，定时任务 {} 个，路由规则 {} 条，有记忆的岗位 {} 个，团队上下文文件 {} 个",
+        "  员工 {} 位，定时任务 {} 个，路由规则 {} 条，有记忆的岗位 {} 个，团队上下文 {} 条",
         p.org.agents.len(),
         p.org.schedules.len(),
         p.router.as_ref().map_or(0, |r| r.rules.len()),
         p.memory.len(),
-        p.context.len()
+        pack::count_entries(&p.context)
     );
     for left in &p.manifest.left_out {
         println!("  没带：{left}");

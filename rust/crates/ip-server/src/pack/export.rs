@@ -120,6 +120,20 @@ pub async fn export(base: &Config, store: &Store, options: ExportOptions<'_>) ->
     Ok(Exported { pack, findings, notes })
 }
 
+/// 包里的团队上下文有几条：数条目自己的那行标记，归档和被取代的不算。
+pub fn count_entries(context: &std::collections::BTreeMap<String, Vec<u8>>) -> usize {
+    let entry = |line: &str| {
+        line.trim_start().starts_with("<!-- ctx ")
+            && !line.contains(" status=archived")
+            && !line.contains(" status=superseded")
+    };
+    context
+        .iter()
+        .filter(|(path, _)| path.ends_with(".md") && !path.starts_with("assets/"))
+        .map(|(_, body)| String::from_utf8_lossy(body).lines().filter(|l| entry(l)).count())
+        .sum()
+}
+
 /// 两边的岗位名可以不一样（`team_context.roles.<岗位>.role`），这个对应关系包里不带，所以统一成 I.P. 的岗位 id。
 fn name_roles(config: &Config, snapshot: &mut tcms_embed::pack::Snapshot, notes: &mut Vec<String>) {
     let mut renamed: BTreeMap<&str, &RoleId> = BTreeMap::new();

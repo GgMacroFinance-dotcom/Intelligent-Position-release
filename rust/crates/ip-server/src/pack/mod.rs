@@ -8,7 +8,9 @@ mod import;
 #[cfg(test)]
 mod tests;
 
-pub use export::{ExportOptions, Exported, ToolNote, connect_and_list_tools, export, listed_tools, write_file};
+pub use export::{
+    ExportOptions, Exported, ToolNote, connect_and_list_tools, count_entries, export, listed_tools, write_file,
+};
 pub use http::{BackupFn, Importer};
 pub(crate) use http::{check_restarted, routes};
 pub use import::{Choices, Host, Item, MissingPrice, Report, RoleView, State, import, preview, recover};

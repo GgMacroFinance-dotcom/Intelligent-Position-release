@@ -150,11 +150,7 @@ async fn describe_export(State(app): State<App>) -> Result<Json<Contents>, Failu
         agents: org.agents.len(),
         schedules: org.schedules.len(),
         memories: pack.memory.len(),
-        context: pack
-            .context
-            .keys()
-            .filter(|p| p.ends_with(".md") && !p.starts_with("assets/"))
-            .count(),
+        context: super::count_entries(&pack.context),
         findings,
         left_out: pack.manifest.left_out,
         notes,
