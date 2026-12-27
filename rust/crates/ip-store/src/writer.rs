@@ -1,4 +1,6 @@
-//! 专用写任务。一次取出所有已排队的写请求，放进同一个事务；每个请求有自己的保存点，
+//! 写请求的定义（两种后端共用），和 PostgreSQL 的专用写任务。SQLite 的在 `sqlite/writer.rs`。
+//!
+//! 写任务一次取出所有已排队的写请求，放进同一个事务；每个请求有自己的保存点，
 //! 一个请求失败（比如 id 重复）只回滚它自己。
 //!
 //! 每个事务开头取一把事务级 advisory lock（[`schema::LOCK_EVENTS`]），提交时自动释放。
@@ -17,7 +19,7 @@ use tokio_postgres::{Client, Row, Statement, Transaction};
 use crate::{Binding, Delivery, EngineSession, Result, Seq, StoreError, TURN_ERROR_CHARS, TurnRecord, schema, segment};
 
 /// 单个事务最多合并的请求数，避免一个事务持锁太久。
-const MAX_BATCH: usize = 512;
+pub(crate) const MAX_BATCH: usize = 512;
 
 pub enum Op {
     AppendMessage {
@@ -176,6 +178,12 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// 一个句柄和它的接收端。接收端交给写任务，两种后端都用它。
+    pub(crate) fn channel() -> (Self, mpsc::UnboundedReceiver<Op>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        (Self { sender }, receiver)
+    }
+
     pub fn send(&self, op: Op) -> Result<()> {
         self.sender.send(op).map_err(|_| StoreError::Closed)
     }
@@ -183,14 +191,14 @@ impl Handle {
 
 /// 启动写任务。所有 `Handle` 都被丢弃后任务结束，连接随之关闭。
 pub fn spawn(client: Client, schema: &str) -> Handle {
-    let (sender, receiver) = mpsc::unbounded_channel();
+    let (handle, receiver) = Handle::channel();
     let lock = format!(
         "SELECT pg_advisory_xact_lock({}, {})",
         schema::LOCK_SPACE,
         schema::lock_key(schema, schema::LOCK_EVENTS)
     );
     tokio::spawn(run(client, receiver, lock));
-    Handle { sender }
+    handle
 }
 
 async fn run(mut client: Client, mut receiver: mpsc::UnboundedReceiver<Op>, lock: String) {
@@ -264,9 +272,9 @@ impl Tx<'_, '_> {
 }
 
 /// 事务提交后把结果交给调用方；参数是整批失败时的原因。
-type Finish = Box<dyn FnOnce(Option<&str>) + Send>;
+pub(crate) type Finish = Box<dyn FnOnce(Option<&str>) + Send>;
 
-fn finish<T: Send + 'static>(reply: oneshot::Sender<Result<T>>, result: Result<T>) -> Finish {
+pub(crate) fn finish<T: Send + 'static>(reply: oneshot::Sender<Result<T>>, result: Result<T>) -> Finish {
     Box::new(move |batch_error| {
         let _ = reply.send(match batch_error {
             None => result,
@@ -399,7 +407,7 @@ async fn run_batch(
                 let Some(row) = row else { return Ok(None) };
                 let payload = to_jsonb(&serde_json::json!({ "id": id.as_str(), "by": &by }))?;
                 event(&c, "attachment.delete", &payload).await?;
-                Ok(Some(crate::attachment_row(&row)))
+                Ok(Some(crate::pg::attachment_row(&row)))
             }),
             Op::PutPlan {
                 thread,
@@ -442,7 +450,7 @@ async fn run_batch(
                         ],
                     )
                     .await?;
-                crate::plan_row(&row)
+                crate::pg::plan_row(&row)
             }),
             Op::PutThreadMemory { memory, reply } => {
                 step!(transaction, cache, finishes, reply, |c| put_thread_memory(&c, &memory))
@@ -636,7 +644,8 @@ fn count(n: u64) -> usize {
     usize::try_from(n).unwrap_or(usize::MAX)
 }
 
-/// PostgreSQL 的 `text` 不能含 NUL 字符（SQLite 可以）。工具输出偶尔带二进制内容，换成替换字符。
+/// PostgreSQL 的 `text` 不能含 NUL 字符。工具输出偶尔带二进制内容，换成替换字符。
+/// SQLite 存得下，但也照样换：两种后端存的内容一样，以后互相导也不会卡住。
 pub(crate) fn clean_text(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains('\0') {
         std::borrow::Cow::Owned(text.replace('\0', "\u{FFFD}"))
@@ -758,9 +767,12 @@ async fn set_binding_agent(
 
 async fn binding_row(c: &Tx<'_, '_>, channel: &str, conversation: &str) -> Result<Option<Binding>> {
     let row = c
-        .query_opt(crate::BINDING_SQL, &[&clean_text(channel), &clean_text(conversation)])
+        .query_opt(
+            crate::pg::BINDING_SQL,
+            &[&clean_text(channel), &clean_text(conversation)],
+        )
         .await?;
-    Ok(row.map(|row| crate::binding_from(channel, conversation, &row)))
+    Ok(row.map(|row| crate::pg::binding_from(channel, conversation, &row)))
 }
 
 async fn write_binding(c: &Tx<'_, '_>, b: &Binding) -> Result<()> {
@@ -1061,7 +1073,7 @@ async fn append_message(c: &Tx<'_, '_>, message: &Message) -> Result<Seq> {
 }
 
 /// 对话列表里显示的摘要：最后一条文字消息的前若干个字符。
-fn preview(text: &str) -> &str {
+pub(crate) fn preview(text: &str) -> &str {
     const MAX_CHARS: usize = 80;
     match text.char_indices().nth(MAX_CHARS) {
         Some((end, _)) => &text[..end],

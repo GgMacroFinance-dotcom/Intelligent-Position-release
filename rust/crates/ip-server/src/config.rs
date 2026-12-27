@@ -234,9 +234,10 @@ impl DatabaseConfig {
 }
 
 /// 测试用：一个临时 schema 和指向它的配置。返回的 `TestDb` 活着时 schema 留着。
+/// `database` 配置只用于 PostgreSQL，所以不看 `IP_TEST_BACKEND`。
 #[cfg(test)]
 pub(crate) fn test_database() -> (ip_store::testing::TestDb, DatabaseConfig) {
-    let db = ip_store::testing::TestDb::new();
+    let db = ip_store::testing::TestDb::on(ip_store::testing::Backend::Postgres);
     let config = DatabaseConfig {
         url_env: ip_store::testing::URL_ENV.into(),
         schema: db.config().schema.clone(),

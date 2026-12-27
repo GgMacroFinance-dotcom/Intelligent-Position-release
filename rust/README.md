@@ -22,6 +22,7 @@ curl http://127.0.0.1:7878/healthz
 控制台是不需要构建的原生 JS（`web/src`），编译进 `ip` 可执行文件；前端类型由 ts-rs 从 Rust 类型生成到 `web/src/types`，
 跑测试和 `ip bench store`、`ip bench agents` 也要一个 PostgreSQL：设 `IP_TEST_DATABASE_URL`（可以和上面是同一个库），
 每个测试在里面建一个临时 schema（`ip_test_<进程号>_…`），跑完删掉；没设时存储相关的测试直接失败，不会悄悄跳过。
+`ip-store` 的用例对 PostgreSQL 和 SQLite 各跑一遍；其他 crate 的测试默认用 PostgreSQL，设 `IP_TEST_BACKEND=sqlite` 改用 SQLite（SQLite 不用准备数据库，但少数专测 `database` 配置的用例仍要 PostgreSQL）。
 
 改了 Rust 里的接口类型后跑一次 `cargo test` 并提交生成的文件，CI 会检查两边一致并用 `tsc` 做类型检查。
 
@@ -59,7 +60,7 @@ WebSocket 接口在 `/ws`。发一条消息：
 
 ```sh
 cargo run --release -p ip-cli -- bench startup --check   # 启动时间、空闲内存
-cargo run --release -p ip-cli -- bench store --check     # 5 万条消息写入与搜索，每轮读岗位上下文，找待提炼的对话，2 万个任务时按对话找任务
+cargo run --release -p ip-cli -- bench store --check     # 5 万条消息写入与搜索，每轮读岗位上下文，找待提炼的对话，2 万个任务时按对话找任务；PostgreSQL 和 SQLite 各一遍
 cargo run --release -p ip-cli -- bench agents --check    # 500 个数字员工常驻与并发；连测 3 次，并发开销取中位数
 cargo run --release -p ip-cli -- bench team --check      # 每轮开头取团队上下文包的开销
 cargo run --release -p ip-cli -- bench deliver --check   # 发往渠道的回复里认报告、改写链接
@@ -77,8 +78,8 @@ cargo run --release -p ip-cli -- bench hub --check       # 多节点：请求经
 | --- | --- | --- | --- |
 | 服务启动（中位） | 3.2–4.4 ms | 100 ms | 0.75–1.46 s |
 | 服务空闲内存 | 12.2–12.7 MB | 40 MB | 134–160 MB |
-| 5 万条消息搜索 p95 | 7.0–8.4 ms（p50 3.1–3.6 ms）；PostgreSQL 16 在同一台机器上，2026-11-22。SQLite 时是 5.4 ms | 10 ms | 113–136 ms，中文搜不到 |
-| 写入吞吐（64 路并发） | 约 1,600 条/秒（PostgreSQL，同上）；SQLite 时约 1 万条/秒 | — | — |
+| 5 万条消息搜索 p95 | 7.0–8.4 ms（p50 3.1–3.6 ms）；PostgreSQL 16 在同一台机器上，2026-11-22。桌面版的 SQLite 后端 2.5 ms（p50 1.4 ms），2026-12-27 | 10 ms | 113–136 ms，中文搜不到 |
+| 写入吞吐（64 路并发） | 约 1,600 条/秒（PostgreSQL，同上）；SQLite 后端约 1.2 万条/秒（2026-12-27，每批提交都落盘） | — | — |
 | 每个空闲数字员工的内存 | 4–12 KB | 64 KB | 每个 agent 一个 CLI 进程 |
 | 500 个员工同时工作，每轮额外耗时 p95（连测 3 次取中位数，2026-11-30 起；CI 的共享机器上单次波动大，测出过 11–205 ms） | 23–25 ms | 80 ms | — |
 | 估一张 500 位员工、2000 个任务的进度表（中位） | 3.3–3.5 ms（2026-11-27） | 10 ms | — |
@@ -120,7 +121,7 @@ ip local status
 | crate | 职责 | 阶段 |
 | --- | --- | --- |
 | `ip-core` | 领域模型：组织、岗位、数字员工、任务、消息、授权 | M0 |
-| `ip-store` | PostgreSQL（标准 PostgreSQL，不装扩展）、只追加事件日志、专用写任务、中文全文搜索 | M0 |
+| `ip-store` | 只追加事件日志、专用写任务、中文全文搜索；两种后端：PostgreSQL（标准 PostgreSQL，不装扩展）给主机用，SQLite 给桌面版用（[`docs/ip/desktop.md`](../docs/ip/desktop.md) 8.1，还没接到命令上） | M0 |
 | `ip-runtime` | 数字员工循环（M0）；上下文压缩、定时任务（M1）；决策者笔记、岗位记忆（提炼、合并、查记忆、更正）；接团队上下文系统 | M0 |
 | `ip-models` | 云端模型与可配置推理端点（本地 / 外接 GPU） | M0 |
 | `ip-tools` | shell、文件工具（含 `edit_file`）与 bubblewrap 沙箱 | M0 |
@@ -140,6 +141,7 @@ ip local status
 - [x] 仓库与 CI：workspace、12 个 crate 骨架、GitHub Actions、基准框架、许可与贡献指南（#3）
 - [x] `ip-core`：组织、岗位、数字员工、对话、消息；岗位用 YAML 定义（#4）
 - [x] `ip-store`：建表、事件日志、批量写、中文搜索、`ip bench store`（#4）。2026-11-22 从 SQLite 换成 PostgreSQL（backlog D-6），旧库用 `ip store import-sqlite` 导入；2026-11-24 加了连外部库的 TLS（连接串里的 `sslmode`、`sslrootcert`，见 `docs/ip/deploy-docker.md`）
+- [x] `ip-store` 的 SQLite 后端，给桌面版用（backlog G-1，2026-12-27）：`Store::open_sqlite` 打开一个文件，其余方法和 PostgreSQL 一样；存储用例对两种后端各跑一遍，`ip bench store --check` 加了 SQLite 一项。还没有命令用它，等 `ip desktop`（G-3）。只在 Linux 上测过
 - [x] `ip-models`：OpenAI 兼容端点（DeepSeek、vLLM、SGLang、llama.cpp 通用）、流式输出、工具调用、限流和重试、测试用脚本模型（#5）；调用方丢掉流（排队、重试退避、等响应头、读正文时都算）或收到协议结束事件时立即断开连接、交还并发名额（#68，用假 HTTP 服务测）
 - [x] 模型调用故障处理（E-11）：每次尝试等待响应头默认最多 30 秒，正常流式生成不受该时限限制。错误正文限时、限量读取；Chat Completions 意外断流报错，结束后的数据忽略。用假 HTTP 服务和流解析测试覆盖。
 - [x] `ip-tools`：shell 和文件工具；shell 跑在 bubblewrap 沙箱里（只读系统目录、断网、清空环境变量），超时整组终止，输出限长；文件工具从工作目录的文件描述符出发打开（Linux 用 `openat2(RESOLVE_BENEATH)`，其他系统逐级 `O_NOFOLLOW`），检查和打开是同一步，不怕检查后路径被换成指向外部的符号链接（#66，本机测试含并发换目录的压力测试）

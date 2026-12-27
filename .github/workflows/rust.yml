@@ -56,6 +56,13 @@ jobs:
         env:
           IP_REQUIRE_BWRAP: "1"
         run: cargo test --locked
+      - name: Test runtime and server on SQLite
+        # 桌面版的存储（docs/ip/desktop.md 8.1）。ip-store 自己的测试上一步已经对两种后端各跑了一遍，
+        # 这里让用到存储的运行时和服务端也在 SQLite 上跑一遍。
+        env:
+          IP_TEST_BACKEND: sqlite
+          IP_REQUIRE_BWRAP: "1"
+        run: cargo test --locked -p ip-runtime -p ip-server
       - name: Generated TypeScript types are committed
         # `cargo test` 会用 ts-rs 重新导出 web/src/types；改了 Rust 类型却没提交导出结果时失败。
         run: |

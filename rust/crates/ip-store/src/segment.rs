@@ -4,6 +4,9 @@
 //! 不用词典，所以不占内存、不需要加载时间，新词和人名也能搜到；代价是精度略低于词典分词。
 //! 实测 jieba-rs 加载词典要 97 ms、33 MB 常驻内存，超出 harness 40 MB 的内存目标，所以不用。
 //!
+//! 两种后端用同样的词：PostgreSQL 见下，SQLite 把词用空格连起来交给 FTS5（[`fts_text`]、[`fts_query`]），
+//! 分词器选 `ascii`：它只在 ASCII 的非字母数字处断开，正好还原我们切好的词。
+//!
 //! 切好的词直接拼成 PostgreSQL 的 `tsvector`、`tsquery` 字面量交给数据库，不经过 `to_tsvector`：
 //! PostgreSQL 自带的分词器认不认中文要看库的 locale，客户的库不一定对。这样也不需要任何扩展。
 
@@ -52,39 +55,77 @@ pub fn index_text(text: &str) -> Option<String> {
     Some(out)
 }
 
+/// 要入索引的文字写成 FTS5 的正文：切好的词用空格连起来。没有可搜的词时返回 `None`。
+pub(crate) fn fts_text(text: &str) -> Option<String> {
+    let words = tokens(text);
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// 搜索词里的一段（用户用空格分开的），每一段都必须命中。
+enum Clause {
+    /// 单个汉字：匹配以它开头的二字词，或独立成词的它本身。
+    Prefix(char),
+    /// 连着出现的几个词。
+    Phrase(Vec<String>),
+}
+
+fn clauses(query: &str) -> Vec<Clause> {
+    query
+        .split_whitespace()
+        .filter_map(|term| {
+            let mut chars = term.chars();
+            if let (Some(ch), None) = (chars.next(), chars.next())
+                && is_cjk(ch)
+            {
+                return Some(Clause::Prefix(ch));
+            }
+            let words = tokens(term);
+            (!words.is_empty()).then_some(Clause::Phrase(words))
+        })
+        .collect()
+}
+
 /// 把用户输入的搜索词改写成 `tsquery` 字面量。每个空格分开的词都必须出现（`&`），
 /// 一个词内部按短语匹配（`<->`）。没有可搜的内容时返回 `None`。
 pub fn match_query(query: &str) -> Option<String> {
-    let mut clauses = Vec::new();
-    for term in query.split_whitespace() {
-        let mut chars = term.chars();
-        if let (Some(ch), None) = (chars.next(), chars.next())
-            && is_cjk(ch)
-        {
-            // 单个汉字：匹配以它开头的二字词，或独立成词的它本身。
-            let mut clause = String::new();
-            push_lexeme(&mut clause, &ch.to_string());
-            clause.push_str(":*");
-            clauses.push(clause);
-            continue;
-        }
-        let words = tokens(term);
-        if words.is_empty() {
-            continue;
-        }
-        let mut clause = String::new();
-        for (i, word) in words.iter().enumerate() {
-            if i > 0 {
-                clause.push_str(" <-> ");
+    let clauses: Vec<String> = clauses(query)
+        .into_iter()
+        .map(|clause| {
+            let mut out = String::new();
+            match clause {
+                Clause::Prefix(ch) => {
+                    push_lexeme(&mut out, &ch.to_string());
+                    out.push_str(":*");
+                }
+                Clause::Phrase(words) => {
+                    for (i, word) in words.iter().enumerate() {
+                        if i > 0 {
+                            out.push_str(" <-> ");
+                        }
+                        push_lexeme(&mut out, word);
+                    }
+                    if words.len() > 1 {
+                        out = format!("({out})");
+                    }
+                }
             }
-            push_lexeme(&mut clause, word);
-        }
-        if words.len() > 1 {
-            clause = format!("({clause})");
-        }
-        clauses.push(clause);
-    }
+            out
+        })
+        .collect();
     (!clauses.is_empty()).then(|| clauses.join(" & "))
+}
+
+/// 和 [`match_query`] 一样，写成 FTS5 的查询：`"销售 售报 报表" AND "合"*`。
+/// 词只含字母数字，双引号里不用再转义。
+pub(crate) fn fts_query(query: &str) -> Option<String> {
+    let clauses: Vec<String> = clauses(query)
+        .into_iter()
+        .map(|clause| match clause {
+            Clause::Prefix(ch) => format!("\"{ch}\"*"),
+            Clause::Phrase(words) => format!("\"{}\"", words.join(" ")),
+        })
+        .collect();
+    (!clauses.is_empty()).then(|| clauses.join(" AND "))
 }
 
 /// 词只含字母数字，不会有引号和反斜杠；仍按字面量规则转义，免得以后改了切分规则出错。
@@ -154,6 +195,19 @@ mod tests {
         assert_eq!(match_query("合同 Report").as_deref(), Some("'合同' & 'report'"));
         assert_eq!(match_query("合").as_deref(), Some("'合':*"));
         assert_eq!(match_query("  \"\" ，").as_deref(), None);
+    }
+
+    #[test]
+    fn builds_fts5_queries() {
+        assert_eq!(fts_text("销售报表 Q3").as_deref(), Some("销售 售报 报表 q3"));
+        assert_eq!(fts_text("，。"), None);
+        assert_eq!(
+            fts_query("销售报表 Report 合").as_deref(),
+            Some("\"销售 售报 报表\" AND \"report\" AND \"合\"*")
+        );
+        // 引号、星号、FTS5 的关键字都不会漏进查询语法里。
+        assert_eq!(fts_query("\"a* OR b").as_deref(), Some("\"a\" AND \"or\" AND \"b\""));
+        assert_eq!(fts_query("  \"\" ，"), None);
     }
 
     #[test]

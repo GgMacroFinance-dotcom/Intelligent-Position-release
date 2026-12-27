@@ -13,7 +13,7 @@ deadpool-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
-rusqlite = { workspace = true, optional = true }
+rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -25,10 +25,9 @@ tracing.workspace = true
 # 给其他 crate 的测试用：每个测试一个临时 schema（`testing` 模块）。
 testing = []
 # 从 SQLite 版的 ip.db 导入（`import` 模块，`ip store import-sqlite`）。只有 ip-cli 打开。
-import-sqlite = ["dep:rusqlite"]
+import-sqlite = []
 
 [dev-dependencies]
-rusqlite.workspace = true
 tempfile = "3"
 # TLS 测试：生成测试用的 CA 和证书，起假的 TLS 服务器。
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
