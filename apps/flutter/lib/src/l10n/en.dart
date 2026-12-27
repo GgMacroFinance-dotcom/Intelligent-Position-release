@@ -1362,4 +1362,12 @@ const Map<String, String> en = {
   '等内核的回复超时了': 'Timed out waiting for the kernel',
   '这台主机的版本不支持导入和导出 I.P. 包': "This host's version doesn't support importing or exporting I.P. packs",
   '没成功（HTTP {status}）': 'Failed (HTTP {status})',
+  '新版本': 'Updates',
+  '已经是最新版': "You're on the latest version",
+  '有新版 {version}': 'Version {version} is available',
+  '没查到，连不上 GitHub 或它没正常回复。过一会儿再试': "Couldn't check: GitHub is unreachable or didn't answer properly. Try again later",
+  '正在查…': 'Checking…',
+  '点“检查”才会连 GitHub 查一次': 'Contacts GitHub only when you click Check',
+  '去下载': 'Download',
+  '检查': 'Check',
 };

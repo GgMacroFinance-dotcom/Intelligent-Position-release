@@ -24,7 +24,7 @@
 | 主页和下载页有“Code signing policy” | 批下来以后加，草稿见下 |
 | 每个要签的程序写明产品名和版本，几处一致 | `ip_app.exe`、安装程序有；`ip.exe` 没有，要补 |
 | 有卸载办法 | 有 |
-| 往外发数据要说明 | 规格（desktop.md）定的是不收集使用数据，只连用户配的模型、MCP 服务器和主机，另加查新版。查新版还没做；申请前照当时的代码再核一遍，包括推送 |
+| 往外发数据要说明 | 规格（desktop.md）定的是不收集使用数据，只连用户配的模型、MCP 服务器和主机，另加查新版。查新版只在人点“检查”时连 `api.github.com`；申请前照当时的代码再核一遍，包括推送 |
 
 发布者会显示成 SignPath Foundation，不是我们的名字。
 
@@ -42,11 +42,11 @@
 
 ## 签名说明的草稿
 
-批准以后放到主页和下载页，成员名单由维护者填。隐私那段提交前照代码核对，做了查新版要补上连哪里：
+批准以后放到主页和下载页，成员名单由维护者填。隐私那段提交前照代码核对：
 
 > **Code signing policy.** Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 >
 > - Committers and reviewers: …
 > - Approvers: …
 >
-> **Privacy.** This program does not collect usage data. It connects only to the model endpoints, MCP servers and hosts the user configures.
+> **Privacy.** This program does not collect usage data. It connects only to the model endpoints, MCP servers and hosts the user configures, and to GitHub when the user clicks “Check” for updates.

@@ -6,6 +6,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../desktop/shell.dart' show isDesktop;
+import '../../desktop/update_check.dart';
 import '../../l10n/l10n.dart';
 import '../../protocol/client.dart';
 import '../../version.dart';
@@ -596,10 +598,60 @@ class _AboutPane extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             SettingsRow(label: tr('版本'), trailing: const ValuePill(kAppVersion)),
+            if (isDesktop) const UpdateRow(),
             SettingsRow(label: tr('许可'), trailing: ValuePill('Apache-2.0')),
           ],
         ),
       ],
+    );
+  }
+}
+
+/// 查新版：点了才连 GitHub，有新版时给下载页的链接。
+class UpdateRow extends StatefulWidget {
+  const UpdateRow({super.key, this.check = checkForUpdate});
+
+  final UpdateChecker check;
+
+  @override
+  State<UpdateRow> createState() => _UpdateRowState();
+}
+
+class _UpdateRowState extends State<UpdateRow> {
+  bool _busy = false;
+  String? _detail;
+  NewRelease? _found;
+
+  Future<void> _check() async {
+    setState(() {
+      _busy = true;
+      _detail = null;
+    });
+    NewRelease? found;
+    String detail;
+    try {
+      found = await widget.check();
+      detail = found == null ? tr('已经是最新版') : tr('有新版 {version}', {'version': found.version});
+    } on Exception {
+      detail = tr('没查到，连不上 GitHub 或它没正常回复。过一会儿再试');
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _found = found;
+      _detail = detail;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final found = _found;
+    return SettingsRow(
+      label: tr('新版本'),
+      detail: _busy ? tr('正在查…') : _detail ?? tr('点“检查”才会连 GitHub 查一次'),
+      trailing: found != null
+          ? TextButton(onPressed: () => openExternal(context, found.url), child: Text(tr('去下载')))
+          : TextButton(onPressed: _busy ? null : _check, child: Text(tr('检查'))),
     );
   }
 }
