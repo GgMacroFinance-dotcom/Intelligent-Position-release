@@ -393,10 +393,12 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 
 | 办法 | 花费 | 限制 |
 | --- | --- | --- |
-| [SignPath 基金会](https://signpath.org/terms) | 免费 | 只给开源项目，要申请；发布者显示成 SignPath Foundation；每次发布要人点批准；项目主页要有签名说明 |
+| [SignPath 基金会](https://signpath.org/terms)（维护者 2026-12-27 选定先申请） | 免费 | 只给开源项目，要申请；发布者显示成 SignPath Foundation；每次发布要人点批准；项目主页要有签名说明 |
 | OV 证书 | 一年 150–300 美元 | 要核验身份 |
 | Azure Artifact Signing | 一个月约 10 美元 | 个人只限美国、加拿大，公司另加欧盟、英国 |
 | 上 Microsoft Store | 免费 | MSIX 由商店签名，不会有 SmartScreen 提示；要改打包方式，没试过 |
+
+申请条件、差哪些、什么时候交，见 [windows-signing.md](windows-signing.md)。
 
 Linux 上：
 
@@ -427,4 +429,3 @@ Linux 上：
 | Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | C4 先按 `%LOCALAPPDATA%` 做了 | C8 前 |
 | 审核页怎么放 | 内核挂现有的网页 | C3 前 |
 | macOS、Linux 的“高危”默认清单 | C3 里提一份 | C3 |
-| Windows 代码签名 | 先申请 SignPath 基金会给开源项目的免费签名，不批再买 OV 证书，见第 10 节 | 对外发布前 |
