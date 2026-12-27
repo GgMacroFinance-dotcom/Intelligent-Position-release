@@ -201,6 +201,7 @@ fn sent_at_is_utc_date_weekday_and_minute() {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "Windows 上还不能执行 shell 命令")]
 async fn tool_calls_are_executed_and_fed_back() {
     let call = ToolCall {
         id: "c1".into(),
@@ -1409,6 +1410,7 @@ async fn failure_of_a_former_assignee_does_not_block_a_reassigned_task() {
 
 /// 运维测试岗位的流程骨架：跑测试失败 → 最小修改 → 复跑通过 → 写报告。用的是 examples/ops-demo。
 #[tokio::test]
+#[cfg_attr(windows, ignore = "Windows 上还不能执行 shell 命令")]
 async fn ops_reproduces_fixes_and_verifies() {
     let call = |id: &str, name: &str, args: serde_json::Value| {
         ScriptedTurn::ToolCalls(vec![ToolCall {
