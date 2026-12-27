@@ -13,7 +13,7 @@
 <p>
   <a href="https://openip.space"><img src="https://img.shields.io/badge/官网-openip.space-1F4A84?style=flat-square" alt="官网 openip.space"></a>
   <a href="https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/latest"><img src="https://img.shields.io/github/v/release/GgMacroFinance-dotcom/Intelligent-Position-release?label=App&color=B48234&style=flat-square" alt="最新 App 版本"></a>
-  <a href="rust/"><img src="https://img.shields.io/badge/Rust-1.85%2B-1F4A84?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.85+"></a>
+  <a href="rust/"><img src="https://img.shields.io/badge/Rust-1.89%2B-1F4A84?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.89+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-524D46?style=flat-square" alt="Apache-2.0 协议"></a>
 </p>
 
@@ -120,7 +120,7 @@ cp ip.example.yaml ip.yaml          # 配置 IP_DATABASE_URL 与模型密钥
 
 #### 环境依赖
 
-- Linux、Rust `1.85+`、Node.js `18.17+`（供 `macro-mcp/` 取数工具运行）、PostgreSQL `14+`（无需扩展）、`bubblewrap`（`sudo apt-get install -y bubblewrap`）。
+- Linux、Rust `1.89+`、Node.js `18.17+`（供 `macro-mcp/` 取数工具运行）、PostgreSQL `14+`（无需扩展）、`bubblewrap`（`sudo apt-get install -y bubblewrap`）。
 - 4 核主机首次编译约 5 分钟，之后冷启动仅需 3–4 毫秒。
 
 #### 数据库与密钥
