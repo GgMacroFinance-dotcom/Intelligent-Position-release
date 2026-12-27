@@ -174,11 +174,7 @@ class _NewTaskFormState extends State<NewTaskForm> {
           TextField(
             controller: _title,
             autofocus: true,
-            decoration: InputDecoration(
-              labelText: tr('标题'),
-              hintText: tr('例如：写 10 月 CPI 点评'),
-              border: OutlineInputBorder(),
-            ),
+            decoration: InputDecoration(labelText: tr('标题'), hintText: tr('例如：整理本周会议纪要'), border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
           TextField(

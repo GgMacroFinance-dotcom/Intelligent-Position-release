@@ -147,7 +147,7 @@ class _RoleEditorState extends State<_RoleEditor> {
               TextField(
                 key: const ValueKey('role-squad-name'),
                 controller: _squad,
-                decoration: field(tr('小组名（可选）'), hint: tr('顶部小组卷帘里显示，如“宏观研究组”；不写就用显示名加“组”')),
+                decoration: field(tr('小组名（可选）'), hint: tr('顶部小组卷帘里显示，如“内容组”；不写就用显示名加“组”')),
               ),
               const SizedBox(height: 10),
               TextField(

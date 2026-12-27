@@ -170,10 +170,10 @@ void main() {
     // 4. 折叠工具记录（ActivityRun 风格）：默认收起，点开后展示具体工具步骤
     final toolToggle = find.byKey(ValueKey('subagent-activity-toggle-${firstSub.id}'));
     expect(toolToggle, findsOneWidget);
-    expect(find.text('已完成公告目录索引，提取营收与毛利率对照表。'), findsNothing);
+    expect(find.text('已完成资料目录，提取要点对照表。'), findsNothing);
     await tester.tap(toolToggle);
     await tester.pumpAndSettle();
-    expect(find.text('已完成公告目录索引，提取营收与毛利率对照表。'), findsOneWidget);
+    expect(find.text('已完成资料目录，提取要点对照表。'), findsOneWidget);
 
     // 5. 隔离插话纠偏：直接向小兵发送约束，记录到小兵执行流并触发同步端口
     await tester.enterText(find.byKey(const ValueKey('subagent-steer-input')), '重点核查毛利率附注');

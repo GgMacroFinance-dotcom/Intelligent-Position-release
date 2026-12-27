@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/app_state.dart';
 import 'package:ip_app/src/desktop/kernel.dart';
+import 'package:ip_app/src/desktop/model_setup.dart';
 import 'package:ip_app/src/protocol/client.dart';
 import 'package:ip_app/src/protocol/models.dart';
 import 'package:ip_app/src/storage.dart';
@@ -42,12 +43,12 @@ void main() {
   setUp(() async => home = await Directory.systemTemp.createTemp('kernel'));
   tearDown(() => home.delete(recursive: true));
 
-  KernelSupervisor kernel(String mode, {Duration? startTimeout, Duration? stopTimeout}) {
+  KernelSupervisor kernel(String mode, {Duration? startTimeout, Duration? stopTimeout, ModelKeyStore? keys}) {
     final k = KernelSupervisor(
       executable: _dart,
       arguments: ['tool/fake_kernel.dart'],
       home: home.path,
-      environment: () async => {'FAKE_KERNEL': mode},
+      environment: () async => {...?await keys?.load(), 'FAKE_KERNEL': mode},
       startTimeout: startTimeout ?? const Duration(seconds: 20),
       stopTimeout: stopTimeout ?? const Duration(seconds: 20),
     );
@@ -173,13 +174,17 @@ void main() {
 
   test('整条路：选“在这台电脑上用”、对话一次、内核重启后接着用、切走后没有残留', () async {
     final secrets = MemorySecretStore();
-    final k = kernel('');
-    final state = AppState(store: HostStore(secrets), prefs: secrets, kernel: k);
+    final keys = ModelKeyStore(secrets);
+    final k = kernel('', keys: keys);
+    final state = AppState(store: HostStore(secrets), prefs: secrets, kernel: k, modelKeys: keys);
     await state.init();
     expect(state.host, isNull);
     await state.useThisComputer();
+    expect(state.onboarding, OnboardingStep.model);
+    await state.useModel(ModelSetup.parse(modelProviders.first, model: 'glm-5.4', key: 'sk-1'));
     await until(() => state.agents.isNotEmpty, '连上并拉到员工');
     expect(state.localMode, isTrue);
+    expect(state.roles.single.model, 'glm/glm-5.4', reason: '选的模型经环境变量到了内核');
     expect(state.hostLabel, '本机');
     await state.send('你好');
     await until(() => state.messages.length == 2, '员工回复');
@@ -190,14 +195,15 @@ void main() {
     await until(() => state.status == ConnStatus.open && k.ready?.port != port, '重启后重新连上');
 
     // 令牌和端口只在内存里。
-    expect(secrets.values.keys, ['local.mode']);
+    expect(secrets.values.keys, unorderedEquals(['local.mode', 'local.model_env']));
     final last = k.ready!.port;
     await state.leaveThisComputer();
     expect(state.localMode, isFalse);
     expect(state.host, isNull);
     expect(k.state, KernelState.stopped);
     expect(await listening(last), isFalse);
-    expect(secrets.values, isEmpty);
+    // 模型 key 留着，切回来不用重填。
+    expect(secrets.values.keys, ['local.model_env']);
     state.dispose();
   });
 
