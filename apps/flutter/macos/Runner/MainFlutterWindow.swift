@@ -6,6 +6,8 @@ class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
+    // 要在读窗口位置之前。
+    SandboxMigration.run()
     restoreMainFrame(named: "IPMainWindow")
     RegisterGeneratedPlugins(registry: flutterViewController)
     registerAutostart(messenger: flutterViewController.engine.binaryMessenger)
