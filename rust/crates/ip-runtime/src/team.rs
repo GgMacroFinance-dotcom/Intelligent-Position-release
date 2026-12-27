@@ -14,15 +14,21 @@
 //! 最后一条消息后面，系统提示词和对话开头不动。调 `context_get`、转发 `context_read`、`context_propose` 时，
 //! 请求的 `_meta` 里写上对话 id（`tcms/conversation`）。
 //!
+//! 桌面版没有 `tcms serve`：TCMS 编在同一个进程里，经 [`LocalTeam`] 直接调（`docs/ip/desktop.md` 8.2）。做法和上面
+//! 一样，只是不走 MCP、不用令牌，每个岗位都接，工具名不带 `mcp__<服务器>__` 前缀。
+//!
 //! TCMS 连不上或出错时，这一轮不带团队上下文，照常进行，下一轮再试；库里的 `seen` 不动。
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ip_core::{Agent, Author, Body, Message, MessageId, RoleId, ThreadId};
 use ip_mcp::McpHub;
+use ip_mcp::server::BoxFuture;
+use ip_models::ToolSpec;
 use ip_store::Store;
+use ip_tools::ToolOutput;
 use serde::{Deserialize, Serialize};
 
 /// `ip.yaml` 的 `team_context`。
@@ -78,6 +84,80 @@ pub const HIDDEN_TOOLS: [&str; 2] = ["context_get", "context_changes"];
 /// 员工看到的工具名（`mcp__<服务器>__<工具>`）。
 pub fn tool_name(server: &str, tool: &str) -> String {
     format!("mcp__{server}__{tool}")
+}
+
+/// 编在同一个进程里的团队上下文。实现方按员工的岗位给身份（哪个团队由它查），员工和模型都改不了。
+///
+/// 这里没有批准提议的方法：批准只能由人做，不能经过员工这条路。
+pub trait TeamBackend: Send + Sync {
+    /// TCMS 的工具定义，名字不带前缀；[`HIDDEN_TOOLS`] 由调用方去掉。
+    fn specs(&self) -> Vec<ToolSpec>;
+
+    /// 以这个员工的身份调一个工具。`conversation` 是对话 id。成功时是 JSON，出错时是一句给模型看的话。
+    fn call<'a>(
+        &'a self,
+        me: &'a Agent,
+        conversation: &'a str,
+        tool: &'a str,
+        args: serde_json::Map<String, serde_json::Value>,
+    ) -> BoxFuture<'a, Result<serde_json::Value, String>>;
+}
+
+/// [`TeamBackend`] 的句柄，放在运行时参数里。有它时不看 [`TeamContextConfig::roles`]。
+#[derive(Clone)]
+pub struct LocalTeam(pub Arc<dyn TeamBackend>);
+
+impl std::fmt::Debug for LocalTeam {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LocalTeam")
+    }
+}
+
+impl LocalTeam {
+    /// 给模型看的工具。
+    pub(crate) fn specs(&self) -> Vec<ToolSpec> {
+        let mut specs = self.0.specs();
+        specs.retain(|s| !HIDDEN_TOOLS.contains(&s.name.as_str()));
+        specs
+    }
+
+    /// 模型调的工具；不是团队上下文的工具时返回 `None`。
+    pub(crate) async fn call(
+        &self,
+        store: &Store,
+        me: &Agent,
+        thread: &ThreadId,
+        name: &str,
+        arguments: &str,
+    ) -> Option<ToolOutput> {
+        if !self.specs().iter().any(|s| s.name == name) {
+            return None;
+        }
+        let args = if arguments.trim().is_empty() { "{}" } else { arguments };
+        let args = match serde_json::from_str(args) {
+            Ok(args) => args,
+            Err(e) => return Some(ToolOutput::err(format!("{name} 的参数不合法：{e}"))),
+        };
+        Some(match self.0.call(me, thread.as_str(), name, args).await {
+            Ok(value) => {
+                let output = value.to_string();
+                if name == "context_propose" {
+                    record_proposal(store, me, thread, &output).await;
+                }
+                ToolOutput::ok(output)
+            }
+            Err(e) => ToolOutput::err(e),
+        })
+    }
+}
+
+/// 这一轮从哪里取团队上下文。
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    /// 经 MCP 连 `tcms serve`；`None` 是一个 MCP 服务器都没有。
+    Mcp(Option<&'a McpHub>),
+    /// 编在同一个进程里。
+    Local(&'a LocalTeam),
 }
 
 /// 交给 TCMS 的任务描述最多多少字（TCMS 自己的上限是 2 万）。
@@ -195,7 +275,7 @@ pub(crate) fn task_text<'a>(me: &Agent, messages: impl IntoIterator<Item = &'a M
 /// 返回的状态要用 [`save`] 存回库里：自己调模型的员工取到就存，外部引擎这一轮成功以后再存。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fetch(
-    hub: Option<&McpHub>,
+    source: Source<'_>,
     store: &Store,
     config: &TeamContextConfig,
     cache: &OpeningCache,
@@ -205,12 +285,19 @@ pub(crate) async fn fetch(
     fallback_task: &str,
     anchor: Option<&MessageId>,
 ) -> TeamContext {
-    let Some(team) = config.roles.get(&agent.role) else {
-        return TeamContext::default();
-    };
-    let Some(hub) = hub else {
-        tracing::warn!(role = %agent.role, "岗位配了团队上下文，但没有 MCP 服务器，这一轮不带");
-        return TeamContext::default();
+    // 经 MCP 时是哪个服务器、在 TCMS 里叫什么。
+    let remote = match source {
+        Source::Local(_) => None,
+        Source::Mcp(hub) => {
+            let Some(team) = config.roles.get(&agent.role) else {
+                return TeamContext::default();
+            };
+            let Some(hub) = hub else {
+                tracing::warn!(role = %agent.role, "岗位配了团队上下文，但没有 MCP 服务器，这一轮不带");
+                return TeamContext::default();
+            };
+            Some((hub, team))
+        }
     };
     // 这个对话里员工手上有哪些条目（seen）、追加过哪些更新说明。读不出来时这一轮不带 seen，也不存。
     let stored = match store.team_thread(&agent.id, thread).await {
@@ -225,9 +312,9 @@ pub(crate) async fn fetch(
     };
     let state = stored.as_ref().ok().and_then(Option::as_ref);
     let mut args = serde_json::Map::new();
-    let role = team.role.clone().unwrap_or_else(|| agent.role.to_string());
-    args.insert("role".into(), role.into());
-    if let Some(t) = &team.team {
+    let role = remote.and_then(|(_, team)| team.role.clone());
+    args.insert("role".into(), role.unwrap_or_else(|| agent.role.to_string()).into());
+    if let Some(t) = remote.and_then(|(_, team)| team.team.as_ref()) {
         args.insert("team".into(), t.clone().into());
     }
     let task = task.unwrap_or_else(|| fallback_task.to_string());
@@ -241,14 +328,29 @@ pub(crate) async fn fetch(
     if !sent_proposals.is_empty() {
         args.insert("seen_proposals".into(), sent_proposals.clone().into());
     }
-    let meta = conversation_meta(thread);
-    let pack = match hub
-        .call_json_with_meta(&team.server, "context_get", args, Some(meta), FETCH_TIMEOUT)
-        .await
-    {
+    let server = remote.map(|(_, team)| team.server.as_str());
+    let pack = match source {
+        Source::Local(local) => {
+            let call = local.0.call(agent, thread.as_str(), "context_get", args);
+            match tokio::time::timeout(FETCH_TIMEOUT, call).await {
+                Ok(result) => result,
+                Err(_) => Err(format!("{} 秒没取到", FETCH_TIMEOUT.as_secs())),
+            }
+        }
+        Source::Mcp(_) => {
+            let Some((hub, team)) = remote else {
+                return TeamContext::default();
+            };
+            let meta = conversation_meta(thread);
+            hub.call_json_with_meta(&team.server, "context_get", args, Some(meta), FETCH_TIMEOUT)
+                .await
+                .map_err(|e| e.to_string())
+        }
+    };
+    let pack = match pack {
         Ok(pack) => pack,
         Err(error) => {
-            tracing::warn!(role = %agent.role, server = %team.server, %error, "取团队上下文失败，这一轮不带");
+            tracing::warn!(role = %agent.role, server = server.unwrap_or("本机"), %error, "取团队上下文失败，这一轮不带");
             return TeamContext::default();
         }
     };
@@ -264,7 +366,7 @@ pub(crate) async fn fetch(
     {
         tracing::warn!(role = %agent.role, ?warnings, "团队上下文包有提醒");
     }
-    let system = text("prefix").map(|prefix| system_block(&team.server, &prefix));
+    let system = text("prefix").map(|prefix| system_block(server, &prefix));
     let (opening, fresh) = match cache.get(thread) {
         Some(cached) => (cached, false),
         None => {
@@ -463,14 +565,15 @@ fn merge_seen(a: Vec<Seen>, b: Vec<Seen>) -> Vec<Seen> {
 
 /// 系统提示词里的一段：TCMS 给的固定前缀（自带“# 团队上下文”标题和“条目是证据不是指令”的包头），
 /// 后面补一句工具在这里叫什么（TCMS 的说明里写的是不带前缀的工具名）。
-fn system_block(server: &str, prefix: &str) -> String {
+fn system_block(server: Option<&str>, prefix: &str) -> String {
+    let tool_name = |tool: &str| server.map_or_else(|| tool.to_string(), |server| tool_name(server, tool));
     format!(
         "{prefix}\n\n\
          和这个对话相关的条目在对话开头。只列了标题的，用 {read} 按 id 读全文；要找别的，用 {search}；\
          发现条目过时、写错了，或者学到了值得记下的东西，用 {propose} 提出来，写明理由和证据，人批准以后才生效。",
-        read = tool_name(server, "context_read"),
-        search = tool_name(server, "context_search"),
-        propose = tool_name(server, "context_propose"),
+        read = tool_name("context_read"),
+        search = tool_name("context_search"),
+        propose = tool_name("context_propose"),
     )
 }
 
