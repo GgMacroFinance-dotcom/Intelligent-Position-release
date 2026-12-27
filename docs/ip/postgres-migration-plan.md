@@ -142,6 +142,6 @@ mobius 上 I.P. 只跑运维员工小维，数据量小，停机几分钟可以�
 
 ## 9. 已定的（维护者 2026-11-22）
 
-1. **不留 SQLite。** 只有 PostgreSQL 一套后端，`rusqlite` 在第 2 个 PR 里删掉。单机试用用 `docker compose up` 一起起 PostgreSQL。
+1. **不留 SQLite。** 只有 PostgreSQL 一套后端，`rusqlite` 在第 2 个 PR 里删掉。单机试用用 `docker compose up` 一起起 PostgreSQL。（2026-12-26 维护者定：桌面版另用 SQLite，ToB 仍只用 PostgreSQL，见 [desktop.md](desktop.md)。）
 2. **mobius 上 PostgreSQL 单独起一个容器**，不和 Ai4sci 中转站的共用。
 3. **JSON 列用 `JSONB`。**
