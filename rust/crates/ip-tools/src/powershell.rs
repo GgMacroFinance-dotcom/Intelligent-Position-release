@@ -34,10 +34,14 @@ const ENV: &[&str] = &[
 
 /// 放在命令前面。5.1 默认用系统代码页（中文 Windows 是 GBK）收发文字，`>` 写出 UTF-16，都改成 UTF-8，
 /// 否则输出是乱码、`read_file` 读不了它写的文件。进度条会混进输出，关掉。
+///
+/// 两个基本模块先按名字载入：不写的话，第一次用到 `Test-Path` 这类命令时，PowerShell 可能把机器上装的所有模块
+/// 都分析一遍来找它在哪。装了很多模块的 GitHub Windows 机器上，一条 `Test-Path` 要 12 到 20 秒，先载入后是 0.4 秒。
 const PRELUDE: &str = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); \
     $OutputEncoding = [Text.UTF8Encoding]::new($false); \
     $PSDefaultParameterValues['*:Encoding'] = 'utf8'; \
-    $ProgressPreference = 'SilentlyContinue'\n";
+    $ProgressPreference = 'SilentlyContinue'; \
+    Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility\n";
 
 /// 放在命令后面，和 `sh -c` 一样以最后一条命令的结果作退出码。外部程序的退出码原样传出来，
 /// 不加的话 PowerShell 一律变成 1。
