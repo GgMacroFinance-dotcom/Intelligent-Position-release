@@ -88,7 +88,13 @@
 
 命令：`ip desktop --home <数据目录>`。内核程序叫 `ip`（Windows 上 `ip.exe`），Windows、Linux 上和 App 的可执行文件放同一个目录，macOS 上在 `.app/Contents/Helpers/`。App 找不到它时没有“本机”模式，只能连已有主机。
 
-1. App 起子进程，模型 key 经环境变量交给它，不写命令行参数、不落盘。
+1. App 起子进程，模型 key 经环境变量交给它，不写命令行参数、不落盘。用户在引导页选的模型也这样交，是环境变量 `OPENIP_MODEL` 里的一段 JSON，字段名和 `ip.yaml` 的端点一样：
+
+   ```json
+   {"endpoint":"glm","base_url":"https://open.bigmodel.cn/api/paas/v4","api":"chat_completions","model":"glm-5.4","api_key_env":"GLM_API_KEY"}
+   ```
+
+   key 在 `api_key_env` 说的那个变量里；不用 key 的端点（如本机 Ollama）没有这个字段。内核拿它当默认模型 `<endpoint>/<model>`。写了 `api_key_env` 而那个变量是空的，报 `model_key_missing`（第 4 条）。建议 C3：用户换了提供商、岗位写的端点已经不在时，也用默认模型，和 5.4 第 5 条一样，不要起不来。
 2. 内核绑定 `127.0.0.1:0`，生成 32 字节随机令牌，就绪后往标准输出写**一行** JSON，之后标准输出不再写别的：
 
    ```json
@@ -229,9 +235,9 @@ C4 第一个 PR 去掉了 App Sandbox，并在 GitHub 的 Mac 上测了（工作
 
 shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershell.exe -NoProfile -NonInteractive`），不要求装 PowerShell 7。工具说明按平台写，让模型知道该写哪种命令。输出和 `>` 写出的文件都改成 UTF-8（5.1 默认是系统代码页和 UTF-16）；环境变量清空，只带一份系统变量的名单。
 
-**shell 在 Windows 上默认不执行，也不告诉模型有它**，要调用方用 `Toolbox::allow_unisolated_shell` 显式打开。C3 做好 6.2 的硬规则以后才打开，在那之前只有测试里开。
+**shell 在 Windows 上默认不执行，也不告诉模型有它**，要调用方用 `Toolbox::allow_unisolated_shell` 显式打开。C3 做好 6.2 的硬规则以后才打开，在那之前只有测试和 `ip eval --unisolated-shell` 能开，配置文件里写不了。
 
-各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有，C6 要用几个常用岗位实际跑一遍。
+各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有。2026-12-27 用真模型在 `windows-latest` 上跑了运维、文档、数据三个岗位的冒烟评测，7/8，员工会自己改写成 PowerShell，没过的一题在 Linux 上也不过（[记录](evals/2026-12-27-windows-roles/README.md)）。说明里写死 `python3` 的四个岗位没跑，做 I.P. 包时定怎么办（[#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265)）。
 
 ### 6.2 什么时候先问人
 
@@ -257,7 +263,14 @@ shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershe
 2. **导入 I.P. 包。** 选文件或把文件拖进窗口，走 5.4 的预览和确认。旁边给一个“去哪下载 I.P. 包”的链接。可以跳过。
 3. **进对话页。** 导入的包里有协调员时，显示一条欢迎消息，是写好的固定文字，不调模型。
 
-key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windows 凭据管理器、macOS 钥匙串、Linux Secret Service）。有些 Linux 桌面没有 Secret Service，这时不能悄悄改存明文，提示用户装一个，或者每次启动时重新填。改 key 要重启内核，由 App 自动做。
+key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windows 凭据管理器、macOS 钥匙串、Linux Secret Service）。有些 Linux 桌面没有 Secret Service，这时不能悄悄改存明文，提示用户装一个，或者每次启动时重新填。打开 App 时读不出来也不能停在空白窗口：进“连接主机”页，写明原因和装什么，可以重试。改 key 要重启内核，由 App 自动做。
+
+**C5 做到哪（2026-12-27）。** 三步都有了，在 Linux 版 App 里对着假内核和假的模型服务走通。没验的：
+
+- 真内核要等 C3，`OPENIP_MODEL` 现在只有假内核认。
+- 没用真 key 试过任何一家模型服务；报错怎么分是照各家文档写的。
+- 导入只到选文件，只看后缀、大小和文件头。5.4 的检查、预览、确认和写入等 C7，在那之前 App 会说明“这一版还不能导入”。
+- 欢迎消息只在界面上显示，不存进对话记录。
 
 ### 7.1 还没导入时
 
@@ -265,9 +278,9 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 
 - 首页显示“还没有数字员工”，主按钮是“导入 I.P. 包”，下面是下载链接，次要入口是“自己新建岗位”（App 已有新建功能）。
 - 对话输入框停用并说明原因，不让用户发了消息才看到“还没有任何岗位”的报错。
-- 团队上下文页显示空状态，同样指向导入。
+- 团队上下文页显示空状态，同样指向导入。App 现在没有这一页，加这页时一起做。
 - 没有岗位时不调模型，不产生费用。
-- App 没连主机时的演示模式带着示例员工和任务（如“写 10 月 CPI 点评”，`local_task_progress.dart`）。本机模式不进演示模式；示例内容在 C5 换成不偏向某个岗位的。
+- App 没连主机时的演示模式带着示例员工和任务（`local_task_progress.dart`）。本机模式不进演示模式；示例内容 C5 已换成不偏向某个岗位的。
 
 ### 7.2 导入入口
 
@@ -317,7 +330,7 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 
 - 打开用 `Store::open_sqlite(<文件>)`。表结构版本记在 `user_version`；比程序新时返回 `StoreError::SchemaTooNew`，文件里有别的表（如 2026-11 以前的旧 `ip.db`）时也拒绝，两种情况都不改文件。4.1 的错误代码和 4.3 的迁移前备份由 C3 接上。
 - `synchronous=FULL`：提交返回时已经落盘，断电不丢，和 PostgreSQL 的默认一样。
-- 写事务用 `BEGIN IMMEDIATE`，另一个进程同时写同一个文件时排队，最多等 5 秒。磁盘满等错误会让整批写入一起失败并报错，之后的写入照常。
+- 写事务用 `BEGIN IMMEDIATE`，另一个进程同时写同一个文件时排队，每 1 毫秒试一次，最多等 5 秒；不用 SQLite 自带的 `busy_timeout`，它最后每 100 毫秒才试一次，对方连着写时会一直等不到。磁盘满等错误会让整批写入一起失败并报错，之后的写入照常。
 - FTS5 用 `ascii` 分词器，正好还原 `segment.rs` 切好的词，不去变音符号，和 PostgreSQL 搜到的一样；相关度用 bm25，PostgreSQL 用 `ts_rank`，排序会有细微差别。
 - 删掉的附件、记忆不再读得到，但文件不会变小，旧内容在空闲页被重用前仍留在磁盘上。
 - 实测（4 核云主机，`ip bench store`）：5 万条消息搜索 p95 2.5 ms，写入约 1.2 万条/秒，文件 107 MB（含 2 万个任务等其他基准数据）。
@@ -417,7 +430,7 @@ Linux 上：
 - 导入的提示词可能带恶意指令。挡它的是 5.4 的限制、沙箱和审批，不是对提示词的检查。
 - 不收集使用数据。除了用户配的模型、MCP 服务器和查新版，桌面版不主动连外网。
 - 用户接的本机 MCP 程序权限等同用户本人，和 ToB 一样；命令只能由用户自己填（7.3）。
-- 动到敏感路径的步骤：C10（MCP）、C3（鉴权、令牌）、C4（App 连主机、存 key）、C6（工具和沙箱）、C7（导入），C1、C2 按“拿不准就算”处理，都要工程师读过再合并。
+- 动到敏感路径的步骤：C10（MCP）、C3（鉴权、令牌）、C4、C5（App 连主机、存 key、把 key 交给内核）、C6（工具和沙箱）、C7（导入），C1、C2 按“拿不准就算”处理，都要工程师读过再合并。
 
 ## 12. 还没定的
 

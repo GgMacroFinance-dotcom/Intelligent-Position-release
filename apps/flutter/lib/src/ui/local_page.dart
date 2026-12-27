@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../desktop/kernel.dart';
 import '../l10n/l10n.dart';
 import 'common.dart';
+import 'model_form.dart';
 import 'shell/settings.dart';
 
 /// 用系统的文件管理器打开目录。
@@ -69,7 +70,19 @@ class LocalPage extends StatelessWidget {
                       ],
                     ],
                     const SizedBox(height: 24),
-                    FilledButton(onPressed: kernel.restart, child: Text(tr('重启'))),
+                    if (failure?.code == 'model_key_missing') ...[
+                      FilledButton(
+                        key: const ValueKey('fix-model'),
+                        onPressed: () => showModelForm(context),
+                        child: Text(tr('填模型 key')),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(onPressed: kernel.restart, child: Text(tr('重启'))),
+                    ] else ...[
+                      FilledButton(onPressed: kernel.restart, child: Text(tr('重启'))),
+                      const SizedBox(height: 12),
+                      OutlinedButton(onPressed: () => showModelForm(context), child: Text(tr('换模型或 key'))),
+                    ],
                     const SizedBox(height: 12),
                     OutlinedButton(onPressed: () => _openFolder(context, kernel.logs), child: Text(tr('打开日志'))),
                   ],
@@ -114,6 +127,15 @@ class LocalSettings extends StatelessWidget {
     return SettingsGroup(
       title: tr('本机'),
       children: [
+        SettingsRow(
+          label: tr('模型'),
+          detail: state.model?.slot ?? tr('还没选'),
+          trailing: OutlinedButton(
+            key: const ValueKey('change-model'),
+            onPressed: () => showModelForm(context),
+            child: Text(tr('换模型或 key')),
+          ),
+        ),
         SettingsRow(label: tr('内核'), trailing: ValuePill(_stateLabel(kernel.state))),
         SettingsRow(label: tr('内核版本'), trailing: ValuePill(kernel.ready?.version ?? '—')),
         SettingsRow(

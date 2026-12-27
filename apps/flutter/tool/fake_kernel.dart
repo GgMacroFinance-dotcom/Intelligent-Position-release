@@ -13,6 +13,9 @@
 //   crash        每次就绪 200 毫秒后崩溃
 //   crash_once   只有第一次崩溃（靠数据目录里的记号文件认）
 //   stubborn     关了标准输入也不退
+//   empty        还没有岗位和员工（没导入 I.P. 包），能在线新建，只记在内存里
+//
+// App 选的模型（环境变量 OPENIP_MODEL，desktop.md 4.1）写在岗位的模型上；说了有 key 却没给时按约定报 model_key_missing。
 
 import 'dart:async';
 import 'dart:convert';
@@ -26,6 +29,9 @@ typedef Json = Map<String, Object?>;
 const protocol = 1;
 final mode = Platform.environment['FAKE_KERNEL'] ?? '';
 final version = mode == 'version' ? '0.0.0-fake' : kAppVersion;
+
+/// `<端点>/<模型>`；没给 OPENIP_MODEL 时是 fake/fake。
+var slot = 'fake/fake';
 
 Future<Never> fail(String code, String message) async {
   stdout.writeln(jsonEncode({'error': code, 'message': message}));
@@ -59,6 +65,14 @@ Future<void> main(List<String> args) async {
     case 'silent':
       break;
     default:
+      if (Platform.environment['OPENIP_MODEL'] case final text?) {
+        final m = jsonDecode(text) as Json;
+        slot = '${m['endpoint']}/${m['model']}';
+        final keyEnv = m['api_key_env'];
+        if (keyEnv != null && (Platform.environment[keyEnv] ?? '').isEmpty) {
+          await fail('model_key_missing', '没有模型 key');
+        }
+      }
       await serve(home.path);
   }
 
@@ -116,6 +130,21 @@ class Session {
   int seq = 0;
   final messages = <Json>[];
 
+  final roles = <Json>[
+    if (mode != 'empty')
+      {
+        'id': 'lead',
+        'name': '假岗位',
+        'description': '假内核里唯一的岗位',
+        'model': {'default': slot, 'escalate': null},
+        'budget_per_day_usd': null,
+        'coordinator': true,
+      },
+  ];
+  final agents = <Json>[
+    if (mode != 'empty') {'id': 'demo-1', 'role': 'lead', 'name': '假员工'},
+  ];
+
   void run() {
     push({'type': 'hello', 'protocol': protocol, 'epoch': '$pid', 'seq': 0, 'resumed': false});
     ws.listen((data) {
@@ -149,19 +178,18 @@ class Session {
       case 'who_am_i':
         return {'device': null, 'scope': 'admin'};
       case 'list_roles':
-        return [
-          {
-            'id': 'demo',
-            'name': '假岗位',
-            'description': '假内核里唯一的岗位',
-            'model': {'default': 'fake/fake', 'escalate': null},
-            'budget_per_day_usd': null,
-          },
-        ];
+        return roles;
       case 'list_agents':
-        return [
-          {'id': 'demo-1', 'role': 'demo', 'name': '假员工'},
-        ];
+        return agents;
+      case 'create_role':
+        roles.add(req['role'] as Json);
+        return roles.last;
+      case 'create_agent':
+        agents.add({
+          for (final k in ['role', 'name', 'celestial_style']) k: req[k],
+          'id': req['agent_id'],
+        });
+        return agents.last;
       case 'list_threads':
         return [
           if (messages.isNotEmpty)

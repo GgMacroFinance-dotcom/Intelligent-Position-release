@@ -61,6 +61,7 @@ void main() {
   testWidgets('选本机：启动中 → 主界面；崩了重启不离开主界面；彻底起不来时写原因、能重启', (tester) async {
     final kernel = FakeKernel();
     final h = Harness(kernel: kernel);
+    await h.saveModel();
     await h.start(tester, size: desktop);
     await tester.tap(find.byKey(const ValueKey('use-this-computer')));
     await tester.pump();
@@ -100,6 +101,7 @@ void main() {
     final kernel = FakeKernel();
     final h = Harness(kernel: kernel);
     await h.savePaired();
+    await h.saveModel();
     h.secrets.values['local.mode'] = 'on';
     h.host.handlers['who_am_i'] = (_) => {'device': null, 'scope': 'admin'};
     // 启动中有个一直转的圈，pumpAndSettle 等不完，所以让内核一启动就就绪。
@@ -126,6 +128,7 @@ void main() {
   testWidgets('托盘退出：窗口先藏起来，等内核停好才真的退', (tester) async {
     final kernel = FakeKernel()..stopGate = Completer<void>();
     final h = Harness(kernel: kernel);
+    await h.saveModel();
     await h.start(tester, size: desktop);
     await h.state.useThisComputer();
     kernel.go(KernelState.running);
