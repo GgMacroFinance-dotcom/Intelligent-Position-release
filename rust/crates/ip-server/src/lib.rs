@@ -170,7 +170,8 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod channel_tests;
-#[cfg(test)]
+// 引擎测试用 `#!/bin/sh` 写的假引擎；Windows 上还不能用外部引擎。
+#[cfg(all(test, unix))]
 mod engine_tests;
 #[cfg(test)]
 mod mcp_tests;

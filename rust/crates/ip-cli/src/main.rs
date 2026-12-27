@@ -5,7 +5,10 @@
 
 mod bench;
 mod eval;
+// 只有服务器用的子命令（多节点、看护 PostgreSQL 的本机运行环境）不在 Windows 上编译（docs/ip/desktop.md 6.1）。
+#[cfg(unix)]
 mod local;
+#[cfg(unix)]
 mod node;
 
 use std::net::SocketAddr;
@@ -57,10 +60,12 @@ enum Command {
     #[command(subcommand)]
     Device(DeviceCommand),
     /// 多节点（docs/ip/multi-node.md）：总控上生成加入码、列节点；节点主机上加入总控、退出。
+    #[cfg(unix)]
     #[command(subcommand)]
     Node(node::NodeCommand),
     /// 本机运行环境（docs/ip/local-runtime.md）：装了 ip 和 tcms 的电脑自己就是一个运行环境，
     /// 数据库、团队上下文系统、I.P. 都在这台电脑上，装成登录后自动起的后台服务。
+    #[cfg(unix)]
     #[command(subcommand)]
     Local(local::LocalCommand),
     /// 跑性能基准，结果以一行 JSON 打印。
@@ -252,10 +257,12 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(device(command)),
+        #[cfg(unix)]
         Command::Node(command) => tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?
             .block_on(node::main(command)),
+        #[cfg(unix)]
         Command::Local(command) => local::main(command),
         Command::Bench(args) => bench::run(args),
         Command::Eval(args) => {

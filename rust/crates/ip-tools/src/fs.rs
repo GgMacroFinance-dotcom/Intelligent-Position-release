@@ -72,6 +72,12 @@ fn open(root: &Root, rel: &Path, raw: &str, action: &str, access: Access) -> Res
     safe_fs::open_file(root, rel, access).map_err(|e| open_failed(action, raw, e))
 }
 
+#[cfg(windows)]
+pub(crate) fn open_for_read(workspace: &Path, rel: &Path) -> Result<File, String> {
+    let root = safe_fs::open_root(workspace, true).map_err(|e| open_failed("打开", "工作目录", e))?;
+    open(&root, rel, &rel.to_string_lossy(), "读取", Access::Read)
+}
+
 fn read_text(file: &mut File, raw: &str) -> Result<String, String> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)

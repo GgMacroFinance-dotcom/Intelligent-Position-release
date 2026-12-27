@@ -784,15 +784,15 @@ mod tests {
         );
     }
 
-    use std::os::unix::fs::PermissionsExt;
-
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
+    #[cfg(unix)]
     use ip_connectors::fake::slack::{Failure, FakeSlack};
     use serde_json::json;
 
     use super::*;
 
+    #[cfg(unix)]
     /// 假的 OpenAI 兼容端点：只认 `Bearer good`，模型列表里只有 m1。
     async fn fake_endpoint() -> String {
         async fn models(headers: HeaderMap) -> axum::response::Response {
@@ -809,6 +809,7 @@ mod tests {
         format!("http://{addr}/v1")
     }
 
+    #[cfg(unix)]
     fn yaml(dir: &std::path::Path, endpoint: &str, slack: &str, codex: &str) -> String {
         let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         // 登记了序列、还没拉过数据的目录。
@@ -854,8 +855,11 @@ channels:
             .unwrap_or_else(|| panic!("没有检查 {item}：{}", r.render()))
     }
 
+    /// 用 `#!/bin/sh` 写的假 Codex。
+    #[cfg(unix)]
     #[tokio::test]
     async fn check_reports_each_part_of_the_config() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let codex = dir.path().join("codex");
         std::fs::write(&codex, "#!/bin/sh\necho codex-cli 0.99.0\n").unwrap();

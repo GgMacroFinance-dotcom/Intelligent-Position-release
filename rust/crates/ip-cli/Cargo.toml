@@ -26,8 +26,6 @@ ip-engines.workspace = true
 ip-server.workspace = true
 ip-store = { workspace = true, features = ["testing", "import-sqlite"] }
 mimalloc.workspace = true
-# ip local 给 PostgreSQL、tcms、ip serve 发停止信号。
-nix.workspace = true
 regex.workspace = true
 # ip bench team 里起一个假的团队上下文服务。
 rmcp.workspace = true
@@ -39,6 +37,10 @@ tokio-tungstenite.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+
+# ip local 给 PostgreSQL、tcms、ip serve 发停止信号。
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
 
 [lints]
 workspace = true

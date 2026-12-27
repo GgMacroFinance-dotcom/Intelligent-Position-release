@@ -295,11 +295,14 @@ async fn reports_host_status_after_welcome_and_then_periodically() {
         assert_eq!(frame["type"], "status", "{frame}");
         let status = &frame["status"];
         assert!(status["at_ms"].as_i64().unwrap() > 0, "{frame}");
-        let (used, total) = (
-            status["disk_used_bytes"].as_u64().unwrap(),
-            status["disk_total_bytes"].as_u64().unwrap(),
-        );
-        assert!(total > 0 && used <= total, "{frame}");
+        // Windows 上还不量磁盘（`host_status`）。
+        if cfg!(unix) {
+            let (used, total) = (
+                status["disk_used_bytes"].as_u64().unwrap(),
+                status["disk_total_bytes"].as_u64().unwrap(),
+            );
+            assert!(total > 0 && used <= total, "{frame}");
+        }
         if cfg!(target_os = "linux") {
             assert!(status["mem_total_bytes"].as_u64().unwrap() > 0, "{frame}");
         }
