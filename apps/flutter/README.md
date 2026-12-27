@@ -81,7 +81,7 @@ cd ../apps/flutter && dart run tool/gen_protocol.dart
 - 主机要配 `auth_token_env`（设备配对要它），在主机上运行 `ip device pair --config ip.yaml --name <设备名>`，或者在控制台“设备”页点“添加设备”，拿到 6 位配对码（2 分钟内有效，只能用一次）。
 - App 用 `POST /pair` 换这台设备专属的令牌（m2-spec D-30），之后 `/ws` 用 `Authorization: Bearer` 带令牌，不放进地址。原生 App 不带 `Origin`，主机按非浏览器客户端处理，主机那边不用改配置。
 - 新配对的设备是“日常”权限（m2-spec D-31），消息和审批按设备名署名。
-- 令牌存在哪：iOS、macOS 钥匙串（macOS 用普通的登录钥匙串，不用“钥匙串共享”，没签名也能用），Android 用 Keystore 加密，Windows 凭据管理，Linux 走 Secret Service（GNOME 钥匙串、KWallet 等，要装 `libsecret-1-0`）。
+- 令牌存在哪：iOS、macOS 钥匙串（macOS 用普通的登录钥匙串，不用“钥匙串共享”，没签名也能用；macOS 版 0.8.2 以后不再开 App Sandbox，钥匙串里的东西不受影响，见 [`desktop.md`](../../docs/ip/desktop.md) 4.4），Android 用 Keystore 加密，Windows 凭据管理，Linux 走 Secret Service（GNOME 钥匙串、KWallet 等，要装 `libsecret-1-0`）。
 
 ## 代码结构
 
