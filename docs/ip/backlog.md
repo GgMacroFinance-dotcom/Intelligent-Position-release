@@ -139,7 +139,7 @@ F-13、F-22 的桌面适配：按扣除导航后的宽度切换会话单栏和�
 | 编号 | 事项 | 状态 |
 | --- | --- | --- |
 | G-1 | C1：`ip-store` 加 SQLite 后端，PostgreSQL 照旧 | 待做，见 [#244](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/244) |
-| G-2 | C2：TCMS 加 SQLite 后端和进程内接口（在 TCMS 仓库做） | 待做，见 [#245](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/245) |
+| ~~G-2~~ | C2：TCMS 加 SQLite 后端和进程内接口（在 TCMS 仓库做），见 [#245](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/245) | 已做（2026-12-27，[TCMS #86](https://github.com/GgMacroFinance-dotcom/Team-context-management-system/pull/86)） |
 | G-3 | C3：`ip desktop`，一个进程跑内核和团队上下文 | 待做，等 G-1、G-2，见 [#246](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/246) |
 | G-4 | C4：App 的“本机”模式，拉起、看护、关掉随包带的内核 | 进行中：用假内核在三个系统上跑通，等 G-3 后用真内核重跑，见 [#247](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/247) |
 | G-5 | C5：第一次打开的引导页：选模型、填 key、导入 I.P. 包；没导入时的空状态 | 待做，等 G-4，见 [#248](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/248) |

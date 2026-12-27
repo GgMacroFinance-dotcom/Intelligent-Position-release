@@ -8,7 +8,8 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::{Sandbox, ToolOutput, Toolbox, truncate_output};
+use crate::process_tree::ProcessTree;
+use crate::{ToolOutput, Toolbox, truncate_output};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,9 +23,8 @@ pub struct Args {
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
 pub async fn run(tb: &Toolbox, a: Args) -> ToolOutput {
-    // Windows 上还没有 PowerShell、结束进程树和“每条命令先问人”（docs/ip/desktop.md 第 6 节），在那之前一律不执行。
-    if cfg!(windows) {
-        return ToolOutput::err("Windows 上还不能执行 shell 命令");
+    if !tb.shell_enabled() {
+        return ToolOutput::err("Windows 上没有隔离，shell 命令要每条先问人才能执行，这一步还没做，现在一律不执行");
     }
     let timeout = a
         .timeout_secs
@@ -37,11 +37,16 @@ pub async fn run(tb: &Toolbox, a: Args) -> ToolOutput {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = match cmd.spawn() {
+    let (mut child, tree) = match ProcessTree::spawn(&mut cmd) {
         Ok(c) => c,
         Err(e) => return ToolOutput::err(format!("启动命令失败：{e}")),
     };
-    let pid = child.id();
+    // 不隔离或用 Seatbelt 时，后台子进程（`cmd &`）可能还握着管道，整组清理。bwrap 的 pid 命名空间会随主进程一起结束。
+    let kill_tree = || {
+        if !tb.sandbox.has_pid_namespace() {
+            tree.kill();
+        }
+    };
 
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(32);
     let mut readers: Vec<JoinHandle<()>> = Vec::with_capacity(2);
@@ -71,13 +76,12 @@ pub async fn run(tb: &Toolbox, a: Args) -> ToolOutput {
         Ok(Ok(s)) => (Some(s), false),
         Ok(Err(e)) => return ToolOutput::err(format!("等待命令失败：{e}")),
         Err(_) => {
-            kill_tree(&tb.sandbox, pid);
+            kill_tree();
             let _ = child.start_kill();
             (child.wait().await.ok(), true)
         }
     };
-    // 不隔离或用 Seatbelt 时，后台子进程（`cmd &`）可能还握着管道，整组清理。bwrap 的 pid 命名空间会随主进程一起结束。
-    kill_tree(&tb.sandbox, pid);
+    kill_tree();
 
     let drain = async {
         for r in &mut readers {
@@ -126,18 +130,5 @@ async fn pump(mut r: impl AsyncRead + Unpin, tx: mpsc::Sender<Vec<u8>>) {
                 }
             }
         }
-    }
-}
-
-fn kill_tree(sandbox: &Sandbox, pid: Option<u32>) {
-    if let Some(pid) = pid.filter(|_| !sandbox.has_pid_namespace())
-        && let Ok(pid) = i32::try_from(pid)
-    {
-        // 进程组号等于 sh 的 pid（process_group(0)）。组已不存在时返回 ESRCH，忽略。
-        #[cfg(unix)]
-        let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGKILL);
-        // Windows 上 `run` 不启动进程，没有要结束的。
-        #[cfg(windows)]
-        let _ = pid;
     }
 }
