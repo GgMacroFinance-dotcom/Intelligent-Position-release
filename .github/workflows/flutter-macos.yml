@@ -53,7 +53,7 @@ jobs:
         working-directory: rust
         run: |
           bin="$(cargo test --locked -p ip-tools --lib --no-run --message-format=json |
-            python3 -c 'import json,sys; print(next(m["executable"] for m in map(json.loads, sys.stdin) if m.get("executable")))')"
+            python3 -c 'import json,sys; print([m["executable"] for m in map(json.loads, sys.stdin) if m.get("executable")][0])')"
           echo "TEST_RUNNER_IP_SEATBELT_TEST=$bin" >> "$GITHUB_ENV"
       - run: flutter pub get --enforce-lockfile
       - name: Build macOS test host
