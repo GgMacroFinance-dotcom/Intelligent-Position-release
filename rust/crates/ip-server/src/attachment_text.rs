@@ -145,7 +145,12 @@ pub fn run_child(mime: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Windows 上还没限内存（要用 Job Object），时间由主机那边的 [`TIMEOUT`] 管。
+#[cfg(windows)]
+fn limit_self() {}
+
 /// 给子进程自己限内存和 CPU 时间；系统不支持的限制就算了。
+#[cfg(unix)]
 fn limit_self() {
     use nix::sys::resource::{Resource, setrlimit};
     let cpu = TIMEOUT.as_secs();

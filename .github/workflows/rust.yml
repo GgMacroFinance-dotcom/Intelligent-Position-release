@@ -85,9 +85,13 @@ jobs:
           IP_REQUIRE_SEATBELT: "1"
         run: cargo test --locked -p ip-tools
 
-  tools-windows:
-    # 文件工具在 Windows 上的边界（docs/ip/desktop.md 第 6 节，C6）只能在 Windows 上测。整个内核还不能在 Windows 上编译，先只跑 ip-tools。
+  windows:
+    # 整个内核在 Windows 上编译、跑测试（docs/ip/desktop.md 第 6 节，C6），含文件工具边界的攻击测试。
+    # 靠 `#!/bin/sh` 假程序的测试（外部引擎等）和只有服务器用的子命令（`ip local`、`ip node`）在 Windows 上不编译。
     runs-on: windows-latest
+    env:
+      IP_TEST_DATABASE_URL: postgres://ip:ip@127.0.0.1:5432/ip
+      IP_REQUIRE_SYMLINK: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -96,13 +100,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - name: Start PostgreSQL
+        # Windows 的 runner 不支持 services 容器，用镜像里自带、默认不启动的 PostgreSQL。
+        shell: pwsh
+        env:
+          PGPASSWORD: root
+        run: |
+          $service = Get-Service "postgresql*"
+          Set-Service $service.Name -StartupType Manual
+          Start-Service $service.Name
+          & "$env:PGBIN\psql" -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE ip LOGIN SUPERUSER PASSWORD 'ip'" -c "CREATE DATABASE ip OWNER ip" -c "SELECT version()"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Clippy
         # Linux 上的 clippy 看不到 cfg(windows) 的代码。
-        run: cargo clippy --all-targets --locked -p ip-tools
-      - name: Test file tool boundary
-        env:
-          IP_REQUIRE_SYMLINK: "1"
-        run: cargo test --locked -p ip-tools -- --nocapture
+        run: cargo clippy --all-targets --locked
+      - name: Test
+        run: cargo test --locked --no-fail-fast
 
   bench:
     runs-on: ubuntu-latest

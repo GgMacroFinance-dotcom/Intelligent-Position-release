@@ -137,9 +137,15 @@ pub fn dir(data_dir: &Path, kind: CliKind) -> PathBuf {
 /// 建好订阅目录（只有主机用户自己能进）。Codex 的目录里写一份 `config.toml`，
 /// 让它把凭据存成目录里的 `auth.json`：引擎进程的环境变量是清空的，连不上系统钥匙串。
 pub fn prepare(dir: &Path, kind: CliKind) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    // Windows 上靠用户目录自带的 ACL（docs/ip/desktop.md 4.3）。
+    #[cfg(windows)]
+    std::fs::create_dir_all(dir)?;
     if kind == CliKind::Codex {
         let config = dir.join("config.toml");
         if !config.exists() {
@@ -285,11 +291,14 @@ mod tests {
 
     #[test]
     fn prepare_makes_a_private_dir() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("ip-sub-{}", std::process::id()));
         let d = dir(&root, CliKind::Codex);
         prepare(&d, CliKind::Codex).unwrap();
-        assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+        }
         assert_eq!(
             std::fs::read_to_string(d.join("config.toml")).unwrap(),
             "cli_auth_credentials_store = \"file\"\n"

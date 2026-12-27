@@ -79,6 +79,11 @@ pub(crate) async fn drive(
 ) -> TurnReport {
     let name = kind.name;
     let mut report = TurnReport::default();
+    // Windows 上还不能连子进程一起结束（要用 Job Object），桌面版第一版也不带外部引擎（docs/ip/desktop.md 第 1 节）。
+    if cfg!(windows) {
+        report.error = Some(format!("Windows 上还不能用外部引擎 {name}"));
+        return report;
+    }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -131,9 +136,7 @@ pub(crate) async fn drive(
     report.session_id = state.session;
     report.error = match status {
         Err(_) => {
-            if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
-                let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGKILL);
-            }
+            kill_group(pid.and_then(|p| i32::try_from(p).ok()));
             Some(format!("{name} 超过 {} 秒没有完成，已终止", timeout.as_secs()))
         }
         Ok(Err(e)) => Some(format!("等待 {name} 退出失败：{e}")),
@@ -171,11 +174,21 @@ pub(crate) struct GroupGuard(pub(crate) Option<i32>);
 
 impl Drop for GroupGuard {
     fn drop(&mut self) {
-        if let Some(pid) = self.0 {
-            let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGKILL);
-        }
+        kill_group(self.0);
     }
 }
+
+/// 整组终止。组已不存在时返回 ESRCH，忽略。
+#[cfg(unix)]
+fn kill_group(pid: Option<i32>) {
+    if let Some(pid) = pid {
+        let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGKILL);
+    }
+}
+
+/// Windows 上 [`drive`] 不起进程，没有要结束的。
+#[cfg(windows)]
+fn kill_group(_: Option<i32>) {}
 
 /// 读完 stderr，只留末尾。
 pub(crate) async fn tail(mut stderr: tokio::process::ChildStderr) -> String {

@@ -30,6 +30,15 @@ pub use jail::EngineJail;
 pub use paths::PathError;
 pub use sandbox::{CommandLimits, Sandbox, SandboxError};
 
+/// 打开工作目录里的一个文件来读，和 `read_file` 走同一条路：`rel` 只能是相对路径，不会跟着链接跑到外面。
+/// 给 harness 自己读员工写的文件用（报告），别的 crate 不用再写一遍 Windows 的边界检查。
+/// 同步系统调用，和 `std::fs::File::open` 一样会阻塞。
+#[cfg(windows)]
+pub fn open_for_read(workspace: &Path, rel: &str) -> Result<std::fs::File, String> {
+    let rel = paths::relative(rel).map_err(|e| e.to_string())?;
+    fs::open_for_read(workspace, &rel)
+}
+
 /// 单次工具调用的资源上限。
 #[derive(Clone, Debug)]
 pub struct Limits {

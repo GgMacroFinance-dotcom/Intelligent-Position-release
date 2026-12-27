@@ -150,6 +150,10 @@ pub fn read_in(workspaces: &HashMap<AgentId, PathBuf>, agent: &AgentId, path: &s
     if real.parent() != Some(real_dir.as_path()) || real_dir != real_ws.join(REPORTS_DIR) {
         return Err(not_found());
     }
+    // Windows 上从工作目录的句柄逐级打开，和文件工具同一条路（ip-tools 的 `safe_fs`）。
+    #[cfg(windows)]
+    let f = ip_tools::open_for_read(ws, path).map_err(|_| not_found())?;
+    #[cfg(unix)]
     let f = open_regular(&real, &meta).map_err(|e| match e {
         OpenError::Changed => not_found(),
         OpenError::Io(e) => format!("读报告 {path} 失败：{e}"),
@@ -171,6 +175,7 @@ pub fn read_in(workspaces: &HashMap<AgentId, PathBuf>, agent: &AgentId, path: &s
     })
 }
 
+#[cfg(unix)]
 enum OpenError {
     /// 检查之后、打开之前文件被换掉了（换成符号链接、管道或别的文件）。
     Changed,
@@ -196,11 +201,6 @@ fn open_regular(path: &Path, checked: &std::fs::Metadata) -> Result<std::fs::Fil
         return Err(OpenError::Changed);
     }
     Ok(f)
-}
-
-#[cfg(not(unix))]
-fn open_regular(path: &Path, _checked: &std::fs::Metadata) -> Result<std::fs::File, OpenError> {
-    std::fs::File::open(path).map_err(OpenError::Io)
 }
 
 fn workspace<'a>(workspaces: &'a HashMap<AgentId, PathBuf>, agent: &AgentId) -> Result<&'a PathBuf, String> {
