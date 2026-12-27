@@ -330,7 +330,7 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 
 - 打开用 `Store::open_sqlite(<文件>)`。表结构版本记在 `user_version`；比程序新时返回 `StoreError::SchemaTooNew`，文件里有别的表（如 2026-11 以前的旧 `ip.db`）时也拒绝，两种情况都不改文件。4.1 的错误代码和 4.3 的迁移前备份由 C3 接上。
 - `synchronous=FULL`：提交返回时已经落盘，断电不丢，和 PostgreSQL 的默认一样。
-- 写事务用 `BEGIN IMMEDIATE`，另一个进程同时写同一个文件时排队，最多等 5 秒。磁盘满等错误会让整批写入一起失败并报错，之后的写入照常。
+- 写事务用 `BEGIN IMMEDIATE`，另一个进程同时写同一个文件时排队，每 1 毫秒试一次，最多等 5 秒；不用 SQLite 自带的 `busy_timeout`，它最后每 100 毫秒才试一次，对方连着写时会一直等不到。磁盘满等错误会让整批写入一起失败并报错，之后的写入照常。
 - FTS5 用 `ascii` 分词器，正好还原 `segment.rs` 切好的词，不去变音符号，和 PostgreSQL 搜到的一样；相关度用 bm25，PostgreSQL 用 `ts_rank`，排序会有细微差别。
 - 删掉的附件、记忆不再读得到，但文件不会变小，旧内容在空闲页被重用前仍留在磁盘上。
 - 实测（4 核云主机，`ip bench store`）：5 万条消息搜索 p95 2.5 ms，写入约 1.2 万条/秒，文件 107 MB（含 2 万个任务等其他基准数据）。
