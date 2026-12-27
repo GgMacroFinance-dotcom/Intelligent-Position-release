@@ -59,12 +59,14 @@ for size in 128 256 512; do
   install -D -m 644 "$icons/app_icon_$size.png" "$root/usr/share/icons/hicolor/${size}x$size/apps/$id.png"
 done
 install -m 755 "$packaging/postrm" "$root/DEBIAN/postrm"
-# 依赖从可执行文件里算出来，不手写。包里自带的库（Flutter 引擎、插件）没有包信息，跳过。
+# 依赖从可执行文件里算出来。包里自带的库（Flutter 引擎、插件）没有包信息，跳过。
+# libepoxy 运行时才打开 EGL 和 OpenGL，算不出来，手写。
 mkdir -p "$stage/shlibs/debian"
 echo "Source: intelligent-position" > "$stage/shlibs/debian/control"
 depends="$(cd "$stage/shlibs" && dpkg-shlibdeps -O --ignore-missing-info -l"$opt/lib" \
   "$opt/ip_app" "$opt/ip" "$opt"/lib/*.so 2> "$stage/shlibs.log" | sed -n 's/^shlibs:Depends=//p')"
 [ -n "$depends" ] || { cat "$stage/shlibs.log" >&2; exit 1; }
+depends="$depends, libegl1, libgl1, libgles2"
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: intelligent-position
 Version: $version-$build

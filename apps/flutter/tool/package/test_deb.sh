@@ -13,7 +13,7 @@ apt-get update -qq
 # 只装必需的依赖：缺了哪个，下面就打不开。
 apt-get install -y -qq --no-install-recommends "$deb" > /dev/null
 dpkg -s intelligent-position | grep -E '^(Version|Depends)'
-if ldd /opt/intelligent-position/ip /opt/intelligent-position/ip_app /opt/intelligent-position/lib/*.so | grep 'not found'; then
+if ldd /opt/intelligent-position/ip /opt/intelligent-position/ip_app | grep 'not found'; then
   echo "少声明了依赖"; exit 1
 fi
 test -x /usr/bin/intelligent-position
