@@ -428,12 +428,16 @@ async fn stdio_servers_do_not_inherit_harness_env() {
     };
     let out = stdio_command("t", &config, &harness).unwrap().output().await.unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let seen: BTreeMap<String, String> = String::from_utf8(out.stdout)
+    let mut seen: BTreeMap<String, String> = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
         .filter_map(|line| line.split_once('='))
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
+    // Windows 的 runner 上 `env` 是 Git 自带的，它自己会加一个 TERM。
+    if cfg!(windows) {
+        seen.remove("TERM");
+    }
     let expected: BTreeMap<String, String> = [
         ("PATH", "/usr/bin:/bin"),
         ("HOME", "/home/ip"),

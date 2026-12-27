@@ -194,6 +194,11 @@ fn disk_usage(path: &Path) -> Option<(u64, u64)> {
             None => return None,
         };
     }
+    fs_usage(dir)
+}
+
+#[cfg(unix)]
+fn fs_usage(dir: &Path) -> Option<(u64, u64)> {
     let st = nix::sys::statvfs::statvfs(dir).ok()?;
     #[allow(clippy::useless_conversion)] // 各平台的字段类型不一样
     let frsize = u64::from(st.fragment_size());
@@ -202,6 +207,12 @@ fn disk_usage(path: &Path) -> Option<(u64, u64)> {
     let total = blocks.checked_mul(frsize)?;
     let used = blocks.saturating_sub(free).checked_mul(frsize)?;
     (total > 0).then_some((used.min(total), total))
+}
+
+/// Windows 上还没做，磁盘没有值（docs/ip/desktop.md 6.1）。
+#[cfg(windows)]
+fn fs_usage(_: &Path) -> Option<(u64, u64)> {
+    None
 }
 
 #[cfg(test)]
@@ -236,6 +247,10 @@ mod tests {
     #[test]
     fn disk_usage_walks_up_to_an_existing_dir() {
         let dir = std::env::temp_dir().join("ip-host-status-missing").join("a").join("b");
+        if cfg!(windows) {
+            assert!(disk_usage(&dir).is_none(), "还没做");
+            return;
+        }
         let (used, total) = disk_usage(&dir).unwrap();
         assert!(total > 0 && used <= total);
         assert!(disk_usage(Path::new("")).is_some());
@@ -247,7 +262,7 @@ mod tests {
         let first = s.sample(1);
         assert_eq!(first.at_ms, 1);
         assert!(first.cpu_percent.is_none());
-        assert!(first.disk_total_bytes.is_some());
+        assert_eq!(first.disk_total_bytes.is_some(), cfg!(unix));
         let second = s.sample(2);
         if cfg!(target_os = "linux") {
             assert!(second.mem_total_bytes.is_some());

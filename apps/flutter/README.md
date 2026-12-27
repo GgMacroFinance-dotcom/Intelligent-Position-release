@@ -18,6 +18,7 @@ intelligent-position 的 App，一份 Dart 代码出 Android、iOS、macOS、Win
 - **管理**（F-18，只给“管理”权限的设备，在设置里）：**设备**页添加设备（6 位配对码、二维码、配对链接）、改名、改权限、吊销；**定时任务**页看下次和上次运行，立即运行一次；**记忆**页按岗位改决策者笔记和岗位记忆摘要，删更正，抹掉、关掉对话的记忆，清空；**路由规则**页试一试、采纳或忽略规则草案、编辑整套规则（条件、交给谁、顺序、语义匹配、兜底）。
 - **系统通知**（F-16）：App 不在前台（手机切到别的 App、桌面窗口没有焦点）时，主机发来的通知弹成系统通知，同一件事的新通知替换旧的，在别处处理过了就撤掉；点通知去那个对话，没有对话的去待办。通知哪些事、带不带预览、静音、按岗位关，在设置的“通知”页改，存在主机上（和控制台“设备与通知”页是同一份设置）。连上主机后才向系统要通知权限。手机锁屏、App 被系统关掉以后要靠下面的锁屏推送。
 - **桌面托盘**（F-17，macOS、Windows、Linux）：关窗口只是藏到托盘，连接不断，照样弹通知；从托盘菜单“退出”才真的退出。托盘提示“N 件待办”，macOS、Linux 图标旁边再显示数字。托盘菜单里勾“开机启动”：Linux、Windows 开机后只在托盘里，不弹窗口；macOS 要 13 以上，在“系统设置 > 通用 > 登录项”里也能关。点托盘图标、点通知、再打开一次 App 都把开着的那个窗口叫出来，不另起一个。Linux 的托盘要桌面支持 AppIndicator（GNOME 要装 AppIndicator 扩展）。
+- **本机模式**（G-4，macOS、Windows、Linux，还不能用）：第一次打开选“在这台电脑上用”，App 拉起随包带的内核 `ip desktop` 当子进程，自己连上，不用配对；内核意外退出时自动重启一次，再退出就显示原因、“重启”和“打开日志”；托盘“退出”等内核停好才退，App 崩了内核也会跟着退。约定见 [`desktop.md`](../../docs/ip/desktop.md) 4.1。现在的安装包不带内核，所以看不到这个入口；填模型 key 和导入 I.P. 包在引导页（G-5）。
 - **扫码配对**（F-19，Android、iOS、macOS）：“连接主机”页点“扫配对二维码”，扫控制台或 App“设备”页上的码，扫到后和手填一样先确认主机再配对。相机画面在本机解码（纯 Dart 的 zxing2），不用谷歌的 ML Kit。第一次扫时系统会要相机权限。
 - **锁屏推送**（F-21，Android 和 iPhone）：App 被系统关掉、手机锁屏以后也能收到通知。连上主机、有了通知权限后，App 向推送中转（`rust/crates/ip-relay`）登记系统的推送令牌（Android 是 FCM，iPhone 是 APNs）和这台手机自己的 Web Push 公钥，再把中转给的地址告诉主机；主机照旧发加密的 Web Push，中转原样转给 FCM 或 APNs，手机用自己的私钥解开，中转看不到内容。Android 由原生代码（`android/app/src/main/kotlin/…/IpPush.kt`）解密、弹通知，“已在别处处理”直接撤掉原来那条。iPhone 由通知扩展（`ios/NotificationService/`）解密、改写苹果送来的通知，解不开时显示“有一条新通知”；App 在后台还连着时自己弹过的同一件事，推送到了只替换、不再响铃；“已在别处处理”撤掉原来那条，换成一条不响铃、不亮屏的（iOS 不让通知扩展什么都不显示）。设置里“这台设备的通知”里有“锁屏推送”开关，关掉会删掉主机上的订阅和手机上的密钥。Android 要谷歌 Play 服务；构建时没给推送参数、iPhone 版没用开发者账号签名（见下）就没有这个功能。
 - 断线自动重连（500 毫秒起翻倍，最多 8 秒），带上次的事件序号让主机补发断开期间的事件；补不上就整个重新拉。App 从后台回到前台时马上重连。主机吊销了这台设备（401）时不再重连，提示重新配对。
@@ -81,7 +82,7 @@ cd ../apps/flutter && dart run tool/gen_protocol.dart
 - 主机要配 `auth_token_env`（设备配对要它），在主机上运行 `ip device pair --config ip.yaml --name <设备名>`，或者在控制台“设备”页点“添加设备”，拿到 6 位配对码（2 分钟内有效，只能用一次）。
 - App 用 `POST /pair` 换这台设备专属的令牌（m2-spec D-30），之后 `/ws` 用 `Authorization: Bearer` 带令牌，不放进地址。原生 App 不带 `Origin`，主机按非浏览器客户端处理，主机那边不用改配置。
 - 新配对的设备是“日常”权限（m2-spec D-31），消息和审批按设备名署名。
-- 令牌存在哪：iOS、macOS 钥匙串（macOS 用普通的登录钥匙串，不用“钥匙串共享”，没签名也能用），Android 用 Keystore 加密，Windows 凭据管理，Linux 走 Secret Service（GNOME 钥匙串、KWallet 等，要装 `libsecret-1-0`）。
+- 令牌存在哪：iOS、macOS 钥匙串（macOS 用普通的登录钥匙串，不用“钥匙串共享”，没签名也能用；macOS 版 0.8.2 以后不再开 App Sandbox，钥匙串里的东西不受影响，见 [`desktop.md`](../../docs/ip/desktop.md) 4.4），Android 用 Keystore 加密，Windows 凭据管理，Linux 走 Secret Service（GNOME 钥匙串、KWallet 等，要装 `libsecret-1-0`）。
 
 ## 代码结构
 
@@ -97,6 +98,7 @@ cd ../apps/flutter && dart run tool/gen_protocol.dart
 | `lib/src/notifications.dart` | 系统通知：弹、按标签撤、点开回调（F-16） |
 | `lib/src/push/lock_push.dart` | 锁屏推送（F-21）：向推送中转登记、`subscribe_push`、令牌变了换地址、开关；原生那一半：Android 在 `android/app/src/main/kotlin/dev/intelligent_position/ip_app/`（`IpPush.kt` 收 FCM、存密钥、弹通知，`WebPushCrypto.kt` 解密）；iPhone 在 `ios/`（`Runner/IpPush.swift` 要 APNs 令牌、方法通道、点通知，`Shared/` 是 App 和通知扩展共用的解密、钥匙串、通知改写，`NotificationService/` 是通知扩展） |
 | `lib/src/desktop/` | 桌面的托盘和窗口（`shell.dart`）、开机启动（`autostart.dart`）（F-17）；只开一个、`--hidden` 在 `linux/runner/`、`windows/runner/` 里，macOS 的开机启动在 `macos/Runner/MainFlutterWindow.swift` |
+| `lib/src/desktop/kernel.dart` | “本机”模式的内核子进程（G-4）：找程序和数据目录、握手、看护、退出；界面在 `lib/src/ui/local_page.dart` |
 | `lib/src/l10n/` | 界面语言（F-26）：`l10n.dart` 的 `tr()` 把中文原文换成现在的语言，`en.dart` 是英文对照表 |
 | `lib/src/app_state.dart` | App 的状态：连接、员工、对话、审批、任务、哪些员工正在处理或上一轮失败 |
 | `lib/src/local_task_progress.dart` | 本地任务进度池：没连主机时（演示、测试）派发、例行、完成和解除阻塞，`app_state.dart` 只留门面 |
@@ -109,6 +111,7 @@ cd ../apps/flutter && dart run tool/gen_protocol.dart
 | `lib/src/protocol/wire.dart` | 从 Rust 生成的协议类型（F-20），`tool/gen_protocol.dart` 生成，不要手改 |
 | `tool/gen_protocol.dart` | 从 ts-rs 导出的 `rust/web/src/types/*.ts` 生成 `wire.dart`；`--check` 只查是不是最新的 |
 | `tool/check_licenses.dart` | 依赖许可检查 |
+| `tool/fake_kernel.dart` | 假内核：照 `desktop.md` 4.1 冒充 `ip desktop`，给本机模式的测试用，不进安装包 |
 
 ## 开发
 
@@ -125,6 +128,18 @@ Linux 上编译要 `libgtk-3-dev`、`libsecret-1-dev`、`libayatana-appindicator
 本地改了用到的图标后，发布版里图标显示成方框或乱码时，是图标字体的裁剪结果被缓存了：`flutter clean` 后再编（CI 每次从头编，不受影响）。
 
 Android 模拟器里连电脑上的主机用 `http://10.0.2.2:7878`（会让你勾“我信任这个网络”）；真手机建议走 HTTPS 或 Tailscale，见 [`docs/ip/deploy-docker.md`](../../docs/ip/deploy-docker.md)。
+
+## 本机模式怎么试（G-4）
+
+真的 `ip desktop` 还没做（G-3），先用假内核，它只有一位员工、回复是固定文字、不调模型：
+
+```sh
+dart compile exe tool/fake_kernel.dart -o /tmp/openip-kernel
+OPENIP_KERNEL=/tmp/openip-kernel flutter run -d linux
+OPENIP_KERNEL=/tmp/openip-kernel flutter test integration_test/local_mode_test.dart -d linux
+```
+
+`OPENIP_KERNEL` 只有调试版认。发布版只认安装目录里的内核。CI 的 `flutter-desktop` 工作流在 Linux、macOS、Windows 上各跑一遍这个测试，并核对没有残留进程。
 
 ## 界面语言
 

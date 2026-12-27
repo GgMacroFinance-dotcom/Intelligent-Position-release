@@ -652,7 +652,7 @@ class _EmptyChatArea extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final s = Shell.of(context);
-    final host = state.host?.address.origin.host ?? '';
+    final host = state.hostLabel;
     final disconnected = !state.connected;
 
     final IconData icon;
@@ -1192,7 +1192,7 @@ class SidebarConnectionFoot extends StatelessWidget {
       ConnStatus.connecting => (tr('连接中'), s.warning),
       ConnStatus.closed => (tr('未连接'), s.danger),
     };
-    final host = state.host?.address.origin.host ?? '';
+    final host = state.hostLabel;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
       child: ClipRSuperellipse(

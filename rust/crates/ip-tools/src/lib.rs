@@ -2,19 +2,27 @@
 //!
 //! 每个数字员工有一个自己的工作目录（workspace）。`shell` 在 bubblewrap 沙箱里执行：
 //! 系统目录只读、工作目录可写、默认断网、环境变量全部清空（API key 永远不会进到工具进程里）。
-//! 文件工具在本进程里执行，从工作目录的文件描述符出发打开文件，边界检查和打开是同一步（见 `safe_fs`），
+//! 文件工具在本进程里执行，从打开着的工作目录出发打开文件，边界检查和打开是同一步（见 `safe_fs`），
 //! 拒绝绝对路径、`..` 和指向外部的符号链接，也不怕检查之后路径被换掉。
 //!
 //! 设计参考 codex 的 linux-sandbox（Apache-2.0），没有复制代码。
 
+#[cfg(test)]
+mod file_tests;
 mod fs;
 mod jail;
 mod paths;
+#[cfg(windows)]
+mod powershell;
+mod process_tree;
 mod safe_fs;
 mod sandbox;
 mod shell;
-#[cfg(test)]
+// shell、沙箱和符号链接的测试都要 Unix；两边都跑的文件工具测试在 `file_tests`，Windows 的在 `safe_fs/windows_tests.rs`。
+#[cfg(all(test, unix))]
 mod tests;
+#[cfg(all(test, windows))]
+mod windows_shell_tests;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -26,6 +34,15 @@ use serde_json::json;
 pub use jail::EngineJail;
 pub use paths::PathError;
 pub use sandbox::{CommandLimits, Sandbox, SandboxError};
+
+/// 打开工作目录里的一个文件来读，和 `read_file` 走同一条路：`rel` 只能是相对路径，不会跟着链接跑到外面。
+/// 给 harness 自己读员工写的文件用（报告），别的 crate 不用再写一遍 Windows 的边界检查。
+/// 同步系统调用，和 `std::fs::File::open` 一样会阻塞。
+#[cfg(windows)]
+pub fn open_for_read(workspace: &Path, rel: &str) -> Result<std::fs::File, String> {
+    let rel = paths::relative(rel).map_err(|e| e.to_string())?;
+    fs::open_for_read(workspace, &rel)
+}
 
 /// 单次工具调用的资源上限。
 #[derive(Clone, Debug)]
@@ -78,6 +95,8 @@ pub struct Toolbox {
     limits: Limits,
     /// 文件工具能不能用 `openat2`。只有测试会关掉它，验证逐级打开那条路。
     openat2: bool,
+    /// 允许在没有隔离的 Windows 上执行 shell，见 [`Toolbox::allow_unisolated_shell`]。
+    unisolated_shell: bool,
 }
 
 impl Toolbox {
@@ -95,14 +114,27 @@ impl Toolbox {
             sandbox,
             limits,
             openat2: true,
+            unisolated_shell: false,
         })
     }
 
     /// 测试用：文件工具不用 `openat2`，改为逐级 `O_NOFOLLOW` 打开。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn without_openat2(mut self) -> Self {
         self.openat2 = false;
         self
+    }
+
+    /// Windows 上允许 `shell` 执行命令。Windows 第一版没有隔离，命令以用户自己的身份跑，能读写他的全部文件，
+    /// 所以默认不开：**只有保证每条命令都先问过人的调用方才能开**（docs/ip/desktop.md 6.2，C3 做）。别的系统上没有作用。
+    #[must_use]
+    pub fn allow_unisolated_shell(mut self) -> Self {
+        self.unisolated_shell = true;
+        self
+    }
+
+    pub(crate) fn shell_enabled(&self) -> bool {
+        cfg!(unix) || self.unisolated_shell
     }
 
     pub fn workspace(&self) -> &Path {
@@ -115,6 +147,15 @@ impl Toolbox {
 
     /// 发给模型的工具定义。
     pub fn specs(&self) -> Vec<ToolSpec> {
+        let mut specs = self.all_specs();
+        // 执行不了就不告诉模型有它。
+        if !self.shell_enabled() {
+            specs.retain(|s| s.name != "shell");
+        }
+        specs
+    }
+
+    fn all_specs(&self) -> Vec<ToolSpec> {
         vec![
             ToolSpec {
                 name: "shell".into(),
@@ -181,6 +222,13 @@ impl Toolbox {
 
     /// `shell` 的说明。有资源上限时写进去，命令被上限挡住（fork 失败、写文件被 SIGXFSZ 终止、
     /// /tmp 写满）时模型知道是怎么回事，改用更省的办法。
+    #[cfg(windows)]
+    fn shell_description(&self) -> String {
+        crate::powershell::DESCRIPTION.into()
+    }
+
+    /// 同上，Unix 的写法。
+    #[cfg(unix)]
     fn shell_description(&self) -> String {
         let mut d =
             String::from("在工作目录里用 /bin/sh 执行一条命令，返回合并后的 stdout/stderr 和退出码。没有网络。");

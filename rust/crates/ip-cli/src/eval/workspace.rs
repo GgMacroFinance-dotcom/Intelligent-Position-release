@@ -88,12 +88,13 @@ pub fn changed(seed: &Path, workspace: &Path, files: &[String]) -> Vec<String> {
 /// 在工作目录里用 `sh -c` 跑验证命令，返回是否退出码为 0 和输出的最后几行。
 /// 在评测主机上直接跑，不经员工的沙箱：命令是评测集写死的，只跑示例项目自带的测试。
 pub fn verify(workspace: &Path, command: &str) -> (bool, String) {
-    match Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .current_dir(workspace)
-        .output()
-    {
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c").arg(command).current_dir(workspace);
+    // Windows 上 Python 往管道里写默认用系统代码页，打不出中文。
+    if cfg!(windows) {
+        cmd.env("PYTHONUTF8", "1");
+    }
+    match cmd.output() {
         Ok(out) => {
             let text = format!(
                 "{}{}",

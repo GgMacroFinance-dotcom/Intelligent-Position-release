@@ -51,7 +51,45 @@ const MAX_OUTPUT: usize = 64 * 1024;
 /// stdio 子进程默认从 harness 带过去的环境变量：找可执行文件、写缓存、编码和时区要用，都不是密钥。
 /// 其余变量一律不带，要用的在配置里写 `env_inherit` 或 `env_from`。
 pub const BASE_ENV: &[&str] = &[
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ",
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TERM",
+    "TMPDIR",
+    "TZ",
+    // Windows 上少了这些，很多程序起不来（Node.js 要 SYSTEMROOT）或找不到缓存目录。名字和官方 MCP SDK 默认带的一样，
+    // 另加找可执行文件要用的 PATHEXT、COMSPEC 和临时目录 TMP。
+    #[cfg(windows)]
+    "SYSTEMROOT",
+    #[cfg(windows)]
+    "SYSTEMDRIVE",
+    #[cfg(windows)]
+    "COMSPEC",
+    #[cfg(windows)]
+    "PATHEXT",
+    #[cfg(windows)]
+    "TEMP",
+    #[cfg(windows)]
+    "TMP",
+    #[cfg(windows)]
+    "USERNAME",
+    #[cfg(windows)]
+    "USERPROFILE",
+    #[cfg(windows)]
+    "HOMEDRIVE",
+    #[cfg(windows)]
+    "HOMEPATH",
+    #[cfg(windows)]
+    "APPDATA",
+    #[cfg(windows)]
+    "LOCALAPPDATA",
+    #[cfg(windows)]
+    "PROCESSOR_ARCHITECTURE",
 ];
 
 /// `ip.yaml` 里 `mcp_servers` 的一项。`command`（stdio 子进程）和 `url`（远程服务器）二选一。

@@ -3440,7 +3440,7 @@ class _Footer extends StatelessWidget {
       ConnStatus.connecting => (tr('正在连接'), const Color(0xFFFEBC2E)),
       ConnStatus.closed => (tr('断开了'), const Color(0xFFFF5F57)),
     };
-    final host = state.host?.address.origin.host ?? '';
+    final host = state.hostLabel;
     const ink = Color(0xFF14171F);
     // 多节点（#229）：连着总控、有别的节点时，胶囊写正在看哪个节点和它的状态，点它换节点；单台主机照旧。
     final nodes = state.hasNodes && state.status == ConnStatus.open && state.rejected == null;

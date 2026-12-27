@@ -19,7 +19,6 @@ ip-router.workspace = true
 ip-runtime.workspace = true
 ip-store.workspace = true
 ip-tools.workspace = true
-nix.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true
@@ -42,6 +41,9 @@ sha2 = "0.11"
 lopdf = { version = "0.42", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
+
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
 
 [dev-dependencies]
 ip-store = { workspace = true, features = ["testing"] }

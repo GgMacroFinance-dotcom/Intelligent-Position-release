@@ -71,8 +71,11 @@ async fn fixture(turns: Vec<ScriptedTurn>, config: RuntimeConfig) -> Fixture {
 
 impl Fixture {
     fn spawn(&self, id: &str, with_tools: bool) {
-        let toolbox =
-            with_tools.then(|| Toolbox::new(self.workspace.path(), Sandbox::None, Limits::default()).unwrap());
+        let toolbox = with_tools.then(|| {
+            Toolbox::new(self.workspace.path(), Sandbox::None, Limits::default())
+                .unwrap()
+                .allow_unisolated_shell()
+        });
         self.runtime
             .spawn_agent(AgentSetup {
                 agent: agent(id),
@@ -205,7 +208,8 @@ async fn tool_calls_are_executed_and_fed_back() {
     let call = ToolCall {
         id: "c1".into(),
         name: "shell".into(),
-        arguments: r#"{"command":"echo 数据已下载 > data.txt && cat data.txt"}"#.into(),
+        // `;` 在 sh 和 PowerShell 里都行，Windows PowerShell 5.1 没有 `&&`。
+        arguments: r#"{"command":"echo 数据已下载 > data.txt; cat data.txt"}"#.into(),
     };
     let f = fixture(
         vec![
@@ -255,7 +259,7 @@ async fn tool_calls_are_executed_and_fed_back() {
         panic!("{second:?}")
     };
     assert_eq!(tool_call_id, "c1");
-    assert!(content.starts_with("数据已下载\n"), "{content}");
+    assert!(content.replace("\r\n", "\n").starts_with("数据已下载\n"), "{content}");
 }
 
 #[tokio::test]

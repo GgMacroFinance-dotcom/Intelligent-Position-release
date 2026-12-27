@@ -1,6 +1,6 @@
 # 桌面版（OpenIP 个人版）：下载即用的桌面软件
 
-> 2026-12-26 写，桌面版第 0 步（C0）的规格，backlog G 组。做到哪一步见 [backlog](backlog.md) 的 G 组。
+> 2026-12-26 写，桌面版第 0 步（C0）的规格，backlog G 组。写规格时代码一行没写，做到哪一步见 [backlog](backlog.md) 的 G 组；C6 见 6.1。
 > 现状按 release 仓库 `main` 5e6d73a、TCMS 仓库 `main` 747a4d8 的代码核对。Windows、macOS 上的行为没有实测，是读代码和配置得出的，第 9 节列了要先试的。
 > 每条决定标了来源：**已定** 是维护者定的；**建议** 是方案或这份规格提的，维护者还没逐条确认，合并前可以改。
 
@@ -86,7 +86,7 @@
 
 ### 4.1 App 和内核怎么接
 
-命令：`ip desktop --home <数据目录>`。
+命令：`ip desktop --home <数据目录>`。内核程序叫 `ip`（Windows 上 `ip.exe`），Windows、Linux 上和 App 的可执行文件放同一个目录，macOS 上在 `.app/Contents/Helpers/`。App 找不到它时没有“本机”模式，只能连已有主机。
 
 1. App 起子进程，模型 key 经环境变量交给它，不写命令行参数、不落盘。
 2. 内核绑定 `127.0.0.1:0`，生成 32 字节随机令牌，就绪后往标准输出写**一行** JSON，之后标准输出不再写别的：
@@ -97,7 +97,7 @@
 
    日志只写标准错误和 `logs/`，令牌不进日志。
 3. App 核对 `version` 和 `protocol`（4.2），再带令牌连 `/ws`。桌面模式必须有令牌：现在 `ip serve` 只听本机时可以不要令牌，`ip desktop` 不沿用这一条，因为同一台电脑上别的程序也连得到这个端口。
-4. 起不来时，标准输出写一行 `{"error":"<代码>","message":"<给人看的话>"}` 并以非零退出。代码至少分：数据目录被占用、数据库打不开、数据库版本比程序新、配置不对、缺模型 key。
+4. 起不来时，标准输出写一行 `{"error":"<代码>","message":"<给人看的话>"}` 并以非零退出。代码至少有：`home_locked`（数据目录被占用）、`db_open_failed`（数据库打不开）、`db_newer`（数据库版本比程序新）、`config_invalid`（配置不对）、`model_key_missing`（缺模型 key）。App 照原样显示 `message`；这样起不来的不自动重启。60 秒没就绪也算失败。
 5. **退出**：App 关掉内核的标准输入，内核读到 EOF 就正常停（等正在做的一轮，最多 60 秒，和 `ip local` 一致）。App 崩溃时管道也会断，内核同样会退，不留孤儿进程。用标准输入而不用信号，是因为 Windows 没有 SIGTERM，现在的 `shutdown_signal` 在 Windows 上只认 Ctrl-C。
 6. **看护**：内核意外退出时 App 自动重启一次；1 分钟内再退出就停下，显示原因、“重启”和“打开日志”。
 7. **只开一份**：内核在数据目录拿一把文件锁，拿不到就报“数据目录被占用”。
@@ -111,13 +111,13 @@ App 和内核在同一个安装包里，版本必须一致。现在两边的版�
 
 | 系统 | 位置 |
 | --- | --- |
-| Windows | `%APPDATA%\OpenIP` |
+| Windows | `%LOCALAPPDATA%\OpenIP` |
 | macOS | `~/Library/Application Support/OpenIP` |
 | Linux | `$XDG_DATA_HOME/openip`，没设时 `~/.local/share/openip` |
 
 目录里是 `ip.yaml`、`ip.db`、`tcms.db`、`context/`（上下文仓库）、`data/`（员工工作目录）、`logs/`、`backups/`。Unix 上目录权限 0700；Windows 上靠用户目录自带的 ACL。
 
-`%APPDATA%` 在域账号下会漫游，数据库和工作目录不该跟着漫游。建议改用 `%LOCALAPPDATA%\OpenIP`，C3 动手前定。
+目录由 App 定，经 `--home` 告诉内核。Windows 上不用方案里写的 `%APPDATA%`：它在域账号下会漫游，数据库和工作目录不该跟着漫游（C4 按建议先用 `%LOCALAPPDATA%`，C8 发版前还能改）。
 
 升级：内核启动时自己做迁移，迁移前把两个 SQLite 文件拷到 `backups/<版本>/`（用 SQLite 的备份接口，不直接拷正在写的文件），留最近 3 份。数据库版本比程序新时拒绝启动。
 
@@ -137,7 +137,10 @@ App 和内核在同一个安装包里，版本必须一致。现在两边的版�
 
 维护者 2026-12-27 选 A。风险最大的是员工跑的命令，A 对它的隔离比 B 强，又不用像 C 那样给 Mac 单独维护一套。以后要上 Mac App Store 时再看 B。
 
-还没实测，C4 第一个 PR 先在真 Mac 或 GitHub 的 Mac 上验证。
+C4 第一个 PR 去掉了 App Sandbox，并在 GitHub 的 Mac 上测了（工作流 `flutter-macos`，2026-12-27）：
+
+- **隔离有效。** 从 App 进程里拉起内核自己的沙箱测试（`ip-tools` 的 `seatbelt_confines_shell`，用真的 Seatbelt 规则）：读不到别的员工的文件，写不出工作目录，不能联网，不能用 `open` 拉起别的程序。对照：给 App 加回 App Sandbox，同样从 App 里调 `sandbox-exec` 就失败，和上面第 3 条说的一致。测的是调试版 App 进程，真的内核（C3）还没接上。
+- **老用户的设置。** 主机列表、令牌、界面语言和皮肤都在登录钥匙串里，不在容器里；在容器里的只有窗口位置，第一次打开时搬过来（`SandboxMigration.swift`），旧容器不删。用 Developer ID 签名并公证的测试包从已发布的 0.8.2 原地升级（`app-release` 工作流的 `macos-upgrade`，主机是假的）：新版带着旧令牌自己连上了原来的主机，窗口的位置和大小没变。只在 GitHub 的 Mac 上跑过，真人的 Mac 上系统会不会为读旧容器弹授权框没看过，C9 验收时看。
 
 ## 5. `.ipctx`：导出和导入
 
@@ -221,10 +224,14 @@ App 和内核在同一个安装包里，版本必须一致。现在两边的版�
 
 两处最要小心，都在敏感路径里：
 
-- **文件工具的边界**（`safe_fs.rs`）。它靠 `openat` 从工作目录的文件描述符逐级往下开，防止符号链接把员工带出工作目录。这是文件工具唯一的防线，Windows 没有直接对应的接口。Windows 分支要用句柄逐级打开并拒绝重解析点（符号链接、junction），还要挡住盘符、UNC 路径、`CON` 这类设备名和 `文件:流` 写法。不能退回到“先检查路径再打开”。
-- **结束整棵进程树**。Unix 用进程组，Windows 用 Job Object，内核退出时一起结束。
+- **文件工具的边界**（`safe_fs.rs`）。它靠 `openat` 从工作目录的文件描述符逐级往下开，防止符号链接把员工带出工作目录。这是文件工具唯一的防线，Win32 没有对应的接口。Windows 分支改用 NT 的 `NtCreateFile`，从工作目录的句柄一次打开一个名字，拒绝重解析点（符号链接、junction，指向里面的也不跟），还要挡住盘符、UNC 路径、`CON` 这类设备名和 `文件:流` 写法。不能退回到“先检查路径再打开”。做法已在 GitHub 的 `windows-latest` 上用攻击测试验证（`safe_fs/windows_tests.rs`，包括目录在打开之后被原地改成 junction），没在 Windows 10/11 的真电脑上跑过。
+- **结束整棵进程树**。Unix 用进程组，Windows 用 Job Object，内核退出时一起结束。子进程先挂起着起，放进 job 再让它跑，不会有漏在外面的。
 
-shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershell.exe -NoProfile -NonInteractive`），不要求装 PowerShell 7。工具说明按平台写，让模型知道该写哪种命令。各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有，C6 要用几个常用岗位实际跑一遍。
+shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershell.exe -NoProfile -NonInteractive`），不要求装 PowerShell 7。工具说明按平台写，让模型知道该写哪种命令。输出和 `>` 写出的文件都改成 UTF-8（5.1 默认是系统代码页和 UTF-16）；环境变量清空，只带一份系统变量的名单。
+
+**shell 在 Windows 上默认不执行，也不告诉模型有它**，要调用方用 `Toolbox::allow_unisolated_shell` 显式打开。C3 做好 6.2 的硬规则以后才打开，在那之前只有测试里开。
+
+各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有，C6 要用几个常用岗位实际跑一遍。
 
 ### 6.2 什么时候先问人
 
@@ -317,6 +324,13 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 
 ### 8.2 TCMS（C2，在 TCMS 仓库）
 
+已实现（2026-12-27，[TCMS #86](https://github.com/GgMacroFinance-dotcom/Team-context-management-system/pull/86)，只在 Linux 上测过），细节以 TCMS 的 `docs/architecture.md` 5.1 和 `docs/spec.md` 6.6 为准。C3 接的时候：
+
+- 引用 `crates/tcms-embed`，用 `rusqlite` 0.41，和内核同一个版本，以后要两边一起升。
+- 内核的 `rust-version` 提到 1.89，`rmcp` 从 3.9.0 升到 3.11 以上。
+- 审核页还没有进程内的入口，要在 C3 里加。
+- 员工只给 `Tcms::agent`；`Tcms::reviewer` 只在人点了批准以后用，这一条由内核守。
+
 先改 TCMS 的 `docs/architecture.md` 和 `docs/spec.md`，再写代码。PostgreSQL 特有的几样要有替代：
 
 | 现在 | SQLite 上 |
@@ -360,8 +374,8 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 **先试、再铺开的**，每项都可能改设计，放在所属步骤的第一个 PR：
 
 1. macOS 去掉 App Sandbox 后，员工命令的隔离真的起作用，老用户的设置迁得过来（C4）。
-2. Windows 上按句柄逐级打开文件的做法成立（C6）。
-3. 内核和 TCMS 能链接成一个可执行文件，体积多少（C2 末）。
+2. Windows 上按句柄逐级打开文件的做法成立（C6）。2026-12-27 在 GitHub 的 `windows-latest` 上验证成立，见 6.1。
+3. 内核和 TCMS 能链接成一个可执行文件，体积多少（C2 末）。2026-12-27 在 Linux x86_64 上试过，能：`ip` 从 29.5 MB 变成 37.3 MB，gzip 以后从 12.5 MB 变成 15.6 MB。
 
 ## 10. 打包和更新
 
@@ -373,7 +387,7 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 
 - 内核和 App 放在同一个安装目录或 `.app` 包里，不从网上另外下载。
 - 升级和卸载前先让内核退出，否则 Windows 上文件被占用。卸载默认保留数据目录，并告诉用户在哪。
-- 安装包目标 100 MB 以内。现在 App 的安装包 Windows 约 12 MB、macOS 约 25 MB，内核加 TCMS 的体积没量过。
+- 安装包目标 100 MB 以内。现在 App 的安装包 Windows 约 12 MB、macOS 约 25 MB，内核加 TCMS 在 Linux 上约 37 MB（gzip 以后约 16 MB），Windows、macOS 上没量过。
 - 第一版只在“设置 → 关于”里查 GitHub Releases，有新版时给链接。
 
 ## 11. 安全要点
@@ -392,7 +406,7 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 | “工具”页的细节 | 按 7.3 | C10 前 |
 | 其余建议 | 见 2.2 | 审这份规格时 |
 | 我们自己做的 I.P. 包在哪下载 | 放本仓库的 GitHub Releases，和安装包分开发；具体做哪些岗位不在这份规格里定 | C7 前 |
-| Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | `%LOCALAPPDATA%` | C3 前 |
+| Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | C4 先按 `%LOCALAPPDATA%` 做了 | C8 前 |
 | 审核页怎么放 | 内核挂现有的网页 | C3 前 |
 | macOS、Linux 的“高危”默认清单 | C3 里提一份 | C3 |
 | 买 Windows 代码签名证书 | 买，否则普通用户会被 SmartScreen 拦住 | C8 前 |

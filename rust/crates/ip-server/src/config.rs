@@ -53,6 +53,10 @@ pub struct Config {
     pub utc_offset: Option<String>,
     #[serde(default)]
     pub sandbox: SandboxConfig,
+    /// 只给 `ip eval` 用：Windows 上没有隔离也执行 shell（`Toolbox::allow_unisolated_shell`）。
+    /// 故意不能写在配置文件里：在“每条命令先问人”做好之前（docs/ip/desktop.md 6.2，C3），`ip serve` 不该有办法打开它。
+    #[serde(skip)]
+    pub unisolated_shell: bool,
     #[serde(default)]
     pub max_steps: Option<u32>,
     /// 上下文超过这么多字时压缩较早的对话；0 表示不压缩。
@@ -1052,6 +1056,14 @@ agents:
     }
 
     /// 高危操作先问人（D-67）：岗位要存在，规则要写对，时限不能是 0。
+    /// Windows 上不隔离就执行 shell 的开关只给 `ip eval`，配置文件里写了要报错。
+    #[test]
+    fn unisolated_shell_cannot_be_set_in_the_file() {
+        assert!(!config("").unwrap().unisolated_shell);
+        let e = config("unisolated_shell: true").unwrap_err();
+        assert!(e.contains("unisolated_shell"), "{e}");
+    }
+
     #[test]
     fn action_approvals_are_checked() {
         let ok = config("action_approvals: { timeout_secs: 600, roles: { ops: [\"shell(git push*)\", \"Bash\"] } }")

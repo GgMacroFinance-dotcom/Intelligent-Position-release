@@ -66,7 +66,9 @@ async fn fixture(turns: Vec<ScriptedTurn>, config: RuntimeConfig) -> Fixture {
         runtime: Runtime::new(store, models, config),
         workspace: tempfile::tempdir().unwrap(),
     };
-    let toolbox = Toolbox::new(f.workspace.path(), Sandbox::None, Limits::default()).unwrap();
+    let toolbox = Toolbox::new(f.workspace.path(), Sandbox::None, Limits::default())
+        .unwrap()
+        .allow_unisolated_shell();
     f.runtime.add_role(role());
     f.runtime
         .spawn_agent(AgentSetup {

@@ -1,0 +1,62 @@
+# 手动跑：在 GitHub 的 Windows 机器上用真模型跑几个岗位的冒烟评测（docs/ip/desktop.md 6.1，C6）。
+# 会花模型费用，要仓库的 Actions secret `GLM_API_KEY`。员工的 PowerShell 命令不隔离、不问人就执行，
+# 只在这种用完就扔的机器上这么跑。
+name: windows-roles
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  roles:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [ops-smoke, doc-smoke, data-smoke]
+    env:
+      IP_DATABASE_URL: postgres://ip:ip@127.0.0.1:5432/ip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Start PostgreSQL
+        # 和 rust.yml 的 windows 任务一样，用镜像里自带的。
+        shell: pwsh
+        env:
+          PGPASSWORD: root
+        run: |
+          $service = Get-Service "postgresql*"
+          Set-Service $service.Name -StartupType Manual
+          Start-Service $service.Name
+          & "$env:PGBIN\psql" -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE ip LOGIN SUPERUSER PASSWORD 'ip'" -c "CREATE DATABASE ip OWNER ip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build
+        working-directory: rust
+        run: cargo build -p ip-cli --locked
+      - name: Eval
+        id: eval
+        working-directory: rust
+        shell: bash
+        env:
+          # 密钥只给这一步。员工的命令只带一份系统变量的名单，看不到它。
+          GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
+        run: |
+          [ -n "$GLM_API_KEY" ] || { echo "::error::仓库的 Actions secrets 里没有 GLM_API_KEY"; exit 1; }
+          sed 's/^  mode: bubblewrap .*/  mode: none/' ip.example.yaml > ip.windows.yaml
+          grep -q '^  mode: none$' ip.windows.yaml
+          ./target/debug/ip eval --config ip.windows.yaml --set evals/${{ matrix.set }}.yaml --unisolated-shell --out "$RUNNER_TEMP/result.json"
+      - name: Show tool calls
+        # 看员工在 Windows 上写了哪些命令、哪些没跑成。
+        if: always() && steps.eval.outcome != 'skipped'
+        shell: bash
+        env:
+          PGCLIENTENCODING: UTF8
+        run: |
+          cat "$RUNNER_TEMP/result.json" || true
+          "$PGBIN/psql" "$IP_DATABASE_URL" -At -c "SELECT left(json::text, 1500) FROM ip.messages WHERE json::text LIKE '%tool_%' ORDER BY pos"

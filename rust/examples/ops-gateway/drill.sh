@@ -17,6 +17,7 @@ scenario() {
   args=
   for f in $faults; do args="$args --fault $f"; done
   # shellcheck disable=SC2086
+  rm -f "$work/gw.log"
   python3 "$here/fake_gateway.py" --port "$port" $args >"$work/gw.log" 2>&1 &
   gw=$!
   for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -82,6 +83,7 @@ expect() {
 
 start_gw() {
   # shellcheck disable=SC2068
+  rm -f "$work/gw.log"
   python3 "$here/fake_gateway.py" --port "$port" $@ >"$work/gw.log" 2>&1 &
   gw=$!
   for _ in 1 2 3 4 5 6 7 8 9 10; do
