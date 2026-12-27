@@ -18,7 +18,16 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        # Dart 的 HttpClient 没给长度时按分块发。
+        raw = b""
+        if self.headers.get("Transfer-Encoding") == "chunked":
+            while size := int(self.rfile.readline(), 16):
+                raw += self.rfile.read(size)
+                self.rfile.readline()
+            self.rfile.readline()
+        else:
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+        body = json.loads(raw)
         ok = self.path == "/pair" and body.get("code") == CODE
         device = {"id": "d1", "name": "upgrade-test", "scope": "daily", "paired_at_ms": 1, "last_seen_ms": 1, "online": True}
         data = json.dumps({"device": device, "token": TOKEN} if ok else {"error": "bad code"}).encode()
