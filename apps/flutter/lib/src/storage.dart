@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'host.dart';
@@ -14,6 +15,14 @@ abstract class SecretStore {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
   Future<void> delete(String key);
+}
+
+/// 安全存储用不了时给人看的话。Linux 上多半是没有 Secret Service，写明装什么；[what] 说这次受影响的是什么。
+String storageProblem(String what, Object error) {
+  final hint = defaultTargetPlatform == TargetPlatform.linux
+      ? tr('这台电脑上可能没有密钥环服务：装上 GNOME 钥匙串（gnome-keyring）或 KWallet，重新登录后再试。')
+      : '';
+  return '$what${hint.isEmpty ? '' : '\n$hint'}\n$error';
 }
 
 class SystemSecretStore implements SecretStore {
@@ -51,7 +60,7 @@ class MemorySecretStore implements SecretStore {
 }
 
 /// “本机”模式的模型 key：环境变量名 → 值，启动内核时经环境变量交给它（docs/ip/desktop.md 4.1），不写进配置文件。
-/// 填 key 的界面在引导页（C5）。
+/// 在引导页和“设置 → 通用”里填（lib/src/ui/model_form.dart）。
 class ModelKeyStore {
   ModelKeyStore(this._secrets);
 
@@ -59,13 +68,26 @@ class ModelKeyStore {
 
   static const _key = 'local.model_env';
 
+  /// 安全存储用不了、人选了“这次先用”时只放在内存里，关了 App 就没了；绝不改存明文。
+  Map<String, String>? _session;
+
   /// 没存过时为空；安全存储读不出来时抛错，不当成没填。
   Future<Map<String, String>> load() async {
+    if (_session case final env?) return env;
     final text = await _secrets.read(_key);
     return text == null ? {} : (jsonDecode(text) as Map).cast<String, String>();
   }
 
-  Future<void> save(Map<String, String> env) => _secrets.write(_key, jsonEncode(env));
+  /// 存好后再读回来核对一遍；存不进去时抛错。
+  Future<void> save(Map<String, String> env) async {
+    final text = jsonEncode(env);
+    await _secrets.write(_key, text);
+    if (await _secrets.read(_key) != text) throw StateError(tr('系统的安全存储写不进去'));
+    _session = null;
+  }
+
+  /// 只在这次用，不存。
+  void useOnce(Map<String, String> env) => _session = env;
 }
 
 /// 配对过的一台主机。令牌另外存，不在这里。

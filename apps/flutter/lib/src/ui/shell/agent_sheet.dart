@@ -18,6 +18,7 @@ import '../../protocol/models.dart';
 import '../../star_map.dart';
 import '../chat_page.dart' show ThreadList, ThreadView;
 import '../common.dart';
+import '../import_pack.dart' show NoStaffHint;
 import '../inbox_page.dart' show ApprovalCard, InboxPage;
 import '../roles_page.dart' show RolesPage;
 import '../tasks_page.dart' show TasksPage;
@@ -792,7 +793,13 @@ class ShellPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Shell.of(context);
+    final state = AppScope.of(context);
+    final noStaff = state.noStaff;
     final middle = switch (section) {
+      // 本机还没有员工：每一页都指到导入（desktop.md 7.1）。对话页自己带空状态和停用的输入框。
+      PanelSection.inbox when noStaff => NoStaffHint(detail: tr('有了员工以后，等你处理的事会显示在这里。')),
+      PanelSection.tasks when noStaff => NoStaffHint(detail: tr('有了员工以后，派给他们的任务会显示在这里。')),
+      PanelSection.roles when noStaff && state.allRoles.isEmpty => NoStaffHint(detail: tr('有了员工以后，每个岗位和它的花费会显示在这里。')),
       PanelSection.inbox => InboxPage(onOpenThread: onOpenThread),
       PanelSection.chat => _ChatSection(
         key: ValueKey('chat-section-$chatIntent'),

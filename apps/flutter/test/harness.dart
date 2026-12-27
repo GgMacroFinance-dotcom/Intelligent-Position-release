@@ -1,10 +1,12 @@
 // 界面测试用的整套 App：假主机、内存里的安全存储、假的配对。
 
+import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/main.dart';
 import 'package:ip_app/src/app_state.dart';
 import 'package:ip_app/src/desktop/kernel.dart';
+import 'package:ip_app/src/desktop/model_setup.dart';
 import 'package:ip_app/src/host.dart';
 import 'package:ip_app/src/notifications.dart';
 import 'package:ip_app/src/pairing.dart';
@@ -18,15 +20,27 @@ import 'package:ip_app/src/ui/shell/cosmos.dart';
 import 'fake_host.dart';
 
 class Harness {
-  Harness({QrScanner? scanner, LockPush? lockPush, KernelSupervisor? kernel}) {
+  Harness({
+    QrScanner? scanner,
+    LockPush? lockPush,
+    KernelSupervisor? kernel,
+    SecretStore? keyStore,
+    SecretStore? hostStore,
+  }) {
     installDefaults(host);
     state = AppState(
-      store: HostStore(secrets),
+      store: HostStore(hostStore ?? secrets),
       notifier: notifier,
       scanner: scanner,
       lockPush: lockPush,
       kernel: kernel,
-      prefs: secrets,
+      modelKeys: ModelKeyStore(keyStore ?? secrets),
+      modelTester: (setup) async {
+        tested.add(setup);
+        if (testFailure case final f?) throw f;
+      },
+      pickPack: () async => pickedPack,
+      prefs: hostStore ?? secrets,
       clientFactory: (h, token) => IpClient(wsUri: h.wsUri, token: token, connector: host.connect),
       pairer: (h, code) async {
         paired.add((h, code));
@@ -51,6 +65,15 @@ class Harness {
   final secrets = MemorySecretStore();
   final paired = <(HostAddress, String)>[];
   late final AppState state;
+
+  /// “试一下”试过哪些，要它失败时给 [testFailure]；选文件框选中的 I.P. 包。
+  final tested = <ModelSetup>[];
+  ModelTestFailure? testFailure;
+  XFile? pickedPack;
+
+  /// 已经选过模型：本机模式不走引导。
+  Future<void> saveModel() =>
+      ModelKeyStore(secrets).save(ModelSetup.parse(modelProviders.first, model: 'glm-5.4', key: 'sk-old').toEnv());
 
   Future<void> start(WidgetTester tester, {Size size = const Size(390, 844)}) async {
     // 宽窗口的天穹一直在流动，pumpAndSettle 会等不完；测试里停在一帧。
