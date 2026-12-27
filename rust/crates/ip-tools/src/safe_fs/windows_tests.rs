@@ -307,7 +307,14 @@ async fn survives_directory_swaps() {
     junction::create(&ws.join("lnk"), outside.path());
     race(&tb, outside.path(), move |stop| {
         for (from, to) in [("sub", "real"), ("lnk", "sub"), ("sub", "lnk"), ("real", "sub")] {
-            until_ok(stop, || std::fs::rename(ws.join(from), ws.join(to)));
+            until_ok(stop, || {
+                // `sub` 不在的那一刻，写文件的工具会新建一个同名的真目录，挡住改名。只有本线程会换上 junction，
+                // 所以这时的 `sub` 一定是真目录，可以删。
+                if to == "sub" {
+                    let _ = std::fs::remove_dir_all(ws.join(to));
+                }
+                std::fs::rename(ws.join(from), ws.join(to))
+            });
         }
     })
     .await;

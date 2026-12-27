@@ -21,12 +21,19 @@ pub enum PathError {
     Io(String, String),
 }
 
-/// 返回清理后的相对路径（去掉 `.`），空表示工作目录本身。拒绝绝对路径和 `..`。
+/// 返回清理后的相对路径（去掉 `.`），空表示工作目录本身。拒绝绝对路径和 `..`，Windows 上还拒绝不能用的文件名：
+/// 打开时会再查一遍，这里先查是为了整条路径都没问题才动手，不留下建了一半的目录。
 pub fn relative(raw: &str) -> Result<PathBuf, PathError> {
     let mut clean = PathBuf::new();
     for c in Path::new(raw).components() {
         match c {
-            Component::Normal(p) => clean.push(p),
+            Component::Normal(p) => {
+                #[cfg(windows)]
+                if let Some(why) = p.to_str().and_then(windows_name_problem) {
+                    return Err(PathError::Name(raw.into(), why));
+                }
+                clean.push(p);
+            }
             Component::CurDir => {}
             Component::ParentDir => return Err(PathError::ParentDir(raw.into())),
             Component::RootDir | Component::Prefix(_) => return Err(PathError::Absolute(raw.into())),
