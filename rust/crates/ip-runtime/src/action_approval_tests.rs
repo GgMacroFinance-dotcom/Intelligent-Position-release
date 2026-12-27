@@ -112,9 +112,10 @@ async fn next_card(rx: &mut broadcast::Receiver<RuntimeEvent>) -> Approval {
     }
 }
 
+/// 只用来防卡死，所以给得宽：Windows 上这一轮要冷启动 PowerShell，CI 机器上平时约 5 秒，慢的时候超过 10 秒。
 async fn until_turn_end(rx: &mut broadcast::Receiver<RuntimeEvent>) {
     loop {
-        let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        let e = tokio::time::timeout(Duration::from_secs(60), rx.recv())
             .await
             .expect("等这一轮结束超时")
             .unwrap();
