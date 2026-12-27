@@ -1,0 +1,133 @@
+name: flutter-macos
+
+# macOS 版 App 去掉 App Sandbox 之后的两件事（docs/ip/desktop.md 4.4，backlog G-4），只能在 Mac 上测：
+# 1. App 拉起的子进程还能用 sandbox-exec 把员工命令关起来（拿内核 ip-tools 自己的沙箱测试从 App 里跑一遍）；
+# 2. 老用户从开着沙箱的 0.8.2 升级，窗口位置和配对过的主机都还在。
+on:
+  pull_request:
+    paths:
+      - "apps/flutter/macos/**"
+      - "apps/flutter/tool/macos_upgrade/**"
+      - "rust/crates/ip-tools/src/sandbox.rs"
+      - ".github/workflows/flutter-macos.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/flutter/macos/**"
+      - "apps/flutter/tool/macos_upgrade/**"
+      - "rust/crates/ip-tools/src/sandbox.rs"
+      - ".github/workflows/flutter-macos.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: flutter-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 和 flutter.yml 的 FLUTTER_VERSION 一起改。
+  FLUTTER_VERSION: 3.47.9
+
+defaults:
+  run:
+    shell: bash
+    working-directory: apps/flutter
+
+jobs:
+  sandbox:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Build kernel sandbox test
+        working-directory: rust
+        run: |
+          bin="$(cargo test --locked -p ip-tools --lib --no-run --message-format=json |
+            python3 -c 'import json,sys; print(next(m["executable"] for m in map(json.loads, sys.stdin) if m.get("executable")))')"
+          echo "TEST_RUNNER_IP_SEATBELT_TEST=$bin" >> "$GITHUB_ENV"
+      - run: flutter pub get --enforce-lockfile
+      - name: Build macOS test host
+        run: flutter build macos --debug --no-pub
+      - name: AppKit and sandbox tests
+        run: |
+          xcodebuild test -workspace macos/Runner.xcworkspace -scheme Runner \
+            -configuration Debug -destination "platform=macOS,arch=$(uname -m)" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/macos.xcresult" | tail -60
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/macos.xcresult" > "$RUNNER_TEMP/macos-tests.json"
+          python3 - "$RUNNER_TEMP/macos-tests.json" <<'PY'
+          import json, sys
+          def cases(nodes):
+              for node in nodes:
+                  if node.get("nodeType") == "Test Case":
+                      yield node["name"].removesuffix("()"), node["result"]
+                  yield from cases(node.get("children", []))
+          with open(sys.argv[1]) as report:
+              results = dict(cases(json.load(report)["testNodes"]))
+          print(results)
+          # 跳过也算失败：少了 IP_SEATBELT_TEST 时内核沙箱那一条会跳过。
+          if len(results) != 5 or set(results.values()) != {"Passed"}:
+              sys.exit("Expected all 5 macOS tests to pass")
+          PY
+      # 对照：给 App 加回 App Sandbox，同一条测试必须失败，否则上面的通过说明不了什么。
+      - name: Same check fails with App Sandbox on
+        run: |
+          cp macos/Runner/DebugProfile.entitlements "$RUNNER_TEMP/sandboxed.entitlements"
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.security.app-sandbox bool true' "$RUNNER_TEMP/sandboxed.entitlements"
+          if xcodebuild test -workspace macos/Runner.xcworkspace -scheme Runner \
+            -configuration Debug -destination "platform=macOS,arch=$(uname -m)" \
+            -only-testing:RunnerTests/RunnerTests/testChildProcessCanUseSandboxExec \
+            CODE_SIGN_ENTITLEMENTS="$RUNNER_TEMP/sandboxed.entitlements" > "$RUNNER_TEMP/control.log" 2>&1; then
+            echo "开着 App Sandbox 也通过了，这条测试没有意义"; exit 1
+          fi
+          grep -m3 'sandbox_apply' "$RUNNER_TEMP/control.log" || { tail -80 "$RUNNER_TEMP/control.log"; exit 1; }
+      - name: Release build has no App Sandbox
+        run: |
+          flutter build macos --release --no-pub
+          app="build/macos/Build/Products/Release/intelligent-position.app"
+          codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/release.plist"
+          plutil -p "$RUNNER_TEMP/release.plist"
+          ! grep -q app-sandbox "$RUNNER_TEMP/release.plist"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/new-app.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-unsigned-app
+          path: ${{ runner.temp }}/new-app.zip
+          compression-level: 0
+          retention-days: 7
+
+  upgrade:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download released versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for v in 0.8.0 0.8.2; do
+            gh release download "app-v$v" --repo "$GITHUB_REPOSITORY" --pattern "*-macOS.dmg" --dir "$RUNNER_TEMP/$v"
+            hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/mnt-$v" "$RUNNER_TEMP/$v"/*.dmg
+          done
+      # 先拿两个已经发布的版本互相升级，确认测试脚本自己走得通。
+      - name: Upgrade 0.8.0 to 0.8.2
+        run: |
+          tool/macos_upgrade/upgrade_test.sh "$RUNNER_TEMP/mnt-0.8.0/intelligent-position.app" \
+            "$RUNNER_TEMP/mnt-0.8.2/intelligent-position.app" "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-upgrade-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
