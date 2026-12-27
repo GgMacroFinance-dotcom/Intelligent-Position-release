@@ -22,7 +22,7 @@ packs/build.sh /tmp/packs      # 写出 office.ipctx、macro.ipctx、math.ipctx�
 - 每个目录是一份 `ip.yaml`（只写岗位、员工、路由和定时任务）和一个 `context/`（团队上下文）。模型写 `glm-5.4`；用户没配这个端点时，用他在 App 里选的默认模型。
 - 岗位要的外部工具只写名字、用途和说明的链接，命令、地址、密钥都不进包。`mcp_servers` 里的地址只用来生成这份声明，不会被导出。
 - `build.sh` 里每个包的来源 id 发布以后不能改，改了用户再导入新版时认不出是同一个来源。
-- 条目的 `id` 也不能改；改了内容把 `revision` 加一。
+- 条目的 `id` 也不能改：再导一次时按 id 找到上次那条，内容变了才更新。
 - 几个包里都有的岗位和条目要一起改，不然先后导入会互相冲突。测试 `published_packs_import_side_by_side` 会检查。
 
 ## 没放进来的
