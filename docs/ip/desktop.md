@@ -309,6 +309,13 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 
 ### 8.2 TCMS（C2，在 TCMS 仓库）
 
+已实现（2026-12-27，[TCMS #86](https://github.com/GgMacroFinance-dotcom/Team-context-management-system/pull/86)，只在 Linux 上测过），细节以 TCMS 的 `docs/architecture.md` 5.1 和 `docs/spec.md` 6.6 为准。C3 接的时候：
+
+- 引用 `crates/tcms-embed`，用 `rusqlite` 0.41，和内核同一个版本，以后要两边一起升。
+- 内核的 `rust-version` 提到 1.89，`rmcp` 从 3.9.0 升到 3.11 以上。
+- 审核页还没有进程内的入口，要在 C3 里加。
+- 员工只给 `Tcms::agent`；`Tcms::reviewer` 只在人点了批准以后用，这一条由内核守。
+
 先改 TCMS 的 `docs/architecture.md` 和 `docs/spec.md`，再写代码。PostgreSQL 特有的几样要有替代：
 
 | 现在 | SQLite 上 |
@@ -353,7 +360,7 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 
 1. macOS 去掉 App Sandbox 后，员工命令的隔离真的起作用，老用户的设置迁得过来（C4）。
 2. Windows 上按句柄逐级打开文件的做法成立（C6）。2026-12-27 在 GitHub 的 `windows-latest` 上验证成立，见 6.1。
-3. 内核和 TCMS 能链接成一个可执行文件，体积多少（C2 末）。
+3. 内核和 TCMS 能链接成一个可执行文件，体积多少（C2 末）。2026-12-27 在 Linux x86_64 上试过，能：`ip` 从 29.5 MB 变成 37.3 MB，gzip 以后从 12.5 MB 变成 15.6 MB。
 
 ## 10. 打包和更新
 
@@ -365,7 +372,7 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 
 - 内核和 App 放在同一个安装目录或 `.app` 包里，不从网上另外下载。
 - 升级和卸载前先让内核退出，否则 Windows 上文件被占用。卸载默认保留数据目录，并告诉用户在哪。
-- 安装包目标 100 MB 以内。现在 App 的安装包 Windows 约 12 MB、macOS 约 25 MB，内核加 TCMS 的体积没量过。
+- 安装包目标 100 MB 以内。现在 App 的安装包 Windows 约 12 MB、macOS 约 25 MB，内核加 TCMS 在 Linux 上约 37 MB（gzip 以后约 16 MB），Windows、macOS 上没量过。
 - 第一版只在“设置 → 关于”里查 GitHub Releases，有新版时给链接。
 
 ## 11. 安全要点
