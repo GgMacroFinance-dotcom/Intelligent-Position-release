@@ -440,3 +440,60 @@ async fn roles_made_in_the_app_survive_a_change_of_provider() {
         kernel.close();
     }
 }
+
+/// 换了提供商以后在 App 里编辑：只改看到的东西，被默认模型顶替的模型、没生效的预算不丢，换回来照旧。
+/// App 是把看到的整个岗位改完发回来的，这里也这样做。
+#[tokio::test(flavor = "multi_thread")]
+async fn edits_after_a_change_of_provider_keep_what_was_set_before() {
+    let home = tempfile::tempdir().unwrap();
+    let first = json!({"endpoint": "first", "base_url": "http://127.0.0.1:9/v1", "model": "m",
+        "prices": {"m": {"input": 1, "output": 2}, "big": {"input": 1, "output": 2}}})
+    .to_string();
+    let second = json!({"endpoint": "second", "base_url": "http://127.0.0.1:9/v1", "model": "m"}).to_string();
+    async fn ok(client: &mut Client, request: Value) -> Value {
+        let mut reply = client.request(request).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["data"].take()
+    }
+    let role = json!({"id": "r", "description": "干活", "budget_per_day_usd": 5,
+        "model": {"default": "first/m", "escalate": "first/big"}});
+    let rules = json!({"rules": [], "semantic": {"model": "first/big"}});
+
+    let mut kernel = Kernel::spawn(home.path(), &[("OPENIP_MODEL", &first)]);
+    let mut client = Client::connect(&kernel.first_line()).await;
+    ok(&mut client, json!({"type": "create_role", "role": role})).await;
+    ok(&mut client, json!({"type": "save_rules", "spec": rules})).await;
+    drop(client);
+    kernel.close();
+
+    let mut kernel = Kernel::spawn(home.path(), &[("OPENIP_MODEL", &second)]);
+    let mut client = Client::connect(&kernel.first_line()).await;
+    let mut shown = ok(&mut client, json!({"type": "list_roles"})).await[0].take();
+    assert_eq!(shown["model"]["default"], "second/m", "{shown}");
+    assert_eq!(shown["budget_per_day_usd"], Value::Null, "{shown}");
+    shown["description"] = json!("写周报");
+    let edited = ok(&mut client, json!({"type": "update_role", "role": shown})).await;
+    assert_eq!(edited, shown, "回复的还是现在生效的样子");
+    // 预算在没有价格的模型上新设不了，不能悄悄不生效。
+    shown["budget_per_day_usd"] = json!(8);
+    let refused = client.request(json!({"type": "update_role", "role": shown})).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    let mut spec = ok(&mut client, json!({"type": "list_rules"})).await["spec"].take();
+    assert_eq!(spec["semantic"]["model"], "second/m", "{spec}");
+    spec["semantic"]["min_confidence"] = json!(0.9);
+    ok(&mut client, json!({"type": "save_rules", "spec": spec})).await;
+    drop(client);
+    kernel.close();
+
+    let mut kernel = Kernel::spawn(home.path(), &[("OPENIP_MODEL", &first)]);
+    let mut client = Client::connect(&kernel.first_line()).await;
+    let back = ok(&mut client, json!({"type": "list_roles"})).await[0].take();
+    assert_eq!(back["description"], "写周报");
+    assert_eq!(back["model"], role["model"], "{back}");
+    assert_eq!(back["budget_per_day_usd"].as_f64(), Some(5.0), "{back}");
+    let spec = ok(&mut client, json!({"type": "list_rules"})).await["spec"].take();
+    assert_eq!(spec["semantic"]["model"], "first/big", "{spec}");
+    assert_eq!(spec["semantic"]["min_confidence"], 0.9, "{spec}");
+    drop(client);
+    kernel.close();
+}
