@@ -137,7 +137,7 @@ sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
 ### 3.3 直接编译
 
-要 Rust 1.85 以上、Node.js 18.17 以上（宏观研究员的取数工具用 Node 跑）、PostgreSQL 14 以上（不用装扩展）和 bubblewrap（`sudo apt-get install -y bubblewrap`）。第一次编译在 4 核主机上约 5 分钟。
+要 Rust 1.89 以上、Node.js 18.17 以上（宏观研究员的取数工具用 Node 跑）、PostgreSQL 14 以上（不用装扩展）和 bubblewrap（`sudo apt-get install -y bubblewrap`）。第一次编译在 4 核主机上约 5 分钟。
 
 ```bash
 cd Intelligent-Position-release/rust && cargo build --release --locked

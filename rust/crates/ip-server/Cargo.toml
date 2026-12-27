@@ -15,6 +15,7 @@ ip-mcp.workspace = true
 ip-data.workspace = true
 ip-engines.workspace = true
 ip-models.workspace = true
+ip-pack.workspace = true
 ip-router.workspace = true
 ip-runtime.workspace = true
 ip-store.workspace = true
@@ -37,6 +38,7 @@ base64 = "0.22"
 qrcode = { version = "0.14", default-features = false }
 regex.workspace = true
 sha2 = "0.11"
+tcms-embed.workspace = true
 # 人发的 PDF、Word 转成文字（D-56）。只在子进程里用（`attachment_text.rs`），解析坏文件出错也不拖垮主机。
 lopdf = { version = "0.42", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
@@ -49,6 +51,8 @@ nix.workspace = true
 ip-store = { workspace = true, features = ["testing"] }
 ip-connectors = { workspace = true, features = ["fake"] }
 rmcp.workspace = true
+# 桌面版备份的测试要造旧版的库文件，导入的测试要让写入失败。
+rusqlite.workspace = true
 tempfile = "3"
 
 [lints]

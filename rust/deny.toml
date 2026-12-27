@@ -19,4 +19,7 @@ confidence-threshold = 0.8
 exceptions = [
     # Mozilla 根证书数据，是宽松的数据许可证。只对这一个包放行。
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    # 下面两个是编进来的团队上下文系统（tcms-embed）带的：两种许可证都很宽松，和 Apache-2.0 兼容。
+    { allow = ["BSD-2-Clause"], crate = "comrak" },
+    { allow = ["Unicode-DFS-2016"], crate = "finl_unicode" },
 ]

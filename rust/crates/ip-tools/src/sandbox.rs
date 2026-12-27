@@ -94,7 +94,7 @@ impl CommandLimits {
 }
 
 fn human_bytes(b: u64) -> String {
-    if b >= MIB && b % MIB == 0 {
+    if b >= MIB && b.is_multiple_of(MIB) {
         format!("{} MiB", b / MIB)
     } else {
         format!("{b} 字节")

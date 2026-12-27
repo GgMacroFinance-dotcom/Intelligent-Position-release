@@ -3,6 +3,7 @@
 //! rusqlite 是同步的：写在专用线程里做（`writer.rs`），读放到 tokio 的阻塞线程池里做，都不占异步线程。
 //! 查询都不靠统计信息选索引，所以不用 `ANALYZE`；`tests.rs` 盯着几条热路径走的索引。
 
+pub mod file;
 mod reader;
 mod schema;
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod writer;
 use std::path::Path;
 
 pub(crate) use reader::Reader;
+pub use schema::SCHEMA_VERSION;
 
 use crate::writer::Handle;
 use crate::{Guard, Result, StoreError};

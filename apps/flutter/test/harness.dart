@@ -1,5 +1,7 @@
 // 界面测试用的整套 App：假主机、内存里的安全存储、假的配对。
 
+import 'dart:typed_data';
+
 import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,9 +11,10 @@ import 'package:ip_app/src/desktop/kernel.dart';
 import 'package:ip_app/src/desktop/model_setup.dart';
 import 'package:ip_app/src/host.dart';
 import 'package:ip_app/src/notifications.dart';
+import 'package:ip_app/src/pack_client.dart';
 import 'package:ip_app/src/pairing.dart';
 import 'package:ip_app/src/protocol/client.dart';
-import 'package:ip_app/src/protocol/models.dart';
+import 'package:ip_app/src/protocol/models.dart' hide Json;
 import 'package:ip_app/src/push/lock_push.dart';
 import 'package:ip_app/src/qr/scanner.dart';
 import 'package:ip_app/src/storage.dart';
@@ -40,6 +43,11 @@ class Harness {
         if (testFailure case final f?) throw f;
       },
       pickPack: () async => pickedPack,
+      savePack: (name, bytes) async {
+        savedPacks[name] = bytes;
+        return '/tmp/$name';
+      },
+      packClientFactory: (h, token) => packs..connected.add((h.text, token)),
       prefs: hostStore ?? secrets,
       clientFactory: (h, token) => IpClient(wsUri: h.wsUri, token: token, connector: host.connect),
       pairer: (h, code) async {
@@ -70,6 +78,10 @@ class Harness {
   final tested = <ModelSetup>[];
   ModelTestFailure? testFailure;
   XFile? pickedPack;
+
+  /// 内核的导入、导出接口；导出的包存成了什么。
+  final packs = FakePacks();
+  final savedPacks = <String, Uint8List>{};
 
   /// 已经选过模型：本机模式不走引导。
   Future<void> saveModel() =>
@@ -143,6 +155,52 @@ class Harness {
     await tester.pumpWidget(const SizedBox());
     state.dispose();
     await tester.pump(const Duration(seconds: 1));
+  }
+}
+
+/// 假的导入、导出接口：预览回 [report]，导入记下选了什么。
+class FakePacks implements PackClient {
+  /// 每次用时连的是哪、带的哪个令牌。
+  final connected = <(String, String)>[];
+  Json report = {};
+  Json contentsJson = {};
+
+  /// 给了时，对应的那一步抛它。
+  PackError? previewError;
+  PackError? importError;
+
+  final imports = <(String, Set<String>, Map<String, PackPrice>)>[];
+  final exports = <(String, bool)>[];
+
+  @override
+  HostAddress get host => throw UnimplementedError();
+  @override
+  String get token => throw UnimplementedError();
+
+  @override
+  Future<(String, PackReport)> preview(XFile file) async {
+    if (previewError case final e?) throw e;
+    return ('p1', PackReport.fromJson(report));
+  }
+
+  @override
+  Future<(PackReport, String)> import(
+    String id, {
+    Set<String> take = const {},
+    Map<String, PackPrice> prices = const {},
+  }) async {
+    if (importError case final e?) throw e;
+    imports.add((id, take, prices));
+    return (PackReport.fromJson(report), '/data/backups/import-1');
+  }
+
+  @override
+  Future<PackContents> contents() async => PackContents.fromJson(contentsJson);
+
+  @override
+  Future<Uint8List> export(String name, {bool redact = false}) async {
+    exports.add((name, redact));
+    return Uint8List.fromList([0x50, 0x4b, 3, 4]);
   }
 }
 

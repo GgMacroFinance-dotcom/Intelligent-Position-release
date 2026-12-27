@@ -188,22 +188,47 @@ pub enum Decision {
     Denied { reason: String },
 }
 
+type Answers = HashMap<ApprovalId, oneshot::Sender<(u32, String)>>;
+
 /// 正在等人选的卡片：卡片 id → 叫醒那一轮的通道。
 #[derive(Default)]
-pub(crate) struct Waiters(Mutex<HashMap<ApprovalId, oneshot::Sender<(u32, String)>>>);
+pub(crate) struct Waiters(Mutex<WaitersState>);
+
+#[derive(Default)]
+struct WaitersState {
+    waiting: Answers,
+    /// 程序正在退出，不再等人。
+    closed: bool,
+}
 
 impl Waiters {
-    fn insert(&self, id: ApprovalId, tx: oneshot::Sender<(u32, String)>) {
-        self.0.lock().unwrap_or_else(|p| p.into_inner()).insert(id, tx);
+    fn state(&self) -> std::sync::MutexGuard<'_, WaitersState> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// 登记一张卡片；程序正在退出时不登记，回 false。
+    fn insert(&self, id: ApprovalId, tx: oneshot::Sender<(u32, String)>) -> bool {
+        let mut state = self.state();
+        if !state.closed {
+            state.waiting.insert(id, tx);
+        }
+        !state.closed
     }
 
     fn remove(&self, id: &ApprovalId) -> Option<oneshot::Sender<(u32, String)>> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner()).remove(id)
+        self.state().waiting.remove(id)
+    }
+
+    /// 不再等人：正在等的都放掉，之后的登记不上。
+    pub fn close(&self) {
+        let mut state = self.state();
+        state.closed = true;
+        state.waiting.clear();
     }
 
     /// 正在等的卡片数，测试和基准用。
     pub fn len(&self) -> usize {
-        self.0.lock().unwrap_or_else(|p| p.into_inner()).len()
+        self.state().waiting.len()
     }
 }
 
@@ -231,6 +256,21 @@ impl Shared {
 
     /// 发卡片，等人选或超时。
     pub(crate) async fn ask_action(&self, me: &Agent, thread: &ThreadId, tool: &str, args: &Value) -> Decision {
+        let detail = clip(&detail(args), MAX_DETAIL_CHARS);
+        self.ask_with(me, thread, tool, |minutes| {
+            format!("要做的操作：{tool}\n参数：{detail}\n{minutes} 分钟内没人选就不执行。")
+        })
+        .await
+    }
+
+    /// 同上，卡片的正文由 `reason` 写，它的参数是等人几分钟。
+    pub(crate) async fn ask_with(
+        &self,
+        me: &Agent,
+        thread: &ThreadId,
+        tool: &str,
+        reason: impl FnOnce(u64) -> String,
+    ) -> Decision {
         let timeout = self.config.action_approvals.timeout();
         let minutes = timeout.as_secs().div_ceil(60);
         let approval = Approval {
@@ -247,10 +287,7 @@ impl Shared {
                 },
             ],
             recommended: None,
-            reason: format!(
-                "要做的操作：{tool}\n参数：{}\n{minutes} 分钟内没人选就不执行。",
-                clip(&detail(args), MAX_DETAIL_CHARS)
-            ),
+            reason: reason(minutes),
             subject: ApprovalSubject::ActionApproval {
                 agent_id: me.id.clone(),
                 thread_id: thread.clone(),
@@ -262,7 +299,9 @@ impl Shared {
         let id = approval.id.clone();
         // 先登记再发卡片：卡片一发出去人就可能选了。
         let (tx, rx) = oneshot::channel();
-        self.action_waiters.insert(id.clone(), tx);
+        if !self.action_waiters.insert(id.clone(), tx) {
+            return closing();
+        }
         let _waiting = Waiting {
             waiters: &self.action_waiters,
             id: id.clone(),
@@ -276,7 +315,7 @@ impl Shared {
         let answer = match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(answer)) => Some(answer),
             // 发送端没了只会是进程在收尾。
-            Ok(Err(_)) => None,
+            Ok(Err(_)) => return closing(),
             Err(_) => self.expire(&id, &format!("{minutes} 分钟没人选，自动拒绝")).await,
         };
         match answer {
@@ -354,6 +393,12 @@ impl Shared {
             Decision::Denied { reason } => json!({"behavior": "deny", "message": reason}),
         };
         ToolOutput::ok(reply.to_string())
+    }
+}
+
+fn closing() -> Decision {
+    Decision::Denied {
+        reason: "程序正在退出，没人能批准，这个操作没有执行".into(),
     }
 }
 

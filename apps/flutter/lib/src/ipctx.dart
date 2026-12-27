@@ -1,11 +1,14 @@
 // I.P. 包（.ipctx，docs/ip/desktop.md 第 5 节）：选文件和交给内核之前的粗查。
-// 真正的检查、预览和写入都在内核里做（C7，还没做）；这里只挡明显选错的文件。
+// 真正的检查、预览和写入都在内核里做（pack_client.dart）；这里只挡明显选错的文件。
+
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 
 import 'l10n/l10n.dart';
 
-/// 去哪下载 I.P. 包。放在 GitHub Releases 是 desktop.md 第 12 节的建议，还没定。
+/// 去哪下载 I.P. 包。和桌面版的安装包一起放在 GitHub Releases（desktop.md 第 10 节）。
 const packDownloads = 'https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases';
 
 /// 包解开合计不能超过这么大（desktop.md 5.4），压缩着就超了的不用再看。
@@ -26,6 +29,23 @@ Future<XFile?> pickPackWithSystemDialog() => openFile(
     XTypeGroup(label: tr('I.P. 包'), extensions: const ['ipctx']),
   ],
 );
+
+/// 把导出的包存到人选的地方，回存在哪；人取消时为 null。
+typedef PackSaver = Future<String?> Function(String suggestedName, Uint8List bytes);
+
+Future<String?> savePackWithSystemDialog(String suggestedName, Uint8List bytes) async {
+  final to = await getSaveLocation(
+    suggestedName: suggestedName,
+    acceptedTypeGroups: [
+      XTypeGroup(label: tr('I.P. 包'), extensions: const ['ipctx']),
+    ],
+  );
+  if (to == null) return null;
+  // Linux 的保存框不补后缀，没有后缀的文件导入时选不中。
+  final path = to.path.toLowerCase().endsWith('.ipctx') ? to.path : '${to.path}.ipctx';
+  await File(path).writeAsBytes(bytes, flush: true);
+  return path;
+}
 
 /// 看一眼是不是 I.P. 包：后缀、大小、zip 的开头。不是时抛 [FormatException]，`message` 是给人看的话。
 Future<PackFile> inspectPack(XFile file) async {

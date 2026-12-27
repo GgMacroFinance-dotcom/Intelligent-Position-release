@@ -1,10 +1,12 @@
-//! 命令行入口 `ip`：`ip serve` 启动服务，`ip check` 检查配置能不能用，`ip data pull` 拉取公开数据，
+//! 命令行入口 `ip`：`ip serve` 启动服务，`ip desktop` 是桌面版的内核（由 App 拉起），`ip check` 检查配置能不能用，`ip data pull` 拉取公开数据，
 //! `ip context` 查看和修改岗位的决策者笔记和记忆摘要，`ip subscription` 用官方 CLI 登录部署主人的订阅，
 //! `ip bench` 跑性能基准，`ip eval` 用真实模型跑评测集，`ip local` 把这台电脑变成完整的运行环境，
 //! `ip node` 让多台主机接同一个控制台（生成加入码、加入总控、退出）。
 
 mod bench;
+mod desktop;
 mod eval;
+mod export;
 // 只有服务器用的子命令（多节点、看护 PostgreSQL 的本机运行环境）不在 Windows 上编译（docs/ip/desktop.md 6.1）。
 #[cfg(unix)]
 mod local;
@@ -37,6 +39,13 @@ enum Command {
         #[arg(long)]
         config: Option<PathBuf>,
     },
+    /// 桌面版的内核，由 App 拉起（docs/ip/desktop.md 第 4 节）：数据放 SQLite，只听本机的随机端口，就绪后往标准输出写一行
+    /// JSON（端口和令牌），标准输入断开就退出。
+    Desktop {
+        /// 数据目录，没有就建。同一个目录同时只能有一个内核。
+        #[arg(long)]
+        home: PathBuf,
+    },
     /// 逐项检查配置里的端点、密钥、数据源、MCP 服务器、外部引擎（Codex、Claude Code）和 Slack 能不能用。有失败时退出码为 1。
     Check {
         /// 组织配置文件。
@@ -49,6 +58,9 @@ enum Command {
     /// 岗位的决策者笔记和记忆摘要：查看、写入、清空。服务在运行时也能用，下一轮对话生效。
     #[command(subcommand)]
     Context(ContextCommand),
+    /// 把岗位、员工、路由规则、岗位记忆和团队上下文导出成一个 I.P. 包（.ipctx，docs/ip/desktop.md 第 5 节），
+    /// 在桌面版里导入。不带密钥、对话和历史。服务在运行时也能用。
+    Export(export::ExportArgs),
     /// 存储相关操作。
     #[command(subcommand)]
     Store(StoreCommand),
@@ -230,6 +242,7 @@ fn main() -> anyhow::Result<()> {
                     ip_server::serve(addr, app).await
                 })
         }
+        Command::Desktop { home } => desktop::run(home),
         Command::Check { config } => {
             let ok = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -248,6 +261,10 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(context(command)),
+        Command::Export(args) => tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?
+            .block_on(export::run(args)),
         Command::Store(command) => tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?

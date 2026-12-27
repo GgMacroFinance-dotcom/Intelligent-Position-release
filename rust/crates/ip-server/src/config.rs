@@ -53,10 +53,14 @@ pub struct Config {
     pub utc_offset: Option<String>,
     #[serde(default)]
     pub sandbox: SandboxConfig,
-    /// 只给 `ip eval` 用：Windows 上没有隔离也执行 shell（`Toolbox::allow_unisolated_shell`）。
-    /// 故意不能写在配置文件里：在“每条命令先问人”做好之前（docs/ip/desktop.md 6.2，C3），`ip serve` 不该有办法打开它。
+    /// Windows 上没有隔离也执行 shell（`Toolbox::allow_unisolated_shell`）。只给 `ip eval` 和 `ip desktop` 用，
+    /// 后者同时打开“每条命令先问人”的硬规则（docs/ip/desktop.md 6.2）。故意不能写在配置文件里：`ip serve` 不该有办法打开它。
     #[serde(skip)]
     pub unisolated_shell: bool,
+    /// 只给 `ip desktop` 用：用户在 App 里选的模型 `<端点>/<模型>`（`OPENIP_MODEL`）。岗位等写的端点不在时用它，
+    /// 见 [`Config::fall_back_to_default_model`]。
+    #[serde(skip)]
+    pub default_model: Option<String>,
     #[serde(default)]
     pub max_steps: Option<u32>,
     /// 上下文超过这么多字时压缩较早的对话；0 表示不压缩。
@@ -613,32 +617,93 @@ pub enum ConfigError {
 
 impl Config {
     pub fn from_yaml(text: &str) -> Result<Self, ConfigError> {
-        let config: Self = serde_saphyr::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
+        let config = Self::parse(text)?;
         config.validate()?;
         Ok(config)
+    }
+
+    /// 只读格式，不校验内容。
+    pub(crate) fn parse(text: &str) -> Result<Self, ConfigError> {
+        serde_saphyr::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))
     }
 
     /// 读取配置文件；`data_dir` 和数据源的 `path` 是相对路径时换算到配置文件所在目录。
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|e| ConfigError::Read(path.to_path_buf(), e))?;
         let mut config = Self::from_yaml(&text)?;
-        let base = path.parent().unwrap_or(Path::new("."));
-        for agent in &mut config.agents {
+        config.resolve_paths(path.parent().unwrap_or(Path::new(".")));
+        Ok(config)
+    }
+
+    /// 相对路径都从 `base` 算起。
+    pub(crate) fn resolve_paths(&mut self, base: &Path) {
+        for agent in &mut self.agents {
             if let Some(ws) = &mut agent.workspace
                 && ws.is_relative()
             {
                 *ws = base.join(&*ws);
             }
         }
-        if config.data_dir.is_relative() {
-            config.data_dir = base.join(&config.data_dir);
+        if self.data_dir.is_relative() {
+            self.data_dir = base.join(&self.data_dir);
         }
-        for source in config.data_sources.values_mut() {
+        for source in self.data_sources.values_mut() {
             if source.path.is_relative() {
                 source.path = base.join(&source.path);
             }
         }
-        Ok(config)
+    }
+
+    /// 有 [`Config::default_model`] 时，把端点不在 `endpoints` 里的模型都换成它：用户换了提供商，或者导入的包写的是
+    /// 别的端点时，照样能用（`docs/ip/desktop.md` 4.1）。用户自己选的模型一般没登记价格，算不了花费，用到这种模型的
+    /// 岗位去掉每日预算，不因此起不来。只改生效的这一份，存下的岗位不动。返回去掉了预算的岗位。
+    /// 没有默认模型时什么都不改。
+    pub(crate) fn fall_back_to_default_model(&mut self) -> Vec<RoleId> {
+        let Some(default) = self.default_model.clone() else {
+            return Vec::new();
+        };
+        let endpoints: HashSet<String> = self.endpoints.keys().cloned().collect();
+        let gone = |model: &str| !model.split_once('/').is_some_and(|(ep, _)| endpoints.contains(ep));
+        for role in &mut self.roles {
+            if role.model.escalate.as_deref().is_some_and(gone) {
+                role.model.escalate = None;
+            }
+            if gone(&role.model.default) {
+                role.model.default.clone_from(&default);
+            }
+        }
+        for agent in &mut self.agents {
+            if agent.model.as_deref().is_some_and(gone) {
+                agent.model = None;
+            }
+        }
+        for model in [&mut self.memory.extract_model, &mut self.memory.consolidation_model] {
+            if model.as_deref().is_some_and(gone) {
+                *model = None;
+            }
+        }
+        if let Some(semantic) = &mut self.router.semantic
+            && gone(&semantic.model)
+        {
+            semantic.model = default;
+        }
+        let unpriced: Vec<RoleId> = self
+            .roles
+            .iter()
+            .filter(|r| r.budget_per_day_usd.is_some() && !self.engines.contains_key(r.id.as_str()))
+            .filter(|r| {
+                let agents = self.agents.iter().filter(|a| a.role == r.id.as_str());
+                std::iter::once(&r.model.default)
+                    .chain(&r.model.escalate)
+                    .chain(agents.filter_map(|a| a.model.as_ref()))
+                    .any(|m| self.price(m).is_none())
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        for role in self.roles.iter_mut().filter(|r| unpriced.contains(&r.id)) {
+            role.budget_per_day_usd = None;
+        }
+        unpriced
     }
 
     /// 校验并编译路由规则。

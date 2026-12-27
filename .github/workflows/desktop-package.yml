@@ -15,6 +15,7 @@ on:
       # App 拉起的内核命令（4.1）变了，也在装好的包里查一遍。
       - "rust/crates/ip-cli/src/desktop.rs"
       - "rust/crates/ip-server/src/desktop/**"
+      - "packs/**"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -87,6 +88,20 @@ jobs:
           flutter build linux --release --no-pub --build-number=${{ github.run_number }}
       - name: Package
         run: tool/package/linux.sh ../../rust/target/release/ip ${{ github.run_number }} "$RUNNER_TEMP/dist"
+      # 我们自己做的 I.P. 包（packs/），和安装包一起发布（维护者 2026-12-27 定），文件和系统无关，用这次的内核打一次就行。
+      - name: I.P. packs
+        if: matrix.arch == 'x64'
+        working-directory: ${{ github.workspace }}
+        run: |
+          IP_BIN="$PWD/rust/target/release/ip" packs/build.sh "$RUNNER_TEMP/packs"
+          cd "$RUNNER_TEMP/packs" && for f in *.ipctx; do sha256sum "$f" > "$f.sha256"; done && ls -l
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x64'
+        with:
+          name: desktop-packs
+          path: ${{ runner.temp }}/packs/
+          retention-days: 14
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux-${{ matrix.arch }}

@@ -197,6 +197,21 @@ pub async fn put(store: &Store, layer: Layer, role: &RoleId, text: &str, now_ms:
     put_entry(store, layer, role, text, now_ms, Vec::new()).await
 }
 
+/// 一层内容在设置表里的键和值，给要和别的设置一起写的地方用（导入 I.P. 包）。效果和 [`put`] 一样。
+pub fn setting(
+    layer: Layer,
+    role: &RoleId,
+    text: &str,
+    now_ms: i64,
+) -> Result<(String, serde_json::Value), StoreError> {
+    let entry = Entry {
+        text: text.trim().to_string(),
+        updated_ms: now_ms,
+        inputs: Vec::new(),
+    };
+    Ok((layer.key(role), serde_json::to_value(entry)?))
+}
+
 async fn put_entry(
     store: &Store,
     layer: Layer,

@@ -306,8 +306,10 @@ mod nt {
                     let start = at + offset_of!(FILE_FULL_DIR_INFO, FileName);
                     let wide: Vec<u16> = bytes
                         .get(start..start + len)?
-                        .chunks_exact(2)
-                        .map(|c| u16::from_ne_bytes([c[0], c[1]]))
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_ne_bytes(*c))
                         .collect();
                     Some((String::from_utf16_lossy(&wide), attributes))
                 };
