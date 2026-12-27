@@ -140,7 +140,7 @@ App 和内核在同一个安装包里，版本必须一致。现在两边的版�
 C4 第一个 PR 去掉了 App Sandbox，并在 GitHub 的 Mac 上测了（工作流 `flutter-macos`，2026-12-27）：
 
 - **隔离有效。** 从 App 进程里拉起内核自己的沙箱测试（`ip-tools` 的 `seatbelt_confines_shell`，用真的 Seatbelt 规则）：读不到别的员工的文件，写不出工作目录，不能联网，不能用 `open` 拉起别的程序。对照：给 App 加回 App Sandbox，同样从 App 里调 `sandbox-exec` 就失败，和上面第 3 条说的一致。测的是调试版 App 进程，真的内核（C3）还没接上。
-- **老用户的设置。** 主机列表、令牌、界面语言和皮肤都在登录钥匙串里，不在容器里；在容器里的只有窗口位置，第一次打开时搬过来（`SandboxMigration.swift`），旧容器不删。从 0.8.2 升级到签名的新版要用 Developer ID 签名的包才测得了，放在 `app-release` 工作流的 `macos-upgrade`，**还没跑过**。
+- **老用户的设置。** 主机列表、令牌、界面语言和皮肤都在登录钥匙串里，不在容器里；在容器里的只有窗口位置，第一次打开时搬过来（`SandboxMigration.swift`），旧容器不删。用 Developer ID 签名并公证的测试包从已发布的 0.8.2 原地升级（`app-release` 工作流的 `macos-upgrade`，主机是假的）：新版带着旧令牌自己连上了原来的主机，窗口的位置和大小没变。只在 GitHub 的 Mac 上跑过，真人的 Mac 上系统会不会为读旧容器弹授权框没看过，C9 验收时看。
 
 ## 5. `.ipctx`：导出和导入
 
