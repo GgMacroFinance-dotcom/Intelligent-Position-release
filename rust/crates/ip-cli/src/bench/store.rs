@@ -1,10 +1,11 @@
-//! 存储基准：写入 5 万条中英文消息，然后反复跑一组搜索；再量每轮对话都要做的“读岗位上下文”，
+//! 存储基准，两种后端各跑一遍、各打印一行（设了 `IP_TEST_BACKEND` 时只跑那一种）：写入 5 万条中英文消息，然后反复跑一组搜索；再量每轮对话都要做的“读岗位上下文”，
 //! 和 2 万个任务时按对话找任务。
 
 use std::time::Instant;
 
 use ip_core::{Author, Message, ThreadId};
 use ip_store::Store;
+use ip_store::testing::{BACKEND_ENV, Backend, TestDb};
 use serde::Serialize;
 
 use super::{median, round1, rss_mb_of};
@@ -62,6 +63,8 @@ const QUERIES: &[&str] = &[
 #[serde(rename_all = "camelCase")]
 struct Report {
     benchmark: &'static str,
+    /// `postgres`（ToB 主机）或 `sqlite`（桌面版）。目标值一样。
+    backend: &'static str,
     messages: usize,
     insert_ms: f64,
     inserts_per_sec: f64,
@@ -95,17 +98,26 @@ struct Report {
 
 pub fn run(check: bool) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    let report = runtime.block_on(measure())?;
-    println!("{}", serde_json::to_string(&report)?);
-    if check && !report.pass {
+    let backends = if std::env::var_os(BACKEND_ENV).is_some() {
+        vec![Backend::from_env()]
+    } else {
+        vec![Backend::Postgres, Backend::Sqlite]
+    };
+    let mut pass = true;
+    for backend in backends {
+        let report = runtime.block_on(measure(backend))?;
+        println!("{}", serde_json::to_string(&report)?);
+        pass &= report.pass;
+    }
+    if check && !pass {
         anyhow::bail!("store benchmark missed its targets");
     }
     Ok(())
 }
 
-async fn measure() -> anyhow::Result<Report> {
-    // 在 IP_TEST_DATABASE_URL 指向的库里建一个临时 schema，跑完删掉。
-    let db = ip_store::testing::TestDb::new();
+async fn measure(backend: Backend) -> anyhow::Result<Report> {
+    // PostgreSQL 在 IP_TEST_DATABASE_URL 指向的库里建一个临时 schema，SQLite 在系统临时目录里建一个文件，跑完删掉。
+    let db = TestDb::on(backend);
     let store = db.open().await;
 
     let started = Instant::now();
@@ -163,6 +175,10 @@ async fn measure() -> anyhow::Result<Report> {
 
     Ok(Report {
         benchmark: "store",
+        backend: match backend {
+            Backend::Postgres => "postgres",
+            Backend::Sqlite => "sqlite",
+        },
         messages: MESSAGES,
         insert_ms: round1(insert_ms),
         inserts_per_sec: (MESSAGES as f64 / (insert_ms / 1000.0)).round(),

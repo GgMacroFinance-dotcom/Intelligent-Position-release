@@ -48,7 +48,7 @@ enum Which {
     Startup,
     /// 识别并改写员工回复里的报告。
     Deliver,
-    /// 5 万条消息的写入吞吐和全文搜索延迟。
+    /// 5 万条消息的写入吞吐和全文搜索延迟，PostgreSQL 和 SQLite 各一遍。
     Store,
     /// 500 个常驻数字员工的内存和并发处理延迟。
     Agents,

@@ -33,6 +33,7 @@ export IP_TEST_DATABASE_URL=postgres://postgres:ip@127.0.0.1:5432/postgres   # �
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test
+IP_TEST_BACKEND=sqlite cargo test -p ip-runtime -p ip-server   # 动了存储时：桌面版的 SQLite 后端也跑一遍
 cargo build --release && ./target/release/ip bench startup --check
 ```
 
@@ -46,7 +47,8 @@ cargo deny --locked --all-features check licenses
 ## 约定
 
 - **性能是功能的一部分。** 新增的热路径要在 `ip bench` 里有对应基准和目标值；PR 让某项基准变差时，在描述里写明原因。
-- **不阻塞异步运行时。** 数据库走异步驱动（`tokio-postgres`）；搜索、图像处理这类 CPU 活放到专用线程；tokio 任务里不做同步 IO。
+- **不阻塞异步运行时。** 数据库走异步驱动（`tokio-postgres`）；桌面版的 SQLite 是同步的，写在专用线程、读在阻塞线程池里做；搜索、图像处理这类 CPU 活放到专用线程；tokio 任务里不做同步 IO。
+- **存储有两种后端。** `ip-store` 的 PostgreSQL（ToB）和 SQLite（桌面版）各写各的 SQL 和迁移文件（`migrations/`、`migrations/sqlite/`）。改表、加读写方法时两边一起改，用例加进 `tests.rs` 的 `both_backends!`，对两边各跑一遍。
 - **数据只追加。** 不整文件重写状态；需要改动就追加事件或更新单行。
 - **`unsafe` 默认禁止。** 确实需要时，在该模块单独放开并写明理由，由两人共同审查。
 - **依赖和代码来源。** 只引入与 Apache-2.0 兼容的依赖（MIT、Apache-2.0、BSD 等）。允许的许可证清单在 `deny.toml`，由 CI 的 `licenses` 工作流检查；新依赖用了清单以外的许可证时，先确认它和 Apache-2.0 兼容，再加进清单，并在 PR 描述里写明。可以复用 openai/codex（Apache-2.0）的代码，复制时保留其版权声明并在文件头注明来源。nightly-lab 是非商用许可，只能参考设计，不得复制其代码。

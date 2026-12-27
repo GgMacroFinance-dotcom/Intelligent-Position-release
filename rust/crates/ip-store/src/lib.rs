@@ -1,23 +1,32 @@
-//! 存储：PostgreSQL、只追加事件日志、专用写任务批量提交、中文全文搜索。
+//! 存储：只追加事件日志、专用写任务批量提交、中文全文搜索。两种后端，打开时选，之后用法一样：
 //!
-//! 负责人：工程师 A。方案见 `docs/ip/postgres-migration-plan.md`（backlog D-6）。
+//! - **PostgreSQL**（[`Store::connect`]，ToB 主机用）：方案见 `docs/ip/postgres-migration-plan.md`（backlog D-6）。
+//!   只用标准 PostgreSQL，不装扩展。表都在一个 schema 里（默认 `ip`），连接时 `search_path` 指向它；
+//!   和团队上下文系统（schema `tcms`）共用一个库、互不碰表。代码在 `pg.rs`、`writer.rs`、`schema.rs`、`tls.rs`。
+//! - **SQLite**（[`Store::open_sqlite`]，桌面版用）：一个文件，见 `docs/ip/desktop.md` 8.1。代码在 `sqlite/`。
 //!
-//! - **库**：只用标准 PostgreSQL，不装扩展。表都在一个 schema 里（默认 `ip`），连接时
-//!   `search_path` 指向它；和团队上下文系统（schema `tcms`）共用一个库、互不碰表。
+//! 负责人：工程师 A。两种后端共同的规矩：
+//!
 //! - **写**：所有写入经一个专用任务和一条专用连接。它把同时到达的写请求合并进一个事务提交，
-//!   调用方 `await` 结果。
+//!   调用方 `await` 结果；一个请求失败不影响同一批的其他请求。
 //! - **读**：连接池里的连接，预编译语句按连接缓存。
-//! - **只追加**：每次写入先记一条事件（`events` 表），再更新投影表（如 `messages`）。
+//! - **只追加**：每次写入先记一条事件（`events` 表），再更新投影表（如 `messages`）；`events.seq` 按提交顺序递增。
+//!
+//! 两边各写各的 SQL 和迁移文件。加一种写入：`writer::Op` 加一项，两个写任务各实现一次（漏了编译不过）；
+//! 加一种读取：`pg::Reader` 和 `sqlite::Reader` 各加一个同名方法。`tests.rs` 里的用例对两种后端各跑一遍。
 
 #[cfg(any(test, feature = "import-sqlite"))]
 mod import;
+mod pg;
 mod schema;
 mod segment;
+mod sqlite;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod tls;
 mod writer;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
@@ -26,8 +35,6 @@ use ip_core::{
     ThreadId,
 };
 use tokio::sync::oneshot;
-use tokio_postgres::Row;
-use tokio_postgres::types::ToSql;
 
 #[cfg(any(test, feature = "import-sqlite"))]
 pub use import::ImportReport;
@@ -38,7 +45,7 @@ use tls::TlsMode;
 /// 逐条解析位置信息，2000 条要 7 毫秒左右，减到 1000。
 pub const RANK_WINDOW: i64 = 1000;
 
-/// 全库搜索时先只看最新的这么多条消息，见 [`Store::search`]。
+/// 全库搜索时先只看最新的这么多条消息，见 [`Store::search`]。只有 PostgreSQL 后端用。
 pub const SEARCH_RECENT_ROWS: i64 = 10_000;
 
 /// 事件日志里的序号，单调递增。
@@ -48,6 +55,10 @@ pub type Seq = i64;
 pub enum StoreError {
     #[error("数据库错误：{0}")]
     Db(#[from] tokio_postgres::Error),
+    #[error("数据库错误：{0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("数据库是更新版本的程序建的（表结构第 {found} 版，这个程序只认到第 {known} 版），请升级程序")]
+    SchemaTooNew { found: i64, known: i64 },
     #[error("数据库连接池：{0}")]
     Pool(String),
     #[error("数据库配置：{0}")]
@@ -234,11 +245,6 @@ pub enum Settle {
     GaveUp(String),
 }
 
-/// 按执行对话找任务。表达式和迁移 0006 的索引 `tasks_by_thread` 一字不差，改一处要改另一处。
-const TASK_BY_THREAD_SQL: &str = "SELECT json::text FROM tasks WHERE json->>'thread_id' = $1 LIMIT 1";
-/// 按派活对话列任务，走迁移 0006 的 `tasks_by_origin_thread`（连 `id` 的顺序也在索引里）。
-const TASKS_FROM_THREAD_SQL: &str = "SELECT json::text FROM tasks WHERE json->>'origin_thread_id' = $1 ORDER BY id";
-
 /// 事件日志里的一条。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredEvent {
@@ -400,19 +406,38 @@ pub struct Store {
 }
 
 struct Inner {
+    // 先丢读连接，再丢写任务的句柄：SQLite 的最后一条连接由写线程关，关的时候把 WAL 并回主文件。
+    reads: Reads,
     writer: writer::Handle,
-    readers: Pool,
-    /// 测试用的临时 schema：最后一个句柄丢掉时删掉。
-    _guard: Option<Arc<dyn Send + Sync>>,
+    /// 测试用的临时库：最后一个句柄丢掉时删掉。
+    _guard: Option<Guard>,
+}
+
+type Guard = Arc<dyn Send + Sync>;
+
+/// 读取走哪种后端。写入都经 [`writer::Handle`]，由各自的写任务执行。
+enum Reads {
+    Postgres(pg::Reader),
+    Sqlite(sqlite::Reader),
+}
+
+/// 把一次读取交给打开时选的后端，两边的方法同名同参数。
+macro_rules! read {
+    ($store:ident . $method:ident ( $($arg:expr),* )) => {
+        match &$store.inner.reads {
+            Reads::Postgres(reader) => reader.$method($($arg),*).await,
+            Reads::Sqlite(reader) => reader.$method($($arg),*).await,
+        }
+    };
 }
 
 impl Store {
-    /// 连上数据库，schema 不存在时建出来，跑完迁移，启动写任务。
+    /// 连上 PostgreSQL，schema 不存在时建出来，跑完迁移，启动写任务。
     pub async fn connect(config: &DbConfig) -> Result<Self> {
         Self::connect_with_guard(config, None).await
     }
 
-    async fn connect_with_guard(config: &DbConfig, guard: Option<Arc<dyn Send + Sync>>) -> Result<Self> {
+    async fn connect_with_guard(config: &DbConfig, guard: Option<Guard>) -> Result<Self> {
         let (pg, tls, mode) = config.pg_config()?;
         tracing::info!(tls = ?mode, schema = %config.schema, "连接数据库");
         let (mut client, connection) = pg.connect(tls.clone()).await?;
@@ -435,8 +460,27 @@ impl Store {
             .map_err(|e| StoreError::Pool(e.to_string()))?;
         Ok(Self {
             inner: Arc::new(Inner {
+                reads: Reads::Postgres(pg::Reader::new(readers)),
                 writer: writer::spawn(client, &config.schema),
-                readers,
+                _guard: guard,
+            }),
+        })
+    }
+
+    /// 打开一个 SQLite 文件，没有时建出来，跑完迁移，启动写线程。上一级目录要已经存在。
+    ///
+    /// 文件是更新版本的程序建的时返回 [`StoreError::SchemaTooNew`]，不动它。
+    pub async fn open_sqlite(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_sqlite_with_guard(path.as_ref(), None).await
+    }
+
+    async fn open_sqlite_with_guard(path: &Path, guard: Option<Guard>) -> Result<Self> {
+        tracing::info!(path = %path.display(), "打开 SQLite 数据库");
+        let (reader, writer) = sqlite::open(path, guard.clone()).await?;
+        Ok(Self {
+            inner: Arc::new(Inner {
+                reads: Reads::Sqlite(reader),
+                writer,
                 _guard: guard,
             }),
         })
@@ -468,38 +512,26 @@ impl Store {
 
     /// 任务和它现在的版本（最后一次写入的事件序号），给 [`Store::put_task_if`] 用。
     pub async fn task_versioned(&self, id: &TaskId) -> Result<Option<(Task, Seq)>> {
-        match self
-            .query_opt("SELECT json::text, seq FROM tasks WHERE id = $1", &[&id.as_str()])
-            .await?
-        {
-            Some(row) => Ok(Some((serde_json::from_str(row.get::<_, &str>(0))?, row.get(1)))),
-            None => Ok(None),
-        }
+        read!(self.task_versioned(id))
     }
 
     pub async fn task(&self, id: &TaskId) -> Result<Option<Task>> {
-        self.json_opt("SELECT json::text FROM tasks WHERE id = $1", &[&id.as_str()])
-            .await
+        read!(self.task(id))
     }
 
-    /// 以这个对话为执行对话的任务（没有则为 `None`）。走迁移 0006 的表达式索引 `tasks_by_thread`。
+    /// 以这个对话为执行对话的任务（没有则为 `None`）。走索引 `tasks_by_thread`。
     pub async fn task_by_thread(&self, thread: &ThreadId) -> Result<Option<Task>> {
-        self.json_opt(TASK_BY_THREAD_SQL, &[&thread.as_str()]).await
+        read!(self.task_by_thread(thread))
     }
 
-    /// 从这个对话派出去的任务（`origin_thread_id` 是它），按创建先后。走迁移 0006 的 `tasks_by_origin_thread`。
+    /// 从这个对话派出去的任务（`origin_thread_id` 是它），按创建先后。走索引 `tasks_by_origin_thread`。
     pub async fn tasks_from_thread(&self, origin: &ThreadId) -> Result<Vec<Task>> {
-        self.json_rows(TASKS_FROM_THREAD_SQL, &[&origin.as_str()]).await
+        read!(self.tasks_from_thread(origin))
     }
 
     /// 最近更新的任务，新的在前。`open_only` 时不含已完成和已取消的。
     pub async fn tasks(&self, open_only: bool, limit: usize) -> Result<Vec<Task>> {
-        let sql = if open_only {
-            "SELECT json::text FROM tasks WHERE status NOT IN ('done', 'cancelled') ORDER BY updated_at_ms DESC LIMIT $1"
-        } else {
-            "SELECT json::text FROM tasks ORDER BY updated_at_ms DESC LIMIT $1"
-        };
-        self.json_rows(sql, &[&limit_param(limit)]).await
+        read!(self.tasks(open_only, limit))
     }
 
     /// 写一项设置（如控制台保存的路由规则）。整体覆盖，每次写都记一条事件，可追溯历史版本。
@@ -514,8 +546,7 @@ impl Store {
     }
 
     pub async fn setting(&self, key: &str) -> Result<Option<serde_json::Value>> {
-        self.json_opt("SELECT json::text FROM settings WHERE key = $1", &[&key])
-            .await
+        read!(self.setting(key))
     }
 
     /// 新建一张审批卡片。
@@ -539,12 +570,7 @@ impl Store {
 
     /// 审批卡片，新的在前。`pending_only` 时只含待处理的。
     pub async fn approvals(&self, pending_only: bool, limit: usize) -> Result<Vec<Approval>> {
-        let sql = if pending_only {
-            "SELECT json::text FROM approvals WHERE pending ORDER BY created_at_ms DESC LIMIT $1"
-        } else {
-            "SELECT json::text FROM approvals ORDER BY created_at_ms DESC LIMIT $1"
-        };
-        self.json_rows(sql, &[&limit_param(limit)]).await
+        read!(self.approvals(pending_only, limit))
     }
 
     /// 全文搜索，按相关度排序。`thread` 给出时只搜这个对话。
@@ -552,44 +578,12 @@ impl Store {
     /// 只在最近的 [`RANK_WINDOW`] 条命中里排相关度：常见词可能命中上万条，
     /// 全部算分会让延迟随历史线性增长。只搜一个对话时不限。
     ///
-    /// 不限对话时先只看最新的 [`SEARCH_RECENT_ROWS`] 条消息，命中凑不够 [`RANK_WINDOW`] 条再把范围放大四倍，
+    /// PostgreSQL 上不限对话时先只看最新的 [`SEARCH_RECENT_ROWS`] 条消息，命中凑不够 [`RANK_WINDOW`] 条再把范围放大四倍，
     /// 直到覆盖全部历史。短语匹配要逐条读出命中消息的位置信息，常见词在全部历史里命中上万条时要十几毫秒；
     /// 这样常见词在最近的消息里就凑够了，少见的词命中本来就少，多搜几次也快。
+    /// SQLite 的全文索引本来就能从新到旧取，不用这一步。两边算相关度的公式不同（`ts_rank` 和 bm25），排序会有细微差别。
     pub async fn search(&self, query: &str, thread: Option<&ThreadId>, limit: usize) -> Result<Vec<SearchHit>> {
-        let Some(matcher) = match_query(query) else {
-            return Ok(Vec::new());
-        };
-        let limit = limit_param(limit);
-        if let Some(thread) = thread {
-            let rows = self
-                .query(&search_sql(""), &[&matcher, &thread.as_str(), &limit, &i64::MAX])
-                .await?;
-            return Ok(rows.iter().map(search_hit).collect());
-        }
-        let none: Option<&str> = None;
-        let last: i64 = self
-            .query_one("SELECT COALESCE(MAX(pos), 0)::bigint FROM messages", &[])
-            .await?
-            .get(0);
-        let mut rows_back = SEARCH_RECENT_ROWS;
-        loop {
-            if rows_back >= last {
-                let rows = self
-                    .query(&search_sql(""), &[&matcher, &none, &limit, &RANK_WINDOW])
-                    .await?;
-                return Ok(rows.iter().map(search_hit).collect());
-            }
-            let rows = self
-                .query(
-                    &search_sql("AND pos > $5"),
-                    &[&matcher, &none, &limit, &RANK_WINDOW, &(last - rows_back)],
-                )
-                .await?;
-            if rows.first().is_some_and(|row| row.get::<_, i64>(4) >= RANK_WINDOW) {
-                return Ok(rows.iter().map(search_hit).collect());
-            }
-            rows_back = rows_back.saturating_mul(4);
-        }
+        read!(self.search(query, thread, limit))
     }
 
     /// 一个对话里 `before_ms` 之前（不含）最近的 `limit` 条消息，按时间正序返回。
@@ -599,15 +593,7 @@ impl Store {
         before_ms: Option<i64>,
         limit: usize,
     ) -> Result<Vec<Message>> {
-        let mut messages: Vec<Message> = self
-            .json_rows(
-                "SELECT json::text FROM messages WHERE thread_id = $1 AND at_ms < $2 \
-                 ORDER BY at_ms DESC, pos DESC LIMIT $3",
-                &[&thread.as_str(), &before_ms.unwrap_or(i64::MAX), &limit_param(limit)],
-            )
-            .await?;
-        messages.reverse();
-        Ok(messages)
+        read!(self.thread_messages(thread, before_ms, limit))
     }
 
     /// 外部会话还没有绑定时写入 `binding`；已经有了就返回已有的（D-03）。
@@ -635,22 +621,12 @@ impl Store {
     }
 
     pub async fn binding(&self, channel: &str, conversation: &str) -> Result<Option<Binding>> {
-        let row = self.query_opt(BINDING_SQL, &[&channel, &conversation]).await?;
-        Ok(row.map(|row| binding_from(channel, conversation, &row)))
+        read!(self.binding(channel, conversation))
     }
 
     /// 对话绑定的外部会话（一个对话最多绑一个）。
     pub async fn binding_by_thread(&self, thread: &ThreadId) -> Result<Option<Binding>> {
-        let row = self
-            .query_opt(
-                "SELECT channel, conversation FROM channel_bindings WHERE thread_id = $1",
-                &[&thread.as_str()],
-            )
-            .await?;
-        match row {
-            Some(row) => self.binding(row.get(0), row.get(1)).await,
-            None => Ok(None),
-        }
+        read!(self.binding_by_thread(thread))
     }
 
     /// 第一次见到这个去重 key 时返回 true（D-03 第 1 步）。
@@ -666,13 +642,7 @@ impl Store {
 
     /// 这个去重 key 是否已经记过。只读，不记。
     pub async fn inbound_seen(&self, channel: &str, key: &str) -> Result<bool> {
-        Ok(self
-            .query_opt(
-                "SELECT 1 FROM channel_inbox WHERE channel = $1 AND dedupe_key = $2",
-                &[&channel, &key],
-            )
-            .await?
-            .is_some())
+        read!(self.inbound_seen(channel, key))
     }
 
     /// 确认外部系统之前，把收到的信封原样存下（#69）。同一个 id 已经存过（不管处理完没有）时返回 false，
@@ -690,21 +660,7 @@ impl Store {
 
     /// 存下了、还没处理完的信封，按收到的先后，最多 `limit` 个。
     pub async fn pending_envelopes(&self, channel: &str, limit: usize) -> Result<Vec<Envelope>> {
-        let rows = self
-            .query(
-                "SELECT id, payload, attempts FROM channel_envelopes
-                 WHERE channel = $1 AND state = 'pending' ORDER BY pos LIMIT $2",
-                &[&channel, &limit_param(limit)],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|row| Envelope {
-                id: row.get(0),
-                payload: row.get(1),
-                attempts: to_u32(row.get(2)),
-            })
-            .collect())
+        read!(self.pending_envelopes(channel, limit))
     }
 
     /// 记下一个信封的处理结果。
@@ -733,30 +689,12 @@ impl Store {
     }
 
     pub async fn delivery(&self, channel: &str, item: &str) -> Result<Option<Delivery>> {
-        let row = self
-            .query_opt(
-                "SELECT conversation, external_ref, state, error, at_ms FROM channel_deliveries
-                 WHERE channel = $1 AND item = $2",
-                &[&channel, &item],
-            )
-            .await?;
-        Ok(row.map(|row| Delivery {
-            channel: channel.to_string(),
-            item: item.to_string(),
-            conversation: row.get(0),
-            external_ref: row.get(1),
-            sent: row.get::<_, &str>(2) == "sent",
-            error: row.get(3),
-            at_ms: row.get(4),
-        }))
+        read!(self.delivery(channel, item))
     }
 
     /// 投递器读到事件日志的哪个位置；从没记过时返回 `None`。
     pub async fn cursor(&self, channel: &str) -> Result<Option<Seq>> {
-        Ok(self
-            .query_opt("SELECT seq FROM channel_cursors WHERE channel = $1", &[&channel])
-            .await?
-            .map(|row| row.get(0)))
+        read!(self.cursor(channel))
     }
 
     /// 记下投递器读到的位置。不写事件：否则投递器读到自己写的事件又会推进游标，没完没了。
@@ -772,25 +710,11 @@ impl Store {
 
     /// `after` 之后的事件，按顺序，最多 `limit` 条。
     pub async fn events_after(&self, after: Seq, limit: usize) -> Result<Vec<StoredEvent>> {
-        let rows = self
-            .query(
-                "SELECT seq, kind, payload::text FROM events WHERE seq > $1 ORDER BY seq LIMIT $2",
-                &[&after, &limit_param(limit)],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|row| StoredEvent {
-                seq: row.get(0),
-                kind: row.get(1),
-                payload: row.get(2),
-            })
-            .collect())
+        read!(self.events_after(after, limit))
     }
 
     pub async fn approval(&self, id: &ApprovalId) -> Result<Option<Approval>> {
-        self.json_opt("SELECT json::text FROM approvals WHERE id = $1", &[&id.as_str()])
-            .await
+        read!(self.approval(id))
     }
 
     /// 记一轮工作（`docs/ip/progress-design.md` 2.1）。
@@ -862,20 +786,7 @@ impl Store {
         &self,
         ids: &[AttachmentId],
     ) -> Result<std::collections::HashMap<AttachmentId, String>> {
-        if ids.is_empty() {
-            return Ok(Default::default());
-        }
-        let ids: Vec<&str> = ids.iter().map(AttachmentId::as_str).collect();
-        let rows = self
-            .query(
-                "SELECT id, text FROM attachments WHERE id = ANY($1) AND text IS NOT NULL",
-                &[&ids],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|r| (AttachmentId::from(r.get::<_, String>(0)), r.get::<_, String>(1)))
-            .collect())
+        read!(self.attachment_texts(ids))
     }
 
     /// 删掉一个附件（D-61）：只留说明，内容和转出来的文字清空，记下谁、什么时候删的。回删掉的附件的说明；
@@ -898,28 +809,12 @@ impl Store {
 
     /// 这些附件里已经删掉了的（D-61）。
     pub async fn deleted_attachments(&self, ids: &[AttachmentId]) -> Result<std::collections::HashSet<AttachmentId>> {
-        if ids.is_empty() {
-            return Ok(Default::default());
-        }
-        let ids: Vec<&str> = ids.iter().map(AttachmentId::as_str).collect();
-        let rows = self
-            .query(
-                "SELECT id FROM attachments WHERE id = ANY($1) AND deleted_ms IS NOT NULL",
-                &[&ids],
-            )
-            .await?;
-        Ok(rows.iter().map(|r| AttachmentId::from(r.get::<_, String>(0))).collect())
+        read!(self.deleted_attachments(ids))
     }
 
     /// 附件的说明，不带内容；没有这个附件或已经删掉了（D-61）时为 `None`。
     pub async fn attachment(&self, id: &AttachmentId) -> Result<Option<Attachment>> {
-        let row = self
-            .query_opt(
-                "SELECT id, name, mime, bytes FROM attachments WHERE id = $1 AND deleted_ms IS NULL",
-                &[&id.as_str()],
-            )
-            .await?;
-        Ok(row.map(|r| attachment_row(&r)))
+        read!(self.attachment(id))
     }
 
     /// 这些附件的说明和内容；找不到的、删掉了的（D-61）不在结果里。
@@ -927,23 +822,7 @@ impl Store {
         &self,
         ids: &[AttachmentId],
     ) -> Result<std::collections::HashMap<AttachmentId, (Attachment, Vec<u8>)>> {
-        if ids.is_empty() {
-            return Ok(Default::default());
-        }
-        let ids: Vec<&str> = ids.iter().map(AttachmentId::as_str).collect();
-        let rows = self
-            .query(
-                "SELECT id, name, mime, bytes, data FROM attachments WHERE id = ANY($1) AND deleted_ms IS NULL",
-                &[&ids],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|r| {
-                let a = attachment_row(r);
-                (a.id.clone(), (a, r.get::<_, Vec<u8>>(4)))
-            })
-            .collect())
+        read!(self.attachment_data(ids))
     }
 
     /// 这些对话的计划；没有计划的对话不在结果里。
@@ -951,141 +830,42 @@ impl Store {
         &self,
         threads: &[ThreadId],
     ) -> Result<std::collections::HashMap<ThreadId, PlanRecord>> {
-        if threads.is_empty() {
-            return Ok(Default::default());
-        }
-        let ids: Vec<&str> = threads.iter().map(ThreadId::as_str).collect();
-        let rows = self
-            .query(
-                &format!("SELECT {PLAN_COLUMNS} FROM plans WHERE thread_id = ANY($1)"),
-                &[&ids],
-            )
-            .await?;
-        rows.iter()
-            .map(|row| plan_row(row).map(|p| (p.thread_id.clone(), p)))
-            .collect()
+        read!(self.plans_for_threads(threads))
     }
 
     /// 这些对话里已经结束的各轮加起来；还没有记录的对话不在结果里。
     pub async fn turn_totals(&self, threads: &[ThreadId]) -> Result<std::collections::HashMap<ThreadId, TurnTotals>> {
-        if threads.is_empty() {
-            return Ok(Default::default());
-        }
-        let ids: Vec<&str> = threads.iter().map(ThreadId::as_str).collect();
-        let rows = self
-            .query(
-                "SELECT thread_id, COUNT(*), COALESCE(SUM(steps), 0)::bigint,
-                        COALESCE(SUM(finished_ms - started_ms), 0)::bigint, MAX(finished_ms)
-                 FROM turns WHERE thread_id = ANY($1) GROUP BY thread_id",
-                &[&ids],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|row| {
-                let totals = TurnTotals {
-                    turns: to_u32(row.get(1)),
-                    steps: to_u32(row.get(2)),
-                    active_ms: row.get::<_, i64>(3).max(0),
-                    last_finished_ms: row.get(4),
-                };
-                (ThreadId::from(row.get::<_, String>(0)), totals)
-            })
-            .collect())
+        read!(self.turn_totals(threads))
     }
 
     /// 这些对话里的全部轮次，按对话、开始时间排。
     pub async fn turns_in_threads(&self, threads: &[ThreadId]) -> Result<Vec<TurnRecord>> {
-        if threads.is_empty() {
-            return Ok(Vec::new());
-        }
-        let ids: Vec<&str> = threads.iter().map(ThreadId::as_str).collect();
-        let rows = self
-            .query(
-                &format!(
-                    "SELECT {TURN_COLUMNS} FROM turns WHERE thread_id = ANY($1) ORDER BY thread_id, started_ms, id"
-                ),
-                &[&ids],
-            )
-            .await?;
-        Ok(rows.iter().map(turn_row).collect())
+        read!(self.turns_in_threads(threads))
     }
 
     /// 这个岗位最近结束的轮次，新的在前。`ok_only` 时只要成功的。
     pub async fn recent_turns(&self, role: &RoleId, ok_only: bool, limit: usize) -> Result<Vec<TurnRecord>> {
-        let rows = self
-            .query(
-                &format!(
-                    "SELECT {TURN_COLUMNS} FROM turns WHERE role_id = $1 AND (ok OR NOT $2)
-                     ORDER BY finished_ms DESC, id DESC LIMIT $3"
-                ),
-                &[&role.as_str(), &ok_only, &limit_param(limit)],
-            )
-            .await?;
-        Ok(rows.iter().map(turn_row).collect())
+        read!(self.recent_turns(role, ok_only, limit))
     }
 
     /// 这些员工各自最近结束的一轮；还没跑过的员工不在结果里。
     pub async fn last_turns(&self, agents: &[AgentId]) -> Result<Vec<TurnRecord>> {
-        if agents.is_empty() {
-            return Ok(Vec::new());
-        }
-        let ids: Vec<&str> = agents.iter().map(AgentId::as_str).collect();
-        let rows = self
-            .query(
-                &format!(
-                    "SELECT t.* FROM unnest($1::text[]) AS a(id),
-                     LATERAL (SELECT {TURN_COLUMNS} FROM turns WHERE agent_id = a.id
-                              ORDER BY finished_ms DESC, id DESC LIMIT 1) AS t"
-                ),
-                &[&ids],
-            )
-            .await?;
-        Ok(rows.iter().map(turn_row).collect())
+        read!(self.last_turns(agents))
     }
 
     /// 从 `since_ms` 起结束的轮次，按岗位加起来的费用（美元）。
     pub async fn turn_cost_since(&self, since_ms: i64) -> Result<std::collections::HashMap<RoleId, f64>> {
-        let rows = self
-            .query(
-                "SELECT role_id, SUM(cost_usd) FROM turns WHERE finished_ms >= $1 GROUP BY role_id",
-                &[&since_ms],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|row| (RoleId::from(row.get::<_, String>(0)), row.get::<_, f64>(1)))
-            .collect())
+        read!(self.turn_cost_since(since_ms))
     }
 
     /// 这个岗位从 `since_ms` 起做完的任务，最近做完的在前。
     pub async fn done_tasks(&self, role: &RoleId, since_ms: i64, limit: usize) -> Result<Vec<Task>> {
-        self.json_rows(
-            "SELECT json::text FROM tasks WHERE status = 'done' AND updated_at_ms >= $2 AND json->>'role' = $1
-             ORDER BY updated_at_ms DESC LIMIT $3",
-            &[&role.as_str(), &since_ms, &limit_param(limit)],
-        )
-        .await
+        read!(self.done_tasks(role, since_ms, limit))
     }
 
     /// 这些对话里员工提问卡片（`agent_question`）发出的时刻，不论选没选；按对话、时间排。
     pub async fn question_times(&self, threads: &[ThreadId]) -> Result<Vec<(ThreadId, i64)>> {
-        if threads.is_empty() {
-            return Ok(Vec::new());
-        }
-        let ids: Vec<&str> = threads.iter().map(ThreadId::as_str).collect();
-        let rows = self
-            .query(
-                "SELECT json->'subject'->>'thread_id', created_at_ms FROM approvals
-                 WHERE json->'subject'->>'thread_id' = ANY($1) AND json->'subject'->>'kind' = 'agent_question'
-                 ORDER BY 1, 2",
-                &[&ids],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|row| (ThreadId::from(row.get::<_, String>(0)), row.get::<_, i64>(1)))
-            .collect())
+        read!(self.question_times(threads))
     }
 
     /// 写入或覆盖某员工在某对话里的团队上下文状态（`docs/ip/team-context.md` 第 3 节）：手上有哪些条目、
@@ -1110,11 +890,7 @@ impl Store {
 
     /// 某员工在某对话里的团队上下文状态；还没有时为 `None`。
     pub async fn team_thread(&self, agent: &AgentId, thread: &ThreadId) -> Result<Option<serde_json::Value>> {
-        self.json_opt(
-            "SELECT state::text FROM team_context_threads WHERE agent_id = $1 AND thread_id = $2",
-            &[&agent.as_str(), &thread.as_str()],
-        )
-        .await
+        read!(self.team_thread(agent, thread))
     }
 
     /// 写入或更新某员工在某对话里的引擎会话。
@@ -1127,28 +903,7 @@ impl Store {
     }
 
     pub async fn engine_session(&self, agent: &AgentId, thread: &ThreadId) -> Result<Option<EngineSession>> {
-        let row = self
-            .query_opt(
-                "SELECT engine, session_id, last_message, updated_at_ms, used_prompt_tokens,
-                        used_cached_tokens, used_cache_write_tokens, used_completion_tokens
-                 FROM engine_sessions WHERE agent_id = $1 AND thread_id = $2",
-                &[&agent.as_str(), &thread.as_str()],
-            )
-            .await?;
-        Ok(row.map(|row| EngineSession {
-            agent_id: agent.clone(),
-            thread_id: thread.clone(),
-            engine: row.get(0),
-            session_id: row.get(1),
-            last_message: MessageId::from(row.get::<_, String>(2)),
-            updated_at_ms: row.get(3),
-            used: SessionUsage {
-                prompt_tokens: to_u32(row.get(4)),
-                cached_tokens: to_u32(row.get(5)),
-                cache_write_tokens: to_u32(row.get(6)),
-                completion_tokens: to_u32(row.get(7)),
-            },
-        }))
+        read!(self.engine_session(agent, thread))
     }
 
     /// 写入或覆盖一条对话记忆；使用计数不受影响。
@@ -1187,19 +942,7 @@ impl Store {
         role: &RoleId,
         limit: usize,
     ) -> Result<Vec<(ThreadMemory, u32, Option<i64>)>> {
-        let rows = self
-            .query(
-                "SELECT role_id, thread_id, source_updated_ms, generated_ms, status, slug, summary, \
-                 attempts, retry_after_ms, usage_count, last_usage_ms FROM memory_thread_summaries \
-                 WHERE role_id = $1 AND summary IS NOT NULL AND status != 'empty' \
-                 ORDER BY generated_ms DESC, thread_id LIMIT $2",
-                &[&role.as_str(), &limit_param(limit)],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|row| (thread_memory_row(row), to_u32(row.get(9)), row.get(10)))
-            .collect())
+        read!(self.thread_memories_with_usage(role, limit))
     }
 
     /// 记一条人要求的记忆更正，返回它的编号。不写事件日志。
@@ -1223,27 +966,7 @@ impl Store {
 
     /// 一个岗位 `since_ms` 之后（含）记下的更正，旧的在前，最多取最近 `limit` 条。
     pub async fn memory_notes(&self, role: &RoleId, since_ms: i64, limit: usize) -> Result<Vec<MemoryNote>> {
-        let rows = self
-            .query(
-                "SELECT id, role_id, created_ms, thread_id, text, applied_ms FROM memory_notes \
-                 WHERE role_id = $1 AND created_ms >= $2 AND revoked_ms IS NULL \
-                 ORDER BY created_ms DESC, id DESC LIMIT $3",
-                &[&role.as_str(), &since_ms, &limit_param(limit)],
-            )
-            .await?;
-        let mut notes: Vec<MemoryNote> = rows
-            .iter()
-            .map(|row| MemoryNote {
-                id: row.get(0),
-                role_id: RoleId::from(row.get::<_, String>(1)),
-                created_ms: row.get(2),
-                thread_id: row.get::<_, Option<String>>(3).map(ThreadId::from),
-                text: row.get(4),
-                applied_ms: row.get(5),
-            })
-            .collect();
-        notes.reverse();
-        Ok(notes)
+        read!(self.memory_notes(role, since_ms, limit))
     }
 
     /// 撤回一个对话记下的更正（人关掉了这个对话的记忆）：还没合并用上的直接删；已经合并进岗位记忆的
@@ -1260,25 +983,12 @@ impl Store {
 
     /// 一个岗位被撤回、但岗位记忆里可能还留着的更正：编号和原文，旧的在前。合并成功后按编号删掉。
     pub async fn revoked_memory_notes(&self, role: &RoleId) -> Result<Vec<(i64, String)>> {
-        let rows = self
-            .query(
-                "SELECT id, text FROM memory_notes WHERE role_id = $1 AND revoked_ms IS NOT NULL \
-                 ORDER BY created_ms, id",
-                &[&role.as_str()],
-            )
-            .await?;
-        Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
+        read!(self.revoked_memory_notes(role))
     }
 
     /// 一个岗位还没被合并用上的更正有多少条。
     pub async fn pending_memory_note_count(&self, role: &RoleId) -> Result<usize> {
-        let row = self
-            .query_one(
-                "SELECT COUNT(*) FROM memory_notes WHERE role_id = $1 AND applied_ms IS NULL",
-                &[&role.as_str()],
-            )
-            .await?;
-        Ok(usize::try_from(row.get::<_, i64>(0)).unwrap_or(0))
+        read!(self.pending_memory_note_count(role))
     }
 
     /// 合并成功后，把用上的更正标成已处理。
@@ -1311,37 +1021,16 @@ impl Store {
 
     /// 一条对话记忆被读过几次、最近一次是什么时候。
     pub async fn thread_memory_usage(&self, role: &RoleId, thread: &ThreadId) -> Result<Option<(u32, Option<i64>)>> {
-        Ok(self
-            .query_opt(
-                "SELECT usage_count, last_usage_ms FROM memory_thread_summaries WHERE role_id = $1 AND thread_id = $2",
-                &[&role.as_str(), &thread.as_str()],
-            )
-            .await?
-            .map(|row| (to_u32(row.get(0)), row.get(1))))
+        read!(self.thread_memory_usage(role, thread))
     }
 
     pub async fn thread_memory(&self, role: &RoleId, thread: &ThreadId) -> Result<Option<ThreadMemory>> {
-        Ok(self
-            .query_opt(
-                &format!("{THREAD_MEMORY_COLUMNS} WHERE role_id = $1 AND thread_id = $2"),
-                &[&role.as_str(), &thread.as_str()],
-            )
-            .await?
-            .map(|row| thread_memory_row(&row)))
+        read!(self.thread_memory(role, thread))
     }
 
     /// 一个岗位有摘要的对话记忆，最近生成的在前。
     pub async fn thread_memories(&self, role: &RoleId, limit: usize) -> Result<Vec<ThreadMemory>> {
-        let rows = self
-            .query(
-                &format!(
-                    "{THREAD_MEMORY_COLUMNS} WHERE role_id = $1 AND status = 'ok' \
-                     ORDER BY generated_ms DESC, thread_id LIMIT $2"
-                ),
-                &[&role.as_str(), &limit_param(limit)],
-            )
-            .await?;
-        Ok(rows.iter().map(thread_memory_row).collect())
+        read!(self.thread_memories(role, limit))
     }
 
     /// 在一个岗位有摘要的对话记忆里找：`terms` 里每个词都要出现在标题或正文里（英文字母不分大小写），
@@ -1352,27 +1041,7 @@ impl Store {
         terms: &[String],
         limit: usize,
     ) -> Result<Vec<ThreadMemory>> {
-        if terms.is_empty() {
-            return Ok(Vec::new());
-        }
-        // 只折叠 ASCII 字母，和以前 SQLite 的 lower() 一样：词在 Rust 里转小写，库里用 C 排序规则的
-        // lower()（只改 ASCII，也比按语言规则转换快得多），再用 strpos 找子串。
-        let terms: Vec<String> = terms.iter().map(|t| t.to_ascii_lowercase()).collect();
-        let mut sql = format!("{THREAD_MEMORY_COLUMNS} WHERE role_id = $1 AND status = 'ok'");
-        for i in 0..terms.len() {
-            let n = i + 3;
-            sql.push_str(&format!(
-                " AND (strpos(lower(summary COLLATE \"C\"), ${n}) > 0 \
-                   OR strpos(lower(COALESCE(slug, '') COLLATE \"C\"), ${n}) > 0)"
-            ));
-        }
-        sql.push_str(" ORDER BY generated_ms DESC, thread_id LIMIT $2");
-        let role = role.as_str();
-        let limit = limit_param(limit);
-        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&role, &limit];
-        params.extend(terms.iter().map(|t| t as &(dyn ToSql + Sync)));
-        let rows = self.query(&sql, &params).await?;
-        Ok(rows.iter().map(thread_memory_row).collect())
+        read!(self.search_thread_memories(role, terms, limit))
     }
 
     /// 合并岗位记忆时选哪些对话摘要（`docs/ip/context-memory-design.md` 5.4）：有摘要的，
@@ -1383,17 +1052,7 @@ impl Store {
         active_since_ms: i64,
         limit: usize,
     ) -> Result<Vec<ThreadMemory>> {
-        let rows = self
-            .query(
-                &format!(
-                    "{THREAD_MEMORY_COLUMNS} WHERE role_id = $1 AND summary IS NOT NULL AND status != 'empty' \
-                     AND COALESCE(last_usage_ms, generated_ms) >= $2 \
-                     ORDER BY usage_count DESC, COALESCE(last_usage_ms, generated_ms) DESC, thread_id LIMIT $3"
-                ),
-                &[&role.as_str(), &active_since_ms, &limit_param(limit)],
-            )
-            .await?;
-        Ok(rows.iter().map(thread_memory_row).collect())
+        read!(self.thread_memories_for_consolidation(role, active_since_ms, limit))
     }
 
     /// 最后一条消息落在 `[from_ms, until_ms]` 里的对话，新的在前。提炼记忆时用来找“凉下来”的对话。
@@ -1403,14 +1062,7 @@ impl Store {
         until_ms: i64,
         limit: usize,
     ) -> Result<Vec<ThreadSummary>> {
-        let rows = self
-            .query(
-                "SELECT id, last_at_ms, message_count, preview, last_agent_id FROM threads \
-                 WHERE last_at_ms BETWEEN $1 AND $2 ORDER BY last_at_ms DESC LIMIT $3",
-                &[&from_ms, &until_ms, &limit_param(limit)],
-            )
-            .await?;
-        Ok(rows.iter().map(thread_summary_row).collect())
+        read!(self.threads_last_active_between(from_ms, until_ms, limit))
     }
 
     /// 最近有消息的 `limit` 个对话，新的在前。
@@ -1421,148 +1073,23 @@ impl Store {
     /// 按 [`ThreadFilter`] 筛过的最近 `limit` 个对话，新的在前；带上是不是任务的执行对话（D-54）。
     /// 是不是任务对话按任务 JSON 的 `thread_id` 查（`tasks_by_thread` 索引）。
     pub async fn threads_where(&self, limit: usize, filter: &ThreadFilter) -> Result<Vec<ThreadSummary>> {
-        let agent = filter.agent.as_ref().map(AgentId::as_str);
-        let exclude: Vec<&str> = filter.exclude_agents.iter().map(AgentId::as_str).collect();
-        let rows = self
-            .query(
-                "SELECT id, last_at_ms, message_count, preview, last_agent_id,                  EXISTS (SELECT 1 FROM tasks t WHERE t.json->>'thread_id' = threads.id)                  FROM threads                  WHERE ($2::text IS NULL OR last_agent_id = $2)                  AND (last_agent_id IS NULL OR NOT (last_agent_id = ANY($3)))                  ORDER BY last_at_ms DESC LIMIT $1",
-                &[&limit_param(limit), &agent, &exclude],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|row| {
-                let mut t = thread_summary_row(row);
-                if row.get::<_, bool>(5) {
-                    t.kind = ThreadKind::Task;
-                }
-                t
-            })
-            .collect())
+        read!(self.threads_where(limit, filter))
     }
 
     /// 事件日志的最大序号；空库为 0。
     pub async fn last_seq(&self) -> Result<Seq> {
-        Ok(self
-            .query_one("SELECT COALESCE(MAX(seq), 0)::bigint FROM events", &[])
-            .await?
-            .get(0))
+        read!(self.last_seq())
     }
 
     /// 重新统计各表的数据分布，让查询规划器选对索引。平时由 autovacuum 做；
-    /// 一次写进大量数据（导入旧库、基准）之后马上要查时手动调一次。
+    /// 一次写进大量数据（导入旧库、基准）之后马上要查时手动调一次。SQLite 后端的查询不靠统计信息，什么都不做。
     pub async fn analyze(&self) -> Result<()> {
-        let client = self.reader().await?;
-        client.batch_execute("ANALYZE").await?;
-        Ok(())
+        read!(self.analyze())
     }
 
-    /// 本 schema 里所有表（含索引）占的字节数。给基准用。
+    /// 所有表（含索引）占的字节数；SQLite 是整个文件的大小。给基准用。
     pub async fn size_bytes(&self) -> Result<i64> {
-        Ok(self
-            .query_one(
-                "SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0)::bigint FROM pg_class c \
-                 JOIN pg_namespace n ON n.oid = c.relnamespace \
-                 WHERE n.nspname = current_schema() AND c.relkind = 'r'",
-                &[],
-            )
-            .await?
-            .get(0))
-    }
-
-    async fn reader(&self) -> Result<deadpool_postgres::Object> {
-        self.inner
-            .readers
-            .get()
-            .await
-            .map_err(|e| StoreError::Pool(e.to_string()))
-    }
-
-    async fn query(&self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<Vec<Row>> {
-        let client = self.reader().await?;
-        let statement = client.prepare_cached(sql).await?;
-        Ok(client.query(&statement, params).await?)
-    }
-
-    async fn query_opt(&self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<Option<Row>> {
-        let client = self.reader().await?;
-        let statement = client.prepare_cached(sql).await?;
-        Ok(client.query_opt(&statement, params).await?)
-    }
-
-    async fn query_one(&self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<Row> {
-        let client = self.reader().await?;
-        let statement = client.prepare_cached(sql).await?;
-        Ok(client.query_one(&statement, params).await?)
-    }
-
-    /// 只返回一列 `json::text` 的查询，反序列化成 `T`。
-    async fn json_rows<T: serde::de::DeserializeOwned>(
-        &self,
-        sql: &str,
-        params: &[&(dyn ToSql + Sync)],
-    ) -> Result<Vec<T>> {
-        self.query(sql, params)
-            .await?
-            .iter()
-            .map(|row| Ok(serde_json::from_str(row.get::<_, &str>(0))?))
-            .collect()
-    }
-
-    async fn json_opt<T: serde::de::DeserializeOwned>(
-        &self,
-        sql: &str,
-        params: &[&(dyn ToSql + Sync)],
-    ) -> Result<Option<T>> {
-        match self.query_opt(sql, params).await? {
-            Some(row) => Ok(Some(serde_json::from_str(row.get::<_, &str>(0))?)),
-            None => Ok(None),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests;
-
-pub(crate) const PLAN_COLUMNS: &str =
-    "thread_id, agent_id, steps::text, explanation, created_ms, updated_ms, revisions, first_total, done_ms";
-
-pub(crate) fn attachment_row(row: &Row) -> Attachment {
-    Attachment {
-        id: AttachmentId::from(row.get::<_, String>(0)),
-        name: row.get(1),
-        mime: row.get(2),
-        bytes: u64::try_from(row.get::<_, i64>(3)).unwrap_or(0),
-    }
-}
-
-pub(crate) fn plan_row(row: &Row) -> Result<PlanRecord> {
-    Ok(PlanRecord {
-        thread_id: ThreadId::from(row.get::<_, String>(0)),
-        agent_id: AgentId::from(row.get::<_, String>(1)),
-        steps: serde_json::from_str(row.get::<_, &str>(2))?,
-        explanation: row.get(3),
-        created_ms: row.get(4),
-        updated_ms: row.get(5),
-        revisions: to_u32(row.get(6)),
-        first_total: to_u32(row.get(7)),
-        done_ms: row.get(8),
-    })
-}
-
-const TURN_COLUMNS: &str = "agent_id, role_id, thread_id, started_ms, finished_ms, steps, ok, cost_usd, error";
-
-fn turn_row(row: &Row) -> TurnRecord {
-    TurnRecord {
-        agent_id: AgentId::from(row.get::<_, String>(0)),
-        role_id: RoleId::from(row.get::<_, String>(1)),
-        thread_id: ThreadId::from(row.get::<_, String>(2)),
-        started_ms: row.get(3),
-        finished_ms: row.get(4),
-        steps: to_u32(row.get(5)),
-        ok: row.get(6),
-        cost_usd: row.get(7),
-        error: row.get(8),
+        read!(self.size_bytes())
     }
 }
 
@@ -1575,67 +1102,5 @@ fn to_u32(value: i64) -> u32 {
     u32::try_from(value.max(0)).unwrap_or(u32::MAX)
 }
 
-pub(crate) const BINDING_SQL: &str = "SELECT thread_id, agent_id, requester, created_at_ms FROM channel_bindings
-     WHERE channel = $1 AND conversation = $2";
-
-pub(crate) fn binding_from(channel: &str, conversation: &str, row: &Row) -> Binding {
-    Binding {
-        channel: channel.to_string(),
-        conversation: conversation.to_string(),
-        thread_id: ThreadId::from(row.get::<_, String>(0)),
-        agent_id: row.get::<_, Option<String>>(1).map(AgentId::from),
-        requester: row.get(2),
-        created_at_ms: row.get(3),
-    }
-}
-
-/// 搜索语句：`$1` 查询、`$2` 对话（可空）、`$3` 返回几条、`$4` 排序窗口；`extra` 是额外条件。
-/// 第 5 列是窗口里一共有几条命中。
-fn search_sql(extra: &str) -> String {
-    format!(
-        "WITH f AS ( \
-             SELECT pos, id, thread_id, at_ms, text, search FROM messages \
-             WHERE search @@ $1::text::tsquery AND ($2::text IS NULL OR thread_id = $2) {extra} \
-             ORDER BY pos DESC LIMIT $4 \
-         ) \
-         SELECT id, thread_id, at_ms, text, (SELECT COUNT(*) FROM f) FROM f \
-         ORDER BY ts_rank(search, $1::text::tsquery) DESC, pos DESC LIMIT $3"
-    )
-}
-
-fn search_hit(row: &Row) -> SearchHit {
-    SearchHit {
-        message_id: MessageId::from(row.get::<_, String>(0)),
-        thread_id: ThreadId::from(row.get::<_, String>(1)),
-        at_ms: row.get(2),
-        text: row.get(3),
-    }
-}
-
-fn thread_summary_row(row: &Row) -> ThreadSummary {
-    ThreadSummary {
-        thread_id: ThreadId::from(row.get::<_, String>(0)),
-        last_at_ms: row.get(1),
-        message_count: row.get(2),
-        preview: row.get(3),
-        last_agent_id: row.get::<_, Option<String>>(4).map(AgentId::from),
-        kind: ThreadKind::Direct,
-    }
-}
-
-const THREAD_MEMORY_COLUMNS: &str = "SELECT role_id, thread_id, source_updated_ms, generated_ms, status, slug, summary, \
-     attempts, retry_after_ms FROM memory_thread_summaries";
-
-fn thread_memory_row(row: &Row) -> ThreadMemory {
-    ThreadMemory {
-        role_id: RoleId::from(row.get::<_, String>(0).as_str()),
-        thread_id: ThreadId::from(row.get::<_, String>(1)),
-        source_updated_ms: row.get(2),
-        generated_ms: row.get(3),
-        status: MemoryStatus::parse(row.get(4)),
-        slug: row.get(5),
-        summary: row.get(6),
-        attempts: to_u32(row.get(7)),
-        retry_after_ms: row.get(8),
-    }
-}
+#[cfg(test)]
+mod tests;
