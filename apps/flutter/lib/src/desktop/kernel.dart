@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 
 import '../l10n/l10n.dart';
 import '../protocol/client.dart' show kProtocol;
+import '../version.dart';
 
 enum KernelState { stopped, starting, running, stopping, failed }
 
@@ -43,6 +44,9 @@ class KernelFailure {
 
   /// 和 App 的协议版本不一样。
   static const protocol = 'protocol_mismatch';
+
+  /// 和 App 不是同一个版本：安装包里的两样东西没有一起换。
+  static const version = 'version_mismatch';
 
   /// 跑着跑着退出了，重启一次后又退出。
   static const crashed = 'crashed';
@@ -244,6 +248,15 @@ class KernelSupervisor extends ChangeNotifier {
         KernelFailure(
           KernelFailure.protocol,
           tr('内核的协议版本是 {protocol}，这个 App 说的是 {kProtocol}：请重新安装', {'protocol': ready!.protocol, 'kProtocol': kProtocol}),
+        ),
+      );
+      return;
+    }
+    if (ready!.version != kAppVersion) {
+      _abort(
+        KernelFailure(
+          KernelFailure.version,
+          tr('内核的版本是 {version}，这个 App 是 {kAppVersion}：请重新安装', {'version': ready!.version, 'kAppVersion': kAppVersion}),
         ),
       );
       return;

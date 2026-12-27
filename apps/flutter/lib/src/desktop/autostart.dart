@@ -27,11 +27,22 @@ AutoStart? platformAutoStart() {
     final home = Platform.environment['HOME'];
     final dir = config != null && config.isNotEmpty ? config : (home == null ? null : '$home/.config');
     if (dir == null) return null;
-    return LinuxAutoStart(dir: '$dir/autostart', executable: Platform.resolvedExecutable);
+    return LinuxAutoStart(
+      dir: '$dir/autostart',
+      executable: installedExecutable(Platform.resolvedExecutable, Platform.environment),
+    );
   }
   if (Platform.isWindows) return WindowsAutoStart(executable: Platform.resolvedExecutable);
   if (Platform.isMacOS) return MacAutoStart();
   return null;
+}
+
+/// 下次开机还找得到的程序路径。从 AppImage 里跑时，程序在这次临时挂载的目录（APPDIR）下，退出就没了，
+/// 要用 AppImage 文件自己的路径。只看 APPIMAGE 不够：从别的 AppImage（比如终端）里打开 App 时也会带着它。
+String installedExecutable(String executable, Map<String, String> environment) {
+  final image = environment['APPIMAGE'] ?? '';
+  final mount = environment['APPDIR'] ?? '';
+  return image.isNotEmpty && mount.isNotEmpty && executable.startsWith('$mount/') ? image : executable;
 }
 
 /// XDG 自动启动：`~/.config/autostart/<id>.desktop`，GNOME、KDE、Xfce 等都认。
