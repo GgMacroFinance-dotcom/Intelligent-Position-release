@@ -1,5 +1,9 @@
 //! 只和 SQLite 有关的测试；两种后端都要过的在 `crate::tests`。
 
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use ip_core::{Author, Message, ThreadId};
 use rusqlite::Connection;
 use tokio::sync::oneshot;
@@ -61,11 +65,14 @@ async fn refuses_newer_and_foreign_files_untouched() {
     let dir = tempfile::tempdir().unwrap();
     let newer = dir.path().join("newer.db");
     drop(Store::open_sqlite(&newer).await.unwrap());
-    // 写线程关连接要一小会儿；直接等到能独占打开为止。
     let conn = Connection::open(&newer).unwrap();
-    conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
     conn.pragma_update(None, "user_version", 99).unwrap();
-    conn.pragma_update(None, "journal_mode", "DELETE").unwrap();
+    // 写线程关连接要一小会儿；它没关完时换不了日志模式，SQLite 也不等，所以自己重试。
+    let started = Instant::now();
+    while let Err(error) = conn.pragma_update(None, "journal_mode", "DELETE") {
+        assert!(started.elapsed() < Duration::from_secs(5), "{error}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     drop(conn);
     let old = dir.path().join("old.db");
     Connection::open(&old)
@@ -147,13 +154,53 @@ fn a_full_disk_fails_the_whole_batch_and_the_writer_recovers() {
     assert_eq!(again_reply.try_recv().unwrap().unwrap(), 1, "前一批没留下事件");
 }
 
+/// 另一个写连接放开锁马上又抢，也要轮得到这边写。SQLite 自带的 `busy_timeout` 在这里会一直等到超时。
+#[test]
+fn a_busy_neighbour_does_not_starve_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ip.db");
+    let conn = schema::open_writer(&path).unwrap();
+    let (locked, stop) = (Barrier::new(2), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let other = schema::open_writer(&path).unwrap();
+            other.execute_batch("BEGIN IMMEDIATE").unwrap();
+            locked.wait();
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(12));
+                other.execute_batch("COMMIT").unwrap();
+                // 两次事务之间只空这么一小会儿，和连着写时差不多。
+                let released = Instant::now();
+                while released.elapsed() < Duration::from_micros(200) {
+                    std::hint::spin_loop();
+                }
+                other.execute_batch("BEGIN IMMEDIATE").unwrap();
+            }
+        });
+        locked.wait();
+        let results: Vec<_> = (0..20)
+            .map(|i| {
+                let (op, mut reply) = append(text("t", i, "轮到我了"));
+                writer::run_batch(&conn, vec![op]);
+                // 让那边把锁抢回去，下一次又要从头等。
+                std::thread::sleep(Duration::from_millis(5));
+                reply.try_recv().unwrap()
+            })
+            .collect();
+        // 先让那边停下再断言，否则失败时会一直等那个线程。
+        stop.store(true, Ordering::Relaxed);
+        assert!(results.iter().all(Result::is_ok), "{results:?}");
+    });
+}
+
 /// 别的进程一直占着写锁：等够时间后报错，不会一直挂着，放开以后照常。
 #[test]
 fn a_locked_database_fails_the_batch_and_the_writer_recovers() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ip.db");
-    let conn = schema::open_writer(&path).unwrap();
-    conn.busy_timeout(std::time::Duration::from_millis(20)).unwrap();
+    let mut conn = schema::open_writer(&path).unwrap();
+    conn.busy_handler(Some(schema::wait_for_lock(Duration::from_millis(20))))
+        .unwrap();
     let other = Connection::open(&path).unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
     let (blocked, mut reply) = append(text("t", 1, "等不到锁"));
