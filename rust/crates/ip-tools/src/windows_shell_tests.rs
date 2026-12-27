@@ -18,8 +18,9 @@ async fn sh(tb: &Toolbox, command: &str, timeout: u64) -> ToolOutput {
     tb.call("shell", &args).await
 }
 
-/// 后台起一个子进程，每 50 毫秒往 `beat` 里加一行。
-const HEARTBEAT: &str = r#"Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'while (1) { Add-Content beat x; Start-Sleep -Milliseconds 50 }'; while (-not (Test-Path beat)) { Start-Sleep -Milliseconds 50 }"#;
+/// 后台起一个子进程，每 50 毫秒往 `beat` 里加一行。子进程是另一个 PowerShell，也要自己先载入模块，
+/// 否则第一次 `Add-Content` 可能要十几秒（见 `powershell::PRELUDE`）。
+const HEARTBEAT: &str = r#"Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility; while (1) { Add-Content beat x; Start-Sleep -Milliseconds 50 }'; while (-not (Test-Path beat)) { Start-Sleep -Milliseconds 50 }"#;
 
 /// 后台子进程确实跑起来过，而且已经不在写了。
 async fn assert_beat_stopped(dir: &Path) {
