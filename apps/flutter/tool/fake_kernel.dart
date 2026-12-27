@@ -8,6 +8,7 @@
 //   error        没就绪，写一行 {"error":"model_key_missing",…} 后以非零退出
 //   garbage      就绪那一行不是 JSON
 //   protocol     说自己是另一个协议版本
+//   version      说自己是另一个版本
 //   silent       一直不说话
 //   crash        每次就绪 200 毫秒后崩溃
 //   crash_once   只有第一次崩溃（靠数据目录里的记号文件认）
@@ -18,11 +19,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:ip_app/src/version.dart';
+
 typedef Json = Map<String, Object?>;
 
 const protocol = 1;
-const version = '0.0.0-fake';
 final mode = Platform.environment['FAKE_KERNEL'] ?? '';
+final version = mode == 'version' ? '0.0.0-fake' : kAppVersion;
 
 Future<Never> fail(String code, String message) async {
   stdout.writeln(jsonEncode({'error': code, 'message': message}));

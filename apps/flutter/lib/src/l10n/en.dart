@@ -1179,6 +1179,8 @@ const Map<String, String> en = {
   '本机内核的回复看不懂': 'The local kernel sent a reply this app does not understand',
   '内核的协议版本是 {protocol}，这个 App 说的是 {kProtocol}：请重新安装':
       'The kernel speaks protocol version {protocol} and this app speaks {kProtocol}. Please reinstall',
+  '内核的版本是 {version}，这个 App 是 {kAppVersion}：请重新安装':
+      'The kernel is version {version} and this app is {kAppVersion}. Please reinstall',
   '本机内核没起来就退出了（退出码 {code}）': 'The local kernel exited before it was ready (exit code {code})',
   '本机内核反复退出（退出码 {code}）': 'The local kernel keeps exiting (exit code {code})',
   '本机内核没在运行': 'The local kernel is not running',
