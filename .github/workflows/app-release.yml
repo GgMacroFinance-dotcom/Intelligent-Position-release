@@ -162,6 +162,37 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
           rm -f "$RUNNER_TEMP/asc.p8"
 
+  # 老用户从最后一个开着 App Sandbox 的版本（0.8.2）升级到这次签名的包：配对过的主机和窗口位置都要还在
+  # （docs/ip/desktop.md 4.4）。钥匙串按签名认 App，只有签名的包测得了。单独一个 job，失败不挡已经挂上去的安装包。
+  macos-upgrade:
+    needs: macos-signed
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Intelligent-Position-macOS-signed-${{ github.run_number }}
+          path: ${{ runner.temp }}/new
+      - name: Upgrade from 0.8.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download app-v0.8.2 --repo "$GITHUB_REPOSITORY" --pattern "*-macOS.dmg" --dir "$RUNNER_TEMP/old"
+          for v in old new; do
+            hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/mnt-$v" "$RUNNER_TEMP/$v"/*.dmg
+          done
+          tool/macos_upgrade/upgrade_test.sh "$RUNNER_TEMP/mnt-old/intelligent-position.app" \
+            "$RUNNER_TEMP/mnt-new/intelligent-position.app" "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-upgrade-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
+
   ios-testflight:
     if: github.event_name == 'push' || inputs.target != 'macos'
     runs-on: macos-latest
