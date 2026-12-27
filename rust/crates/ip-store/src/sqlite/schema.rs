@@ -11,8 +11,11 @@ use crate::{Result, StoreError};
 /// 和 PostgreSQL 的迁移各编各的号；改表结构时两边都要加。
 pub(super) const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../../migrations/sqlite/0001_init.sql"))];
 
+/// 这个程序认到第几版表结构。
+pub const SCHEMA_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
+
 /// 另一个进程（如 `ip context`）正在写时，最多等这么久。
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// 每条连接缓存多少条预编译语句。写线程一共约 50 条。
 const STATEMENT_CACHE: usize = 64;
 
@@ -70,7 +73,7 @@ fn enable_wal(conn: &Connection) -> Result<()> {
 /// 现在的表结构是第几版，记在 `user_version` 里；0 是还没建表。
 fn check_version(conn: &Connection) -> Result<i64> {
     let found: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let known = MIGRATIONS.last().map_or(0, |(version, _)| *version);
+    let known = SCHEMA_VERSION;
     if found > known {
         return Err(StoreError::SchemaTooNew { found, known });
     }

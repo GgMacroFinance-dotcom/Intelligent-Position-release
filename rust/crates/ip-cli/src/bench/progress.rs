@@ -104,10 +104,10 @@ fn task(i: usize, agent: &Agent, status: TaskStatus, now: i64) -> Task {
         assignee: Some(agent.id.clone()),
         thread_id: Some(format!("th{i}").into()),
         // 每 4 个任务里有一个是派活的员工在和人的对话里派出去的。
-        origin_thread_id: (i % 4 == 0).then(|| format!("chat{}", i / 40).into()),
+        origin_thread_id: i.is_multiple_of(4).then(|| format!("chat{}", i / 40).into()),
         result: None,
         depth: 1,
-        created_by: if i % 4 == 0 {
+        created_by: if i.is_multiple_of(4) {
             Author::Agent {
                 agent_id: "agent0".into(),
             }
@@ -116,7 +116,7 @@ fn task(i: usize, agent: &Agent, status: TaskStatus, now: i64) -> Task {
         },
         created_at_ms: now - 600_000,
         updated_at_ms: now - 300_000,
-        due_ms: (i % 5 == 0).then_some(now + 1_800_000),
+        due_ms: i.is_multiple_of(5).then_some(now + 1_800_000),
         blocked_since_ms: None,
         needs_approval: false,
     }
@@ -130,7 +130,7 @@ fn turn(agent: &Agent, thread: &str, started: i64, steps: u32) -> TurnRecord {
         started_ms: started,
         finished_ms: started + 2_000 * i64::from(steps),
         steps,
-        ok: steps % 7 != 0,
+        ok: !steps.is_multiple_of(7),
         cost_usd: 0.002 * f64::from(steps),
         error: None,
     }

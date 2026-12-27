@@ -39,6 +39,7 @@ use tokio::sync::oneshot;
 #[cfg(any(test, feature = "import-sqlite"))]
 pub use import::ImportReport;
 pub use segment::{index_text, match_query, tokens};
+pub use sqlite::{SCHEMA_VERSION as SQLITE_SCHEMA_VERSION, file as sqlite_file};
 use tls::TlsMode;
 
 /// 全库搜索时参与相关度排序的最近命中条数。SQLite 时是 2000；PostgreSQL 的 `ts_rank`
