@@ -781,6 +781,9 @@ async fn app_flow_over_http() {
         assert_eq!(req.send().await.unwrap().status(), 403, "{path}");
     }
 
+    let get = http.get(format!("{base}/pack/export")).bearer_auth(&claimed.token);
+    assert_eq!(get.send().await.unwrap().status(), 403);
+
     // 坏文件。
     let bad = post("/pack/preview").body("不是包").send().await.unwrap();
     assert_eq!(bad.status(), 400);
@@ -838,7 +841,12 @@ async fn app_flow_over_http() {
     assert_eq!(app.org().roles.len(), 3);
     assert_eq!(app.router().spec().rules.len(), 2);
 
-    // 从桌面版再导出：团队上下文也在里面。
+    // 从桌面版再导出：先看会有什么，团队上下文也在里面。
+    let get = http.get(format!("{base}/pack/export"));
+    let what: serde_json::Value = get.send().await.unwrap().json().await.unwrap();
+    assert_eq!(what["roles"].as_array().unwrap().len(), 3, "{what}");
+    assert_eq!(what["findings"], json!([]));
+    assert!(what["context"].as_u64().unwrap() > 0, "{what}");
     let resp = http
         .post(format!("{base}/pack/export"))
         .json(&json!({"name": "我的"}))

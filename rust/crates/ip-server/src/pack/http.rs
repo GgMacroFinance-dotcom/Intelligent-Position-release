@@ -20,7 +20,7 @@ use axum::{Json, Router};
 use ip_pack::{Finding, Opened};
 use serde::{Deserialize, Serialize};
 
-use super::{Choices, ExportOptions, Host, Report, export, import, listed_tools, preview};
+use super::{Choices, ExportOptions, Exported, Host, Report, export, import, listed_tools, preview};
 use crate::App;
 
 /// 把本机没有的端点换成默认模型。
@@ -63,7 +63,7 @@ pub(crate) fn check_restarted(app: &App) -> Result<(), String> {
 }
 
 pub(crate) fn routes(app: &App) -> Router {
-    let mut router = Router::new().route("/pack/export", post(export_pack));
+    let mut router = Router::new().route("/pack/export", post(export_pack).get(describe_export));
     if app.pack.is_some() {
         router = router
             .route("/pack/preview", post(preview_pack))
@@ -124,30 +124,50 @@ struct Refused {
     findings: Vec<Finding>,
 }
 
+/// 导出以前给人看的：包里会有什么。
+#[derive(Serialize)]
+struct Contents {
+    /// 岗位的显示名。
+    roles: Vec<String>,
+    agents: usize,
+    schedules: usize,
+    /// 有记忆的岗位有几个。
+    memories: usize,
+    /// 团队上下文有几条。
+    context: usize,
+    /// 哪里有像密钥的内容。不为空时要人改掉原文，或者明确同意抹掉。
+    findings: Vec<Finding>,
+    /// 用了、但不带走的东西。
+    left_out: Vec<String>,
+    notes: Vec<String>,
+}
+
+async fn describe_export(State(app): State<App>) -> Result<Json<Contents>, Failure> {
+    let Exported { pack, findings, notes } = collect(&app, String::new()).await?;
+    let org = &pack.org;
+    Ok(Json(Contents {
+        roles: org
+            .roles
+            .iter()
+            .map(|r| r.name.clone().unwrap_or_else(|| r.id.clone()))
+            .collect(),
+        agents: org.agents.len(),
+        schedules: org.schedules.len(),
+        memories: pack.memory.len(),
+        context: pack
+            .context
+            .keys()
+            .filter(|p| p.ends_with(".md") && !p.starts_with("assets/"))
+            .count(),
+        findings,
+        left_out: pack.manifest.left_out,
+        notes,
+    }))
+}
+
 /// 回包的内容；查到像密钥的内容、又没说要抹掉时回 422 和在哪。
 async fn export_pack(State(app): State<App>, Json(body): Json<ExportBody>) -> Result<Response, Failure> {
-    let admin = app
-        .org_admin
-        .as_ref()
-        .ok_or_else(|| conflict("这台主机不是按配置启动的，不能导出"))?;
-    let context = app.pack.as_ref().map(|p| p.context.clone());
-    let exported = export(
-        &admin.base,
-        app.runtime.store(),
-        ExportOptions {
-            name: body.name,
-            context: context.as_deref(),
-            listed_tools: app
-                .mcp
-                .as_ref()
-                .map(|hub| listed_tools(hub, &admin.base))
-                .unwrap_or_default(),
-            fill_models: app.pack.as_ref().map(|p| &*p.fill_models),
-            ..ExportOptions::default()
-        },
-    )
-    .await
-    .map_err(|e| internal(format!("{e:#}")))?;
+    let exported = collect(&app, body.name).await?;
     if !exported.findings.is_empty() && !body.redact {
         let refused = Refused {
             error: "查到像密钥的内容，没有导出",
@@ -165,6 +185,31 @@ async fn export_pack(State(app): State<App>, Json(body): Json<ExportBody>) -> Re
         (header::CACHE_CONTROL, "no-store"),
     ];
     Ok((headers, bytes).into_response())
+}
+
+async fn collect(app: &App, name: String) -> Result<Exported, Failure> {
+    let admin = app
+        .org_admin
+        .as_ref()
+        .ok_or_else(|| conflict("这台主机不是按配置启动的，不能导出"))?;
+    let context = app.pack.as_ref().map(|p| p.context.clone());
+    export(
+        &admin.base,
+        app.runtime.store(),
+        ExportOptions {
+            name,
+            context: context.as_deref(),
+            listed_tools: app
+                .mcp
+                .as_ref()
+                .map(|hub| listed_tools(hub, &admin.base))
+                .unwrap_or_default(),
+            fill_models: app.pack.as_ref().map(|p| &*p.fill_models),
+            ..ExportOptions::default()
+        },
+    )
+    .await
+    .map_err(|e| internal(format!("{e:#}")))
 }
 
 #[derive(Serialize)]
