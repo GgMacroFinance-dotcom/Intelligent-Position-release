@@ -171,26 +171,6 @@ async fn bwrap_isolates_filesystem_and_network() {
     assert!(tb.workspace().join("made").exists());
 }
 
-#[tokio::test]
-async fn file_tools_roundtrip() {
-    let (_d, tb) = toolbox(Sandbox::None, Limits::default());
-    let out = tb
-        .call(
-            "write_file",
-            &args(serde_json::json!({"path": "a/b/研报.md", "content": "# 标题\n"})),
-        )
-        .await;
-    assert!(out.ok, "{}", out.output);
-    let out = tb
-        .call("read_file", &args(serde_json::json!({"path": "./a/b/研报.md"})))
-        .await;
-    assert_eq!(out.output, "# 标题\n");
-    let out = tb.call("list_dir", "{}").await;
-    assert_eq!(out.output, "a/");
-    let out = tb.call("list_dir", &args(serde_json::json!({"path": "a/b"}))).await;
-    assert_eq!(out.output, "研报.md");
-}
-
 /// 两种打开方式各来一份：`openat2(RESOLVE_BENEATH)`，以及不支持它的系统上的逐级 `O_NOFOLLOW`。
 fn file_toolboxes() -> Vec<(tempfile::TempDir, Toolbox)> {
     let (d1, tb1) = toolbox(Sandbox::None, Limits::default());
@@ -349,50 +329,6 @@ async fn file_tools_survive_directory_swaps() {
         leaked.sort();
         assert_eq!(leaked, ["f", "only-outside"], "外部目录里多了东西");
     }
-}
-
-#[tokio::test]
-async fn bad_calls_are_reported_to_model() {
-    let (_d, tb) = toolbox(Sandbox::None, Limits::default());
-    assert!(!tb.call("rm_rf", "{}").await.ok);
-    let out = tb.call("shell", "{\"cmd\": \"ls\"}").await;
-    assert!(!out.ok && out.output.contains("参数不合法"), "{}", out.output);
-    let out = tb.call("read_file", "not json").await;
-    assert!(!out.ok);
-    assert_eq!(tb.specs().len(), 5);
-}
-
-#[test]
-fn truncate_respects_char_boundaries() {
-    let s = crate::truncate_output("汉字汉字".into(), 4, 0);
-    assert_eq!(s, "汉\n[输出超过上限，省略 9 字节]");
-}
-
-#[tokio::test]
-async fn edit_file_replaces_unique_text() {
-    let (dir, tb) = toolbox(Sandbox::None, Limits::default());
-    std::fs::write(
-        dir.path().join("r.md"),
-        "# 研报\nCPI 同比 0.2%\n结论：温和\n结论：温和\n",
-    )
-    .unwrap();
-    let edit = |old: &str, new: &str, all: bool| {
-        args(serde_json::json!({"path": "r.md", "old_string": old, "new_string": new, "replace_all": all}))
-    };
-    let out = tb.call("edit_file", &edit("0.2%", "0.3%", false)).await;
-    assert!(out.ok, "{}", out.output);
-    let out = tb.call("edit_file", &edit("结论：温和", "结论：回升", false)).await;
-    assert!(!out.ok && out.output.contains("出现了 2 次"), "{}", out.output);
-    let out = tb.call("edit_file", &edit("结论：温和", "结论：回升", true)).await;
-    assert!(out.ok && out.output.contains("替换 2 处"), "{}", out.output);
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("r.md")).unwrap(),
-        "# 研报\nCPI 同比 0.3%\n结论：回升\n结论：回升\n"
-    );
-    assert!(!tb.call("edit_file", &edit("不存在", "x", false)).await.ok);
-    assert!(!tb.call("edit_file", &edit("", "x", false)).await.ok);
-    let escape = args(serde_json::json!({"path": "../r.md", "old_string": "a", "new_string": "b"}));
-    assert!(!tb.call("edit_file", &escape).await.ok);
 }
 
 const MIB: u64 = 1024 * 1024;

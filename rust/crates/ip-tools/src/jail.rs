@@ -21,7 +21,7 @@ use std::process::Stdio;
 
 use tokio::process::Command;
 
-use crate::sandbox::{SandboxError, find_in_path};
+use crate::sandbox::{SandboxError, find_in_path, own_process_group};
 
 /// 外部引擎进程的外层沙箱。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,8 +148,8 @@ impl EngineJail {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .process_group(0);
+            .kill_on_drop(true);
+        own_process_group(&mut cmd);
         if let Some(path) = std::env::var_os("PATH") {
             cmd.env("PATH", path);
         }

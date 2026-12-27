@@ -4,13 +4,10 @@ use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use nix::errno::Errno;
-use nix::fcntl::OFlag;
-use nix::sys::stat::Mode;
 use serde::Deserialize;
 
 use crate::paths::PathError;
-use crate::safe_fs::{self, Root};
+use crate::safe_fs::{self, Access, OpenError, Root};
 use crate::{ToolOutput, Toolbox, paths, truncate_output};
 
 #[derive(Deserialize)]
@@ -46,14 +43,11 @@ pub struct EditArgs {
 /// 最多列出的目录项数。
 const MAX_ENTRIES: usize = 1000;
 
-/// 新建文件的权限，和 `std::fs::write` 一样，再由 umask 收紧。
-const FILE_MODE: nix::libc::mode_t = 0o666;
-
 /// 在阻塞线程里打开工作目录，再执行 `f`。`f` 出错时返回给模型的说明。
 async fn with_root(tb: &Toolbox, f: impl FnOnce(&Root) -> Result<ToolOutput, String> + Send + 'static) -> ToolOutput {
     let (workspace, openat2) = (tb.workspace().to_path_buf(), tb.openat2);
     let run = move || {
-        let root = safe_fs::open_root(&workspace, openat2).map_err(|e| format!("打开工作目录失败：{}", io(e)))?;
+        let root = safe_fs::open_root(&workspace, openat2).map_err(|e| open_failed("打开", "工作目录", e))?;
         f(&root)
     };
     match tokio::task::spawn_blocking(run).await {
@@ -63,29 +57,19 @@ async fn with_root(tb: &Toolbox, f: impl FnOnce(&Root) -> Result<ToolOutput, Str
     }
 }
 
-fn io(e: Errno) -> std::io::Error {
-    std::io::Error::from(e)
-}
-
-/// 打开失败时给模型的说明。`EXDEV` 是 `openat2` 发现路径要离开工作目录，`ELOOP` 是碰上了不能跟随的符号链接。
-fn open_failed(action: &str, raw: &str, e: Errno) -> String {
+/// 打开失败时给模型的说明。
+fn open_failed(action: &str, raw: &str, e: OpenError) -> String {
     match e {
-        Errno::EXDEV => PathError::Escapes(raw.into()).to_string(),
-        Errno::ELOOP => PathError::Symlink(raw.into()).to_string(),
-        e => format!("{action} {raw} 失败：{}", io(e)),
+        OpenError::Escapes => PathError::Escapes(raw.into()).to_string(),
+        OpenError::Link => PathError::Symlink(raw.into()).to_string(),
+        #[cfg(windows)]
+        OpenError::Name(why) => PathError::Name(raw.into(), why).to_string(),
+        OpenError::Io(e) => format!("{action} {raw} 失败：{e}"),
     }
 }
 
-fn open(root: &Root, rel: &Path, raw: &str, action: &str, flags: OFlag) -> Result<File, String> {
-    // openat2 要求不建文件时 mode 为 0。
-    let mode = if flags.contains(OFlag::O_CREAT) {
-        Mode::from_bits_truncate(FILE_MODE)
-    } else {
-        Mode::empty()
-    };
-    safe_fs::open(root, rel, flags, mode)
-        .map(File::from)
-        .map_err(|e| open_failed(action, raw, e))
+fn open(root: &Root, rel: &Path, raw: &str, action: &str, access: Access) -> Result<File, String> {
+    safe_fs::open_file(root, rel, access).map_err(|e| open_failed(action, raw, e))
 }
 
 fn read_text(file: &mut File, raw: &str) -> Result<String, String> {
@@ -106,7 +90,7 @@ pub async fn read_file(tb: &Toolbox, a: ReadArgs) -> ToolOutput {
     };
     let max_output = tb.limits.max_output;
     with_root(tb, move |root| {
-        let mut file = open(root, &rel, &a.path, "读取", OFlag::O_RDONLY)?;
+        let mut file = open(root, &rel, &a.path, "读取", Access::Read)?;
         let text = read_text(&mut file, &a.path)?;
         Ok(ToolOutput::ok(truncate_output(text, max_output, 0)))
     })
@@ -124,13 +108,11 @@ pub async fn write_file(tb: &Toolbox, a: WriteArgs) -> ToolOutput {
     with_root(tb, move |root| {
         if let Some(parent) = rel.parent() {
             safe_fs::create_dirs(root, parent).map_err(|e| match e {
-                Errno::EXDEV | Errno::ELOOP => open_failed("创建目录", &a.path, e),
-                e => format!("创建目录失败：{}", io(e)),
+                OpenError::Io(e) => format!("创建目录失败：{e}"),
+                e => open_failed("创建目录", &a.path, e),
             })?;
         }
-        // 目标若是符号链接，只有解析后仍在工作目录内才会跟随（见 `safe_fs`）。
-        let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_TRUNC;
-        let mut file = open(root, &rel, &a.path, "写入", flags)?;
+        let mut file = open(root, &rel, &a.path, "写入", Access::Replace)?;
         file.write_all(a.content.as_bytes())
             .map_err(|e| format!("写入 {} 失败：{e}", a.path))?;
         Ok(ToolOutput::ok(format!("已写入 {}（{} 字节）", a.path, a.content.len())))
@@ -145,34 +127,11 @@ pub async fn list_dir(tb: &Toolbox, a: ListArgs) -> ToolOutput {
         Err(out) => return out,
     };
     with_root(tb, move |root| {
-        let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY;
-        let fd = safe_fs::open(root, &rel, flags, Mode::empty()).map_err(|e| open_failed("读取目录", &raw, e))?;
-        let failed = |e: Errno| format!("读取目录 {raw} 失败：{}", io(e));
-        let mut dir = nix::dir::Dir::from_fd(fd).map_err(failed)?;
-        let mut entries = Vec::new();
-        let mut more = 0usize;
-        for entry in dir.iter() {
-            let entry = entry.map_err(failed)?;
-            let name = entry.file_name().to_bytes();
-            if name == b"." || name == b".." {
-                continue;
-            }
-            if entries.len() >= MAX_ENTRIES {
-                more += 1;
-                continue;
-            }
-            entries.push((entry.file_name().to_owned(), entry.file_type()));
-        }
-        let mut names: Vec<String> = entries
+        let listing = safe_fs::list(root, &rel, MAX_ENTRIES).map_err(|e| open_failed("读取目录", &raw, e))?;
+        let mut names: Vec<String> = listing
+            .entries
             .into_iter()
-            .map(|(name, kind)| {
-                // 有的文件系统不报类型，查一下；不跟随符号链接，和以前一样指向目录的链接不加 `/`。
-                let is_dir = match kind {
-                    Some(kind) => kind == nix::dir::Type::Directory,
-                    None => nix::sys::stat::fstatat(&dir, name.as_c_str(), nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
-                        .is_ok_and(|st| st.st_mode & nix::libc::S_IFMT == nix::libc::S_IFDIR),
-                };
-                let mut name = name.to_string_lossy().into_owned();
+            .map(|(mut name, is_dir)| {
                 if is_dir {
                     name.push('/');
                 }
@@ -181,8 +140,8 @@ pub async fn list_dir(tb: &Toolbox, a: ListArgs) -> ToolOutput {
             .collect();
         names.sort();
         let mut out = names.join("\n");
-        if more > 0 {
-            out.push_str(&format!("\n[还有 {more} 项未列出]"));
+        if listing.more > 0 {
+            out.push_str(&format!("\n[还有 {} 项未列出]", listing.more));
         }
         Ok(ToolOutput::ok(out))
     })
@@ -201,8 +160,8 @@ pub async fn edit_file(tb: &Toolbox, a: EditArgs) -> ToolOutput {
         Err(out) => return out,
     };
     with_root(tb, move |root| {
-        // 读和写回用同一个文件描述符，中间路径被换掉也写不到别处。
-        let mut file = open(root, &rel, &a.path, "读取", OFlag::O_RDWR)?;
+        // 读和写回用同一个打开的文件，中间路径被换掉也写不到别处。
+        let mut file = open(root, &rel, &a.path, "读取", Access::Edit)?;
         let text = read_text(&mut file, &a.path)?;
         let count = text.matches(a.old_string.as_str()).count();
         if count == 0 {

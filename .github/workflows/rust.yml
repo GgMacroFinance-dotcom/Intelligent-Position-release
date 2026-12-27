@@ -85,6 +85,25 @@ jobs:
           IP_REQUIRE_SEATBELT: "1"
         run: cargo test --locked -p ip-tools
 
+  tools-windows:
+    # 文件工具在 Windows 上的边界（docs/ip/desktop.md 第 6 节，C6）只能在 Windows 上测。整个内核还不能在 Windows 上编译，先只跑 ip-tools。
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Clippy
+        # Linux 上的 clippy 看不到 cfg(windows) 的代码。
+        run: cargo clippy --all-targets --locked -p ip-tools
+      - name: Test file tool boundary
+        env:
+          IP_REQUIRE_SYMLINK: "1"
+        run: cargo test --locked -p ip-tools -- --nocapture
+
   bench:
     runs-on: ubuntu-latest
     needs: check
