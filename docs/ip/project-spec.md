@@ -161,7 +161,7 @@ FRED 数据只留 Finance Macro Data API 这一个来源，`examples/public-data
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-12-26 | 维护者定做面向个人用户的桌面版（OpenIP 个人版，免费开源、Apache-2.0）：存储用 SQLite，ToB 继续用 PostgreSQL；导入岗位配置、路由规则、岗位记忆、团队上下文，先不带对话历史；安装包不放任何 I.P. 信息，团队上下文一开始也是空的，由用户下载 I.P. 包后导入，团队上下文导出不带 git 历史；桌面版是通用工具，不和特定 I.P. 绑定，专用的取数工具不写进内核；macOS 版去掉 App Sandbox（12-27 定）；用户填自己的模型 key；Windows 第一版不隔离 shell、每条命令先问人；代码放本仓库。规格见 `desktop.md`，backlog G 组，代码还没写 |
+| 2026-12-26 | 维护者定做面向个人用户的桌面版（OpenIP 个人版，免费开源、Apache-2.0）：存储用 SQLite，ToB 继续用 PostgreSQL；导入岗位配置、路由规则、岗位记忆、团队上下文，先不带对话历史；安装包不放任何 I.P. 信息，团队上下文一开始也是空的，由用户下载 I.P. 包后导入，团队上下文导出不带 git 历史；桌面版是通用工具，不和特定 I.P. 绑定，专用的取数工具不写进内核，I.P. 包只声明需要什么外部工具、由用户自己接上；macOS 版去掉 App Sandbox（12-27 定）；用户填自己的模型 key；Windows 第一版不隔离 shell、每条命令先问人；代码放本仓库。规格见 `desktop.md`，backlog G 组，代码还没写 |
 | 2026-12-09 | 维护者定：装了内核和整套上下文管理系统的计算设备都能作为运行环境。加本机运行环境（`ip local`、安装脚本、四个平台的预编译包，`local-runtime.md`，backlog D-17），发布前清单 R-13 改为另发预编译程序 |
 | 2026-12-09 | 接上 TCMS 2026-12-08 的两项新接口（backlog D-5，`team-context.md` 第 3、4 节）：每个对话记着员工手上有哪些条目（`seen`，存在库里），条目在对话中途变了时追加一段更新说明，不动系统提示词和对话开头；调 `context_get`、转发 `context_read`、`context_propose` 时在请求的 `_meta` 里带对话 id；员工提的提议记下 id，批了还是拒了也在更新说明里说（C3b）。只用假模型测过，没有新决定 |
 | 2026-12-02 | 删掉 Tauri 桌面 App（`apps/desktop`、`desktop` 工作流、控制台里给壳的代码）：Flutter 桌面版在 macOS、Windows 上真装过（apps-plan Q-10）。`origin.rs` 里放行 Tauri 来源的那条随后也删了（敏感路径，工程师读过再合并） |
