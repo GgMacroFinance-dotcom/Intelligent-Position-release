@@ -191,7 +191,10 @@ impl Bucket {
     }
 
     pub(super) fn take(&mut self) -> bool {
-        let now = Instant::now();
+        self.take_at(Instant::now())
+    }
+
+    pub(super) fn take_at(&mut self, now: Instant) -> bool {
         let refill = now.duration_since(self.at).as_secs_f64() * self.per_sec;
         self.tokens = (self.tokens + refill).min(self.burst);
         self.at = now;
