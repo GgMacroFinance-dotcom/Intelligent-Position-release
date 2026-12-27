@@ -1,0 +1,20 @@
+# 临时：量 Windows PowerShell 冷启动时间花在哪，查完就删（C6 第三步）。
+name: ps-timing
+on:
+  push:
+    branches: [dsml/c6-powershell]
+permissions:
+  contents: read
+jobs:
+  timing:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [inherit, clean, import, modpath]
+    steps:
+      - uses: actions/checkout@v4
+      - run: python .github/ps_timing.py ${{ matrix.variant }}
+        env:
+          PYTHONUTF8: "1"
