@@ -85,11 +85,14 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add :com.apple.security.app-sandbox bool true' "$RUNNER_TEMP/sandboxed.entitlements"
           if xcodebuild test -workspace macos/Runner.xcworkspace -scheme Runner \
             -configuration Debug -destination "platform=macOS,arch=$(uname -m)" \
+            -resultBundlePath "$RUNNER_TEMP/control.xcresult" \
             -only-testing:RunnerTests/RunnerTests/testChildProcessCanUseSandboxExec \
             CODE_SIGN_ENTITLEMENTS="$RUNNER_TEMP/sandboxed.entitlements" > "$RUNNER_TEMP/control.log" 2>&1; then
             echo "开着 App Sandbox 也通过了，这条测试没有意义"; exit 1
           fi
-          grep -m3 'sandbox_apply' "$RUNNER_TEMP/control.log" || { tail -80 "$RUNNER_TEMP/control.log"; exit 1; }
+          # 失败原因只在结果包里。必须是 sandbox-exec 自己被拒，不能是没编过之类别的毛病。
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/control.xcresult" > "$RUNNER_TEMP/control.json"
+          grep 'sandbox_apply' "$RUNNER_TEMP/control.json" || { cat "$RUNNER_TEMP/control.json"; tail -40 "$RUNNER_TEMP/control.log"; exit 1; }
       - name: Release build has no App Sandbox
         run: |
           flutter build macos --release --no-pub
