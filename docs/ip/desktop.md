@@ -120,7 +120,7 @@
 
 ### 4.2 版本
 
-App 和内核在同一个安装包里，版本必须一致。现在两边的版本号各走各的（App 0.8.2，内核 workspace 0.8.0），所以 C8 起发版工作流要用同一个版本号构建两者，C4 期间先只比 `protocol`。不一致时拒绝连接，提示重新安装。
+App 和内核在同一个安装包里，版本必须一致。从 0.9.0 起两边共用一个版本号（之前 App 是 0.8.2，内核是 0.8.0），用 `apps/flutter/tool/package/version.sh <新版本>` 一起改，测试和打包脚本都会核对。App 比 `protocol`，也比 `version`，不一致时拒绝连接，提示重新安装。ToB 的内核跟着用这个版本号。
 
 ### 4.3 数据目录
 
@@ -427,7 +427,7 @@ C3 接上了（`ip-server` 的 `desktop/team.rs`、`ip-runtime` 的 `team::TeamB
 - **SQLite 只能链接一份。** `rusqlite` 0.41 要 `libsqlite3-sys` 0.39，`sqlx-sqlite` 0.9.1 接受 0.30.1 到 0.41 以下，今天能共用 0.39；但 `rusqlite` 升到 0.44 就会冲突。C2 可以让 TCMS 也用 `rusqlite`，动手时定。
 - 内核的 release 构建是 `panic = "abort"`，TCMS 里的 panic 会带走整个内核，C2 要查一遍。
 - TCMS 要 Rust 1.89，内核写的是 1.85，要一起提。
-- TCMS 是 MIT，和 Apache-2.0 兼容，安装包里带上它的许可声明。
+- TCMS 是 MIT，和 Apache-2.0 兼容，安装包里带上它的许可声明。打包时 `kernel_licenses.py` 把编进内核的每个依赖的许可（含 TCMS）收成 `LICENSES-kernel.txt`。
 
 ### 8.3 审核页
 
@@ -463,13 +463,33 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 
 | 系统 | 包 | 签名 | 还缺 |
 | --- | --- | --- | --- |
-| Windows 10/11 x64 | 现有的 Inno Setup 安装器，装在用户目录、不要管理员权限 | 没签名，SmartScreen 会提示 | 代码签名证书，要维护者买 |
-| macOS 13 以上，Apple 芯片和 Intel | `.dmg` | Developer ID 加公证，已有 | 内核也要签名并合成两种架构；最低版本从 12 提到 13 |
-| Linux x64、arm64 | AppImage、`.deb` | 可选 GPG | 两种包和 arm64 版 App 都是新的 |
+| Windows 10/11 x64 | 现有的 Inno Setup 安装器，装在用户目录、不要管理员权限 | 没签名，SmartScreen 会提示 | 代码签名，见下 |
+| macOS 13 以上，Apple 芯片和 Intel | `.dmg`，内核合成两种架构 | Developer ID 加公证，已有 | 带内核的包还没用苹果证书签过、没公证过 |
+| Linux x64、arm64 | AppImage、`.deb` | 可选 GPG | — |
+
+打包脚本和安装测试在 `apps/flutter/tool/package/`，由工作流 `desktop-package` 跑：打包，再在三个系统上装好、打开、查内核、卸载。现在只出测试包（Actions 的产物，留 14 天，没有正式签名），**不挂 Release**。
+
+**还没验收的**：内核还没有 `ip desktop`（C3），现在只用不带配置的 `ip serve` 查装好的内核跑得起来、`/healthz` 的版本对。C3 合并后，`check_kernel.py` 会自己改查 `ip desktop` 的就绪、`/healthz` 和退出。到那时再让发布用的工作流（`flutter`、`app-release`）改发这里的包：现在就带上内核，App 会显示一个还不能用的“本机”入口。
+
+**Windows 签名（2026-12-27 查的）。** 原来写“买证书，否则会被 SmartScreen 拦住”，不准确：[微软说](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)签了名的新程序照样先提示，信誉靠下载量慢慢积累，EV 证书也不再例外。签名的好处是显示发布者名字，而且信誉能跟着证书带到下一版；没签名的每一版都从头积累。能选的（[微软的比较](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)）：
+
+| 办法 | 花费 | 限制 |
+| --- | --- | --- |
+| [SignPath 基金会](https://signpath.org/terms)（维护者 2026-12-27 选定先申请） | 免费 | 只给开源项目，要申请；发布者显示成 SignPath Foundation；每次发布要人点批准；项目主页要有签名说明 |
+| OV 证书 | 一年 150–300 美元 | 要核验身份 |
+| Azure Artifact Signing | 一个月约 10 美元 | 个人只限美国、加拿大，公司另加欧盟、英国 |
+| 上 Microsoft Store | 免费 | MSIX 由商店签名，不会有 SmartScreen 提示；要改打包方式，没试过 |
+
+申请条件、差哪些、什么时候交，见 [windows-signing.md](windows-signing.md)。
+
+Linux 上：
+
+- `.deb` 装在 `/opt/intelligent-position`，依赖从可执行文件算出来，另外推荐装 `bubblewrap`（没有它每条 shell 命令都要先问人，6.2）和一个 Secret Service。
+- AppImage 用系统的 GTK 3、libsecret 和托盘库，不打进包里，因为托盘库依赖的 `libayatana-indicator` 是 GPL-3.0。缺的时候弹窗说缺哪个、怎么装。
 
 - 内核和 App 放在同一个安装目录或 `.app` 包里，不从网上另外下载。
-- 升级和卸载前先让内核退出，否则 Windows 上文件被占用。卸载默认保留数据目录，并告诉用户在哪。
-- 安装包目标 100 MB 以内。现在 App 的安装包 Windows 约 12 MB、macOS 约 25 MB，内核加 TCMS 在 Linux 上约 37 MB（gzip 以后约 16 MB），Windows、macOS 上没量过。
+- 升级和卸载前先让内核退出，否则 Windows 上文件被占用：App 开着时安装器照旧提示先关掉；App 关了、内核还在收尾时，安装器等它，最多 70 秒，不强行结束。卸载默认保留数据目录，Windows、Linux 上会说在哪；macOS 是把 App 拖进废纸篓，没有地方提示。
+- 安装包目标 100 MB 以内。2026-12-27 的测试包：Windows 20 MB，macOS 52 MB（两种架构），Linux 的 `.deb` 18 MB、AppImage 24 MB。内核里还没有 TCMS，加上以后每种架构约多 3 MB。
 - 第一版只在“设置 → 关于”里查 GitHub Releases，有新版时给链接。
 
 ## 11. 安全要点
@@ -492,4 +512,3 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 | 审核页怎么放 | 内核挂现有的网页，C3 按这个做了（8.3） | 审 C3 的 PR 时 |
 | 换用没有价格的默认模型时，岗位的每日预算怎么办 | 不生效，写进日志（4.1）；App 里应该提示 | 审 C3 的 PR 时 |
 | macOS、Linux 的“高危”默认清单 | 见 6.2 的表，C3 按它做了 | 审 C3 的 PR 时 |
-| 买 Windows 代码签名证书 | 买，否则普通用户会被 SmartScreen 拦住 | C8 前 |
