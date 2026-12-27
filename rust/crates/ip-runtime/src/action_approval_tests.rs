@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::action_approval::{ActionApprovalConfig, Rule, glob};
+use crate::tests::TURN_WAIT;
 use crate::{AgentSetup, Runtime, RuntimeConfig, RuntimeEvent};
 
 struct Fixture {
@@ -114,7 +115,7 @@ async fn next_card(rx: &mut broadcast::Receiver<RuntimeEvent>) -> Approval {
 
 async fn until_turn_end(rx: &mut broadcast::Receiver<RuntimeEvent>) {
     loop {
-        let e = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        let e = tokio::time::timeout(TURN_WAIT, rx.recv())
             .await
             .expect("等这一轮结束超时")
             .unwrap();

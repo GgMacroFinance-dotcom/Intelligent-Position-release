@@ -34,6 +34,7 @@ import '../../protocol/models.dart';
 import 'node_picker.dart' show nodeLabel, nodeStateColor, showNodeMenu;
 import '../../star_map.dart';
 import '../common.dart';
+import '../import_pack.dart' show NoStaffHint;
 import '../progress_bar.dart';
 import 'agent_panel.dart';
 import 'agent_sheet.dart';
@@ -797,10 +798,22 @@ class _DesktopShellState extends State<DesktopShell> {
     });
   }
 
+  /// 走完引导、员工名单也拉到了：有协调员就直接打开和它的对话（docs/ip/desktop.md 第 7 节第 3 步）。
+  void _openChiefAfterOnboarding(AppState state) {
+    if (!state.takeOpenChief() || _map(state).chief == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_open) _toggleSun();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     _handlePendingOpen();
+    _openChiefAfterOnboarding(state);
+    // 本机模式不进演示（desktop.md 7.1）：示例员工和任务会和真的混在一起。
+    final demoPlanetCount = state.localMode ? 0 : _demoPlanetCount;
+    final demoApprovalCount = state.localMode ? 0 : _demoApprovalCount;
     final map = _map(state);
     final sunSelected = _sunSelected(map);
     final freezeSky = _open || _inboxExpanded || _progressPanelOpen;
@@ -843,17 +856,18 @@ class _DesktopShellState extends State<DesktopShell> {
 
                   final demoBodies = _demoBodiesFor(
                     map.bodies,
+                    count: demoPlanetCount,
                     reworkAgents: state.completionReworkAgents,
                     importanceOverrides: state.importanceOverrideValues,
                   );
                   final bodies = [...map.bodies, ...demoBodies];
                   final agentsSettled = state.host == null || state.agents.isNotEmpty;
-                  if (_demoApprovalCount > 0 &&
+                  if (demoApprovalCount > 0 &&
                       !state.demoCompletionApprovalsSeeded &&
                       agentsSettled &&
                       bodies.isNotEmpty) {
                     state.demoCompletionApprovalsSeeded = true;
-                    final seedTargets = bodies.take(_demoApprovalCount).toList();
+                    final seedTargets = bodies.take(demoApprovalCount).toList();
                     WidgetsBinding.instance.addPostFrameCallback((_) {
                       if (!mounted) return;
                       final st = AppScope.read(context);
@@ -883,7 +897,7 @@ class _DesktopShellState extends State<DesktopShell> {
                       if (!dockedIds.contains(b.agent.id)) b,
                   ];
 
-                  if (_demoPlanetCount > 0 && !state.demoSubAgentsSeeded && agentsSettled && orbitBodies.isNotEmpty) {
+                  if (demoPlanetCount > 0 && !state.demoSubAgentsSeeded && agentsSettled && orbitBodies.isNotEmpty) {
                     final targets = [
                       for (final b in orbitBodies.take(3)) (agentId: b.agent.id, agentName: b.agent.name),
                     ];
@@ -893,10 +907,7 @@ class _DesktopShellState extends State<DesktopShell> {
                     });
                   }
 
-                  if (_demoPlanetCount > 0 &&
-                      !state.demoTaskProgressSeeded &&
-                      agentsSettled &&
-                      orbitBodies.isNotEmpty) {
+                  if (demoPlanetCount > 0 && !state.demoTaskProgressSeeded && agentsSettled && orbitBodies.isNotEmpty) {
                     final progressSeedBodies = List<BotBody>.of(orbitBodies);
                     WidgetsBinding.instance.addPostFrameCallback((_) {
                       if (!mounted) return;
@@ -1111,7 +1122,7 @@ class _DesktopShellState extends State<DesktopShell> {
                   final sunUrgentColor = chief != null
                       ? _statusDotColor(chief, routingWaiting: map.routingWaiting)
                       : null;
-                  final allowDemoTrigger = _demoPlanetCount > 0 || _demoApprovalCount > 0;
+                  final allowDemoTrigger = demoPlanetCount > 0 || demoApprovalCount > 0;
                   final panelMap = (_agent != null && _agent!.startsWith(_demoPrefix))
                       ? StarMap(chief: map.chief, bodies: bodies, links: map.links, routingWaiting: map.routingWaiting)
                       : map;
@@ -1501,6 +1512,30 @@ class _DesktopShellState extends State<DesktopShell> {
                           ),
                         ),
 
+                      // 5. 本机模式还没有员工：天空正中写明，主按钮是导入（desktop.md 7.1）。
+                      if (state.noStaff && !_open && !_createBotOpen && !_inboxExpanded && !_progressPanelOpen)
+                        Positioned(
+                          key: const ValueKey('no-staff-home'),
+                          left: sideLeft,
+                          right: sideRight,
+                          top: hudTop + 40,
+                          bottom: bottomInset + 46,
+                          child: Center(
+                            child: Theme(
+                              data: glassTheme(),
+                              child: Material(
+                                color: const Color(0xFFF4F7FC),
+                                borderRadius: BorderRadius.circular(18),
+                                child: NoStaffHint(
+                                  shrink: true,
+                                  detail: tr('岗位和数字员工在 I.P. 包里，另外下载好，从这里导入。'),
+                                  onCreate: _toggleCreateBot,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+
                       // 6. 平时天穹底部的 Liquid Glass 胶囊：左下“我”与连接状态，右下「+ 新建 Bot」（合并原星球形态预览）与暂留“面板”。
                       if (!_open && compact)
                         // 手机：一行放下“我”、连接状态、新建（只留图标）和面板。
@@ -1711,10 +1746,11 @@ final int _demoApprovalCount = (int.tryParse(Platform.environment['IP_DEMO_APPRO
 
 List<BotBody> _demoBodiesFor(
   List<BotBody> real, {
+  required int count,
   Set<String> reworkAgents = const {},
   Map<String, double> importanceOverrides = const {},
 }) {
-  if (_demoPlanetCount == 0) return const [];
+  if (count == 0) return const [];
   final used = {for (final b in real) b.celestial.id};
   final catalog = <({Celestial celestial, String label})>[
     for (final p in planets) (celestial: p, label: tr('演示·{initial}', {'initial': p.name[0]})),
@@ -1729,7 +1765,7 @@ List<BotBody> _demoBodiesFor(
   const urgencies = [0.85, 0.72, 0.48, 0.36, 0.24, 0.08, 0.04, 0.80, 0.42, 0.12, 0.68, 0.30];
   const importances = [0.34, 0.44, 0.56, 0.48, 0.38, 0.42, 0.30, 0.46, 0.50, 0.28, 0.54, 0.40];
   return [
-    for (var i = 0; i < _demoPlanetCount; i++)
+    for (var i = 0; i < count; i++)
       () {
         final id = '$_demoPrefix$i';
         final rework = reworkAgents.contains(id);

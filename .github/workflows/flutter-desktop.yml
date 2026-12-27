@@ -7,7 +7,11 @@ on:
     paths:
       - "apps/flutter/lib/src/desktop/**"
       - "apps/flutter/lib/src/app_state.dart"
+      - "apps/flutter/lib/src/storage.dart"
       - "apps/flutter/lib/src/ui/local_page.dart"
+      - "apps/flutter/lib/src/ui/import_pack.dart"
+      - "apps/flutter/lib/src/ui/model_form.dart"
+      - "apps/flutter/lib/src/ui/onboarding_page.dart"
       - "apps/flutter/integration_test/local_mode_test.dart"
       - "apps/flutter/test/kernel_test.dart"
       - "apps/flutter/tool/fake_kernel.dart"
