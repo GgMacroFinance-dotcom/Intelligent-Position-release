@@ -12,6 +12,7 @@ import '../l10n/l10n.dart';
 import '../pack_client.dart';
 import '../pack_import.dart';
 import 'common.dart';
+import 'tools_page.dart';
 
 class ImportPanel extends StatelessWidget {
   const ImportPanel({super.key});
@@ -239,7 +240,8 @@ List<Widget> _details(BuildContext context, PackReport r, {required bool done}) 
     if (r.missingTools.isNotEmpty) ...[
       _Heading(tr('还缺 {n} 个外部工具', {'n': r.missingTools.length})),
       Text(tr('没接上时，用到它们的岗位照样能对话，只是做不了那部分活。'), style: TextStyle(color: Theme.of(context).hintColor)),
-      for (final tool in r.missingTools) _Tool(tool),
+      for (final tool in r.missingTools) _Tool(tool, done: done),
+      if (!done) _Line(tr('导入以后在“设置 → 工具”里接。')),
     ],
     if (skipped.isNotEmpty)
       _Section(
@@ -418,9 +420,12 @@ class _PriceRowState extends State<_PriceRow> {
 }
 
 class _Tool extends StatelessWidget {
-  const _Tool(this.tool);
+  const _Tool(this.tool, {required this.done});
 
   final PackTool tool;
+
+  /// 已经导入了：能去接。
+  final bool done;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -439,6 +444,16 @@ class _Tool extends StatelessWidget {
             onPressed: () => openExternal(context, url),
             child: Text(url),
           ),
+        // 内核重启完、说得出缺什么以后才能接。
+        if (AppScope.of(context).localTools?.view case final view? when done)
+          if (view.missing.contains(tool.id))
+            OutlinedButton(
+              key: ValueKey('import-connect-${tool.id}'),
+              onPressed: () => showToolForm(context, id: tool.id),
+              child: Text(tr('去接上')),
+            )
+          else
+            Text(tr('已经接上了'), style: TextStyle(color: Theme.of(context).colorScheme.primary)),
       ],
     ),
   );

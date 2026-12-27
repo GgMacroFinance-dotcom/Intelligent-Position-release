@@ -17,7 +17,7 @@
 | 令牌与鉴权 | `crates/ip-server/src/ws.rs`、`crates/ip-server/src/origin.rs`、`crates/ip-server/src/mcp.rs`、`crates/ip-runtime/src/gateway.rs`、`crates/ip-server/src/hub/`（节点表、加入码、节点令牌、转发）、`crates/ip-server/src/node_link.rs`（节点连总控、带节点令牌）、`crates/ip-server/src/node_wire.rs`，以及 `crates/ip-server/src/app.rs`、`config.rs` 里读密钥和校验令牌的部分；Flutter App 配对、存令牌、带令牌连主机的 `apps/flutter/lib/src/pairing.dart`、`storage.dart`、`host.dart`、`protocol/client.dart`，以及桌面版拉起本机内核、接它的令牌、交模型 key 的 `desktop/kernel.dart`、`desktop/model_setup.dart`（带 key 试连模型）和 `ui/model_form.dart`（填 key） |
 | MCP | `crates/ip-mcp/` |
 | 本机运行环境 | `crates/ip-cli/src/local/`（生成数据库密码和令牌、写密钥文件、起 PostgreSQL 和 tcms）、`deploy/local/install.sh`（下载并校验安装包）、`.github/workflows/runtime-release.yml` |
-| 桌面版内核 | `crates/ip-server/src/desktop/`（令牌、隔离、哪些配置不能写、审核页的登录码、迁移前备份）、`crates/ip-cli/src/desktop.rs` |
+| 桌面版内核 | `crates/ip-server/src/desktop/`（令牌、隔离、哪些配置不能写、审核页的登录码、迁移前备份、试连和接上用户自己的 MCP 服务器）、`crates/ip-cli/src/desktop.rs`；Flutter App 存工具的令牌、交给内核的 `apps/flutter/lib/src/local_tools.dart`、`tool_client.dart`、`host_http.dart`，和确认运行本机程序的 `ui/tools_page.dart` |
 | I.P. 包（不可信的输入） | `crates/ip-pack/`（解包和检查）、`crates/ip-server/src/pack/`（导出时脱敏、导入、写到一半退回）、Flutter App 带令牌调这些接口的 `apps/flutter/lib/src/pack_client.dart` |
 | 外部渠道 | `crates/ip-connectors/`、`crates/ip-server/src/channels.rs` |
 | 外部引擎 | `crates/ip-engines/`、`crates/ip-runtime/src/engine.rs` |

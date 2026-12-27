@@ -11,6 +11,7 @@ import 'host.dart';
 import 'ipctx.dart';
 import 'l10n/l10n.dart';
 import 'local_task_progress.dart';
+import 'local_tools.dart';
 import 'notifications.dart';
 import 'pack_client.dart';
 import 'pack_import.dart';
@@ -23,6 +24,7 @@ import 'push/lock_push.dart';
 import 'qr/scanner.dart';
 import 'star_map.dart';
 import 'storage.dart';
+import 'tool_client.dart' show ToolClient, ToolClientFactory;
 import 'ui/shell/completion_approval.dart';
 import 'ui/shell/local_bot.dart';
 import 'ui/shell/orbit.dart';
@@ -52,12 +54,15 @@ class AppState extends ChangeNotifier {
     this.pickPack = pickPackWithSystemDialog,
     this.savePack = savePackWithSystemDialog,
     PackClientFactory? packClientFactory,
+    this.localTools,
+    this._toolClientFactory = ToolClient.new,
   }) : assert(kernel == null || modelKeys != null),
        _packClientFactory = packClientFactory ?? PackClient.new,
        _clientFactory = clientFactory ?? ((h, t) => IpClient(wsUri: h.wsUri, token: t)),
        _pairer = pairer ?? claimPairing {
     // 导入走到哪一步，各页都从这里看（引导页的按钮、设置、空状态打开的框）。
     packImport.addListener(notifyListeners);
+    localTools?.addListener(notifyListeners);
   }
 
   final HostStore store;
@@ -104,6 +109,37 @@ class AppState extends ChangeNotifier {
   PackClient? get packClient {
     final (h, token) = (host, _token);
     return h == null || token == null || !connected ? null : _packClientFactory(h.address, token);
+  }
+
+  /// 用户在“工具”页接的 MCP 服务器；和 [kernel] 一起给，启动内核时从同一份里读。
+  final LocalTools? localTools;
+  final ToolClientFactory _toolClientFactory;
+
+  /// 本机内核的“工具”接口；没用本机、没连上时为 null。
+  ToolClient? get toolClient {
+    final (h, token) = (host, _token);
+    return !localMode || h == null || token == null || !connected ? null : _toolClientFactory(h.address, token);
+  }
+
+  /// 问一次内核：工具连上没有，哪些岗位还缺什么。
+  Future<void> refreshTools() async {
+    if (toolClient case final client?) await localTools?.refresh(client);
+  }
+
+  /// 这个岗位用得到、还没接上的工具；不是本机模式时总是空的。
+  List<String> missingTools(String roleId) =>
+      (localMode ? localTools?.view?.missingFor(roleId) : null) ?? const <String>[];
+
+  /// 接上或改了一个工具：存好，再重启内核。存不进去时抛错，什么都不变；[once] 是人选了“这次先用，不存”。
+  Future<void> saveTool(LocalTool tool, {bool once = false}) async {
+    await localTools!.put(tool, once: once);
+    if (localMode) unawaited(kernel!.restart());
+  }
+
+  /// 删掉一个工具和它的令牌，再重启内核。
+  Future<void> removeTool(String id) async {
+    await localTools!.remove(id);
+    if (localMode) unawaited(kernel!.restart());
   }
 
   /// 正在用这台电脑上的内核，不是连别的主机。
@@ -1842,6 +1878,7 @@ class AppState extends ChangeNotifier {
 
   void _reset() {
     _loaded = false;
+    localTools?.forgetView();
     me = null;
     _orgRequestsOnHost = true;
     roles = [];
@@ -2103,6 +2140,7 @@ class AppState extends ChangeNotifier {
       loadError = null;
       _loaded = true;
       notifyListeners();
+      unawaited(refreshTools());
       if (threadId != null) await _loadThread();
     } on RequestError catch (e) {
       // 连接断了的话重连后会再拉一遍。
@@ -2637,6 +2675,7 @@ class AppState extends ChangeNotifier {
     _presenceTimer?.cancel();
     kernel?.removeListener(_onKernel);
     packImport.dispose();
+    localTools?.dispose();
     unawaited(_disconnect());
     unawaited(contentionFeed.close());
     super.dispose();
