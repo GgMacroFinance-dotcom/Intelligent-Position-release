@@ -8,7 +8,7 @@ import 'package:file_selector/file_selector.dart';
 
 import 'l10n/l10n.dart';
 
-/// 去哪下载 I.P. 包。放在 GitHub Releases 是 desktop.md 第 12 节的建议，还没定。
+/// 去哪下载 I.P. 包。和桌面版的安装包一起放在 GitHub Releases（desktop.md 第 10 节）。
 const packDownloads = 'https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases';
 
 /// 包解开合计不能超过这么大（desktop.md 5.4），压缩着就超了的不用再看。

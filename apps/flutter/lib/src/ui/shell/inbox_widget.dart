@@ -1103,75 +1103,79 @@ class _GlassApprovalCardState extends State<_GlassApprovalCard> {
         : tr('等你决定');
     return _InnerCard(
       danger: danger,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              if (danger) const ActionApprovalBadge(compact: true) else _StatusDot(widget.light, size: 7),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  headerLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: _ink2),
+      child: ActionReview(
+        approval: a,
+        ink: _ink,
+        builder: (context, detail, canApprove) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                if (danger) const ActionApprovalBadge(compact: true) else _StatusDot(widget.light, size: 7),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    headerLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: _ink2),
+                  ),
                 ),
+                Text(
+                  formatTime(a.createdAtMs),
+                  style: const TextStyle(fontSize: 11, color: _ink3, fontFeatures: [ui.FontFeature.tabularFigures()]),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              a.question,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                height: 1.38,
+                letterSpacing: -0.15,
+                color: _ink,
               ),
-              Text(
-                formatTime(a.createdAtMs),
-                style: const TextStyle(fontSize: 11, color: _ink3, fontFeatures: [ui.FontFeature.tabularFigures()]),
+            ),
+            if (danger && a.subjectTool != null) ...[
+              const SizedBox(height: 6),
+              Align(alignment: Alignment.centerLeft, child: ActionToolChip(a.subjectTool!)),
+            ],
+            if (a.reason.isNotEmpty) ...[
+              SizedBox(height: danger ? 6 : 4),
+              detail ?? Text(a.reason, style: const TextStyle(fontSize: 12, color: _ink2, height: 1.4)),
+            ],
+            if (thread != null) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerRight,
+                child: GestureDetector(
+                  onTap: () => widget.onOpenThread(thread, agentId: a.subjectAgentId),
+                  child: Text(
+                    tr('去对话 ›'),
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF8A5A12)),
+                  ),
+                ),
               ),
             ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            a.question,
-            style: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              height: 1.38,
-              letterSpacing: -0.15,
-              color: _ink,
-            ),
-          ),
-          if (danger && a.subjectTool != null) ...[
-            const SizedBox(height: 6),
-            Align(alignment: Alignment.centerLeft, child: ActionToolChip(a.subjectTool!)),
-          ],
-          if (a.reason.isNotEmpty) ...[
-            SizedBox(height: danger ? 6 : 4),
-            danger
-                ? ActionDetail(a.reason, maxLines: 6, ink: _ink)
-                : Text(a.reason, style: const TextStyle(fontSize: 12, color: _ink2, height: 1.4)),
-          ],
-          if (thread != null) ...[
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerRight,
-              child: GestureDetector(
-                onTap: () => widget.onOpenThread(thread, agentId: a.subjectAgentId),
-                child: Text(
-                  tr('去对话 ›'),
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF8A5A12)),
+            const SizedBox(height: 10),
+            for (final (i, o) in a.options.indexed)
+              Padding(
+                padding: EdgeInsets.only(bottom: i == a.options.length - 1 ? 0 : 6),
+                child: _GlassOptionButton(
+                  option: o,
+                  approve: isApproveOption(a, i),
+                  recommended: a.recommended == i,
+                  chosen: a.resolution?.choice == i,
+                  busy: _sending == i,
+                  onPressed: a.pending && _sending == null && state.connected && (canApprove || !isApproveOption(a, i))
+                      ? () => _choose(i)
+                      : null,
                 ),
               ),
-            ),
           ],
-          const SizedBox(height: 10),
-          for (final (i, o) in a.options.indexed)
-            Padding(
-              padding: EdgeInsets.only(bottom: i == a.options.length - 1 ? 0 : 6),
-              child: _GlassOptionButton(
-                option: o,
-                approve: isApproveOption(a, i),
-                recommended: a.recommended == i,
-                chosen: a.resolution?.choice == i,
-                busy: _sending == i,
-                onPressed: a.pending && _sending == null && state.connected ? () => _choose(i) : null,
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }

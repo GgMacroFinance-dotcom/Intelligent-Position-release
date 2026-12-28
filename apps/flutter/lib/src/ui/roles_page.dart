@@ -159,6 +159,8 @@ class _RoleCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ],
+                  if (state.roleUnpriced(role))
+                    Text(tr('没登记价格：岗位的每日预算不生效，花费没有上限'), style: muted.copyWith(fontSize: 12)),
                   if (over) Text(tr('已用满，UTC 0 点后恢复'), style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
                 ],
               ),

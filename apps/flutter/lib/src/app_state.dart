@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'attachments.dart';
 import 'desktop/kernel.dart';
@@ -168,6 +169,31 @@ class AppState extends ChangeNotifier {
 
   /// 新建岗位时预填的模型。
   String get defaultModel => (localMode ? model?.slot : null) ?? 'openai/gpt-6-luna';
+
+  /// 内核没登记这个模型的价格：算不了花费，每日预算不生效（desktop.md 4.1）。本机跑的 Ollama 不花钱，不算。
+  bool unpriced(String slot) =>
+      !slot.startsWith('ollama/') && !modelSlots.any((e) => e.models.any((m) => m.model == slot && m.priced));
+
+  /// 本机模式里，这个岗位有没有用到没登记价格的模型。内核只要有一个没价格就去掉整个岗位的预算。
+  bool roleUnpriced(Role r) =>
+      localMode &&
+      _loaded &&
+      [
+        r.model,
+        ?r.escalateModel,
+        for (final a in allAgents)
+          if (a.role == r.id) ?a.model,
+      ].any(unpriced);
+
+  /// 用系统浏览器打开一个地址，打不开时回 false；测试里换掉。
+  Future<bool> Function(Uri uri) openInBrowser = (uri) => launchUrl(uri, mode: LaunchMode.externalApplication);
+
+  /// 团队上下文审核页的地址，要了马上用浏览器打开。
+  Future<String> contextReviewUrl() async {
+    final c = _client;
+    if (c == null || !connected) throw RequestError(tr('尚未连接'));
+    return c.openContextReview();
+  }
 
   static const _localModeKey = 'local.mode';
 

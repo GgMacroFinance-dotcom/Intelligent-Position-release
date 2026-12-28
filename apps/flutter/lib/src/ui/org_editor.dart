@@ -180,7 +180,10 @@ class _RoleEditorState extends State<_RoleEditor> {
                 key: const ValueKey('role-budget'),
                 controller: _budget,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: field(tr('每日预算，美元（可选）'), hint: tr('要在主机的端点 prices 里登记了价格')),
+                decoration: field(tr('每日预算，美元（可选）'), hint: tr('要在主机的端点 prices 里登记了价格')).copyWith(
+                  helperText: AppScope.of(context).roleUnpriced(widget.role) ? tr('这个岗位用的模型没登记价格，每日预算不生效') : null,
+                  helperMaxLines: 2,
+                ),
               ),
               CheckboxListTile(
                 key: const ValueKey('role-approve'),
