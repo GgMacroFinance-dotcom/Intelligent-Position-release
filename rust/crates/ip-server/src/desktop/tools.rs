@@ -171,6 +171,8 @@ impl Machine {
             (Some(rest), Some(home)) => home.join(rest),
             _ => PathBuf::from(command),
         };
+        // 分隔符统一成系统自己的：Windows 上 `npx.cmd` 交给 cmd.exe 跑，路径里的 `/` 会被当成开关。
+        let written: PathBuf = written.components().collect();
         if written.is_absolute() {
             return self.with_extension(&written);
         }
