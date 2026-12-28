@@ -23,10 +23,15 @@ import 'package:ip_app/src/storage.dart';
 import 'package:ip_app/src/ui/import_pack.dart';
 import 'package:ip_app/src/ui/shell/cosmos.dart';
 
-Future<void> pumpUntil(WidgetTester tester, bool Function() done, String what) async {
-  final end = DateTime.now().add(const Duration(seconds: 30));
+Future<void> pumpUntil(
+  WidgetTester tester,
+  bool Function() done,
+  String what, {
+  Duration limit = const Duration(seconds: 30),
+}) async {
+  final end = DateTime.now().add(limit);
   while (!done()) {
-    if (DateTime.now().isAfter(end)) fail('等了 30 秒：$what');
+    if (DateTime.now().isAfter(end)) fail('等了 ${limit.inSeconds} 秒：$what');
     await tester.pump(const Duration(milliseconds: 100));
   }
 }

@@ -1,14 +1,14 @@
 // 导入、导出 I.P. 包的 HTTP 接口（docs/ip/desktop.md 5.5）。规则和 `/ws` 一样：带令牌，要“管理”权限。
 // 包可能有几十 MB，所以不走 `/ws`。检查、比较和写入都在内核里做，这里只传文件、读结果。
 
-import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' show ContentType;
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart' show XFile;
 
 import 'host.dart';
+import 'host_http.dart';
 import 'l10n/l10n.dart';
 import 'protocol/models.dart' show Json;
 
@@ -254,32 +254,18 @@ class PackClient {
   Future<Uint8List> _send(String method, String path, {ContentType? type, int? length, Stream<List<int>>? body}) async {
     // 写入要先备份再提交，大的团队上下文要一会儿；真卡住了也不能让人一直等。
     const limit = Duration(minutes: 5);
-    final http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    final int status;
+    final Uint8List bytes;
     try {
-      final req = await http.openUrl(method, host.origin.replace(path: path));
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-      if (body != null) {
-        req.headers.contentType = type ?? ContentType.json;
-        if (length != null) req.contentLength = length;
-        await req.addStream(body).timeout(limit);
-      }
-      final res = await req.close().timeout(limit);
-      final out = BytesBuilder(copy: false);
-      await res.forEach(out.add).timeout(limit);
-      final bytes = out.takeBytes();
-      if (res.statusCode == 200) return bytes;
-      throw _failure(res.statusCode, bytes);
-    } on TimeoutException {
-      throw PackError(tr('等内核的回复超时了'));
-    } on SocketException catch (e) {
-      throw PackError(tr('连不上主机：{message}', {'message': e.osError?.message ?? e.message}));
-    } on HttpException catch (e) {
-      throw PackError(tr('连不上主机：{message}', {'message': e.message}));
-    } on HandshakeException {
-      throw PackError(tr('HTTPS 证书校验没通过。App 不会跳过证书校验，请检查主机的证书'));
-    } finally {
-      http.close(force: true);
+      (status, bytes) = await HostHttp(
+        host,
+        token,
+      ).send(method, path, type: type, length: length, body: body, limit: limit);
+    } on HostHttpError catch (e) {
+      throw PackError(e.message);
     }
+    if (status == 200) return bytes;
+    throw _failure(status, bytes);
   }
 
   static PackError _failure(int status, Uint8List bytes) {

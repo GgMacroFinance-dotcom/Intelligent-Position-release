@@ -142,6 +142,8 @@ agents: [{ id: lead-1, role: lead, name: 小协, tools: true }]
       tester,
       () => state.messages.any((m) => m.body is TextBody && (m.body as TextBody).text == '都办好了'),
       '员工做完',
+      // Windows 上第一次执行命令要冷启动 PowerShell，CI 机器上见过三十几秒的（和 ip-runtime 测试的 TURN_WAIT 一样）。
+      limit: const Duration(seconds: 120),
     );
     expect(out.existsSync(), isTrue);
 

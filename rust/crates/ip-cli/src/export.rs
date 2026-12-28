@@ -90,6 +90,7 @@ pub async fn run(args: ExportArgs) -> anyhow::Result<()> {
         listed_tools: pack::connect_and_list_tools(&config).await,
         tool_notes,
         source: args.source_id.map(|id| id.to_string()),
+        ..ExportOptions::default()
     };
     let exported = pack::export(&config, &store, options).await?;
 

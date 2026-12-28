@@ -343,12 +343,27 @@ void main() {
       'left_out': ['引擎 codex'],
       'notes': [],
     };
+    h.tools.viewJson = {
+      'servers': <Object>[],
+      'needs': [
+        {
+          'id': 'macro-data',
+          'pack': '宏观组',
+          'roles': ['macro'],
+          'gaps': [
+            {'role': 'macro'},
+          ],
+        },
+      ],
+    };
     h.pickedPack = zip;
     await tap(tester, k('import-pick'));
     expect(h.packs.connected.last.$2, 'k50001', reason: '用这次启动的令牌');
+    expect(k('import-connect-macro-data'), findsNothing, reason: '还没导入，没有岗位可以给');
     expect(k('import-preview'), findsOneWidget);
     expect(h.packs.imports, isEmpty, reason: '确认以前什么都不写');
     expect(find.text('团队上下文 4 条：新加 1，更新 0，不动 3'), findsOneWidget);
+    expect(find.textContaining('glm/glm-5.4（宏观研究员）'), findsOneWidget, reason: '写岗位的名字，不写代号');
     expect(find.textContaining('取宏观数据'), findsOneWidget);
     expect(find.text('https://example.com/macro'), findsOneWidget);
     expect(find.text('mcp_servers：导入不接受会执行程序的设置'), findsOneWidget);
@@ -382,6 +397,10 @@ void main() {
     expect(k('import-done'), findsOneWidget);
     expect(find.textContaining('内核已经重启'), findsOneWidget);
     expect(find.textContaining('/data/backups/import-1'), findsOneWidget);
+    // 缺的工具当场就能接。
+    await tap(tester, k('import-connect-macro-data'));
+    expect(tester.widget<TextField>(k('tool-id')).controller!.text, 'macro-data');
+    await tap(tester, find.text('取消'));
     await tap(tester, find.text('开始用'));
     expect(h.state.onboarding, isNull);
     await h.stop(tester);

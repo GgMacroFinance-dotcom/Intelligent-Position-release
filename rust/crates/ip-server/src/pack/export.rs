@@ -13,6 +13,7 @@ use ip_runtime::memory::{self, Layer};
 use ip_store::Store;
 
 use super::SOURCE_KEY;
+use super::needs::Declared;
 use crate::config::Config;
 
 /// 给 `tool_needs` 补的说明，由导出的人填。
@@ -31,6 +32,8 @@ pub struct ExportOptions<'a> {
     /// MCP 服务器当时列出的工具（[`listed_tools`]），给没写工具白名单的服务器用。
     pub listed_tools: BTreeMap<String, Vec<String>>,
     pub tool_notes: BTreeMap<String, ToolNote>,
+    /// 桌面版的用户在“工具”页接的 MCP 服务器，不在 `ip.yaml` 里。包里同样只剩声明。
+    pub app_servers: BTreeMap<String, ip_mcp::ServerConfig>,
     /// 来源 id；省略时用这台主机自己的（第一次导出时生成）。
     pub source: Option<String>,
 }
@@ -60,8 +63,9 @@ pub async fn export(base: &Config, store: &Store, options: ExportOptions<'_>) ->
     };
 
     let mut notes = Vec::new();
+    let declared = super::declared(store).await.map_err(anyhow::Error::msg)?;
     let mut pack = Pack {
-        org: org(&config, &options, &mut notes),
+        org: org(&config, &options, &declared, &mut notes),
         router: Some(router),
         ..Pack::default()
     };
@@ -108,7 +112,7 @@ pub async fn export(base: &Config, store: &Store, options: ExportOptions<'_>) ->
     };
     pack.manifest.name = options.name;
     pack.manifest.kernel = env!("CARGO_PKG_VERSION").into();
-    pack.manifest.left_out = left_out(&config);
+    pack.manifest.left_out = left_out(&config, &options.app_servers);
 
     let (findings, unread) = pack.redact(&|text| tcms_embed::pack::redact(text))?;
     if !unread.is_empty() {
@@ -263,7 +267,7 @@ async fn role_memory(store: &Store, role: &RoleId) -> anyhow::Result<Memory> {
     })
 }
 
-fn org(config: &Config, options: &ExportOptions<'_>, notes: &mut Vec<String>) -> ip_pack::Org {
+fn org(config: &Config, options: &ExportOptions<'_>, declared: &[Declared], notes: &mut Vec<String>) -> ip_pack::Org {
     // 组长临时派的小兵做完就没了（D-59），不带。
     let agents = config.agents.iter().filter(|a| a.lifecycle.is_persistent());
     ip_pack::Org {
@@ -272,7 +276,7 @@ fn org(config: &Config, options: &ExportOptions<'_>, notes: &mut Vec<String>) ->
         roles: config.roles.iter().map(role).collect(),
         agents: agents.map(agent).collect(),
         schedules: config.schedules.iter().map(schedule).collect(),
-        tool_needs: tool_needs(config, options, notes),
+        tool_needs: tool_needs(config, options, declared, notes),
     }
 }
 
@@ -331,54 +335,99 @@ fn is_team_context(config: &Config, server: &str) -> bool {
     config.team_context.roles.values().any(|t| t.server == server)
 }
 
-fn tool_needs(config: &Config, options: &ExportOptions<'_>, notes: &mut Vec<String>) -> Vec<ToolNeed> {
-    let mut needs = Vec::new();
-    for (id, server) in &config.mcp_servers {
-        if is_team_context(config, id) {
-            continue;
+/// 接上的外部工具写成声明，再加上以前导入的包声明过的：没接上的也要留着，不然从桌面版再导出就丢了。
+fn tool_needs(
+    config: &Config,
+    options: &ExportOptions<'_>,
+    declared: &[Declared],
+    notes: &mut Vec<String>,
+) -> Vec<ToolNeed> {
+    let exists = |role: &str| config.roles.iter().any(|r| r.id.as_str() == role);
+    let mut before: BTreeMap<&str, ToolNeed> = BTreeMap::new();
+    for Declared { need, .. } in declared {
+        let known = before.entry(&need.id).or_insert_with(|| ToolNeed {
+            id: need.id.clone(),
+            ..ToolNeed::default()
+        });
+        add_missing(&mut known.roles, need.roles.iter().filter(|r| exists(r)));
+        add_missing(&mut known.tools, &need.tools);
+        if known.purpose.is_empty() {
+            known.purpose.clone_from(&need.purpose);
         }
-        let tools = if server.tools.is_empty() {
+        if known.homepage.is_none() {
+            known.homepage.clone_from(&need.homepage);
+        }
+    }
+    let servers: BTreeMap<&String, &ip_mcp::ServerConfig> = config
+        .mcp_servers
+        .iter()
+        .filter(|(id, _)| !is_team_context(config, id))
+        .chain(&options.app_servers)
+        .collect();
+
+    let mut needs = Vec::new();
+    for (&id, server) in &servers {
+        let before = before.remove(id.as_str()).unwrap_or_default();
+        let mut tools = if server.tools.is_empty() {
             options.listed_tools.get(id).cloned().unwrap_or_default()
         } else {
             server.tools.clone()
         };
+        add_missing(&mut tools, &before.tools);
         if tools.is_empty() {
             notes.push(format!(
                 "外部工具 {id} 没写工具白名单，现在也没连上，包里不知道它有哪些工具"
             ));
         }
         let note = options.tool_notes.get(id).cloned().unwrap_or_default();
-        if note.purpose.is_empty() {
+        let purpose = if note.purpose.is_empty() {
+            before.purpose
+        } else {
+            note.purpose
+        };
+        if purpose.is_empty() {
             notes.push(format!("外部工具 {id} 没写用途，导入的人只看得到名字"));
         }
         // 没写岗位的服务器，所有岗位都能用。
-        let roles = if server.roles.is_empty() {
+        let mut roles: Vec<String> = if server.roles.is_empty() {
             config.roles.iter().map(|r| r.id.to_string()).collect()
         } else {
-            server.roles.iter().map(ToString::to_string).collect()
+            // 在“工具”页给过的岗位，后来可能删掉了。
+            let given = server.roles.iter().map(ToString::to_string);
+            given.filter(|r| exists(r)).collect()
         };
+        add_missing(&mut roles, &before.roles);
         needs.push(ToolNeed {
             id: id.clone(),
             roles,
-            purpose: note.purpose,
+            purpose,
             tools,
-            homepage: note.homepage,
+            homepage: note.homepage.or(before.homepage),
         });
     }
-    for id in options
-        .tool_notes
-        .keys()
-        .filter(|id| !config.mcp_servers.contains_key(*id))
-    {
+    // 声明了、这里没接的；用它的岗位都删掉了的不带。
+    needs.extend(before.into_values().filter(|n| !n.roles.is_empty()));
+    needs.sort_by(|a, b| a.id.cmp(&b.id));
+    for id in options.tool_notes.keys().filter(|id| !servers.contains_key(id)) {
         notes.push(format!("配置里没有外部工具 {id}，给它写的说明没用上"));
     }
     needs
 }
 
+/// 把 `more` 里没有的接在后面。
+fn add_missing<'a>(list: &mut Vec<String>, more: impl IntoIterator<Item = &'a String>) {
+    for x in more {
+        if !list.contains(x) {
+            list.push(x.clone());
+        }
+    }
+}
+
 /// 来源用了、但没带的东西。只写名字，不写地址、命令和变量名。
-fn left_out(config: &Config) -> Vec<String> {
+fn left_out(config: &Config, app_servers: &BTreeMap<String, ip_mcp::ServerConfig>) -> Vec<String> {
     let mut out = Vec::new();
-    for id in config.mcp_servers.keys().filter(|id| !is_team_context(config, id)) {
+    let servers = config.mcp_servers.keys().filter(|id| !is_team_context(config, id));
+    for id in servers.chain(app_servers.keys()) {
         out.push(format!("外部工具 {id} 的接法"));
     }
     for (role, engine) in &config.engines {

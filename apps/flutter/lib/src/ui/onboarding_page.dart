@@ -56,11 +56,19 @@ class OnboardingPage extends StatelessWidget {
                       const SizedBox(height: 20),
                       const ImportPanel(),
                       const SizedBox(height: 20),
-                      FilledButton(
-                        key: const ValueKey('onboarding-skip-import'),
-                        onPressed: state.packImport.busy ? null : state.finishOnboarding,
-                        child: Text(state.packImport.stage == ImportStage.done ? tr('开始用') : tr('先跳过，以后再导入')),
-                      ),
+                      // 只有导入好了才是主按钮：预览时主按钮是“导入并重启内核”，跳过不能比它显眼。
+                      if (state.packImport.stage == ImportStage.done)
+                        FilledButton(
+                          key: const ValueKey('onboarding-start'),
+                          onPressed: state.finishOnboarding,
+                          child: Text(tr('开始用')),
+                        )
+                      else
+                        TextButton(
+                          key: const ValueKey('onboarding-skip-import'),
+                          onPressed: state.packImport.busy ? null : state.finishOnboarding,
+                          child: Text(tr('先跳过，以后再导入')),
+                        ),
                     ],
                   },
                 ],

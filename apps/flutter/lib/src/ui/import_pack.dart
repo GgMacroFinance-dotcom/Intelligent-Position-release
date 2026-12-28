@@ -12,6 +12,7 @@ import '../l10n/l10n.dart';
 import '../pack_client.dart';
 import '../pack_import.dart';
 import 'common.dart';
+import 'tools_page.dart';
 
 class ImportPanel extends StatelessWidget {
   const ImportPanel({super.key});
@@ -142,6 +143,7 @@ class _Preview extends StatelessWidget {
     final r = flow.report!;
     final muted = TextStyle(color: Theme.of(context).hintColor, height: 1.5);
     final asks = r.items.where((i) => i.asks).toList();
+    final names = {for (final role in r.roles) role.id: role.name};
     return Column(
       key: const ValueKey('import-preview'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -164,7 +166,8 @@ class _Preview extends StatelessWidget {
         if (r.unpriced.isNotEmpty) ...[
           _Heading(tr('每日预算要知道模型的价格')),
           Text(tr('填每百万 token 的美元价。不填也能导入，但用它的岗位没有每日预算，花多少不会自动停。'), style: muted),
-          for (final MapEntry(:key, :value) in r.unpriced.entries) _PriceRow(key, value, flow),
+          for (final MapEntry(:key, :value) in r.unpriced.entries)
+            _PriceRow(key, [for (final id in value) names[id] ?? id], flow),
         ],
         ..._details(context, r, done: false),
         if (flow.error case final error?) _ErrorText(error),
@@ -239,7 +242,8 @@ List<Widget> _details(BuildContext context, PackReport r, {required bool done}) 
     if (r.missingTools.isNotEmpty) ...[
       _Heading(tr('还缺 {n} 个外部工具', {'n': r.missingTools.length})),
       Text(tr('没接上时，用到它们的岗位照样能对话，只是做不了那部分活。'), style: TextStyle(color: Theme.of(context).hintColor)),
-      for (final tool in r.missingTools) _Tool(tool),
+      for (final tool in r.missingTools) _Tool(tool, done: done),
+      if (!done) _Line(tr('导入以后在“设置 → 工具”里接。')),
     ],
     if (skipped.isNotEmpty)
       _Section(
@@ -418,9 +422,12 @@ class _PriceRowState extends State<_PriceRow> {
 }
 
 class _Tool extends StatelessWidget {
-  const _Tool(this.tool);
+  const _Tool(this.tool, {required this.done});
 
   final PackTool tool;
+
+  /// 已经导入了：能去接。
+  final bool done;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -439,6 +446,16 @@ class _Tool extends StatelessWidget {
             onPressed: () => openExternal(context, url),
             child: Text(url),
           ),
+        // 内核重启完、说得出缺什么以后才能接。
+        if (AppScope.of(context).localTools?.view case final view? when done)
+          if (view.missing.contains(tool.id))
+            OutlinedButton(
+              key: ValueKey('import-connect-${tool.id}'),
+              onPressed: () => showToolForm(context, id: tool.id),
+              child: Text(tr('去接上')),
+            )
+          else
+            Text(tr('已经接上了'), style: TextStyle(color: Theme.of(context).colorScheme.primary)),
       ],
     ),
   );

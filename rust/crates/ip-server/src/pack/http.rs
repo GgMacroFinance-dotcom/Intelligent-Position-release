@@ -72,14 +72,14 @@ pub(crate) fn routes(app: &App) -> Router {
         .with_state(app.clone())
 }
 
-async fn admin_only(State(app): State<App>, request: Request, next: Next) -> Response {
+pub(crate) async fn admin_only(State(app): State<App>, request: Request, next: Next) -> Response {
     match crate::ws::admin_only(&app, request.headers()) {
         Ok(()) => next.run(request).await,
         Err(refused) => Failure::from(refused).into_response(),
     }
 }
 
-struct Failure(StatusCode, String);
+pub(crate) struct Failure(StatusCode, String);
 
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
@@ -93,7 +93,7 @@ impl From<(StatusCode, String)> for Failure {
     }
 }
 
-fn bad(error: impl ToString) -> Failure {
+pub(crate) fn bad(error: impl ToString) -> Failure {
     Failure(StatusCode::BAD_REQUEST, error.to_string())
 }
 
@@ -101,7 +101,7 @@ fn conflict(error: impl ToString) -> Failure {
     Failure(StatusCode::CONFLICT, error.to_string())
 }
 
-fn internal(error: impl ToString) -> Failure {
+pub(crate) fn internal(error: impl ToString) -> Failure {
     Failure(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
 }
 
@@ -196,6 +196,7 @@ async fn collect(app: &App, name: String) -> Result<Exported, Failure> {
                 .as_ref()
                 .map(|hub| listed_tools(hub, &admin.base))
                 .unwrap_or_default(),
+            app_servers: app.tools.as_ref().map(|t| t.app().clone()).unwrap_or_default(),
             ..ExportOptions::default()
         },
     )
@@ -292,5 +293,6 @@ fn host<'a>(app: &'a App, importer: &'a Importer) -> Result<Host<'a>, Failure> {
         base: &admin.base,
         store: app.runtime.store(),
         tcms: Some(&importer.tcms),
+        servers: app.tools.as_ref().ok_or_else(no_import)?.all(),
     })
 }

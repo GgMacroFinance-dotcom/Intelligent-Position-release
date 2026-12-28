@@ -9,6 +9,7 @@ on:
       - "apps/flutter/lib/src/desktop/**"
       - "apps/flutter/lib/src/app_state.dart"
       - "apps/flutter/lib/src/storage.dart"
+      - "apps/flutter/lib/src/pack_*.dart"
       - "apps/flutter/lib/src/ui/local_page.dart"
       - "apps/flutter/lib/src/ui/import_pack.dart"
       - "apps/flutter/lib/src/ui/model_form.dart"
@@ -21,7 +22,9 @@ on:
       - "apps/flutter/pubspec.lock"
       - "rust/crates/ip-cli/src/desktop.rs"
       - "rust/crates/ip-server/src/desktop/**"
+      - "rust/crates/ip-server/src/pack/**"
       - "rust/crates/ip-runtime/src/shell_guard.rs"
+      - "packs/**"
       - ".github/workflows/flutter-desktop.yml"
   workflow_dispatch:
 
@@ -123,7 +126,17 @@ jobs:
           run=()
           if [ "$RUNNER_OS" = Windows ]; then OPENIP_KERNEL="$(cygpath -w "$OPENIP_KERNEL")"; fi
           if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a dbus-run-session --); fi
+          echo "OPENIP_KERNEL=$OPENIP_KERNEL" >> "$GITHUB_ENV"
           "${run[@]}" flutter test integration_test/real_kernel_test.dart -d ${{ matrix.device }}
+      # 引导页从选模型走到第一次对话，中间真的导入一个 I.P. 包（G-5）。
+      - name: Onboarding with a real pack
+        run: |
+          IP_BIN="$PWD/build/kernel/openip-kernel.exe" ../../packs/build.sh "$PWD/build/packs"
+          export OPENIP_PACK="$PWD/build/packs/office.ipctx"
+          run=()
+          if [ "$RUNNER_OS" = Windows ]; then OPENIP_PACK="$(cygpath -w "$OPENIP_PACK")"; fi
+          if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a dbus-run-session --); fi
+          "${run[@]}" flutter test integration_test/onboarding_real_kernel_test.dart -d ${{ matrix.device }}
       - name: No kernel left behind
         run: |
           left() { if [ "$RUNNER_OS" = Windows ]; then tasklist | grep -i openip-kernel; else pgrep -fl 'kernel/openip-kernel'; fi; }

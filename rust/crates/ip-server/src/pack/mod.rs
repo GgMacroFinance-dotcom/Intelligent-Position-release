@@ -4,6 +4,7 @@
 mod export;
 mod http;
 mod import;
+mod needs;
 
 #[cfg(test)]
 mod tests;
@@ -12,8 +13,9 @@ pub use export::{
     ExportOptions, Exported, ToolNote, connect_and_list_tools, count_entries, export, listed_tools, write_file,
 };
 pub use http::{BackupFn, Importer};
-pub(crate) use http::{check_restarted, routes};
+pub(crate) use http::{Failure, admin_only, bad, check_restarted, internal, routes};
 pub use import::{Choices, Host, Item, MissingPrice, Report, RoleView, State, import, preview, recover};
+pub(crate) use needs::{Gap, declared, gaps};
 
 /// 这台主机当来源时的 id，第一次导出时生成，以后不变。
 const SOURCE_KEY: &str = "pack.source_id";

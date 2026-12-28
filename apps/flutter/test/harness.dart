@@ -1,5 +1,6 @@
 // 界面测试用的整套 App：假主机、内存里的安全存储、假的配对。
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart' show XFile;
@@ -10,6 +11,8 @@ import 'package:ip_app/src/app_state.dart';
 import 'package:ip_app/src/desktop/kernel.dart';
 import 'package:ip_app/src/desktop/model_setup.dart';
 import 'package:ip_app/src/host.dart';
+import 'package:ip_app/src/host_http.dart';
+import 'package:ip_app/src/local_tools.dart';
 import 'package:ip_app/src/notifications.dart';
 import 'package:ip_app/src/pack_client.dart';
 import 'package:ip_app/src/pairing.dart';
@@ -18,6 +21,7 @@ import 'package:ip_app/src/protocol/models.dart' hide Json;
 import 'package:ip_app/src/push/lock_push.dart';
 import 'package:ip_app/src/qr/scanner.dart';
 import 'package:ip_app/src/storage.dart';
+import 'package:ip_app/src/tool_client.dart' show ListedTool, ToolClient, ToolsView;
 import 'package:ip_app/src/ui/shell/cosmos.dart';
 
 import 'fake_host.dart';
@@ -29,7 +33,9 @@ class Harness {
     KernelSupervisor? kernel,
     SecretStore? keyStore,
     SecretStore? hostStore,
+    SecretStore? toolStore,
   }) {
+    localTools = LocalTools(toolStore ?? secrets);
     installDefaults(host);
     state = AppState(
       store: HostStore(hostStore ?? secrets),
@@ -48,6 +54,8 @@ class Harness {
         return '/tmp/$name';
       },
       packClientFactory: (h, token) => packs..connected.add((h.text, token)),
+      localTools: localTools,
+      toolClientFactory: (_, _) => tools,
       prefs: hostStore ?? secrets,
       clientFactory: (h, token) => IpClient(wsUri: h.wsUri, token: token, connector: host.connect),
       pairer: (h, code) async {
@@ -73,6 +81,10 @@ class Harness {
   final secrets = MemorySecretStore();
   final paired = <(HostAddress, String)>[];
   late final AppState state;
+
+  /// “工具”页存的，和内核的“工具”接口。
+  late final LocalTools localTools;
+  final tools = FakeTools();
 
   /// “试一下”试过哪些，要它失败时给 [testFailure]；选文件框选中的 I.P. 包。
   final tested = <ModelSetup>[];
@@ -201,6 +213,49 @@ class FakePacks implements PackClient {
   Future<Uint8List> export(String name, {bool redact = false}) async {
     exports.add((name, redact));
     return Uint8List.fromList([0x50, 0x4b, 3, 4]);
+  }
+}
+
+/// 假的“工具”接口：情况回 [viewJson]，试连记下来、回 [offers]。
+class FakeTools implements ToolClient {
+  Json viewJson = {'servers': <Object>[], 'needs': <Object>[]};
+  int views = 0;
+
+  final tested = <LocalTool>[];
+  List<String> offers = const [];
+  HostHttpError? testError;
+
+  /// 给了时，试连等它完成；[testCancelled] 记下是不是被停了。
+  Completer<void>? gate;
+  bool testCancelled = false;
+
+  @override
+  HostAddress get host => throw UnimplementedError();
+  @override
+  String get token => throw UnimplementedError();
+
+  @override
+  Future<ToolsView> view() async {
+    views++;
+    return ToolsView.fromJson(viewJson);
+  }
+
+  @override
+  Future<List<ListedTool>> test(LocalTool tool, {Future<void>? cancel}) async {
+    tested.add(tool);
+    if (gate case final g?) {
+      await Future.any([
+        g.future,
+        ?cancel?.then((_) {
+          testCancelled = true;
+          throw const HostHttpError('断开了');
+        }),
+      ]);
+    }
+    if (testError case final e?) throw e;
+    return [
+      for (final name in offers) ListedTool.fromJson({'name': name, 'description': '说明 $name'}),
+    ];
   }
 }
 
