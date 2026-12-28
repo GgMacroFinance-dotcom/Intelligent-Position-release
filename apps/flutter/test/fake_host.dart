@@ -11,7 +11,7 @@ class FakeSocket implements FrameSocket {
   FakeSocket(this.host);
 
   final FakeHost host;
-  final _in = StreamController<dynamic>();
+  late final _in = StreamController<dynamic>(sync: host.syncFrames);
   bool closed = false;
 
   @override
@@ -74,6 +74,9 @@ class FakeHost {
   int seq = 0;
   bool resume = false;
   bool autoHello = true;
+
+  /// 帧一推就处理，中间不让别的代码跑：几帧挤在一起到的时候，真的 WebSocket 就是这样。
+  bool syncFrames = false;
 
   FakeSocket get last => sockets.last;
 
