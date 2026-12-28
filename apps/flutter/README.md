@@ -186,7 +186,7 @@ dart run tool/gen_protocol.dart --check
 flutter build linux --release
 ```
 
-CI 的 `flutter` 工作流在 PR 改到 `apps/flutter/` 或 `rust/web/src/types/` 时跑上面这些（只用 Linux）。安装包只在手动触发或打 `app-v*` 标签时打：Linux（tar.gz）、Android（APK，配了发布密钥的 secrets 时用正式密钥签名，没配时是调试签名）、Windows（Inno Setup 安装包，没有代码签名）；手动触发可选 `build=apk` 单独打 Android 安装包。打标签时这几个包挂到同名 Release；手动触发时填 `release_tag`（比如 `app-v0.8.0`），可以补挂到一个已有的 Release，不会新建。签名公证的 macOS 包和 TestFlight 走 `app-release` 工作流，iOS 能不能编过看 `flutter-ios` 工作流。
+CI 的 `flutter` 工作流在 PR 改到 `apps/flutter/` 或 `rust/web/src/types/` 时跑上面这些（只用 Linux）。安装包只在手动触发或打 `app-v*` 标签时打：Android（APK，配了发布密钥的 secrets 时用正式密钥签名，没配时是调试签名），和带内核的 Windows、Linux 桌面版（见下一节）；手动触发可选 `build=apk` 单独打 Android 安装包。打标签时这几个包挂到同名 Release，还没有就建草稿；手动触发时填 `release_tag`（比如 `app-v0.8.0`），可以补挂到一个已有的 Release，不会新建。签名公证的 macOS 包和 TestFlight 走 `app-release` 工作流，iOS 能不能编过看 `flutter-ios` 工作流。
 
 ### 打桌面版的包（App 和内核一起，G-8）
 
@@ -198,8 +198,9 @@ CI 的 `flutter` 工作流在 PR 改到 `apps/flutter/` 或 `rust/web/src/types/
 | `windows.ps1 -Kernel <ip.exe> -Build <构建号> -Out <输出目录>` | Inno Setup 安装程序，没有代码签名 |
 | `macos.sh <arm64 的 ip> <x86_64 的 ip> <签名身份> <输出的 dmg>` | 两种架构合一的 `.dmg`；签名身份给 `-` 是临时签名 |
 | `version.sh [新版本]` | 核对或一起改 App 和内核的版本号 |
+| `attach_release.sh <目录>` | 把包挂到 GitHub Release，只在发布的工作流里用 |
 
-CI 的 `desktop-package` 工作流用它们出测试包，再跑 `test_deb.sh`、`test_windows.ps1`、`test_macos.sh` 装好、打开、查内核、卸载。它不挂 Release。
+CI 的 `desktop-package` 工作流用它们出测试包，再跑 `test_deb.sh`、`test_windows.ps1`、`test_macos.sh` 装好、打开、查内核、卸载。发布时 `flutter` 工作流调用它，把 Windows、Linux 的包挂到 Release；签名公证的 macOS 包由 `app-release` 用同一个 `macos.sh` 打。
 
 依赖只用和 Apache-2.0 兼容的许可（BSD、MIT、Apache-2.0），`tool/check_licenses.dart` 按每个包的 LICENSE 正文查，认不出的就失败。现在的直接依赖：`flutter_secure_storage`、`flutter_markdown_plus`、`markdown`、`url_launcher`、`flutter_local_notifications`（都是 BSD-3-Clause），`tray_manager`、`window_manager`（MIT），扫码用的 `camera`、`zxing2`（BSD-3-Clause）和 `camera_macos`（MIT），拖文件用的 `desktop_drop`（Apache-2.0）。按包放行的例外只有 `dbus`（MPL-2.0，`flutter_local_notifications` 在 Linux 上用，原样使用）。Android 原生那边另有两个 Gradle 依赖：`com.google.firebase:firebase-messaging`（Apache-2.0，运行时要手机上闭源的谷歌 Play 服务）和 `androidx.core`（Apache-2.0）；只在测试时用的 `junit`（EPL-1.0）不进 App。
 
