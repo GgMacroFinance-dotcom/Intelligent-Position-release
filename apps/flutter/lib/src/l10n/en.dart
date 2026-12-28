@@ -317,6 +317,14 @@ const Map<String, String> en = {
       'Content from the host (agent replies, reports, role names) is shown as is, without translation',
   'AI 原生组织架构：岗位由数字员工承担，人只在关键节点拍板。这个 App 连你自己的主机（ip serve）。': 'An AI-native organization: digital agents fill the roles and people decide at key points. This app connects to your own host (ip serve).',
   '版本': 'Version',
+  '新版本': 'Updates',
+  '已经是最新版': "You're on the latest version",
+  '有新版 {version}': 'Version {version} is available',
+  '没查到，连不上 GitHub 或它没正常回复。过一会儿再试': "Couldn't check: GitHub is unreachable or didn't answer properly. Try again later",
+  '正在查…': 'Checking…',
+  '点“检查”才会连 GitHub 查一次': 'Contacts GitHub only when you click Check',
+  '去下载': 'Download',
+  '检查': 'Check',
   '许可': 'License',
 
   // ── 小兵 ──
