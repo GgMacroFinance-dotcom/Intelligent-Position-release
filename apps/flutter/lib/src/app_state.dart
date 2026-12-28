@@ -322,6 +322,10 @@ class AppState extends ChangeNotifier {
       // 每次启动端口和令牌都换，重启后要按新的重连。
       unawaited(_disconnect());
       _connect(HostEntry(address: HostAddress.parse('http://127.0.0.1:${ready.port}'), deviceName: ''), ready.token);
+    } else if (k.restarting) {
+      // 改了模型、工具，导入了包：主界面和开着的设置都留着，起来以后重新拉一遍，和自动重启一样。
+      _loaded = false;
+      localTools?.forgetView();
     } else if (k.state == KernelState.failed || k.state == KernelState.stopped) {
       unawaited(_disconnect());
       _reset();

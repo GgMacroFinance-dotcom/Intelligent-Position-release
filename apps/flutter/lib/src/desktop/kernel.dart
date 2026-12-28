@@ -150,8 +150,17 @@ class KernelSupervisor extends ChangeNotifier {
     return _start();
   }
 
+  /// 正在为重启停下：停完马上再起，不是人要它停着。
+  bool get restarting => _restarting;
+  bool _restarting = false;
+
   Future<void> restart() async {
-    await stop();
+    _restarting = true;
+    try {
+      await stop();
+    } finally {
+      _restarting = false;
+    }
     await start();
   }
 

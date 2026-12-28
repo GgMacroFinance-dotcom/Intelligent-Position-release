@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ip_app/src/desktop/kernel.dart';
 import 'package:ip_app/src/host_http.dart';
 import 'package:ip_app/src/local_tools.dart';
 import 'package:ip_app/src/storage.dart';
@@ -210,6 +211,42 @@ void main() {
     h.tools.offers = ['add'];
     await tap(tester, k('tool-test'));
     expect(h.tools.tested.single.token, isEmpty);
+    await h.stop(tester);
+  });
+
+  testWidgets('存好后内核重启得慢：设置窗口不关，起来以后接着显示连上没有；停掉内核才回到启动页', (tester) async {
+    final (h, kernel) = await open(tester, servers: [server('connected')], tool: saved);
+    await tap(tester, k('edit-tool-notes'));
+    await tap(tester, k('tool-pick-find'));
+    kernel
+      ..instant = false
+      ..stopGate = Completer();
+    await tester.tap(k('tool-save'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('等内核启动', findRichText: true), findsOneWidget);
+    kernel.stopGate!.complete();
+    await tester.pump(const Duration(seconds: 1));
+    expect(k('tool-notes'), findsOneWidget);
+    h.tools.viewJson = {
+      'servers': [server('connecting')],
+      'needs': <Object>[],
+    };
+    kernel.go(KernelState.running);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('正在连…', findRichText: true), findsOneWidget);
+    h.tools.viewJson = {
+      'servers': [server('connected')],
+      'needs': <Object>[],
+    };
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.textContaining('连上了', findRichText: true), findsOneWidget);
+
+    await kernel.stop();
+    await tester.pumpAndSettle();
+    expect(k('tool-notes'), findsNothing);
+    expect(find.text('本机内核没在运行'), findsOneWidget);
     await h.stop(tester);
   });
 
