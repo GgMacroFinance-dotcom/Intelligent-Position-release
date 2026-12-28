@@ -39,12 +39,6 @@ class FakeKernel extends KernelSupervisor {
     await stopGate?.future;
     go(KernelState.stopped);
   }
-
-  @override
-  Future<void> restart() async {
-    await stop();
-    await start();
-  }
 }
 
 void main() {

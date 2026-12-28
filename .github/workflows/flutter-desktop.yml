@@ -10,8 +10,11 @@ on:
       - "apps/flutter/lib/src/app_state.dart"
       - "apps/flutter/lib/src/storage.dart"
       - "apps/flutter/lib/src/pack_*.dart"
+      - "apps/flutter/lib/src/*tool*.dart"
+      - "apps/flutter/lib/src/host_http.dart"
       - "apps/flutter/lib/src/ui/local_page.dart"
       - "apps/flutter/lib/src/ui/import_pack.dart"
+      - "apps/flutter/lib/src/ui/tools_page.dart"
       - "apps/flutter/lib/src/ui/model_form.dart"
       - "apps/flutter/lib/src/ui/onboarding_page.dart"
       - "apps/flutter/lib/src/ui/action_approval.dart"
@@ -21,6 +24,7 @@ on:
       - "apps/flutter/tool/fake_kernel.dart"
       - "apps/flutter/pubspec.lock"
       - "rust/crates/ip-cli/src/desktop.rs"
+      - "rust/crates/ip-mcp/**"
       - "rust/crates/ip-server/src/desktop/**"
       - "rust/crates/ip-server/src/pack/**"
       - "rust/crates/ip-runtime/src/shell_guard.rs"
@@ -137,6 +141,12 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then OPENIP_PACK="$(cygpath -w "$OPENIP_PACK")"; fi
           if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a dbus-run-session --); fi
           "${run[@]}" flutter test integration_test/onboarding_real_kernel_test.dart -d ${{ matrix.device }}
+      # “工具”页：导入声明了工具的包，接上本机的和远程的 MCP 服务器，员工调用（G-10）。本机那个是 Python 脚本，三个系统的机器上都自带。
+      - name: Tools page
+        run: |
+          run=()
+          if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a dbus-run-session --); fi
+          "${run[@]}" flutter test integration_test/tools_page_test.dart -d ${{ matrix.device }}
       - name: No kernel left behind
         run: |
           left() { if [ "$RUNNER_OS" = Windows ]; then tasklist | grep -i openip-kernel; else pgrep -fl 'kernel/openip-kernel'; fi; }

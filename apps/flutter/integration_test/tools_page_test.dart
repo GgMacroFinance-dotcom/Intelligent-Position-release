@@ -56,9 +56,10 @@ Map<String, Object?>? mcpAnswer(Map<String, Object?> ask, List<String> tools, St
   };
 }
 
-/// 本机程序：没带对 key 就退出。
+/// 本机程序：没带对 key 就退出。故意起得慢，内核就绪时它还没连上，“工具”页要自己再问。
 const script = '''
-import json, os, sys
+import json, os, sys, time
+time.sleep(2)
 if os.environ.get("NOTES_KEY") != "local-secret":
     sys.exit("NOTES_KEY is wrong")
 for line in sys.stdin:
@@ -274,7 +275,7 @@ void main() {
     await tester.ensureVisible(k('tool-pick-add'));
     await shot(tester, '4-local');
     await tap(tester, k('tool-save'));
-    await pumpUntil(tester, () => tools.view?.server('notes')?.state == ToolState.connected, '重启后连上 notes');
+    await pumpUntil(tester, () => tools.view?.server('notes') != null, '内核重启好，接着 notes');
     expect(tools.view!.missing, ['rates']);
 
     // 远程服务，从“设置 → 工具”里接。
@@ -285,6 +286,7 @@ void main() {
     await pumpUntil(tester, () => find.byTooltip('我').hitTestable().evaluate().isNotEmpty, '设置的入口');
     await tap(tester, find.byTooltip('我').hitTestable().first);
     await tap(tester, find.text('工具').hitTestable().first);
+    await pumpUntil(tester, () => tools.view?.server('notes')?.state == ToolState.connected, '“工具”页上 notes 连上了');
     await shot(tester, '5-page');
     await tap(tester, k('connect-rates'));
     await tester.enterText(k('tool-url'), 'http://127.0.0.1:${remote.port}/mcp');
