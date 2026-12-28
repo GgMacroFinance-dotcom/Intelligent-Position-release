@@ -6,6 +6,20 @@ project(ip_app LANGUAGES CXX)
 # the on-disk name of your application.
 set(BINARY_NAME "ip_app")
 
+# ToB 的 App 的身份；桌面版（ToC）换成自己的。用在 runner/product.h.in。
+set(IP_NAME "intelligent-position")
+set(IP_FILE_NAME "intelligent-position")
+set(IP_EXECUTABLE "${BINARY_NAME}")
+set(IP_MUTEX "IntelligentPosition.IpApp")
+set(IP_WINDOW_CLASS "FLUTTER_RUNNER_WIN32_WINDOW")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../product/product.cmake")
+if(DEFINED IP_APP_ID)
+  # 打包时程序改叫这个名字（tool/package/windows.ps1）。
+  set(IP_EXECUTABLE "${IP_FILE_NAME}")
+  set(IP_MUTEX "${IP_APP_ID}")
+  set(IP_WINDOW_CLASS "${IP_APP_ID}.window")
+endif()
+
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
 cmake_policy(VERSION 3.14...3.25)

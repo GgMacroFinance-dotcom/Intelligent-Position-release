@@ -1,0 +1,15 @@
+// 由 windows/runner/CMakeLists.txt 填好：这次编的是哪个产品（docs/ip/desktop.md 4.5）。
+#ifndef RUNNER_PRODUCT_H_
+#define RUNNER_PRODUCT_H_
+
+#define IP_NAME "@IP_NAME@"
+#define IP_FILE_NAME "@IP_FILE_NAME@"
+#define IP_EXECUTABLE "@IP_EXECUTABLE@"
+
+#ifndef RC_INVOKED
+#define IP_WINDOW_TITLE L"@IP_NAME@"
+#define IP_WINDOW_CLASS L"@IP_WINDOW_CLASS@"
+#define IP_SINGLE_INSTANCE_MUTEX L"Local\\@IP_MUTEX@"
+#endif
+
+#endif  // RUNNER_PRODUCT_H_

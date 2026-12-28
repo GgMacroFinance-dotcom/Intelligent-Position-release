@@ -1,14 +1,17 @@
 name: desktop-package
 
 # 桌面版的安装包（docs/ip/desktop.md 第 10 节，backlog G-8）：App 和内核 ip 打进同一个包，再在三个系统上装好、打开、查内核、卸载。
-# PR 里和手动触发时只出测试包，留成 Actions 的产物。发布时 flutter.yml 调用它（workflow_call），把 Windows、Linux 的包挂到 Release。
-# Windows 没有代码签名；这里的 macOS 包只做临时签名，签名公证的在 app-release.yml 打。
+# PR 里和手动触发时只出测试包，留成 Actions 的产物。发布时 desktop-release.yml 调用它（workflow_call），把 Windows、Linux 的包挂到 Release。
+# Windows 没有代码签名；这里的 macOS 包只做临时签名，签名公证的在 desktop-release.yml 打。
+# 装的时候旁边放着已经发布的 ToB 的 App（0.8.2）：两个产品要能装在同一台电脑上，互不影响（4.5）。
 on:
   pull_request:
     paths:
       - ".github/workflows/desktop-package.yml"
       - "apps/flutter/tool/package/**"
-      - "apps/flutter/lib/src/version.dart"
+      - "apps/flutter/tool/personal.sh"
+      - "apps/flutter/product/**"
+      - "apps/flutter/lib/src/product.dart"
       - "apps/flutter/linux/**"
       - "apps/flutter/macos/**"
       - "apps/flutter/windows/**"
@@ -33,9 +36,10 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # 和 flutter.yml 的 FLUTTER_VERSION、IP_PUSH_RELAY 一起改。
+  # 和 flutter.yml 的 FLUTTER_VERSION 一起改。
   FLUTTER_VERSION: 3.47.9
-  IP_PUSH_RELAY: https://push.openip.tech
+  # 装在旁边的 ToB 的 App。
+  TOB_RELEASE: app-v0.8.2
   # App 和内核都只支持 macOS 13 以上，Rust 编内核时看这个。
   MACOSX_DEPLOYMENT_TARGET: "13.0"
 
@@ -85,7 +89,7 @@ jobs:
       - name: Build app
         run: |
           flutter pub get --enforce-lockfile
-          flutter build linux --release --no-pub --build-number=${{ github.run_number }}
+          tool/personal.sh build linux --release --no-pub --build-number=${{ github.run_number }}
       - name: Package
         run: tool/package/linux.sh ../../rust/target/release/ip ${{ github.run_number }} "$RUNNER_TEMP/dist"
       # 我们自己做的 I.P. 包（packs/），和安装包一起发布（维护者 2026-12-27 定），文件和系统无关，用这次的内核打一次就行。
@@ -119,11 +123,20 @@ jobs:
               sh -c 'sh /repo/apps/flutter/tool/package/test_deb.sh /dist/*.deb "$1"' sh "$version"
             echo "::endgroup::"
           done
-      - name: Open the AppImage
+      # ToB 的 App 只发过 x64 的 Linux 包。
+      - name: Open the AppImage next to the ToB app
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           image="$(ls "$RUNNER_TEMP"/dist/*.AppImage)"
           chmod +x "$image"
-          tool/package/open_app.sh "$image"
+          apps=("$image")
+          if [ ${{ matrix.arch }} = x64 ]; then
+            mkdir "$RUNNER_TEMP/tob"
+            gh release download "$TOB_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "*-linux-x64.tar.gz" --output - | tar -xz -C "$RUNNER_TEMP/tob"
+            apps=("$RUNNER_TEMP/tob/ip_app" "$image")
+          fi
+          tool/package/open_app.sh "${apps[@]}"
           cd "$RUNNER_TEMP" && "$image" --appimage-extract > /dev/null
           python3 "$GITHUB_WORKSPACE/apps/flutter/tool/package/check_kernel.py" squashfs-root/ip \
             "$("$GITHUB_WORKSPACE/apps/flutter/tool/package/version.sh")"
@@ -148,7 +161,7 @@ jobs:
       - name: Build app
         run: |
           flutter pub get --enforce-lockfile
-          flutter build windows --release --no-pub --build-number=${{ github.run_number }}
+          tool/personal.sh build windows --release --no-pub --build-number=${{ github.run_number }}
       - name: Installer
         shell: pwsh
         run: tool/package/windows.ps1 -Kernel ../../rust/target/release/ip.exe -Build ${{ github.run_number }} -Out "$env:RUNNER_TEMP/dist"
@@ -159,9 +172,14 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
-      - name: Install, open, upgrade, uninstall
+      - name: Install, open, upgrade, uninstall next to the ToB app
         shell: pwsh
-        run: tool/package/test_windows.ps1 -Installer (Get-ChildItem "$env:RUNNER_TEMP/dist/*.exe").FullName
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:TOB_RELEASE --repo $env:GITHUB_REPOSITORY --pattern "*-Setup-*.exe" --dir "$env:RUNNER_TEMP/tob"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tool/package/test_windows.ps1 -Installer (Get-ChildItem "$env:RUNNER_TEMP/dist/*.exe").FullName -Other (Get-ChildItem "$env:RUNNER_TEMP/tob/*.exe").FullName
 
   macos:
     if: ${{ !inputs.skip_macos }}
@@ -186,11 +204,12 @@ jobs:
       - name: Build app
         run: |
           flutter pub get --enforce-lockfile
-          flutter build macos --release --no-pub --build-number=${{ github.run_number }} --dart-define=IP_PUSH_RELAY="$IP_PUSH_RELAY"
+          tool/personal.sh build macos --release --no-pub --build-number=${{ github.run_number }}
       - name: Package
         run: |
           target=../../rust/target
-          name="Intelligent-Position-$(tool/package/version.sh)-${{ github.run_number }}-macOS.dmg"
+          . product/personal.env
+          name="$IP_FILE_NAME-$IP_VERSION-${{ github.run_number }}-macOS.dmg"
           tool/package/macos.sh "$target/aarch64-apple-darwin/release/ip" "$target/x86_64-apple-darwin/release/ip" - \
             "$RUNNER_TEMP/dist/$name"
           (cd "$RUNNER_TEMP/dist" && shasum -a 256 "$name" > "$name.sha256" && ls -l)
@@ -218,7 +237,10 @@ jobs:
         with:
           name: desktop-macos-adhoc-TEST
           path: ${{ runner.temp }}/dist
-      - name: Install, open, uninstall
+      - name: Install, open, uninstall next to the ToB app
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           test "$(uname -m)" = ${{ matrix.arch }}
-          tool/package/test_macos.sh "$RUNNER_TEMP"/dist/*.dmg "$(tool/package/version.sh)"
+          gh release download "$TOB_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "*-macOS.dmg" --dir "$RUNNER_TEMP/tob"
+          tool/package/test_macos.sh "$RUNNER_TEMP"/dist/*.dmg "$(tool/package/version.sh)" "$RUNNER_TEMP"/tob/*.dmg

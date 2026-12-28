@@ -2,7 +2,7 @@
 // 打开审核页、停掉以后没有残留。只有模型是假的（这个文件里起的 HTTP 服务）。
 //
 //   (cd ../../rust && cargo build --locked -p ip-cli)
-//   OPENIP_KERNEL=$PWD/../../rust/target/debug/ip flutter test integration_test/real_kernel_test.dart -d linux
+//   OPENIP_KERNEL=$PWD/../../rust/target/debug/ip tool/personal.sh test integration_test/real_kernel_test.dart -d linux
 
 import 'dart:convert';
 import 'dart:io';

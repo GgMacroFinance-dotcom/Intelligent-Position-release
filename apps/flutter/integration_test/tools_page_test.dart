@@ -3,7 +3,7 @@
 // 模型和两个 MCP 服务器都是这个文件里起的假的。本机那个是 Python 脚本，要有 python3（Windows 上叫 python）。
 //
 //   (cd ../../rust && cargo build --locked -p ip-cli)
-//   OPENIP_KERNEL=$PWD/../../rust/target/debug/ip flutter test integration_test/tools_page_test.dart -d linux
+//   OPENIP_KERNEL=$PWD/../../rust/target/debug/ip tool/personal.sh test integration_test/tools_page_test.dart -d linux
 
 import 'dart:convert';
 import 'dart:io';

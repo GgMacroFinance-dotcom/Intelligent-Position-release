@@ -40,7 +40,8 @@ enum Command {
         config: Option<PathBuf>,
     },
     /// 桌面版的内核，由 App 拉起（docs/ip/desktop.md 第 4 节）：数据放 SQLite，只听本机的随机端口，就绪后往标准输出写一行
-    /// JSON（端口和令牌），标准输入断开就退出。
+    /// JSON（端口和令牌），标准输入断开就退出。版本号是桌面版自己的，和 `ip --version` 不同。
+    #[command(version = ip_server::desktop::VERSION)]
     Desktop {
         /// 数据目录，没有就建。同一个目录同时只能有一个内核。
         #[arg(long)]

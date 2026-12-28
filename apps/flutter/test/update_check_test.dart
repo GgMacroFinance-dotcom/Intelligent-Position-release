@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/desktop/update_check.dart';
+import 'package:ip_app/src/product.dart';
 import 'package:ip_app/src/ui/shell/settings.dart';
 
 Map<String, Object?> release(String tag, {bool draft = false, bool pre = false}) => {
@@ -17,17 +18,19 @@ Map<String, Object?> release(String tag, {bool draft = false, bool pre = false})
 void main() {
   test('挑版本最高的正式版，按数字比', () {
     final list = [
-      release('runtime-v9.0.0'),
-      release('app-v2.0.0', draft: true),
-      release('app-v1.9.0-beta', pre: true),
-      release('app-v1.8.0', pre: true),
-      release('app-v0.9.2'),
-      release('app-v0.10.0'),
-      release('app-v0.9.0'),
+      release('v9.0.0'),
+      // 另一个产品的，不能混。
+      release(kPersonal ? 'app-v9.0.0' : 'desktop-v9.0.0'),
+      release('${kReleaseTag}2.0.0', draft: true),
+      release('${kReleaseTag}1.9.0-beta', pre: true),
+      release('${kReleaseTag}1.8.0', pre: true),
+      release('${kReleaseTag}0.9.2'),
+      release('${kReleaseTag}0.10.0'),
+      release('${kReleaseTag}0.9.0'),
     ];
     final found = newerRelease(list, '0.9.0');
     expect(found?.version, '0.10.0');
-    expect(found?.url, endsWith('/releases/tag/app-v0.10.0'));
+    expect(found?.url, endsWith('/releases/tag/${kReleaseTag}0.10.0'));
     expect(newerRelease(list, '0.10.0'), isNull);
     expect(newerRelease(list, '1.0.0'), isNull);
     expect(newerRelease(const <Object?>[], '0.9.0'), isNull);
@@ -45,7 +48,7 @@ void main() {
     server.listen((req) {
       req.response
         ..statusCode = status
-        ..write(jsonEncode([release('app-v0.9.1')]))
+        ..write(jsonEncode([release('${kReleaseTag}0.9.1')]))
         ..close();
     });
     final api = Uri.parse('http://127.0.0.1:${server.port}/releases');

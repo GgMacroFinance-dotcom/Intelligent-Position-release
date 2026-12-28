@@ -2,9 +2,9 @@ name: ip_app
 description: "intelligent-position 的各平台 App（Android、iOS、macOS、Windows、Linux）"
 publish_to: 'none'
 
-# 和内核（rust/Cargo.toml）是同一个版本号，装在一个安装包里，不一致时 App 拒绝连（docs/ip/desktop.md 4.2）。
-# 用 tool/package/version.sh 一起改。+ 后面是安装包的构建号。
-version: 0.9.0+1
+# 和仓库的版本号一致（rust/Cargo.toml）；App 单独补丁发版时递增第三位。+ 后面是安装包的构建号。
+# 桌面版（ToC）是另一个产品，版本号在 product/personal.env（docs/ip/desktop.md 4.2）。
+version: 0.8.2+1
 
 environment:
   sdk: ^3.13.7

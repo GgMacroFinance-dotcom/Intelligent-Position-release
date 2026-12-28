@@ -12,6 +12,7 @@ import 'src/desktop/shell.dart';
 import 'src/l10n/l10n.dart';
 import 'src/local_tools.dart';
 import 'src/notifications.dart';
+import 'src/product.dart';
 import 'src/push/lock_push.dart';
 import 'src/qr/scanner.dart';
 import 'src/storage.dart';
@@ -27,7 +28,8 @@ import 'src/ui/skin/skin.dart';
 
 /// “本机”模式的内核（docs/ip/desktop.md 4.1）；这个平台或安装包没有时为 null。
 KernelSupervisor? _kernel(ModelKeyStore keys, LocalTools tools) {
-  if (!isDesktop) return null;
+  // 只有桌面版（ToC）带内核；ToB 的 App 只连主机。
+  if (!kPersonal || !isDesktop) return null;
   final executable = bundledKernelPath();
   final home = kernelHome();
   if (executable == null || home == null) return null;
@@ -126,7 +128,7 @@ class _IpAppState extends State<IpApp> {
       child: ListenableBuilder(
         listenable: Listenable.merge([themeChoice, appLanguage, appSkin]),
         builder: (context, _) => MaterialApp(
-          title: 'intelligent-position',
+          title: kProductName,
           debugShowCheckedModeBanner: false,
           theme: shellTheme(Brightness.light),
           darkTheme: shellTheme(Brightness.dark),

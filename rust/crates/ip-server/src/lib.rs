@@ -60,7 +60,11 @@ struct Health {
 
 /// 服务的全部路由。没有 `App` 时只有健康检查。
 pub fn router(app: Option<App>) -> Router {
-    let base = Router::new().route("/healthz", get(healthz));
+    let version = match &app {
+        Some(app) if app.team.is_some() => desktop::VERSION,
+        _ => env!("CARGO_PKG_VERSION"),
+    };
+    let base = Router::new().route("/healthz", get(move || healthz(version)));
     match app {
         Some(app) => base
             .route("/", get(console::index))
@@ -94,11 +98,8 @@ fn node_routes(app: &App) -> Router {
     }
 }
 
-async fn healthz() -> Json<Health> {
-    Json(Health {
-        status: "ok",
-        version: env!("CARGO_PKG_VERSION"),
-    })
+async fn healthz(version: &'static str) -> Json<Health> {
+    Json(Health { status: "ok", version })
 }
 
 /// 绑定地址并一直服务到收到 Ctrl-C 或 SIGTERM。

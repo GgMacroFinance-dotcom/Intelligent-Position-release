@@ -5,12 +5,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../version.dart';
+import '../product.dart';
 
 const _repo = 'GgMacroFinance-dotcom/Intelligent-Position-release';
 
-/// 桌面版的 Release 标签。同一个仓库还发别的东西，标签不是这个开头。
-final _tag = RegExp(r'^app-v(\d+)\.(\d+)\.(\d+)$');
+/// 这个产品的 Release 标签。同一个仓库还发别的东西，标签不是这个开头。
+final _tag = RegExp(
+  '^${RegExp.escape(kReleaseTag)}'
+  r'(\d+)\.(\d+)\.(\d+)$',
+);
 
 class NewRelease {
   const NewRelease(this.version);
@@ -18,7 +21,7 @@ class NewRelease {
   final String version;
 
   /// 自己拼地址，不用回复里给的。
-  String get url => 'https://github.com/$_repo/releases/tag/app-v$version';
+  String get url => 'https://github.com/$_repo/releases/tag/$kReleaseTag$version';
 }
 
 typedef UpdateChecker = Future<NewRelease?> Function();
@@ -49,7 +52,7 @@ Future<NewRelease?> checkForUpdate({
 /// 从 GitHub 的 Release 列表里挑版本最高的正式版；草稿和预发布不算。
 NewRelease? newerRelease(Object? releases, String current) {
   if (releases is! List) throw const FormatException('not a release list');
-  var best = _parts('app-v$current') ?? (throw FormatException('bad version', current));
+  var best = _parts('$kReleaseTag$current') ?? (throw FormatException('bad version', current));
   NewRelease? found;
   for (final r in releases) {
     if (r is! Map || r['draft'] == true || r['prerelease'] == true) continue;

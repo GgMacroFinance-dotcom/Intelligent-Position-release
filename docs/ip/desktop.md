@@ -1,4 +1,4 @@
-# 桌面版（OpenIP 个人版）：下载即用的桌面软件
+# 桌面版（ToC）：下载即用的桌面软件
 
 > 2026-12-26 写，桌面版第 0 步（C0）的规格，backlog G 组。写规格时代码一行没写，做到哪一步见 [backlog](backlog.md) 的 G 组；C6 见 6.1。
 > 现状按 release 仓库 `main` 5e6d73a、TCMS 仓库 `main` 747a4d8 的代码核对。Windows、macOS 上的行为没有实测，是读代码和配置得出的，第 9 节列了要先试的。
@@ -8,13 +8,13 @@
 
 面向个人用户：在 Windows、macOS、Linux 上下载一个安装包，装好、填一个模型 key、导入一份另外下载的 I.P. 包，就能和数字员工干活。安装包本身是空的，不带任何岗位、员工和团队上下文。用户看到的是一个程序，不装 Docker、PostgreSQL、Node.js、git，不碰命令行。
 
-现有的 ToB 版（云主机、Docker、多节点、`ip local`，用 PostgreSQL）照旧，两条线共用同一份内核、协议和 App 代码。
+现有的 ToB 版（云主机、Docker、多节点、`ip local`，用 PostgreSQL，加上连主机用的 App）照旧。两个是完全分开的产品（4.5），只是共用同一份内核、协议和 App 代码。
 
 第一版不做：账号和计费、我们代付的模型额度、手机连桌面版、桌面版当节点加入总控、外部引擎（Codex、Claude Code）、Slack 渠道、静默更新、对话历史的导入。
 
 ## 2. 决定
 
-### 2.1 已定（维护者 2026-12-26、27）
+### 2.1 已定（维护者 2026-12-26 到 28）
 
 | 事 | 决定 |
 | --- | --- |
@@ -28,7 +28,8 @@
 | 和 I.P. 的关系 | 桌面版是通用工具，不和特定 I.P. 绑定；某个 I.P. 专用的取数工具不写进内核（12-27） |
 | 外部工具 | I.P. 包只声明需要什么工具，导入后提示缺哪些，由用户自己接上。第一版在 App 里做一个“工具”页给用户接（12-27） |
 | macOS 的 App Sandbox | 去掉，见 4.4（12-27） |
-| 名字和许可 | OpenIP 个人版，免费开源，Apache-2.0 |
+| 和 ToB 的关系 | 两个完全分开的产品，各有名字和版本号；桌面版的版本号从 0.0.1 开始（12-28），见 4.2、4.5 |
+| 名字和许可 | 另起新名字，还没定，先用“OpenIP 个人版”占位（12-28）；免费开源，Apache-2.0 |
 
 “不放任何 I.P. 信息”按这个意思写：岗位、员工、提示词、路由规则、记忆、团队上下文都不带，也没有内置模板。
 
@@ -49,7 +50,7 @@
 | S-7 | 已定，移到 2.1（macOS 去掉 App Sandbox） | — |
 | S-8 | 没有沙箱可用的 Linux 和 Windows 一样，每条 shell 命令先问人 | 新加 |
 | S-9 | 导入的定时任务默认停着，由人逐个打开 | 新加 |
-| S-10 | 还是一个 App：桌面安装包都带内核，第一次打开选“在这台电脑上用”或“连接已有主机”。“OpenIP 个人版”用作下载页和本机模式的名字，应用 id、安装器的 `AppId` 不改，老用户能原地升级 | 新加 |
+| S-10 | 作废（12-28）：原来建议 ToB 和桌面版是同一个 App、老用户原地升级，现在是两个独立的产品（4.5） | 新加 |
 
 ## 3. 现状和差距
 
@@ -99,7 +100,7 @@
 2. 内核绑定 `127.0.0.1:0`，生成 32 字节随机令牌，就绪后往标准输出写**一行** JSON，之后标准输出不再写别的：
 
    ```json
-   {"ready":1,"port":51234,"token":"<64 位十六进制>","version":"0.9.0","protocol":1,"shell_approval":"every_command"}
+   {"ready":1,"port":51234,"token":"<64 位十六进制>","version":"0.0.1","protocol":1,"shell_approval":"every_command"}
    ```
 
    `shell_approval` 说员工的 shell 命令什么时候先问人（6.2）：`every_command` 是这台电脑上没有隔离，每条都问；`high_risk` 是有隔离，高危的才问。
@@ -121,15 +122,27 @@
 
 ### 4.2 版本
 
-App 和内核在同一个安装包里，版本必须一致。从 0.9.0 起两边共用一个版本号（之前 App 是 0.8.2，内核是 0.8.0），用 `apps/flutter/tool/package/version.sh <新版本>` 一起改，测试和打包脚本都会核对。App 比 `protocol`，也比 `version`，不一致时拒绝连接，提示重新安装。ToB 的内核跟着用这个版本号。
+桌面版（ToC）和 ToB 的版本号、发布标签分开，互不影响（维护者 2026-12-28 定）：
+
+| | 版本号写在 | 现在 | 发布标签 |
+| --- | --- | --- | --- |
+| 桌面版：App 和它带的内核 `ip desktop` | `apps/flutter/product/personal.env` 的 `IP_VERSION`、内核的 `desktop::VERSION`，用 `apps/flutter/tool/package/version.sh <新版本>` 一起改 | 0.0.1 | `desktop-v*` |
+| ToB 的 App（手机和电脑，只连主机） | `apps/flutter/pubspec.yaml`、`lib/src/product.dart` 的默认值 | 0.8.2 | `app-v*` |
+| ToB 的内核（`ip serve`、`ip local`、节点） | `rust/Cargo.toml` | 0.8.0 | `v*` |
+
+- 两个产品用同一份内核代码，所以同一个 `ip` 有两个号：`ip --version` 是 ToB 的，`ip desktop --version`、桌面版的就绪行、`/healthz` 和 `backups/<版本>/` 是桌面版的。`.ipctx` 清单里的 `kernel` 照旧写 ToB 内核的号，两边导出的才能比。
+- App 和它带的内核在同一个安装包里，版本必须一样，测试和打包脚本都会核对。App 比 `protocol`，也比 `version`，不一致时拒绝连接，提示重新安装。连 ToB 主机时只看协议，不比版本号。
+- 2026-12-27 到 28 日两边短暂共用过 0.9.0，只出过测试包，没有发布。ToB 的两个号退回到那之前的。
 
 ### 4.3 数据目录
 
 | 系统 | 位置 |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\OpenIP` |
-| macOS | `~/Library/Application Support/OpenIP` |
-| Linux | `$XDG_DATA_HOME/openip`，没设时 `~/.local/share/openip` |
+| Windows | `%LOCALAPPDATA%\<英文名>` |
+| macOS | `~/Library/Application Support/<英文名>` |
+| Linux | `$XDG_DATA_HOME/<英文名>`（全小写），没设时在 `~/.local/share/` 下 |
+
+英文名是 `product/personal.env` 的 `IP_FILE_NAME`（4.5），现在暂用 `OpenIP-Personal`。
 
 目录里是 `ip.yaml`、`ip.db`、`tcms.db`、`context/`（上下文仓库）、`data/`（员工工作目录）、`logs/`、`backups/`。Unix 上目录权限 0700；Windows 上靠用户目录自带的 ACL。
 
@@ -159,6 +172,33 @@ C4 第一个 PR 去掉了 App Sandbox，并在 GitHub 的 Mac 上测了（工作
 
 - **隔离有效。** 从 App 进程里拉起内核自己的沙箱测试（`ip-tools` 的 `seatbelt_confines_shell`，用真的 Seatbelt 规则）：读不到别的员工的文件，写不出工作目录，不能联网，不能用 `open` 拉起别的程序。对照：给 App 加回 App Sandbox，同样从 App 里调 `sandbox-exec` 就失败，和上面第 3 条说的一致。测的是调试版 App 进程，真的内核（C3）还没接上。
 - **老用户的设置。** 主机列表、令牌、界面语言和皮肤都在登录钥匙串里，不在容器里；在容器里的只有窗口位置，第一次打开时搬过来（`SandboxMigration.swift`），旧容器不删。用 Developer ID 签名并公证的测试包从已发布的 0.8.2 原地升级（`app-release` 工作流的 `macos-upgrade`，主机是假的）：新版带着旧令牌自己连上了原来的主机，窗口的位置和大小没变。只在 GitHub 的 Mac 上跑过，真人的 Mac 上系统会不会为读旧容器弹授权框没看过，C9 验收时看。
+
+### 4.5 和 ToB 的 App 分开
+
+维护者 2026-12-28 定：桌面版和 ToB 是两个完全分开的产品，桌面版会有新名字。所以它是一个全新的 App，不从 ToB 的 App（最新 0.8.2）升级过来，两个能装在同一台电脑上，互不影响。代码仍共用 `apps/flutter`，编的时候选：
+
+- 直接用 `flutter` 编出来的是 ToB 的 App。发布过的身份一个都不变，没有“本机”模式。
+- 用 `apps/flutter/tool/personal.sh` 编出来的是桌面版。它的名字、标识、版本号、标签都只写在 `apps/flutter/product/personal.env` 一个文件里，脚本把它带给 Dart 和三个系统的原生工程。
+
+系统按下面这些认 App，两边都不一样：
+
+| | ToB 的 App | 桌面版，取自 |
+| --- | --- | --- |
+| 窗口、托盘、通知、菜单里的名字 | intelligent-position | `IP_NAME` |
+| 安装位置 | Windows `Programs\Intelligent Position`，macOS `intelligent-position.app` | `IP_FILE_NAME`；Linux 是 `/opt/<全小写>` |
+| 程序名、`.deb` 包名 | `ip_app` | `IP_FILE_NAME`（Linux 上全小写）；macOS 的程序也是它 |
+| 应用标识（macOS bundle id、Linux application id、Windows 通知和“只开一个”） | 各系统各写各的，见 `lib/src/product.dart` | `IP_APP_ID` |
+| Windows 安装程序的 `AppId`、点通知回到 App 的标识 | 原来的 | `IP_WINDOWS_APP_GUID`、`IP_WINDOWS_TOAST_GUID` |
+| 系统安全存储里的令牌和 key | 插件的默认名字 | macOS、Linux 按 `IP_APP_ID`，Windows 按 `IP_FILE_NAME` 的文件夹 |
+| 开机启动 | 自己的一项 | 自己的一项 |
+| 数据目录 | 没有 | `IP_FILE_NAME`（4.3） |
+| 发布标签、查新版 | `app-v*` | `IP_RELEASE_TAG` |
+
+名字定了以后只改 `personal.env`，`product_test.dart` 查格式对不对、有没有和 ToB 重。应用标识和两个 GUID 现在也是暂用的，第一次对外发布前一起定下来；发布以后再改，就等于又一个新 App，用户的旧数据接不上。
+
+Developer ID 签名和公证不用先在苹果那边登记 bundle id；以后要用推送、iCloud、App Group 或上架商店时才要。图标现在和 ToB 的一样，要不要换由维护者定。
+
+2026-12-28 以前的测试包（0.9.0）用的是 ToB 的身份，数据在 `OpenIP` 文件夹里，新的测试包不会读它。
 
 ## 5. `.ipctx`：导出和导入
 
@@ -492,19 +532,20 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 | 系统 | 包 | 签名 | 还缺 |
 | --- | --- | --- | --- |
 | Windows 10/11 x64 | 现有的 Inno Setup 安装器，装在用户目录、不要管理员权限 | 没签名，SmartScreen 会提示 | 代码签名，见下 |
-| macOS 13 以上，Apple 芯片和 Intel | `.dmg`，内核合成两种架构 | Developer ID 加公证，已有 | 带内核的包还没用苹果证书签过、没公证过 |
+| macOS 13 以上，Apple 芯片和 Intel | `.dmg`，内核合成两种架构 | Developer ID 加公证，已有 | 带内核的包签名公证过一次（2026-12-27，用的还是 ToB 的身份），换身份后没再签 |
 | Linux x64、arm64 | AppImage、`.deb` | 可选 GPG | — |
 
-打包脚本和安装测试在 `apps/flutter/tool/package/`，由工作流 `desktop-package` 跑：打包，再在三个系统上装好、打开、查内核、卸载。PR 里只出测试包（Actions 的产物，留 14 天，没有正式签名）。
+打包脚本和安装测试在 `apps/flutter/tool/package/`，由工作流 `desktop-package` 跑：打包，再在三个系统上装好、打开、查内核、卸载，旁边同时装着、开着 ToB 的 App 0.8.2（Linux arm64 没有它的包，只装桌面版）。PR 里只出测试包（Actions 的产物，留 14 天，没有正式签名）。
 
-发布时打 `app-v*` 标签：`flutter` 调用 `desktop-package`，测过的 Windows、Linux 包挂到同名的 Release 草稿；`app-release` 把两种架构的内核放进 App，签名、公证后也挂上去，再在两种芯片的 Mac 上装一遍。草稿由维护者公开。
+发布时打 `desktop-v*` 标签，由 `desktop-release` 做完：核对标签和代码里的版本号，调用 `desktop-package`，测过的 Windows、Linux 包挂到同名的 Release 草稿；把两种架构的内核放进 macOS 的 App，签名、公证后也挂上去，再在两种芯片的 Mac 上装一遍。草稿由维护者公开，不要勾“Set as the latest release”：ToB 主页的下载链接指着仓库的最新 Release。ToB 的 App 照旧用 `app-v*` 标签发，流程和 0.8.2 时一样，不带内核。
 
 第一批 I.P. 包（`packs/`：办公、宏观研究、初中数学）和桌面版一起发布（维护者 2026-12-27 定）：`desktop-package` 用当次的内核打成 `.ipctx`，单独挂在同一个 Release 上，不进安装包。在那之前不发下载文件。
 
 第一次用这套发布前：
 
 - C9 真机验收做完，维护者同意发布；
-- README 下载表里 Linux 一行从 `linux-x64.tar.gz` 改成 AppImage 和 `.deb`（x64、arm64），以后不再出 `tar.gz`。
+- 名字、应用标识定下来（4.5）；
+- README 给桌面版另加一张下载表，不和 ToB 的 App 混在一起。
 
 **Windows 签名（2026-12-27 查的）。** 原来写“买证书，否则会被 SmartScreen 拦住”，不准确：[微软说](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)签了名的新程序照样先提示，信誉靠下载量慢慢积累，EV 证书也不再例外。签名的好处是显示发布者名字，而且信誉能跟着证书带到下一版；没签名的每一版都从头积累。能选的（[微软的比较](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)）：
 
@@ -519,13 +560,13 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 
 Linux 上：
 
-- `.deb` 装在 `/opt/intelligent-position`，依赖从可执行文件算出来，另外推荐装 `bubblewrap`（没有它每条 shell 命令都要先问人，6.2）和一个 Secret Service。
+- `.deb` 装在 `/opt/<英文名>`，依赖从可执行文件算出来，另外推荐装 `bubblewrap`（没有它每条 shell 命令都要先问人，6.2）和一个 Secret Service。
 - AppImage 用系统的 GTK 3、libsecret 和托盘库，不打进包里，因为托盘库依赖的 `libayatana-indicator` 是 GPL-3.0。缺的时候弹窗说缺哪个、怎么装。
 
 - 内核和 App 放在同一个安装目录或 `.app` 包里，不从网上另外下载。
 - 升级和卸载前先让内核退出，否则 Windows 上文件被占用：App 开着时安装器照旧提示先关掉；App 关了、内核还在收尾时，安装器等它，最多 70 秒，不强行结束。卸载默认保留数据目录，Windows、Linux 上会说在哪；macOS 是把 App 拖进废纸篓，没有地方提示。
 - 安装包目标 100 MB 以内。2026-12-27 的测试包：Windows 20 MB，macOS 52 MB（两种架构），Linux 的 `.deb` 18 MB、AppImage 24 MB。内核里还没有 TCMS，加上以后每种架构约多 3 MB。
-- 第一版只在“设置 → 关于”里查 GitHub Releases，有新版时给链接：人点“检查”才查，后台不查；只认 `app-v` 开头的正式版标签，草稿和预发布不算；不自动下载安装。
+- 第一版只在“设置 → 关于”里查 GitHub Releases，有新版时给链接：人点“检查”才查，后台不查；只认 `desktop-v` 开头的正式版标签（ToB 的 App 只认 `app-v`），草稿和预发布不算；不自动下载安装。
 
 ## 11. 安全要点
 
@@ -540,6 +581,7 @@ Linux 上：
 
 | 事 | 建议 | 什么时候要定 |
 | --- | --- | --- |
+| 桌面版的正式名字（中文、英文）、应用标识、图标 | 先用占位的（4.5） | 第一次对外发布前，最好在 C9 验收前 |
 | “工具”页的细节 | 按 7.3 | C10 前 |
 | 其余建议 | 见 2.2 | 审这份规格时 |
 | Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | C4 先按 `%LOCALAPPDATA%` 做了 | C8 前 |

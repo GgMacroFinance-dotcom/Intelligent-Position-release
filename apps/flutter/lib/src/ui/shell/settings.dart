@@ -10,7 +10,7 @@ import '../../desktop/shell.dart' show isDesktop;
 import '../../desktop/update_check.dart';
 import '../../l10n/l10n.dart';
 import '../../protocol/client.dart';
-import '../../version.dart';
+import '../../product.dart';
 import '../admin/devices_page.dart';
 import '../admin/memory_page.dart';
 import '../admin/rules_page.dart';
@@ -592,7 +592,7 @@ class _AboutPane extends StatelessWidget {
     return ListView(
       children: [
         SettingsGroup(
-          title: 'intelligent-position',
+          title: kProductName,
           children: [
             Text(
               AppScope.of(context).localMode

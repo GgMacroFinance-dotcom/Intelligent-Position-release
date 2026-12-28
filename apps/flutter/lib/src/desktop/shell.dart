@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart' as wm;
 
 import '../app_state.dart';
 import '../l10n/l10n.dart';
+import '../product.dart';
 import 'autostart.dart';
 
 bool get isDesktop => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
@@ -61,7 +62,7 @@ abstract class WindowPort {
 
 /// 托盘提示：没有待办时只有名字。
 String trayTooltip(int count) =>
-    count == 0 ? 'intelligent-position' : tr('intelligent-position：{count} 件待办', {'count': count});
+    count == 0 ? kProductName : tr('{app}：{count} 件待办', {'app': kProductName, 'count': count});
 
 class DesktopShell {
   DesktopShell({required this.state, required this.tray, required this.window, this.autostart});
@@ -112,7 +113,7 @@ class DesktopShell {
   }
 
   Future<void> _setMenu() => tray.setMenu([
-    TrayItem('show', tr('打开 intelligent-position')),
+    TrayItem('show', tr('打开 {app}', {'app': kProductName})),
     TrayItem(
       'autostart',
       _autostartUnavailable == null
