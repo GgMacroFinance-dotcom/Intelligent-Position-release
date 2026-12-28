@@ -332,9 +332,9 @@ App 的卡片最多先显示 12 行，没显示完时“批准”是停用的，
 
 key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windows 凭据管理器、macOS 钥匙串、Linux Secret Service）。有些 Linux 桌面没有 Secret Service，这时不能悄悄改存明文，提示用户装一个，或者每次启动时重新填。打开 App 时读不出来也不能停在空白窗口：进“连接主机”页，写明原因和装什么，可以重试。改 key 要重启内核，由 App 自动做。
 
-**C5 做到哪（2026-12-27）。** 三步都有了。在 Linux 版 App 里对着真内核走通两条路：选模型、填 key、导入“办公”包、和协调员对话，关掉再打开不再走引导；跳过导入，自己新建一位员工再对话。模型是假的 HTTP 服务（`apps/flutter/integration_test/onboarding_real_kernel_test.dart`）。没验的：
+**C5 做到哪（2026-12-28）。** 三步都有了。在 GitHub 的 Linux、Mac、Windows 机器上，App 对着真内核走通两条路：选模型、填 key、导入“办公”包、和协调员对话，关掉再打开不再走引导；跳过导入，自己新建一位员工再对话。模型是假的 HTTP 服务（`apps/flutter/integration_test/onboarding_real_kernel_test.dart`）。没验的：
 
-- macOS、Windows 上没对着真内核走过。
+- 真人的电脑、发布版的 App 都没走过，留到 C9。
 - 没用真 key 试过任何一家模型服务；报错怎么分是照各家文档写的。
 - 没找没用过的人试过，是不是真能三步内开始对话留到 C9 看。
 - 欢迎消息只在界面上显示，不存进对话记录。
