@@ -156,9 +156,9 @@ OPENIP_KERNEL=/tmp/openip-kernel flutter test integration_test/local_mode_test.d
 
 加 `FAKE_KERNEL=empty` 看没导入 I.P. 包时的样子；别的毛病见 `tool/fake_kernel.dart` 开头。测试加 `OPENIP_SHOTS=<目录>` 会存每一步的截图。
 
-`OPENIP_KERNEL` 只有调试版认。发布版只认安装目录里的内核。CI 的 `flutter-desktop` 工作流在 Linux、macOS、Windows 上把这两个测试各跑一遍，并核对没有残留进程。
+`OPENIP_KERNEL` 只有调试版认。发布版只认安装目录里的内核。CI 的 `flutter-desktop` 工作流在 Linux、macOS、Windows 上把这几个接内核的测试各跑一遍，并核对没有残留进程。
 
-“工具”页有一个接真内核的测试（要 python3；模型和 MCP 服务器是测试里起的假的），还没进 CI：
+“工具”页也有一个接真内核的测试（要 python3；模型和 MCP 服务器是测试里起的假的）：
 
 ```bash
 (cd ../../rust && cargo build --locked -p ip-cli)
