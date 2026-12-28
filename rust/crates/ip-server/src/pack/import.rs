@@ -36,6 +36,8 @@ pub struct Host<'a> {
     pub store: &'a Store,
     /// 内置的团队上下文；没有时包里的那一份跳过。
     pub tcms: Option<&'a tcms_embed::Reviewer>,
+    /// 接上的外部工具：ip.yaml 里的和用户在“工具”页接的。
+    pub servers: &'a BTreeMap<String, ip_mcp::ServerConfig>,
 }
 
 /// 人在预览页选的。
@@ -116,7 +118,7 @@ pub struct Report {
     pub schedules: usize,
     /// 团队上下文；包里没有、或这台主机没有内置的团队上下文时为空。
     pub context: Option<ImportReport>,
-    /// 包里的岗位要用、这台主机还没接的外部工具。
+    /// 包里的岗位要用、这台主机还没接，或者接了但没给这些岗位用的外部工具。
     pub missing_tools: Vec<ToolNeed>,
     /// 设了每日预算、但在这台主机上用的模型没有价格的岗位：预算存着，有了价格才生效。
     pub missing_prices: Vec<MissingPrice>,
@@ -137,16 +139,24 @@ struct Hashes {
 /// 一个来源上次导入时的样子。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Source {
-    name: String,
+pub(super) struct Source {
+    pub name: String,
     imported_ms: i64,
     items: BTreeMap<String, Hashes>,
     /// 团队上下文每条的哈希（[`ImportReport::baseline`]）。
     context: BTreeMap<String, String>,
-    tool_needs: Vec<ToolNeed>,
+    pub tool_needs: Vec<ToolNeed>,
 }
 
 type Sources = BTreeMap<String, Source>;
+
+/// 导入过哪些来源。
+pub(super) async fn sources(store: &Store) -> Result<Sources, String> {
+    match store.setting(SOURCES_KEY).await.map_err(|e| e.to_string())? {
+        Some(v) => serde_json::from_value(v).map_err(|e| format!("以前的导入记录读不出来：{e}")),
+        None => Ok(Sources::default()),
+    }
+}
 
 /// 只看会做什么，什么都不写。
 pub async fn preview(host: &Host<'_>, opened: &Opened, choices: &Choices) -> Result<Report, String> {
@@ -297,10 +307,7 @@ async fn plan(host: &Host<'_>, opened: &Opened, choices: &Choices) -> Result<Pla
     }
     let overlay = crate::org_admin::read(host.store).await?;
     let current = overlay.apply(host.base);
-    let sources: Sources = match host.store.setting(SOURCES_KEY).await.map_err(|e| e.to_string())? {
-        Some(v) => serde_json::from_value(v).map_err(|e| format!("以前的导入记录读不出来：{e}"))?,
-        None => Sources::default(),
-    };
+    let sources = sources(host.store).await?;
     let id = pack.manifest.source.clone();
     let source = sources.get(&id).cloned().unwrap_or_default();
     let saved = host
@@ -355,7 +362,7 @@ async fn plan(host: &Host<'_>, opened: &Opened, choices: &Choices) -> Result<Pla
             .org
             .tool_needs
             .iter()
-            .filter(|n| !host.base.mcp_servers.contains_key(&n.id))
+            .filter(|n| super::needs::missing(n, host.servers))
             .cloned()
             .collect(),
         left_out: pack.manifest.left_out.iter().take(200).map(|s| one_line(s)).collect(),

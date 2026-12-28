@@ -8,6 +8,7 @@ import '../protocol/models.dart';
 import 'common.dart';
 import 'org_editor.dart';
 import 'report.dart';
+import 'tools_page.dart';
 
 /// 和控制台一样：不到一分钱的显示四位小数。
 String usd(double n) => n > 0 && n < 0.01 ? '\$${n.toStringAsFixed(4)}' : '\$${n.toStringAsFixed(2)}';
@@ -165,6 +166,7 @@ class _RoleCard extends StatelessWidget {
               ),
             ),
             row(tr('今日缓存命中'), Text(_cacheHit(state.spend?.tokens[role.id]))),
+            MissingToolsHint(role.id),
             const SizedBox(height: 8),
             if (agents.isEmpty) Text(tr('这个岗位还没有员工'), style: muted),
             Wrap(

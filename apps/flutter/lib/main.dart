@@ -10,6 +10,7 @@ import 'src/desktop/autostart.dart';
 import 'src/desktop/kernel.dart';
 import 'src/desktop/shell.dart';
 import 'src/l10n/l10n.dart';
+import 'src/local_tools.dart';
 import 'src/notifications.dart';
 import 'src/push/lock_push.dart';
 import 'src/qr/scanner.dart';
@@ -25,24 +26,30 @@ import 'src/ui/shell/tokens.dart';
 import 'src/ui/skin/skin.dart';
 
 /// “本机”模式的内核（docs/ip/desktop.md 4.1）；这个平台或安装包没有时为 null。
-KernelSupervisor? _kernel(ModelKeyStore keys) {
+KernelSupervisor? _kernel(ModelKeyStore keys, LocalTools tools) {
   if (!isDesktop) return null;
   final executable = bundledKernelPath();
   final home = kernelHome();
   if (executable == null || home == null) return null;
-  return KernelSupervisor(executable: executable, home: home, environment: keys.load);
+  return KernelSupervisor(
+    executable: executable,
+    home: home,
+    environment: () async => {...await keys.load(), ...await tools.environment()},
+  );
 }
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final modelKeys = ModelKeyStore(SystemSecretStore());
+  final localTools = LocalTools(SystemSecretStore());
   final state = AppState(
     store: HostStore(SystemSecretStore()),
     prefs: SystemSecretStore(),
     notifier: LocalNotifier(),
     scanner: platformQrScanner(),
-    kernel: _kernel(modelKeys),
+    kernel: _kernel(modelKeys, localTools),
     modelKeys: modelKeys,
+    localTools: localTools,
     lockPush: switch (platformPushChannel()) {
       final channel? => LockPush(channel: channel, relay: Uri.parse(pushRelay), store: SystemSecretStore()),
       null => null,

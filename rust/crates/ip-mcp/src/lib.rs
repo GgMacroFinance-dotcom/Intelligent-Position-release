@@ -134,6 +134,11 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
+    /// 单次调用和握手的超时。
+    fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_secs.unwrap_or(120).max(1))
+    }
+
     /// 检查 `command` 和 `url` 二选一，以及各自专属的字段没有混用。不联网、不读环境变量。
     pub fn validate(&self) -> Result<(), String> {
         let mut seen = std::collections::BTreeSet::new();
@@ -241,12 +246,18 @@ pub enum McpError {
     Spawn { name: String, error: String },
     #[error("连接 MCP 服务器 {name} 失败：{error}")]
     Connect { name: String, error: String },
+    /// 只在 [`McpHub::connect_in_background`] 第一次连接还没有结果时出现。
+    #[error("MCP 服务器 {name} 还在连接")]
+    Connecting { name: String },
 }
 
 impl McpError {
     /// 重连有没有可能成功。密钥没设的不重连：进程的环境变量运行中不会变；配置错误在连接前就报了。
     pub fn retryable(&self) -> bool {
-        matches!(self, Self::Spawn { .. } | Self::Connect { .. })
+        matches!(
+            self,
+            Self::Spawn { .. } | Self::Connect { .. } | Self::Connecting { .. }
+        )
     }
 }
 
@@ -278,6 +289,8 @@ struct Server {
     peer: Peer<RoleClient>,
     roles: Vec<RoleId>,
     timeout: Duration,
+    /// 远程服务器的地址，只用来从出错的话里去掉它（[`hide_url`]）。
+    url: Option<String>,
     /// 持有连接；`shutdown` 时取出并关闭。
     running: Mutex<Option<RunningService<RoleClient, ()>>>,
 }
@@ -285,6 +298,10 @@ struct Server {
 impl Server {
     fn allowed(&self, role: &RoleId) -> bool {
         self.roles.is_empty() || self.roles.contains(role)
+    }
+
+    fn failed(&self, error: &rmcp::ServiceError) -> String {
+        hide_url(self.url.as_deref(), format!("MCP 服务器 {} 出错：{error}", self.name))
     }
 }
 
@@ -346,13 +363,7 @@ impl McpHub {
         configs: &BTreeMap<String, ServerConfig>,
         env: &(dyn Fn(&str) -> Option<String> + Sync),
     ) -> Result<Self, McpError> {
-        for (name, config) in configs {
-            check_name(name)?;
-            config.validate().map_err(|reason| McpError::BadConfig {
-                name: name.clone(),
-                reason,
-            })?;
-        }
+        check_configs(configs)?;
         let hub = Self::default();
         for (name, config) in configs {
             if let Err(error) = hub.connect_one(name, config, env).await {
@@ -371,6 +382,35 @@ impl McpHub {
                 });
             }
         }
+        Ok(hub)
+    }
+
+    /// 检查全部配置后马上返回，每个服务器各自在后台连，互不等待；第一次没连上的接着按 `policy` 重连。
+    ///
+    /// 桌面版用它：用户自己接的服务器可能要先下载、可能一直没反应，不能让整个内核等它
+    /// （App 等 60 秒没就绪就算失败，`docs/ip/desktop.md` 4.1）。连上以前它们都在 [`unavailable`](Self::unavailable) 里。
+    pub fn connect_in_background(
+        configs: &BTreeMap<String, ServerConfig>,
+        env: EnvFn,
+        policy: Reconnect,
+    ) -> Result<Arc<Self>, McpError> {
+        check_configs(configs)?;
+        let hub = Arc::new(Self::default());
+        hub.write()
+            .unavailable
+            .extend(configs.iter().map(|(name, config)| Unavailable {
+                name: name.clone(),
+                roles: config.roles.clone(),
+                error: McpError::Connecting { name: name.clone() },
+                attempts: 0,
+                reconnecting: true,
+            }));
+        let mut tasks = hub.reconnects.lock().unwrap_or_else(|p| p.into_inner());
+        for (name, config) in configs {
+            let (hub, name, config, env) = (Arc::downgrade(&hub), name.clone(), config.clone(), env.clone());
+            tasks.push(tokio::spawn(reconnect(hub, name, config, env, policy, true)).abort_handle());
+        }
+        drop(tasks);
         Ok(hub)
     }
 
@@ -398,7 +438,14 @@ impl McpHub {
         };
         let mut tasks = self.reconnects.lock().unwrap_or_else(|p| p.into_inner());
         for (name, config) in targets {
-            let task = tokio::spawn(reconnect(Arc::downgrade(self), name, config, env.clone(), policy));
+            let task = tokio::spawn(reconnect(
+                Arc::downgrade(self),
+                name,
+                config,
+                env.clone(),
+                policy,
+                false,
+            ));
             tasks.push(task.abort_handle());
         }
     }
@@ -410,25 +457,14 @@ impl McpHub {
         config: &ServerConfig,
         env: &(dyn Fn(&str) -> Option<String> + Sync),
     ) -> Result<(), McpError> {
-        let timeout = Duration::from_secs(config.timeout_secs.unwrap_or(120).max(1));
+        let timeout = config.timeout();
         if let Some(url) = &config.url {
-            let mut transport = StreamableHttpClientTransportConfig::with_uri(url.as_str());
-            if let Some(var) = &config.bearer_token_env {
-                transport = transport.auth_header(secret(name, var, env)?);
-            }
-            let transport = StreamableHttpClientTransport::from_config(transport);
+            let transport = StreamableHttpClientTransport::from_config(http_config(name, url, config, env)?);
             return self
-                .add_filtered(name, transport, config.roles.clone(), &config.tools, timeout)
+                .add_from(Some(url), name, transport, config.roles.clone(), &config.tools, timeout)
                 .await;
         }
-        let transport = TokioChildProcess::builder(stdio_command(name, config, env)?)
-            .stderr(std::process::Stdio::inherit())
-            .spawn()
-            .map_err(|e| McpError::Spawn {
-                name: name.to_string(),
-                error: e.to_string(),
-            })?
-            .0;
+        let (transport, _) = stdio_transport(name, config, env, std::process::Stdio::inherit())?;
         self.add_filtered(name, transport, config.roles.clone(), &config.tools, timeout)
             .await
     }
@@ -463,35 +499,45 @@ impl McpHub {
         T: IntoTransport<RoleClient, E, A>,
         E: std::error::Error + Send + Sync + 'static,
     {
+        self.add_from(None, name, transport, roles, tools, timeout).await
+    }
+
+    /// `url` 是远程服务器的地址，从出错的话里去掉它时用。
+    async fn add_from<T, E, A>(
+        &self,
+        url: Option<&str>,
+        name: &str,
+        transport: T,
+        roles: Vec<RoleId>,
+        tools: &[String],
+        timeout: Duration,
+    ) -> Result<(), McpError>
+    where
+        T: IntoTransport<RoleClient, E, A>,
+        E: std::error::Error + Send + Sync + 'static,
+    {
         check_name(name)?;
         if self.read().servers.iter().any(|s| s.name == name) {
             return Err(McpError::Duplicate(name.to_string()));
         }
-        let connect_error = |e: String| McpError::Connect {
-            name: name.to_string(),
-            error: e,
-        };
-        let running = tokio::time::timeout(timeout, ().serve(transport))
-            .await
-            .map_err(|_| connect_error(format!("握手超过 {} 秒没有完成", timeout.as_secs())))?
-            .map_err(|e| connect_error(e.to_string()))?;
+        let (running, listed) = handshake(url, name, transport, timeout).await?;
         let peer = running.peer().clone();
-        let listed = tokio::time::timeout(timeout, peer.list_all_tools())
-            .await
-            .map_err(|_| connect_error("获取工具列表超时".into()))?
-            .map_err(|e| connect_error(e.to_string()))?;
         let server = Arc::new(Server {
             name: name.to_string(),
             peer,
             roles,
             timeout,
+            url: url.map(str::to_string),
             running: Mutex::new(Some(running)),
         });
         // 从这里到放锁没有 await：`shutdown` 置了 closed 之后，不会再有连接混进来。
         let mut state = self.write();
         if state.closed {
             // 丢掉连接即断开；stdio 子进程随传输通道一起被结束。
-            return Err(connect_error("服务正在关闭".into()));
+            return Err(McpError::Connect {
+                name: name.to_string(),
+                error: "服务正在关闭".into(),
+            });
         }
         if state.servers.iter().any(|s| s.name == name) {
             return Err(McpError::Duplicate(name.to_string()));
@@ -592,7 +638,7 @@ impl McpHub {
         params.meta = meta.map(RequestMetaObject::from);
         let out = match tokio::time::timeout(server.timeout, server.peer.call_tool(params)).await {
             Err(_) => ToolOutput::err(format!("{} 超过 {} 秒没有返回", name, server.timeout.as_secs())),
-            Ok(Err(e)) => ToolOutput::err(format!("MCP 服务器 {} 出错：{e}", server.name)),
+            Ok(Err(e)) => ToolOutput::err(server.failed(&e)),
             Ok(Ok(result)) => {
                 let text = render(&result.content, result.structured_content.as_ref());
                 let text = truncate_output(text, MAX_OUTPUT, 0);
@@ -647,7 +693,7 @@ impl McpHub {
         let result = tokio::time::timeout(wait, server.peer.call_tool(params))
             .await
             .map_err(|_| format!("{} 的 {tool} 超过 {} 毫秒没有返回", server.name, wait.as_millis()))?
-            .map_err(|e| format!("MCP 服务器 {} 出错：{e}", server.name))?;
+            .map_err(|e| server.failed(&e))?;
         if result.is_error.unwrap_or(false) {
             return Err(render(&result.content, None));
         }
@@ -718,12 +764,174 @@ impl McpHub {
     }
 }
 
+/// 有的服务把 key 写在地址里（`https://…/mcp?key=…`）：出错的话会进日志、给模型看，里面的地址只留到主机名。
+fn hide_url(url: Option<&str>, text: String) -> String {
+    let Some(url) = url else { return text };
+    let Ok(uri) = url.parse::<http::Uri>() else { return text };
+    let short = format!(
+        "{}://{}/…",
+        uri.scheme_str().unwrap_or("https"),
+        uri.host().unwrap_or_default()
+    );
+    let text = text.replace(url, &short);
+    match uri.query() {
+        Some(query) if !query.is_empty() => text.replace(query, "…"),
+        _ => text,
+    }
+}
+
+/// 逐个检查名字和字段，不联网。
+fn check_configs(configs: &BTreeMap<String, ServerConfig>) -> Result<(), McpError> {
+    for (name, config) in configs {
+        check_name(name)?;
+        config.validate().map_err(|reason| McpError::BadConfig {
+            name: name.clone(),
+            reason,
+        })?;
+    }
+    Ok(())
+}
+
+fn http_config(
+    name: &str,
+    url: &str,
+    config: &ServerConfig,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<StreamableHttpClientTransportConfig, McpError> {
+    let mut transport = StreamableHttpClientTransportConfig::with_uri(url);
+    if let Some(var) = &config.bearer_token_env {
+        transport = transport.auth_header(secret(name, var, env)?);
+    }
+    Ok(transport)
+}
+
+fn stdio_transport(
+    name: &str,
+    config: &ServerConfig,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    stderr: std::process::Stdio,
+) -> Result<(TokioChildProcess, Option<tokio::process::ChildStderr>), McpError> {
+    TokioChildProcess::builder(stdio_command(name, config, env)?)
+        .stderr(stderr)
+        .spawn()
+        .map_err(|e| McpError::Spawn {
+            name: name.to_string(),
+            error: match e.kind() {
+                std::io::ErrorKind::NotFound => format!("找不到程序 {}（{e}）", config.command),
+                _ => e.to_string(),
+            },
+        })
+}
+
+/// 握手，取一次工具列表。
+async fn handshake<T, E, A>(
+    url: Option<&str>,
+    name: &str,
+    transport: T,
+    timeout: Duration,
+) -> Result<(RunningService<RoleClient, ()>, Vec<rmcp::model::Tool>), McpError>
+where
+    T: IntoTransport<RoleClient, E, A>,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let connect_error = |e: String| McpError::Connect {
+        name: name.to_string(),
+        error: hide_url(url, e),
+    };
+    let running = tokio::time::timeout(timeout, ().serve(transport))
+        .await
+        .map_err(|_| connect_error(format!("握手超过 {} 秒没有完成", timeout.as_secs())))?
+        .map_err(|e| connect_error(e.to_string()))?;
+    let listed = tokio::time::timeout(timeout, running.peer().list_all_tools())
+        .await
+        .map_err(|_| connect_error("获取工具列表超时".into()))?
+        .map_err(|e| connect_error(e.to_string()))?;
+    Ok((running, listed))
+}
+
+/// 服务器列出的一个工具。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ListedTool {
+    /// 服务器上的原名。
+    pub name: String,
+    pub description: String,
+}
+
+/// 试连没成时，错误里最多带程序标准错误的最后这么多字节。
+const MAX_STDERR: usize = 2000;
+
+/// 试连一次：连上、列出工具、断开，不留下连接和子进程。桌面版的“工具”页存之前用（`docs/ip/desktop.md` 7.3）。
+///
+/// 本机程序没起来时，原因多半写在它的标准错误里，所以错误里带上最后几行。中途丢掉这个 future，子进程跟着结束。
+pub async fn probe(
+    name: &str,
+    config: &ServerConfig,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<Vec<ListedTool>, McpError> {
+    check_name(name)?;
+    config.validate().map_err(|reason| McpError::BadConfig {
+        name: name.to_string(),
+        reason,
+    })?;
+    let timeout = config.timeout();
+    let (mut running, listed) = match &config.url {
+        Some(url) => {
+            let transport = StreamableHttpClientTransport::from_config(http_config(name, url, config, env)?);
+            handshake(Some(url), name, transport, timeout).await?
+        }
+        None => {
+            let (transport, stderr) = stdio_transport(name, config, env, std::process::Stdio::piped())?;
+            let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let reading = tokio::spawn(keep_tail(stderr, said.clone()));
+            match handshake(None, name, transport, timeout).await {
+                Ok(done) => done,
+                Err(McpError::Connect { name, error }) => {
+                    // 程序退出时管道跟着断；它起的别的进程可能还拿着管道，所以只等一小会儿。
+                    let _ = tokio::time::timeout(Duration::from_millis(500), reading).await;
+                    let said = said.lock().unwrap_or_else(|p| p.into_inner());
+                    let said = String::from_utf8_lossy(&said);
+                    let error = match said.trim() {
+                        "" => error,
+                        said => format!("{error}\n{said}"),
+                    };
+                    return Err(McpError::Connect { name, error });
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    let _ = running.close().await;
+    Ok(listed
+        .into_iter()
+        .map(|t| ListedTool {
+            name: t.name.to_string(),
+            description: t.description.map(|d| d.to_string()).unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// 一直读到头，免得程序写满管道卡住；只留最后一截。
+async fn keep_tail(stderr: Option<tokio::process::ChildStderr>, tail: Arc<std::sync::Mutex<Vec<u8>>>) {
+    use tokio::io::AsyncReadExt;
+    let Some(mut stderr) = stderr else { return };
+    let mut buf = [0u8; 4096];
+    while let Ok(n @ 1..) = stderr.read(&mut buf).await {
+        let mut tail = tail.lock().unwrap_or_else(|p| p.into_inner());
+        tail.extend_from_slice(&buf[..n]);
+        let extra = tail.len().saturating_sub(MAX_STDERR);
+        tail.drain(..extra);
+    }
+}
+
 /// 一个服务器的后台重连：等一会儿、试一次，失败就把等待时间翻倍，试满 `policy.attempts` 次为止。
-async fn reconnect(hub: Weak<McpHub>, name: String, config: ServerConfig, env: EnvFn, policy: Reconnect) {
+/// `now` 为 true 时先马上连一次，不算在重连次数里。
+async fn reconnect(hub: Weak<McpHub>, name: String, config: ServerConfig, env: EnvFn, policy: Reconnect, now: bool) {
     let mut delay = policy.first_delay;
-    for attempt in 1..=policy.attempts {
-        tokio::time::sleep(delay).await;
-        delay = delay.saturating_mul(2);
+    for attempt in u32::from(!now)..=policy.attempts {
+        if attempt > 0 {
+            tokio::time::sleep(delay).await;
+            delay = delay.saturating_mul(2);
+        }
         let Some(hub) = hub.upgrade() else { return };
         let Err(error) = hub.connect_one(&name, &config, &*env).await else {
             tracing::info!(server = %name, attempt, "MCP 服务器重连上了，它的工具从员工的下一步起可以用");

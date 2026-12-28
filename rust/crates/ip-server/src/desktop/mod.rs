@@ -5,13 +5,15 @@
 //!
 //! - `home.rs`：数据目录、锁、迁移前的备份；
 //! - `settings.rs`：读 `ip.yaml` 和 App 选的模型；
-//! - `team.rs`：编在进程里的团队上下文和审核页。
+//! - `team.rs`：编在进程里的团队上下文和审核页；
+//! - `tools.rs`：用户在“工具”页接的 MCP 服务器。
 //!
 //! 标准输出、日志、盯标准输入在 `ip-cli` 的 `desktop.rs`。
 
 mod home;
 mod settings;
 mod team;
+mod tools;
 
 use std::future::Future;
 use std::net::Ipv4Addr;
@@ -25,6 +27,8 @@ use tokio::net::TcpListener;
 
 pub use home::Home;
 pub(crate) use team::Team;
+pub use tools::TOOLS_ENV;
+pub(crate) use tools::{Tools, routes as tool_routes};
 
 use crate::App;
 use crate::app::Host;
@@ -32,6 +36,24 @@ use crate::pack::{BackupFn, Importer};
 
 /// App 选的模型放在这个环境变量里（`docs/ip/desktop.md` 4.1）。
 pub const MODEL_ENV: &str = "OPENIP_MODEL";
+
+/// App 经环境变量交给内核的设置，原文。
+#[derive(Clone, Debug, Default)]
+pub struct Given {
+    /// [`MODEL_ENV`] 的内容。
+    pub model: Option<String>,
+    /// [`TOOLS_ENV`] 的内容。
+    pub tools: Option<String>,
+}
+
+impl Given {
+    pub fn from_env() -> Self {
+        Self {
+            model: std::env::var(MODEL_ENV).ok(),
+            tools: std::env::var(TOOLS_ENV).ok(),
+        }
+    }
+}
 
 /// 退出时最多等正在做的一轮这么久，和 `ip local` 一致。
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -119,14 +141,14 @@ pub(crate) struct Kernel {
 
 /// 启动，就绪时调一次 `on_ready`，一直服务到 `stop` 完成，然后正常停下（正在做的一轮最多等 60 秒）。
 ///
-/// `model` 是 [`MODEL_ENV`] 的内容。模型 key 从环境变量读。
+/// 模型 key、工具的令牌从环境变量读，别的都在 `given` 里。
 pub async fn run(
     home: &Home,
-    model: Option<String>,
+    given: Given,
     on_ready: impl FnOnce(&Ready),
     stop: impl Future<Output = ()>,
 ) -> Result<(), StartError> {
-    let Kernel { app, listener, ready } = start(home, model.as_deref()).await?;
+    let Kernel { app, listener, ready } = start(home, &given).await?;
     app.start_background();
     let (closing, closed) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(listener, crate::router(Some(app.clone()))).with_graceful_shutdown(async {
@@ -154,8 +176,9 @@ pub async fn run(
     Ok(())
 }
 
-pub(crate) async fn start(home: &Home, model: Option<&str>) -> Result<Kernel, StartError> {
-    let config = settings::load(home.dir(), model)?;
+pub(crate) async fn start(home: &Home, given: &Given) -> Result<Kernel, StartError> {
+    let config = settings::load(home.dir(), given.model.as_deref())?;
+    let tools = Tools::load(given.tools.as_deref(), &config.mcp_servers)?;
     home.prepare_databases().await?;
     // 两个库互不相干，沙箱要起一个子进程试，一起做。
     let (store, team, sandbox) = tokio::join!(
@@ -203,6 +226,7 @@ pub(crate) async fn start(home: &Home, model: Option<&str>) -> Result<Kernel, St
         effective,
         overlay,
         team: Some(team),
+        tools: Some(tools),
     };
     let app = App::assemble(&config, models, host)
         .await

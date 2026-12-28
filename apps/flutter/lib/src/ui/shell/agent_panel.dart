@@ -24,6 +24,7 @@ import '../report.dart' show openReport;
 import '../roles_page.dart' show usd;
 import '../task_card.dart' show taskStatusLabel, taskStatusText;
 import '../tasks_page.dart' show showNewTask;
+import '../tools_page.dart' show MissingToolsHint;
 import 'agent_sheet.dart';
 import 'completion_approval.dart';
 import 'local_bot.dart';
@@ -1607,6 +1608,7 @@ class _ModelBox extends StatelessWidget {
         ),
       ],
       if (abilities != null) _kv(s, tr('能力'), abilities),
+      MissingToolsHint(roleId),
     ]);
   }
 

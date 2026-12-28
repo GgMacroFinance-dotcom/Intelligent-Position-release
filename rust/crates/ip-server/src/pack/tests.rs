@@ -156,6 +156,7 @@ impl Desktop {
             base: &self.config,
             store: &self.store,
             tcms: Some(&self.reviewer),
+            servers: &self.config.mcp_servers,
         }
     }
 
@@ -439,9 +440,8 @@ async fn import_into_an_empty_desktop() {
     )
     .await
     .unwrap();
-    let mut expected = opened.pack.org.clone();
-    expected.tool_needs.clear();
-    assert_eq!(back.pack.org, expected);
+    // 没接上的外部工具也还声明着。
+    assert_eq!(back.pack.org, opened.pack.org);
     assert_eq!(back.pack.router, opened.pack.router);
     assert_eq!(
         back.pack.context.keys().collect::<Vec<_>>(),
@@ -723,7 +723,11 @@ async fn app_flow_over_http() {
         let home = crate::desktop::Home::open(place.path()).unwrap();
         let model =
             r#"{"endpoint":"glm","base_url":"http://127.0.0.1:9/v4","api":"chat_completions","model":"glm-5.4"}"#;
-        let kernel = crate::desktop::start(&home, Some(model)).await.unwrap();
+        let given = crate::desktop::Given {
+            model: Some(model.into()),
+            ..Default::default()
+        };
+        let kernel = crate::desktop::start(&home, &given).await.unwrap();
         let base = format!("http://127.0.0.1:{}", kernel.ready.port);
         let app = kernel.app;
         let router = crate::router(Some(app.clone()));
