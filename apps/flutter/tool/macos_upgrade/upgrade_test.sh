@@ -55,6 +55,18 @@ before="$(window)"
 quit_app
 echo "旧版窗口：$before"
 
+# 新版不在沙箱里，直接读旧容器里的偏好文件；App 退出后系统（cfprefsd）过一会儿才把最后的窗口位置写进去。
+# 真人退出旧版、换上新版不会这么快，所以等它写完再换。
+prefs="$HOME/Library/Containers/$id/Data/Library/Preferences/$id.plist"
+saved() { python3 -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb")).get("NSWindow Frame IPMainWindow", ""))' "$prefs" 2>&1 | tail -1; }
+for i in $(seq 0 60); do
+  frame="$(saved)"
+  [ "$i" -gt 0 ] || echo "刚退出时文件里的窗口：$frame"
+  [[ "$frame" == "60 "*" 950 640 "* ]] && break
+  sleep 0.5
+done
+echo "等了 $((i / 2)) 秒，文件里的窗口：$frame"
+
 echo "== 新版"
 : > "$work/host.log"
 install "$new"
