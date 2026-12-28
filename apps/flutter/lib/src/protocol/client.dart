@@ -329,6 +329,10 @@ extension IpRequests on IpClient {
 
   Future<WhoAmI> whoAmI() async => WhoAmI.fromJson(await _object(const w.RequestWhoAmI()));
 
+  /// 团队上下文审核页的地址，带一次性登录码（60 秒作废），拿到马上打开，不留着、不写日志。只有本机的内核有。
+  Future<String> openContextReview() async =>
+      w.ReviewLink.fromJson(await _object(const w.RequestOpenContextReview())).url;
+
   Future<List<Role>> listRoles() => _list(const w.RequestListRoles(), Role.fromJson);
 
   /// 搜所有对话里的消息（中文按二字切分），最新的在前。

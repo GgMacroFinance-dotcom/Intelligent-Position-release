@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../desktop/kernel.dart';
 import '../l10n/l10n.dart';
 import 'common.dart';
+import 'context_review.dart';
 import 'model_form.dart';
 import 'shell/settings.dart';
 
@@ -136,6 +137,9 @@ class LocalSettings extends StatelessWidget {
             child: Text(tr('换模型或 key')),
           ),
         ),
+        if (state.model case final m? when state.connected && state.unpriced(m.slot))
+          SettingsRow(label: tr('每日预算'), detail: tr('没登记价格：岗位的每日预算不生效，花费没有上限')),
+        SettingsRow(label: tr('团队上下文'), detail: tr('员工提的修改，在浏览器里的审核页批准'), trailing: const ContextReviewButton()),
         SettingsRow(label: tr('内核'), trailing: ValuePill(_stateLabel(kernel.state))),
         SettingsRow(label: tr('内核版本'), trailing: ValuePill(kernel.ready?.version ?? '—')),
         SettingsRow(

@@ -1362,4 +1362,15 @@ const Map<String, String> en = {
   '等内核的回复超时了': 'Timed out waiting for the kernel',
   '这台主机的版本不支持导入和导出 I.P. 包': "This host's version doesn't support importing or exporting I.P. packs",
   '没成功（HTTP {status}）': 'Failed (HTTP {status})',
+  // 本机模式：审批卡片看全文、审核页、没登记价格的模型。
+  '没有显示完，看过全文才能批准': 'Not fully shown. Read the full text before approving',
+  '展开全文': 'Show full text',
+  '审核': 'Review',
+  '团队上下文': 'Team context',
+  '员工提的修改，在浏览器里的审核页批准': 'Approve changes your agents propose on the review page in your browser',
+  '系统没有打开浏览器': 'the system did not open a browser',
+  '打不开审核页：{e}': 'Could not open the review page: {e}',
+  '没登记价格：岗位的每日预算不生效，花费没有上限': 'No price registered: daily role budgets have no effect and spending is not capped',
+  '这个岗位用的模型没登记价格，每日预算不生效': 'This role uses a model with no registered price, so the daily budget has no effect',
+  'OpenIP 没有这个模型的价格：花费算不出来，岗位的每日预算也不生效。要控制花费，去服务商那边设上限。': 'OpenIP has no price for this model, so it cannot track cost and daily role budgets have no effect. To cap spending, set a limit with the provider.',
 };
