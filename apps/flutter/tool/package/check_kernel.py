@@ -3,8 +3,7 @@
 
     check_kernel.py <装好的 ip 或 ip.exe> <版本号>
 
-有 `ip desktop` 时照 docs/ip/desktop.md 4.1 的约定走一遍（就绪那一行、关标准输入后自己退出）。
-还没有这个命令时（C3 没合并），退回到不带配置的 `ip serve`，只说明程序装对了、跑得起来，并打一条警告。
+照 docs/ip/desktop.md 4.1 的约定走一遍 `ip desktop`：就绪那一行、`/healthz`、关标准输入后自己退出。
 """
 
 import json
@@ -35,14 +34,6 @@ def health(address, version):
     assert body == {"status": "ok", "version": version}, f"/healthz 回的是 {body}，应该是版本 {version}"
 
 
-def has_desktop(kernel):
-    probe = subprocess.run([kernel, "desktop", "--help"], capture_output=True, text=True, encoding="utf-8")
-    if probe.returncode == 0:
-        return True
-    assert "unrecognized subcommand" in probe.stderr, f"`ip desktop --help` 失败：{probe.stderr}"
-    return False
-
-
 def start(args, **env):
     return subprocess.Popen(
         args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env={**os.environ, **env}
@@ -68,22 +59,10 @@ def check_desktop(kernel, version):
     print("ip desktop：就绪、/healthz、关标准输入后退出，都对")
 
 
-def check_serve(kernel, version):
-    process = start([kernel, "serve", "--addr", "127.0.0.1:0"])
-    try:
-        line = first_line(process)
-        assert line.startswith("listening "), f"内核没起来：{line!r}"
-        health(line.removeprefix("listening "), version)
-    finally:
-        process.kill()
-        process.wait()
-    print("::warning::内核还没有 ip desktop（C3），只用 ip serve 查了程序能跑、版本对；桌面模式的启动和退出还没验收")
-
-
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     kernel, version = sys.argv[1:]
-    (check_desktop if has_desktop(kernel) else check_serve)(kernel, version)
+    check_desktop(kernel, version)
 
 
 if __name__ == "__main__":

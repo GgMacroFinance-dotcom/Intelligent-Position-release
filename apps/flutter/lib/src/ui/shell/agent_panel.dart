@@ -1569,6 +1569,8 @@ class _ModelBox extends StatelessWidget {
       const SizedBox(height: 5),
       _kv(s, tr('模型'), r.escalateModel == null ? r.model : '${r.model} → ${r.escalateModel}'),
       _kv(s, tr('今天岗位花费'), spent == null ? '—' : (budget == null ? usd(spent) : '${usd(spent)} / ${usd(budget)}')),
+      if (state.roleUnpriced(r))
+        Text(tr('没登记价格：岗位的每日预算不生效，花费没有上限'), style: TextStyle(fontSize: 11, color: s.warning, height: 1.4)),
       if (over)
         Padding(
           padding: const EdgeInsets.only(top: 2, bottom: 2),
