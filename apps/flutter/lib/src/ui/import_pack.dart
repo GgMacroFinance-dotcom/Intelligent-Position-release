@@ -142,6 +142,7 @@ class _Preview extends StatelessWidget {
     final r = flow.report!;
     final muted = TextStyle(color: Theme.of(context).hintColor, height: 1.5);
     final asks = r.items.where((i) => i.asks).toList();
+    final names = {for (final role in r.roles) role.id: role.name};
     return Column(
       key: const ValueKey('import-preview'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -164,7 +165,8 @@ class _Preview extends StatelessWidget {
         if (r.unpriced.isNotEmpty) ...[
           _Heading(tr('每日预算要知道模型的价格')),
           Text(tr('填每百万 token 的美元价。不填也能导入，但用它的岗位没有每日预算，花多少不会自动停。'), style: muted),
-          for (final MapEntry(:key, :value) in r.unpriced.entries) _PriceRow(key, value, flow),
+          for (final MapEntry(:key, :value) in r.unpriced.entries)
+            _PriceRow(key, [for (final id in value) names[id] ?? id], flow),
         ],
         ..._details(context, r, done: false),
         if (flow.error case final error?) _ErrorText(error),

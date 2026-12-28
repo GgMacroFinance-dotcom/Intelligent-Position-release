@@ -504,7 +504,11 @@ class _DesktopShellState extends State<DesktopShell> {
       _createBotOpen = false;
     });
     // 创建完成后直接回到天穹看到新星球以手选形态落入外环；只建在本机时说明是本地演示。
-    final where = created.onHost ? tr('已在主机上新建') : tr('已在本机新建（本地演示，主机上没有）');
+    final where = !created.onHost
+        ? tr('已在本机新建（本地演示，主机上没有）')
+        : AppScope.read(context).localMode
+        ? tr('已新建')
+        : tr('已在主机上新建');
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(

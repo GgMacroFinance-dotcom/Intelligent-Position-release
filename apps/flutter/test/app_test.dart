@@ -1,5 +1,6 @@
 // 整个 App 跑在假主机上：配对、待办里的审批卡、对话的流式回复。
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -142,6 +143,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('正在输入'), findsNothing);
     expect(find.textContaining('缓存命中 90%'), findsOneWidget);
+    expect(h.state.messages.map((m) => m.id), ['m2', 'm3']);
+    await h.stop(tester);
+  });
+
+  testWidgets('新对话的第一条：员工的回复和发送的回执挤在一起到，回复不丢', (tester) async {
+    final h = Harness();
+    h.host.syncFrames = true;
+    h.host.handlers['send'] = (req) {
+      scheduleMicrotask(
+        () => h.host.event({'type': 'message', 'message': message('m3', 't2', agent: 'macro-1', at: 3000)}),
+      );
+      return {
+        'message': message('m2', 't2', human: '张三的手机', text: req['text'] as String, at: 2000),
+        'agent_id': 'macro-1',
+        'decision': null,
+        'approval_id': null,
+      };
+    };
+    await h.savePaired();
+    await h.start(tester);
+    h.state.startNewChat();
+    await h.state.send('你好');
+    await tester.pumpAndSettle();
+    expect(h.state.threadId, 't2');
     expect(h.state.messages.map((m) => m.id), ['m2', 'm3']);
     await h.stop(tester);
   });

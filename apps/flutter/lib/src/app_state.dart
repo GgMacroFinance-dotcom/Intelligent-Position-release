@@ -487,6 +487,10 @@ class AppState extends ChangeNotifier {
   String? threadId;
   List<Message> messages = [];
 
+  /// 新对话的第一条正在发、还不知道对话 id 时收到的消息，知道了再放进来；没有在发时为空。
+  /// 界面卡一下，回执和员工的回复会挤在一起到，回复会先处理。
+  List<Message>? _beforeThread;
+
   /// 正在流式输出的文字：员工 id → 到目前为止的文字。只记打开着的对话。
   final drafts = <String, String>{};
 
@@ -2297,12 +2301,18 @@ class AppState extends ChangeNotifier {
       for (final d in draftAttachments)
         if (d.uploaded != null) d,
     ];
-    final res = await c.send(
-      text,
-      agentId: currentAgent,
-      threadId: threadId,
-      attachments: [for (final d in sending) d.uploaded!.id],
-    );
+    final early = threadId == null ? _beforeThread = <Message>[] : const <Message>[];
+    final SendResult res;
+    try {
+      res = await c.send(
+        text,
+        agentId: currentAgent,
+        threadId: threadId,
+        attachments: [for (final d in sending) d.uploaded!.id],
+      );
+    } finally {
+      if (identical(_beforeThread, early)) _beforeThread = null;
+    }
     draftAttachments.removeWhere(sending.contains);
     final m = res.message;
     final agent = res.agentId;
@@ -2316,7 +2326,9 @@ class AppState extends ChangeNotifier {
       turnNote[m.threadId] = tr('路由拿不准，已在“待办”里发起决策卡片，选定岗位后员工会接着处理。');
     }
     threadId ??= m.threadId;
-    if (threadId == m.threadId && !messages.any((x) => x.id == m.id)) messages = [...messages, m];
+    for (final x in [m, ...early]) {
+      _addMessage(x);
+    }
     notifyListeners();
   }
 
@@ -2557,16 +2569,21 @@ class AppState extends ChangeNotifier {
     });
   }
 
+  /// 是打开着的对话的消息才放进来，同一条只放一次。
+  void _addMessage(Message m) {
+    if (m.threadId != threadId) return;
+    if (m.author case AgentAuthor(:final agentId)) drafts.remove(agentId);
+    if (!messages.any((x) => x.id == m.id)) messages = [...messages, m];
+  }
+
   void _onEvent(RuntimeEvent e) {
     switch (e) {
       case Delta(:final agentId, :final threadId, :final text):
         if (threadId != this.threadId) return;
         drafts[agentId] = (drafts[agentId] ?? '') + text;
       case MessageEvent(:final message):
-        if (message.threadId == threadId) {
-          if (message.author case AgentAuthor(:final agentId)) drafts.remove(agentId);
-          if (!messages.any((x) => x.id == message.id)) messages = [...messages, message];
-        }
+        _beforeThread?.add(message);
+        _addMessage(message);
         _refreshThreadsSoon();
         if (message.author is AgentAuthor) _refreshProgressSoon();
       case TurnStarted(:final agentId, :final threadId):
