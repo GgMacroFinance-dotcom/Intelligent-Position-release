@@ -11,6 +11,7 @@ import '../protocol/models.dart';
 import 'action_approval.dart';
 import 'attention_timeline.dart';
 import 'common.dart';
+import 'context_review.dart';
 import 'report.dart';
 import 'shell/completion_approval.dart';
 import 'task_card.dart';
@@ -87,6 +88,15 @@ class InboxPage extends StatelessWidget {
             child: Text(tr('时刻是主机按同岗位以往的任务估的，只作参考。'), style: muted.copyWith(fontSize: 11.5)),
           ),
         ],
+        if (state.localMode)
+          Card(
+            margin: const EdgeInsets.only(top: 16),
+            child: ListTile(
+              title: Text(tr('团队上下文'), style: theme.textTheme.titleSmall),
+              subtitle: Text(tr('员工提的修改，在浏览器里的审核页批准'), style: muted),
+              trailing: const ContextReviewButton(),
+            ),
+          ),
         heading(tr('最近 7 天')),
         Card(
           margin: const EdgeInsets.only(bottom: 12),
@@ -308,69 +318,75 @@ class _ApprovalCardState extends State<ApprovalCard> {
           : null,
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (danger) ...[
-              Row(
-                children: [
-                  const ActionApprovalBadge(),
-                  const SizedBox(width: 8),
-                  if (a.subjectTool != null) Flexible(child: ActionToolChip(a.subjectTool!)),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(tr('员工这一轮停着等你，到时限没人批准就按拒绝处理。'), style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor)),
-              const SizedBox(height: 8),
-            ],
-            Text(a.question, style: theme.textTheme.titleMedium),
-            if (a.reason.isNotEmpty) ...[
-              SizedBox(height: danger ? 8 : 4),
-              danger ? ActionDetail(a.reason) : Text(a.reason, style: muted),
-            ],
-            if (thread != null && !widget.hideThreadLink)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                  onPressed: () => widget.onOpenThread(thread),
-                  child: Text(
-                    a.subjectAgentId == null
-                        ? tr('查看对话')
-                        : danger
-                        ? tr('{name} 要执行 · 查看对话', {'name': state.agentName(a.subjectAgentId!)})
-                        : tr('{name} 提问 · 查看对话', {'name': state.agentName(a.subjectAgentId!)}),
+        child: ActionReview(
+          approval: a,
+          builder: (context, detail, canApprove) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (danger) ...[
+                Row(
+                  children: [
+                    const ActionApprovalBadge(),
+                    const SizedBox(width: 8),
+                    if (a.subjectTool != null) Flexible(child: ActionToolChip(a.subjectTool!)),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  tr('员工这一轮停着等你，到时限没人批准就按拒绝处理。'),
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Text(a.question, style: theme.textTheme.titleMedium),
+              if (a.reason.isNotEmpty) ...[SizedBox(height: danger ? 8 : 4), detail ?? Text(a.reason, style: muted)],
+              if (thread != null && !widget.hideThreadLink)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                    onPressed: () => widget.onOpenThread(thread),
+                    child: Text(
+                      a.subjectAgentId == null
+                          ? tr('查看对话')
+                          : danger
+                          ? tr('{name} 要执行 · 查看对话', {'name': state.agentName(a.subjectAgentId!)})
+                          : tr('{name} 提问 · 查看对话', {'name': state.agentName(a.subjectAgentId!)}),
+                    ),
                   ),
                 ),
-              ),
-            const SizedBox(height: 8),
-            // 选项整行可点，手机上好按（和网页控制台 F-1 一样）。
-            for (final (i, o) in a.options.indexed)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: _OptionButton(
-                  option: o,
-                  approve: isApproveOption(a, i),
-                  recommended: a.recommended == i,
-                  chosen: a.resolution?.choice == i,
-                  busy: _sending == i,
-                  onPressed: a.pending && _sending == null && state.connected ? () => _choose(i) : null,
+              const SizedBox(height: 8),
+              // 选项整行可点，手机上好按（和网页控制台 F-1 一样）。
+              for (final (i, o) in a.options.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _OptionButton(
+                    option: o,
+                    approve: isApproveOption(a, i),
+                    recommended: a.recommended == i,
+                    chosen: a.resolution?.choice == i,
+                    busy: _sending == i,
+                    onPressed:
+                        a.pending && _sending == null && state.connected && (canApprove || !isApproveOption(a, i))
+                        ? () => _choose(i)
+                        : null,
+                  ),
                 ),
-              ),
-            if (a.resolution case final r?)
+              if (a.resolution case final r?)
+                Text(
+                  tr('{by} 于 {time} 选了「{choice}」', {
+                    'by': r.by,
+                    'time': formatTime(r.atMs),
+                    'choice': r.choice < a.options.length ? a.options[r.choice].label : r.choice,
+                  }),
+                  style: muted,
+                ),
               Text(
-                tr('{by} 于 {time} 选了「{choice}」', {
-                  'by': r.by,
-                  'time': formatTime(r.atMs),
-                  'choice': r.choice < a.options.length ? a.options[r.choice].label : r.choice,
-                }),
-                style: muted,
+                tr('发起于 {time}', {'time': formatTime(a.createdAtMs)}),
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
               ),
-            Text(
-              tr('发起于 {time}', {'time': formatTime(a.createdAtMs)}),
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

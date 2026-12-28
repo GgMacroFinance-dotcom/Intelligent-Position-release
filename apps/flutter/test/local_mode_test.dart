@@ -150,4 +150,93 @@ void main() {
     expect(tray.disposed, isTrue);
     await h.stop(tester);
   });
+
+  Future<(Harness, FakeKernel)> running(WidgetTester tester, {void Function(Harness h)? setUp}) async {
+    final kernel = FakeKernel()..instant = true;
+    final h = Harness(kernel: kernel);
+    await h.saveModel();
+    h.secrets.values['local.mode'] = 'on';
+    h.host.handlers['who_am_i'] = (_) => {'device': null, 'scope': 'admin'};
+    setUp?.call(h);
+    await h.start(tester, size: desktop);
+    await tester.pumpAndSettle();
+    return (h, kernel);
+  }
+
+  testWidgets('“审核”：每次点都新要一个地址，马上用系统浏览器打开；打不开时不把登录码写出来', (tester) async {
+    var n = 0;
+    final (h, _) = await running(
+      tester,
+      setUp: (h) =>
+          h.host.handlers['open_context_review'] = (_) => {'url': 'http://127.0.0.1:50001/review#login=code${++n}'},
+    );
+    final opened = <String>[];
+    var ok = true;
+    h.state.openInBrowser = (uri) async {
+      opened.add('$uri');
+      return ok;
+    };
+    await h.openPanel(tester, '待办');
+    final button = find.byKey(const ValueKey('context-review'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    ok = false;
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(opened, ['http://127.0.0.1:50001/review#login=code1', 'http://127.0.0.1:50001/review#login=code2']);
+    expect(find.text('打不开审核页：系统没有打开浏览器'), findsOneWidget);
+    expect(find.textContaining('code2'), findsNothing);
+    await h.stop(tester);
+  });
+
+  testWidgets('连别的主机：没有“审核”按钮，也不提示价格', (tester) async {
+    final h = Harness();
+    await h.savePaired();
+    await h.start(tester, size: desktop);
+    await h.openPanel(tester, '待办');
+    expect(find.byKey(const ValueKey('context-review')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('panel-section-roles')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('每日预算不生效'), findsNothing);
+    await h.stop(tester);
+  });
+
+  testWidgets('岗位用的模型没登记价格：提示每日预算不生效；登记了就不提示', (tester) async {
+    for (final priced in [false, true]) {
+      final (h, _) = await running(
+        tester,
+        setUp: (h) => h.host.handlers['list_model_slots'] = (_) => [
+          {
+            'name': 'fake',
+            'images': false,
+            'models': [
+              {
+                'model': 'fake/m',
+                'priced': priced,
+                'roles': ['macro'],
+                'agents': <Object>[],
+              },
+            ],
+          },
+        ],
+      );
+      await h.openPanel(tester, '岗位');
+      expect(find.textContaining('每日预算不生效'), priced ? findsNothing : findsWidgets);
+      await h.stop(tester);
+    }
+  });
+
+  testWidgets('换模型的框和设置里都写明没有价格；Ollama 不提示', (tester) async {
+    final (h, _) = await running(tester);
+    await h.openSettings(tester);
+    expect(find.textContaining('每日预算不生效'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('change-model')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('model-unpriced')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('provider-ollama')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('model-unpriced')), findsNothing);
+    await h.stop(tester);
+  });
 }

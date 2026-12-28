@@ -136,7 +136,15 @@ Android 模拟器里连电脑上的主机用 `http://10.0.2.2:7878`（会让你�
 
 ## 本机模式怎么试（G-4）
 
-真的 `ip desktop` 还没做（G-3），先用假内核，它只有一位员工、回复是固定文字、不调模型：
+接真的内核 `ip desktop`（要 Rust 工具链）。测试里的模型是假的，跑完引导、对话、批一条命令、打开审核页、退出：
+
+```sh
+(cd ../../rust && cargo build --locked -p ip-cli)
+OPENIP_KERNEL=$PWD/../../rust/target/debug/ip flutter run -d linux
+OPENIP_KERNEL=$PWD/../../rust/target/debug/ip flutter test integration_test/real_kernel_test.dart -d linux
+```
+
+只改界面时用假内核更快，它只有一位员工、回复是固定文字、不调模型：
 
 ```sh
 dart compile exe tool/fake_kernel.dart -o /tmp/openip-kernel
@@ -146,7 +154,7 @@ OPENIP_KERNEL=/tmp/openip-kernel flutter test integration_test/local_mode_test.d
 
 加 `FAKE_KERNEL=empty` 看没导入 I.P. 包时的样子；别的毛病见 `tool/fake_kernel.dart` 开头。测试加 `OPENIP_SHOTS=<目录>` 会存每一步的截图。
 
-`OPENIP_KERNEL` 只有调试版认。发布版只认安装目录里的内核。CI 的 `flutter-desktop` 工作流在 Linux、macOS、Windows 上各跑一遍这个测试，并核对没有残留进程。
+`OPENIP_KERNEL` 只有调试版认。发布版只认安装目录里的内核。CI 的 `flutter-desktop` 工作流在 Linux、macOS、Windows 上把这两个测试各跑一遍，并核对没有残留进程。
 
 ## 界面语言
 
