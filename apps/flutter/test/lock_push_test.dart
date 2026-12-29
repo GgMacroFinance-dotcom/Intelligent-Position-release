@@ -239,6 +239,32 @@ void main() {
     await h.stop(tester);
   });
 
+  testWidgets('锁屏推送冷启动优先去通知节点，不把对话发到记住的节点', (tester) async {
+    final (:h, :channel, :relay, :push) = setup();
+    h.host.handlers['list_nodes'] = (_) => [
+      for (final id in ['local', 'old', 'target'])
+        {
+          'id': id,
+          'name': id,
+          'labels': [],
+          'state': 'online',
+          'is_hub': id == 'local',
+          'joined_at_ms': 1,
+          'last_seen_ms': 1,
+        },
+    ];
+    h.secrets.values['ui.node:https://ip.example.com'] = 'old';
+    channel.tapped = 'target\nt1';
+    await h.savePaired();
+    await h.start(tester);
+    expect(h.state.node, 'target');
+    expect(h.state.threadId, 't1');
+    final reads = h.host.requests.where((r) => r['type'] == 'history' || r['type'] == 'list_agents');
+    expect(reads.where((r) => r['type'] == 'history'), isNotEmpty);
+    expect(reads.every((r) => r['node'] == 'target'), isTrue);
+    await h.stop(tester);
+  });
+
   testWidgets('忘掉主机时删掉订阅和密钥', (tester) async {
     final (:h, :channel, :relay, :push) = setup();
     await h.savePaired();

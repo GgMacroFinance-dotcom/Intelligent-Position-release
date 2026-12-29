@@ -161,7 +161,7 @@ object IpPush {
         if (!manager.areNotificationsEnabled()) return
         val urgent = data["urgency"] == "high"
         ensureChannels(context)
-        val thread = payload.optString("thread_id")
+        val thread = pushDestination(payload.optString("node"), payload.optString("thread_id"), tag)
         val open = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_THREAD, thread)
