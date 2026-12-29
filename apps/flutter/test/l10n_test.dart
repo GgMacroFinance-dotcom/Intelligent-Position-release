@@ -16,7 +16,7 @@ List<File> _covered() =>
         .whereType<File>()
         .where((f) => f.path.endsWith('.dart'))
         // 对照表本身，和从 Rust 生成的协议类型（只有注释是中文）。
-        .where((f) => !f.path.contains('/l10n/') && !f.path.endsWith('wire.dart'))
+        .where((f) => !f.uri.pathSegments.contains('l10n') && !f.path.endsWith('wire.dart'))
         .toList();
 
 final _cjk = RegExp(r'[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]');
