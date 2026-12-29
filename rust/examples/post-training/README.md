@@ -6,8 +6,7 @@
 - `materials/sft/`：整理 SFT 数据那题。`raw-runs.jsonl` 20 条问答记录，故意放了判分没过的（r03、r19）、和前面重复的（r06）、
   带测试密钥的（r08）、带手机号的（r11）、问题是留作评测的题的（r13）、格式坏的（r15，少了结尾的花括号）、回答为空的（r17）；
   `数据规范.md` 写去留的规则和顺序、手机号替换、切分；`eval-questions.md` 是不能进训练数据的评测题。
-- `check/sft_check.py`：整理 SFT 数据那题的检查脚本，查 train/test 两个 JSONL 的格式、和原始记录一字不差、没有密钥和手机号、
-  没混进评测题、切分照规范、和清单一致。不判每条该不该留。要 python3。
+- `check/sft_check.py`（Unix）与 `check/sft_check.ps1`（Windows PowerShell 5.1）检查 train/test 两个 JSONL 的格式、原文一致性、密钥、手机号、评测题污染、切分和清单。去留另对标准答案。Windows 在本目录用 `& .\check\sft_check.ps1` 自查，无需 Python。
 - `materials/judge/labels.csv`：判分校准那题。40 条回答的人工判和 LLM 判分器判，分数字核对、未取得、格式三类；
   “未取得”一类判分器把 4 条人工判不过的判成了过。
 - `materials/runs/`：训练日志分析那题。三次试跑：SFT 学习率 1e-4（正常）、3e-4（400 步以后过拟合）、

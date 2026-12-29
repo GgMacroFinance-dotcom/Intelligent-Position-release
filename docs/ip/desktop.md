@@ -333,7 +333,9 @@ shell 工具在 Windows 上用系统自带的 Windows PowerShell 5.1（`powershe
 
 **shell 在 Windows 上默认不执行，也不告诉模型有它**，要调用方用 `Toolbox::allow_unisolated_shell` 显式打开。只有 `ip desktop`（同时打开 6.2 的硬规则）、测试和 `ip eval --unisolated-shell` 能开，配置文件里写不了。
 
-各岗位提示词里写死的 `grep`、`head`、`python3` 在 Windows 上不一定有。2026-12-27 用真模型在 `windows-latest` 上跑了运维、文档、数据三个岗位的冒烟评测，7/8，员工会自己改写成 PowerShell，没过的一题在 Linux 上也不过（[记录](evals/2026-12-27-windows-roles/README.md)）。说明里写死 `python3` 的四个岗位没跑，做 I.P. 包时定怎么办（[#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265)）。
+2026-12-27 用真模型在 `windows-latest` 上跑了运维、文档、数据三个岗位的冒烟评测，7/8，员工会自己改写成 PowerShell，没过的一题在 Linux 上也不过（[记录](evals/2026-12-27-windows-roles/README.md)）。
+
+模型后训练、公司法务、AI Infra、财务的示例说明在 Windows 直接用 PowerShell 5.1，不依赖 Python 或商店的启动别名。Unix 保留原有 python3 和 awk 用法。选用哪种命令写在岗位说明里，桌面内核不按岗位分支，命令仍须逐条批准。四项[无 Python 回归](../../rust/evals/windows-role-math/README.md)用固定脚本验算，不计入上面的真模型成绩（[#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265)）。
 
 ### 6.2 什么时候先问人
 

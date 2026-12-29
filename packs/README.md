@@ -25,6 +25,6 @@ packs/build.sh /tmp/packs      # 写出 office.ipctx、macro.ipctx、math.ipctx�
 - 条目的 `id` 也不能改：再导一次时按 id 找到上次那条，内容变了才更新。
 - 几个包里都有的岗位和条目要一起改，不然先后导入会互相冲突。测试 `published_packs_import_side_by_side` 会检查。
 
-## 没放进来的
+## 后续岗位
 
-训练数据、公司法务、AI 基础设施、财务四个岗位的说明里写死了 `python3`，Windows 上没装 Python 时算不了数（[#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265)），改好以前先不做成包。
+模型后训练、公司法务、AI 基础设施、财务的[示例说明](../rust/ip.example.yaml)已区分 Unix 和 Windows PowerShell 5.1（[#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265)）。这四个岗位还没有单独发包。做包时沿用相应说明，在无 Python 的 Windows 环境用真模型验收。不要把评测脚本、样例或标准答案放进包和桌面安装程序。

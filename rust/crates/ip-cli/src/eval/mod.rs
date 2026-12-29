@@ -15,6 +15,8 @@
 
 pub mod checks;
 pub mod progress;
+#[cfg(all(test, windows))]
+mod windows_roles;
 pub mod workspace;
 
 use std::path::{Path, PathBuf};
