@@ -124,6 +124,9 @@ enum SubscriptionCommand {
 struct SubscriptionArgs {
     /// 哪一种 CLI。
     cli: CliArg,
+    /// 单独登录配置了 codex.shell 命令审批的订阅岗位。省略时只操作共享登录。
+    #[arg(long)]
+    role: Option<String>,
     /// 组织配置文件，用其中的 data_dir 和引擎的 command。
     #[arg(long)]
     config: PathBuf,
@@ -311,11 +314,29 @@ fn subscription(command: SubscriptionCommand) -> anyhow::Result<()> {
         CliArg::Antigravity => CliKind::Antigravity,
     };
     // 可执行文件用配置里同种引擎的 command，和派活时跑的是同一个。
-    let program = config
-        .engines
-        .values()
-        .find(|e| e.cli_kind() == kind)
-        .map_or_else(|| kind.default_command().to_string(), |e| e.command().to_string());
+    let (dir, program) = if let Some(role) = &args.role {
+        anyhow::ensure!(kind == CliKind::Codex, "--role 只用于 Codex 命令审批岗位");
+        anyhow::ensure!(!role.trim().is_empty(), "--role 不能为空");
+        let engine = config.engines.get(role).filter(|e| e.cli_kind() == kind);
+        let dir = match config.codex_approval_home(role) {
+            Some(dir) => dir,
+            // 删掉岗位或规则以后仍能退出原来的独立登录，不回退到共享目录。
+            None if action == CliAction::Logout => {
+                let shared = subscription::dir(&config.data_dir, kind);
+                let dir = subscription::codex_approval_dir(&shared, role);
+                anyhow::ensure!(dir.is_dir(), "岗位 {role} 没有独立的 Codex 登录目录");
+                dir
+            }
+            None => anyhow::bail!("岗位 {role} 没有同时配置 Codex 订阅和 codex.shell 命令审批"),
+        };
+        (dir, engine.map_or(kind.default_command(), |e| e.command()))
+    } else {
+        let engine = config.engines.values().find(|e| e.cli_kind() == kind);
+        (
+            subscription::dir(&config.data_dir, kind),
+            engine.map_or(kind.default_command(), |e| e.command()),
+        )
+    };
     if !config
         .engines
         .values()
@@ -326,13 +347,12 @@ fn subscription(command: SubscriptionCommand) -> anyhow::Result<()> {
             kind.label()
         );
     }
-    let dir = subscription::dir(&config.data_dir, kind);
     subscription::prepare(&dir, kind)?;
     if kind == CliKind::Antigravity && action == CliAction::Status {
         let probe = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(ip_engines::antigravity::probe_login(&program, &dir));
+            .block_on(ip_engines::antigravity::probe_login(program, &dir));
         match probe {
             Ok(()) => {
                 println!("Antigravity 已登录（{}）", dir.display());
@@ -358,7 +378,7 @@ fn subscription(command: SubscriptionCommand) -> anyhow::Result<()> {
         ),
         _ => {}
     }
-    let status = subscription::cli_command(&program, kind, &dir, action)
+    let status = subscription::cli_command(program, kind, &dir, action)
         .status()
         .map_err(|e| anyhow::anyhow!("运行 {program} 失败：{e}"))?;
     if !status.success() {

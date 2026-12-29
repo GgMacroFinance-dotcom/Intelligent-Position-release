@@ -616,6 +616,21 @@ pub enum ConfigError {
 }
 
 impl Config {
+    /// 登录和 ip check 必须指向派活时使用的同一个目录。只有订阅 Codex
+    /// 且有原生命令审批的岗位才需要独立登录，单配 MCP 规则仍用共享目录。
+    pub fn codex_approval_home(&self, role: &str) -> Option<PathBuf> {
+        use ip_engines::{AuthMode, CliKind, EngineConfig, subscription};
+        let EngineConfig::Codex(c) = self.engines.get(role)? else {
+            return None;
+        };
+        let rules = self.action_approvals.roles.get(&RoleId::from(role))?;
+        if c.auth != AuthMode::Subscription || ip_engines::check_codex_rules(c.auth, rules).ok()?.is_empty() {
+            return None;
+        }
+        let shared = subscription::dir(&self.data_dir, CliKind::Codex);
+        Some(subscription::codex_approval_dir(&shared, role))
+    }
+
     pub fn from_yaml(text: &str) -> Result<Self, ConfigError> {
         let config = Self::parse(text)?;
         config.validate()?;
@@ -1140,7 +1155,7 @@ agents:
         assert!(e.contains("括号"), "{e}");
         let e = config("action_approvals: { timeout_secs: 0 }").unwrap_err();
         assert!(e.contains("timeout_secs"), "{e}");
-        // 用 Codex 的岗位（backlog E-20）：命令规则只能是前缀，改文件不能问，用订阅的还不行。
+        // Codex 的两种登录方式都只支持命令前缀，不支持改文件审批。
         let codex = |auth: &str, rule: &str| {
             config(&format!(
                 "engines: {{ ops: {{ kind: codex{auth} }} }}\naction_approvals: {{ roles: {{ ops: [\"{rule}\"] }} }}"
@@ -1150,11 +1165,22 @@ agents:
         codex("", "mcp__pay__*").unwrap();
         assert!(codex("", "codex.shell").unwrap_err().contains("命令前缀"));
         assert!(codex("", "codex.edit(deploy/*)").unwrap_err().contains("改工作目录"));
+        let sub = codex(", auth: subscription", "codex.shell(git push*)").unwrap();
+        assert!(sub.codex_approval_home("ops").is_some());
+        assert!(sub.codex_approval_home("other").is_none());
         assert!(
-            codex(", auth: subscription", "codex.shell(git push*)")
-                .unwrap_err()
-                .contains("订阅")
+            codex("", "codex.shell(git push*)")
+                .unwrap()
+                .codex_approval_home("ops")
+                .is_none()
         );
-        codex(", auth: subscription", "mcp__pay__*").unwrap();
+        assert!(codex(", auth: subscription", "codex.edit(deploy/*)").is_err());
+        assert!(codex(", auth: subscription", "codex.shell(git * push)").is_err());
+        assert!(
+            codex(", auth: subscription", "mcp__pay__*")
+                .unwrap()
+                .codex_approval_home("ops")
+                .is_none()
+        );
     }
 }

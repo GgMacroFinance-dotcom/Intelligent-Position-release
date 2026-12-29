@@ -134,6 +134,18 @@ pub fn dir(data_dir: &Path, kind: CliKind) -> PathBuf {
     data_dir.join("subscriptions").join(kind.name())
 }
 
+/// 只有要求命令审批的订阅岗位使用独立登录。与共享 CODEX_HOME 同级，
+/// 不能把文件放在共享目录中，也不读取或链接 CLI 的登录凭据。
+/// 岗位 id 可含路径分隔符；编码后只占一个路径分量，大小写不敏感的文件系统也不会串岗。
+pub fn codex_approval_dir(shared: &Path, role: &str) -> PathBuf {
+    use std::fmt::Write as _;
+    let mut component = String::new();
+    for byte in role.bytes() {
+        write!(component, "{byte:02x}").expect("写入 String 不会失败");
+    }
+    shared.with_file_name("codex-approvals").join(component)
+}
+
 /// 建好订阅目录（只有主机用户自己能进）。Codex 的目录里写一份 `config.toml`，
 /// 让它把凭据存成目录里的 `auth.json`：引擎进程的环境变量是清空的，连不上系统钥匙串。
 pub fn prepare(dir: &Path, kind: CliKind) -> std::io::Result<()> {
@@ -211,6 +223,10 @@ pub fn cli_command(program: &str, kind: CliKind, dir: &Path, action: CliAction) 
 
 /// 用订阅时一轮失败，失败原因像是没登录、登录过期或额度用完时，附上该怎么办。
 pub(crate) fn hint(kind: CliKind, error: String) -> String {
+    hint_for_role(kind, error, None)
+}
+
+pub(crate) fn hint_for_role(kind: CliKind, error: String, role: Option<&str>) -> String {
     let lower = error.to_lowercase();
     let auth_like = [
         "login",
@@ -228,12 +244,14 @@ pub(crate) fn hint(kind: CliKind, error: String) -> String {
     .iter()
     .any(|k| lower.contains(k));
     if auth_like {
+        let cli = match role {
+            Some(id) => format!("{} --role {id}", kind.name()),
+            None => kind.name().to_string(),
+        };
         format!(
             "{error}\n（这个岗位用的是部署主人的 {} 订阅：可能是没登录、登录过期或额度用完。\
-             在主机上运行 `ip subscription status {}` 查看，`ip subscription login {}` 重新登录。）",
-            kind.label(),
-            kind.name(),
-            kind.name()
+             在主机上运行 `ip subscription status {cli} --config <ip.yaml>` 查看，`ip subscription login {cli} --config <ip.yaml>` 重新登录。）",
+            kind.label()
         )
     } else {
         error
@@ -243,6 +261,16 @@ pub(crate) fn hint(kind: CliKind, error: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_approval_homes_are_distinct_and_outside_the_shared_home() {
+        let shared = dir(Path::new("data"), CliKind::Codex);
+        let a = codex_approval_dir(&shared, "ops");
+        assert!(!a.starts_with(&shared));
+        assert_ne!(a, codex_approval_dir(&shared, "Ops"));
+        assert_eq!(a.parent(), codex_approval_dir(&shared, "../运维/").parent());
+        assert!(hint_for_role(CliKind::Codex, "401".into(), Some("ops")).contains("login codex --role ops"));
+    }
 
     fn args(cmd: &std::process::Command) -> Vec<String> {
         cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect()

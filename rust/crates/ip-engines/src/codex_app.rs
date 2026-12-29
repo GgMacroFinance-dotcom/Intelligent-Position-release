@@ -14,8 +14,7 @@
 //! 从同一个环境变量读 key，不调登录接口、不把 key 写进文件。会话记录里的提供方因此和 `codex exec` 的不同，
 //! 引擎会话种类也分开（`codex:approvals`），旧会话不续接。
 //!
-//! 只支持用 API key 的岗位：用订阅时所有员工共用主人的 `CODEX_HOME`，规则文件会被别的岗位的 Codex 读到，
-//! 配置校验时拒绝（见 [`shell_prefixes`] 的调用方）。
+//! 订阅模式下只往审批岗位独立的 `CODEX_HOME` 写规则，共享的订阅目录不变。
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -106,7 +105,15 @@ pub(crate) fn write_rules(codex_home: &Path, prefixes: &[Vec<String>]) -> Result
         };
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建 {} 失败：{e}", dir.display()))?;
-    std::fs::write(&path, rules_file(prefixes)).map_err(|e| format!("写 {} 失败：{e}", path.display()))
+    // 同一岗位的员工可以并发启动。先写完再原子替换，不能让另一个进程读到半条规则。
+    use std::io::Write as _;
+    let write = || -> std::io::Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+        tmp.write_all(rules_file(prefixes).as_bytes())?;
+        tmp.persist(&path)?;
+        Ok(())
+    };
+    write().map_err(|e| format!("写 {} 失败：{e}", path.display()))
 }
 
 /// `codex app-server` 的审批策略：只问规则要问的。
