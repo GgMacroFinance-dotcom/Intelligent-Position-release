@@ -568,6 +568,186 @@ async fn long_history_is_compacted_into_a_summary() {
     );
 }
 
+mod interleaved_tools {
+    use super::*;
+    use ip_core::Message;
+
+    fn tool(thread: &ThreadId, who: &str, id: &str, result: Option<(bool, &str)>) -> Message {
+        let body = match result {
+            Some((ok, output)) => Body::ToolResult {
+                call_id: id.into(),
+                ok,
+                output: output.into(),
+            },
+            None => Body::ToolCall {
+                call_id: id.into(),
+                name: "test".into(),
+                input: serde_json::json!({}),
+            },
+        };
+        Message {
+            body,
+            ..Message::text(thread.clone(), Author::Agent { agent_id: who.into() }, "")
+        }
+    }
+
+    #[tokio::test]
+    async fn question_during_approval_keeps_the_real_denial_on_both_turns() {
+        use crate::action_approval_tests::{choose, next_card, shell, tool_result};
+
+        let mut config = memory_off();
+        config
+            .action_approvals
+            .roles
+            .insert("researcher".into(), vec!["shell(*)".into()]);
+        let f = fixture(
+            vec![
+                shell("echo example"),
+                ScriptedTurn::Text("没有执行".into()),
+                ScriptedTurn::Text("收到".into()),
+            ],
+            config,
+        )
+        .await;
+        f.spawn("a1", true);
+        let mut rx = f.runtime.subscribe();
+        let t = ThreadId::new();
+        let id = "a1".into();
+        f.runtime.send(&id, t.clone(), human(), "执行").await.unwrap();
+        let card = next_card(&mut rx).await;
+        // 用待审批卡片固定交错顺序，不依赖计时或外部程序。
+        f.runtime.send(&id, t.clone(), human(), "追加问题").await.unwrap();
+        assert!(choose(&f.runtime, &card, ip_core::ACTION_DENY).await);
+        for _ in 0..2 {
+            let events = until_turn_end(&mut rx).await;
+            assert!(
+                matches!(events.last(), Some(RuntimeEvent::TurnFinished { .. })),
+                "{events:?}"
+            );
+        }
+        let (ok, reason) = tool_result(&f.runtime, &t).await;
+        assert!(!ok);
+        let requests = f.model.requests();
+        assert_eq!(requests.len(), 3);
+        for req in &requests[1..] {
+            let messages = &req.messages;
+            let pos = messages
+                .iter()
+                .position(|m| matches!(m, ChatMessage::Assistant {tool_calls, ..} if !tool_calls.is_empty()))
+                .unwrap();
+            assert_eq!(
+                messages[pos + 1],
+                ChatMessage::Tool {
+                    tool_call_id: "c1".into(),
+                    content: format!("[失败] {reason}"),
+                }
+            );
+            assert_eq!(
+                messages
+                    .iter()
+                    .filter(|m| matches!(m, ChatMessage::Tool { .. }))
+                    .count(),
+                1
+            );
+            assert!(matches!(&messages[pos+2], ChatMessage::User {content, ..} if content.ends_with("追加问题")));
+        }
+    }
+
+    #[tokio::test]
+    async fn replay_moves_interjections_after_results_without_rewriting_history() {
+        let f = fixture(vec![ScriptedTurn::Text("继续".into())], memory_off()).await;
+        let t = ThreadId::new();
+        let history = [
+            tool(&t, "a1", "x", None),
+            Message::text(t.clone(), human(), "追问"),
+            tool(&t, "a1", "y", None),
+            tool(&t, "a1", "x", Some((true, "已完成"))),
+            Message::notice(t.clone(), Notice::TaskReport, "同事回报"),
+            tool(&t, "a1", "y", Some((false, "实际错误"))),
+        ];
+        for msg in &history {
+            f.runtime.store().append_message(msg.clone()).await.unwrap();
+        }
+        f.spawn("a1", false);
+        let mut rx = f.runtime.subscribe();
+        f.runtime
+            .send(&"a1".into(), t.clone(), human(), "下一轮")
+            .await
+            .unwrap();
+        until_turn_end(&mut rx).await;
+        let requests = f.model.requests();
+        let messages = &requests[0].messages;
+        let start = messages
+            .iter()
+            .position(|m| matches!(m, ChatMessage::Assistant { .. }))
+            .unwrap();
+        let [
+            ChatMessage::Assistant { tool_calls, .. },
+            ChatMessage::Tool {
+                tool_call_id: x,
+                content: first,
+            },
+            ChatMessage::Tool {
+                tool_call_id: y,
+                content: second,
+            },
+            ChatMessage::User { content: question, .. },
+            ChatMessage::User { content: report, .. },
+            ChatMessage::User { content: next, .. },
+        ] = &messages[start..]
+        else {
+            panic!("{messages:?}")
+        };
+        assert_eq!(tool_calls.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["x", "y"]);
+        assert_eq!((x.as_str(), first.as_str()), ("x", "已完成"));
+        assert_eq!((y.as_str(), second.as_str()), ("y", "[失败] 实际错误"));
+        assert!(question.ends_with("追问") && report.ends_with("同事回报") && next.ends_with("下一轮"));
+        let stored = f.runtime.store().thread_messages(&t, None, 20).await.unwrap();
+        assert_eq!(&stored[..history.len()], &history);
+    }
+
+    #[test]
+    fn overlapping_batches_keep_both_authors_whole_at_every_cut() {
+        let t = ThreadId::new();
+        let history = [
+            Message::text(t.clone(), human(), "x".repeat(100)),
+            tool(&t, "a", "x", None),
+            tool(&t, "b", "x", None),
+            Message::text(t.clone(), human(), "追问"),
+            tool(&t, "a", "x", Some((true, "甲"))),
+            tool(&t, "b", "x", Some((true, "乙"))),
+            Message::text(t.clone(), human(), "继续"),
+        ];
+        for keep in 1..=15 {
+            assert_eq!(prompt::compaction_range(&history, keep), Some(0..1), "keep={keep}");
+        }
+        let notes = [(history[1].id.as_str(), "更新")];
+        let out = prompt::history_with_notes(&agent("a"), &history, 0, &prompt::Files::default(), &notes);
+        assert!(matches!(&out[2], ChatMessage::Tool { content, .. } if content == "甲"));
+        assert_eq!(out[3], ChatMessage::user("更新"));
+        assert!(matches!(&out[4], ChatMessage::User {content, ..} if content.ends_with("追问")));
+        assert_eq!(out.len(), 6);
+    }
+
+    #[test]
+    fn orphans_duplicates_and_reused_ids_do_not_leak_between_batches() {
+        let t = ThreadId::new();
+        let history = [
+            Message::text(t.clone(), human(), "摘要之后"),
+            tool(&t, "a", "x", Some((true, "旧结果"))),
+            tool(&t, "a", "x", None),
+            Message::text(t.clone(), Author::Agent { agent_id: "a".into() }, "重试"),
+            tool(&t, "a", "x", None),
+            tool(&t, "a", "x", Some((true, "新结果"))),
+            tool(&t, "a", "x", Some((true, "重复"))),
+        ];
+        let out = prompt::history(&agent("a"), &history, 0);
+        assert_eq!(out.len(), 5, "{out:?}");
+        assert!(matches!(&out[2], ChatMessage::Tool {content, ..} if content == "[失败] 工具没有返回结果"));
+        assert!(matches!(&out[4], ChatMessage::Tool {content, ..} if content == "新结果"));
+    }
+}
+
 #[test]
 fn compaction_range_keeps_tool_results_with_their_calls() {
     let thread = ThreadId::new();
