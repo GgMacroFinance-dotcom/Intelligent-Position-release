@@ -3237,10 +3237,7 @@ class _SkyGlassCapsule extends StatelessWidget {
           );
     final shadowShape = circle ? const CircleBorder() : RoundedSuperellipseBorder(borderRadius: radius);
     Widget inner = BackdropFilter.grouped(
-      filter: ui.ImageFilter.compose(
-        outer: const ui.ColorFilter.matrix(liquidSaturateMatrix),
-        inner: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-      ),
+      filter: compactGlassFilter(context, sigma: 28, saturation: const ui.ColorFilter.matrix(liquidSaturateMatrix)),
       child: DecoratedBox(
         decoration: ShapeDecoration(
           gradient: const LinearGradient(

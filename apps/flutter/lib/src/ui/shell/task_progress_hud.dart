@@ -496,9 +496,10 @@ class _ContinuousGlassTrack extends StatelessWidget {
             child: ClipRRect(
               borderRadius: radius,
               child: BackdropFilter(
-                filter: ui.ImageFilter.compose(
-                  outer: const ui.ColorFilter.matrix(_liquidSaturate),
-                  inner: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                filter: compactGlassFilter(
+                  context,
+                  sigma: 20,
+                  saturation: const ui.ColorFilter.matrix(_liquidSaturate),
                 ),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 180),

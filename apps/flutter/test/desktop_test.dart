@@ -1,13 +1,15 @@
 // 桌面的托盘和窗口（F-17）：关窗口藏到托盘、托盘待办数、点通知叫出窗口、托盘菜单、开机启动。
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/desktop/autostart.dart';
 import 'package:ip_app/src/desktop/shell.dart';
 import 'package:ip_app/src/product.dart';
+import 'package:ip_app/src/ui/shell/tokens.dart' show compactGlassFilter;
 
 import 'fake_host.dart';
 import 'harness.dart';
@@ -80,6 +82,38 @@ class FakeAutoStart implements AutoStart {
 }
 
 void main() {
+  test('Windows Partner 区分隐藏、失焦和恢复，ToB 不跟随托盘事件停帧', () {
+    final window = SystemWindow();
+    for (final event in ['hide', 'minimize']) {
+      window.onWindowEvent(event);
+      expect(window.visible.value, !(kPersonal && Platform.isWindows));
+      window.onWindowEvent(event == 'hide' ? 'show' : 'restore');
+      expect(window.visible.value, isTrue);
+      window.onWindowEvent('blur');
+      expect(window.visible.value, isTrue);
+    }
+  });
+
+  testWidgets('常驻玻璃保留原模糊，只有 Windows Partner 收起时省掉增饱和层', (tester) async {
+    const tint = ui.ColorFilter.mode(Colors.white, BlendMode.srcIn);
+    final blur = ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28);
+    final original = ui.ImageFilter.compose(outer: tint, inner: blur);
+    for (final platform in [TargetPlatform.windows, TargetPlatform.macOS, TargetPlatform.linux]) {
+      await tester.pumpWidget(
+        Theme(
+          data: ThemeData(platform: platform),
+          child: const SizedBox(),
+        ),
+      );
+      final context = tester.element(find.byType(SizedBox));
+      expect(
+        compactGlassFilter(context, sigma: 28, saturation: tint),
+        kPersonal && platform == TargetPlatform.windows ? blur : original,
+      );
+      expect(compactGlassFilter(context, sigma: 28, saturation: tint, expanded: true), original);
+    }
+  });
+
   test('托盘提示', () {
     expect(trayTooltip(0), kProductName);
     expect(trayTooltip(3), '$kProductName：3 件待办');

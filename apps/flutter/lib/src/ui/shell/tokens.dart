@@ -3,11 +3,26 @@
 // 规则：不用边框和投影分层，靠底色深浅；一套圆角；动效只用一条曲线。
 
 import 'dart:io' show Platform;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../product.dart' show kPersonal;
 import '../skin/skin.dart';
+
+/// 常驻小控件在 Windows Partner 上保留原半径的毛玻璃，省去叠在模糊上的
+/// 增饱和滤镜。展开的大窗、其他平台和 ToB 沿用原来的复合滤镜。
+ImageFilter compactGlassFilter(
+  BuildContext context, {
+  required double sigma,
+  required ColorFilter saturation,
+  bool expanded = false,
+}) {
+  final blur = ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
+  if (kPersonal && !expanded && Theme.of(context).platform == TargetPlatform.windows) return blur;
+  return ImageFilter.compose(outer: saturation, inner: blur);
+}
 
 /// 一套颜色。浅色和深色各一份，挂在 ThemeData.extensions 上，用 `Shell.of(context)` 取。
 @immutable

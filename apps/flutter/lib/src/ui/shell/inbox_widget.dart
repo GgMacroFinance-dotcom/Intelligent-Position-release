@@ -283,9 +283,11 @@ class _LiquidGlass extends StatelessWidget {
       child: ClipRSuperellipse(
         borderRadius: br,
         child: BackdropFilter(
-          filter: ui.ImageFilter.compose(
-            outer: const ui.ColorFilter.matrix(_liquidSaturate),
-            inner: ui.ImageFilter.blur(sigmaX: 34, sigmaY: 34),
+          filter: compactGlassFilter(
+            context,
+            sigma: 34,
+            saturation: const ui.ColorFilter.matrix(_liquidSaturate),
+            expanded: expanded,
           ),
           child: Container(
             width: width,

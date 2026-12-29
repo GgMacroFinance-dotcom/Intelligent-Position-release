@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart' as wm;
 
 import '../app_state.dart';
 import '../l10n/l10n.dart';
+import '../product.dart' show kPersonal;
 import 'autostart.dart';
 
 bool get isDesktop => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
@@ -234,12 +235,34 @@ class SystemTray with tm.TrayListener implements TrayPort {
 class SystemWindow with wm.WindowListener implements WindowPort {
   void Function()? _onClose;
 
+  // SW_HIDE 不一定改变 Flutter 的生命周期。单独跟踪原生窗口，
+  // 让隐藏到托盘时共享的天体时钟也停下，失焦但仍可见时保留低帧率。
+  final visible = ValueNotifier(true);
+
+  @override
+  void onWindowEvent(String eventName) {
+    if (!kPersonal || !Platform.isWindows) return;
+    switch (eventName) {
+      case 'hide':
+      case 'minimize':
+        visible.value = false;
+      case 'show':
+      case 'restore':
+      case 'maximize':
+        visible.value = true;
+    }
+  }
+
   @override
   Future<void> setup({required void Function() onClose}) async {
     _onClose = onClose;
     await wm.windowManager.ensureInitialized();
     wm.windowManager.addListener(this);
     await wm.windowManager.setPreventClose(true);
+    if (kPersonal && Platform.isWindows) {
+      // --hidden 启动时还没有收到过 hide 事件。
+      visible.value = await wm.windowManager.isVisible();
+    }
   }
 
   @override
