@@ -2,6 +2,7 @@
 //
 #pragma code_page(65001)
 #include "resource.h"
+#include "product.h"
 
 #define APSTUDIO_READONLY_SYMBOLS
 /////////////////////////////////////////////////////////////////////////////
@@ -89,13 +90,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "intelligent-position" "\0"
-            VALUE "FileDescription", "intelligent-position" "\0"
+            VALUE "CompanyName", IP_FILE_NAME "\0"
+            VALUE "FileDescription", IP_NAME "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "ip_app" "\0"
+            VALUE "InternalName", IP_EXECUTABLE "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 intelligent-position contributors. Apache-2.0" "\0"
-            VALUE "OriginalFilename", "ip_app.exe" "\0"
-            VALUE "ProductName", "intelligent-position" "\0"
+            VALUE "OriginalFilename", IP_EXECUTABLE ".exe" "\0"
+            VALUE "ProductName", IP_FILE_NAME "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

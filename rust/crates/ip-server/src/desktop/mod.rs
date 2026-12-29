@@ -34,6 +34,10 @@ use crate::App;
 use crate::app::Host;
 use crate::pack::{BackupFn, Importer};
 
+/// 桌面版（App 和它带的内核）的版本号，和 ToB 的内核（`rust/Cargo.toml`）各走各的（`docs/ip/desktop.md` 4.2）。
+/// 用 `apps/flutter/tool/package/version.sh <新版本>` 改，它把 App 里写的也一起改掉。
+pub const VERSION: &str = "0.0.1";
+
 /// App 选的模型放在这个环境变量里（`docs/ip/desktop.md` 4.1）。
 pub const MODEL_ENV: &str = "OPENIP_MODEL";
 
@@ -240,7 +244,7 @@ pub(crate) async fn start(home: &Home, given: &Given) -> Result<Kernel, StartErr
             ready: 1,
             port: addr.port(),
             token,
-            version: env!("CARGO_PKG_VERSION"),
+            version: VERSION,
             protocol: crate::events::PROTOCOL_VERSION,
             shell_approval,
         },

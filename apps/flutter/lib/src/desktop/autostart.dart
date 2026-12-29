@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../l10n/l10n.dart';
+import '../product.dart';
 
 /// 开机启动时带的参数：窗口不弹出来，只在托盘里。
 const kHiddenArg = '--hidden';
@@ -45,14 +46,14 @@ String installedExecutable(String executable, Map<String, String> environment) {
   return image.isNotEmpty && mount.isNotEmpty && executable.startsWith('$mount/') ? image : executable;
 }
 
-/// XDG 自动启动：`~/.config/autostart/<id>.desktop`，GNOME、KDE、Xfce 等都认。
+/// XDG 自动启动：`~/.config/autostart/<应用标识>.desktop`，GNOME、KDE、Xfce 等都认。
 class LinuxAutoStart implements AutoStart {
   LinuxAutoStart({required this.dir, required this.executable});
 
   final String dir;
   final String executable;
 
-  File get file => File('$dir/dev.intelligent_position.ip_app.desktop');
+  File get file => File('$dir/$kLinuxAppId.desktop');
 
   /// Exec 里的路径按 Desktop Entry 规范加引号、转义。
   static String quote(String path) => '"${path.replaceAllMapped(RegExp(r'["`$\\]'), (m) => '\\${m[0]}')}"';
@@ -60,7 +61,7 @@ class LinuxAutoStart implements AutoStart {
   String get entry =>
       '[Desktop Entry]\n'
       'Type=Application\n'
-      'Name=intelligent-position\n'
+      'Name=$kProductName\n'
       'Comment=开机启动，只在托盘里\n' // l10n: 不翻译（写进 .desktop 文件）
       'Exec=${quote(executable)} $kHiddenArg\n'
       'Terminal=false\n'
@@ -97,7 +98,7 @@ class WindowsAutoStart implements AutoStart {
   final ProcessRunner _run;
 
   static const key = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
-  static const name = 'intelligent-position';
+  static const name = kProductFileName;
 
   String get command => '"$executable" $kHiddenArg';
 

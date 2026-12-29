@@ -106,10 +106,15 @@ fn an_empty_home_starts_and_exits_with_its_parent() {
         let mut kernel = Kernel::spawn(&home, &[]);
         let ready = kernel.first_line();
         assert_eq!((&ready["ready"], &ready["protocol"]), (&json!(1), &json!(1)), "{ready}");
-        assert_eq!(ready["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(ready["version"], ip_server::desktop::VERSION);
         assert!(["every_command", "high_risk"].contains(&ready["shell_approval"].as_str().unwrap()));
         let port = ready["port"].as_u64().unwrap();
-        assert_eq!(get(port, "/healthz").0, 200);
+        let (status, health) = get(port, "/healthz");
+        assert_eq!(status, 200);
+        assert!(
+            health.contains(&format!(r#""version":"{}""#, ip_server::desktop::VERSION)),
+            "{health}"
+        );
         assert_eq!(get(port, "/review").0, 200);
         // 令牌一直要：同一台电脑上别的程序连不上，审核页的数据也看不到。
         assert_eq!(get(port, "/api/proposals").0, 401);

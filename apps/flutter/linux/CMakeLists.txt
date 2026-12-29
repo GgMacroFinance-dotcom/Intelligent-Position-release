@@ -8,6 +8,12 @@ set(BINARY_NAME "ip_app")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
 set(APPLICATION_ID "dev.intelligent_position.ip_app")
+set(IP_NAME "intelligent-position")
+# 桌面版（ToC）换成自己的身份。插件（安全存储）也用 APPLICATION_ID 分开存。
+include("${CMAKE_CURRENT_SOURCE_DIR}/../product/product.cmake")
+if(DEFINED IP_APP_ID)
+  set(APPLICATION_ID "${IP_APP_ID}")
+endif()
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.

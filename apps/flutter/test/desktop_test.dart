@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/desktop/autostart.dart';
 import 'package:ip_app/src/desktop/shell.dart';
+import 'package:ip_app/src/product.dart';
 
 import 'fake_host.dart';
 import 'harness.dart';
@@ -80,8 +81,8 @@ class FakeAutoStart implements AutoStart {
 
 void main() {
   test('托盘提示', () {
-    expect(trayTooltip(0), 'intelligent-position');
-    expect(trayTooltip(3), 'intelligent-position：3 件待办');
+    expect(trayTooltip(0), kProductName);
+    expect(trayTooltip(3), '$kProductName：3 件待办');
   });
 
   testWidgets('关窗口藏到托盘；托盘显示待办数并跟着变；点托盘、点通知叫出窗口', (tester) async {
@@ -93,7 +94,7 @@ void main() {
     final shell = DesktopShell(state: h.state, tray: tray, window: window, autostart: FakeAutoStart());
     await shell.init();
     // 假主机有一张待决定的审批卡。
-    expect(tray.pending.last, (1, 'intelligent-position：1 件待办'));
+    expect(tray.pending.last, (1, '$kProductName：1 件待办'));
 
     window.close();
     expect(window.calls, ['hide']);
@@ -130,7 +131,7 @@ void main() {
     final auto = FakeAutoStart();
     final shell = DesktopShell(state: h.state, tray: tray, window: window, autostart: auto);
     await shell.init();
-    expect([for (final i in tray.menu) i.isSeparator ? '—' : i.label], ['打开 intelligent-position', '开机启动', '—', '退出']);
+    expect([for (final i in tray.menu) i.isSeparator ? '—' : i.label], ['打开 $kProductName', '开机启动', '—', '退出']);
     expect(tray.item('autostart').checked, isFalse);
 
     tray.pick('autostart');
@@ -221,7 +222,7 @@ void main() {
         'add',
         r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
         '/v',
-        'intelligent-position',
+        kProductFileName,
         '/t',
         'REG_SZ',
         '/d',

@@ -1,6 +1,7 @@
 name: app-release
 
-# 签名的 macOS 安装包和 iPhone 的 TestFlight 包（发布前清单 U-3、apps-plan Q-12）。
+# ToB 的 App：签名的 macOS 安装包和 iPhone 的 TestFlight 包（发布前清单 U-3、apps-plan Q-12）。
+# 桌面版（ToC）是另一个产品，用 desktop-release.yml 发。
 # 只在手动触发或打 app-v* 标签时跑：要用仓库的 Actions secrets，macOS 的分钟数也贵。
 # 要的 secrets（维护者 2026-12-01 放好）：
 #   APPLE_TEAM_ID                          10 位 Team ID
@@ -27,8 +28,6 @@ env:
   FLUTTER_VERSION: 3.47.9
   # 项目运营的锁屏推送中转（D-35），和 flutter.yml 的一起改。
   IP_PUSH_RELAY: https://push.openip.tech
-  # App 和内核都只支持 macOS 13 以上，Rust 编内核时看这个，和 desktop-package.yml 的一起改。
-  MACOSX_DEPLOYMENT_TARGET: "13.0"
 
 defaults:
   run:
@@ -46,18 +45,11 @@ jobs:
       contents: write # 打标签时把安装包挂到 Release 上
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      # 先编内核，再放签名用的证书：编译会跑第三方的构建脚本。
-      - name: Build kernel for both architectures
-        working-directory: rust
-        run: cargo build --release --locked -p ip-cli --target aarch64-apple-darwin --target x86_64-apple-darwin
       - name: Import Developer ID certificate
         env:
           P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
@@ -85,14 +77,26 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - name: Build macOS release
         run: flutter build macos --release --no-pub --build-number=${{ github.run_number }} --dart-define=IP_PUSH_RELAY="$IP_PUSH_RELAY"
-      # 放进内核、从里往外签名（hardened runtime，公证要求）、打成 dmg。
-      - name: Sign and create disk image
+      # 先签里面的框架和动态库，再签 App；打开 hardened runtime（公证要求），权限照 Release.entitlements。
+      - name: Sign with Developer ID
         run: |
-          target=../../rust/target
+          app="build/macos/Build/Products/Release/intelligent-position.app"
+          find "$app/Contents/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 |
+            xargs -0 -I{} codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" {}
+          codesign --force --timestamp --options runtime \
+            --entitlements macos/Runner/Release.entitlements --sign "$SIGN_IDENTITY" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+      - name: Create disk image
+        run: |
+          app="build/macos/Build/Products/Release/intelligent-position.app"
+          stage="$(mktemp -d)"
+          ditto "$app" "$stage/intelligent-position.app"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p build/release
           name="Intelligent-Position-${GITHUB_REF_NAME#app-v}-macOS.dmg"
           [[ "$GITHUB_REF" == refs/tags/app-v* ]] || name="Intelligent-Position-${GITHUB_SHA:0:8}-macOS.dmg"
-          tool/package/macos.sh "$target/aarch64-apple-darwin/release/ip" "$target/x86_64-apple-darwin/release/ip" \
-            "$SIGN_IDENTITY" "build/release/$name"
+          hdiutil create -volname "Intelligent Position" -srcfolder "$stage" -format UDZO "build/release/$name"
+          codesign --force --timestamp --sign "$SIGN_IDENTITY" "build/release/$name"
           echo "DMG=build/release/$name" >> "$GITHUB_ENV"
       # 先提交拿到编号，再单独等结果：等不到时也知道编号，dmg 照样作为 artifact 留下，
       # 苹果处理完后可以在任意一台 Mac 上对这个 dmg 跑 stapler staple，不用重新打包、重新提交。
@@ -149,31 +153,15 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/app-v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: tool/package/attach_release.sh build/release
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "草稿，发布说明待补。"
+          gh release upload "$GITHUB_REF_NAME" build/release/* --clobber
       - name: Clean up signing material
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
           rm -f "$RUNNER_TEMP/asc.p8"
-
-  # 签名公证过的包在两种芯片上各装一次、打开、查内核：hardened runtime 只有正式签名时才开。失败不挡已经挂上去的草稿。
-  macos-install:
-    needs: macos-signed
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: Intelligent-Position-macOS-signed-${{ github.run_number }}
-          path: ${{ runner.temp }}/dist
-      - run: tool/package/test_macos.sh "$RUNNER_TEMP"/dist/*.dmg "$(tool/package/version.sh)"
 
   # 老用户从最后一个开着 App Sandbox 的版本（0.8.2）升级到这次签名的包：配对过的主机和窗口位置都要还在
   # （docs/ip/desktop.md 4.4）。钥匙串按签名认 App，只有签名的包测得了。单独一个 job，失败不挡已经挂上去的安装包。

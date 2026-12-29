@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'host.dart';
 import 'l10n/l10n.dart';
+import 'product.dart';
 
 /// 键值存储。测试里换成内存里的。
 abstract class SecretStore {
@@ -30,7 +31,10 @@ class SystemSecretStore implements SecretStore {
     : _storage = FlutterSecureStorage(
         // macOS 用普通的登录钥匙串：数据保护钥匙串要“钥匙串共享”权限和描述文件，没签名的 App 用不了。
         mOptions: Platform.isMacOS
-            ? const MacOsOptions(usesDataProtectionKeychain: false)
+            ? const MacOsOptions(
+                accountName: kKeychainService ?? AppleOptions.defaultAccountName,
+                usesDataProtectionKeychain: false,
+              )
             : MacOsOptions.defaultOptions,
       );
 

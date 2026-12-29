@@ -8,7 +8,7 @@
 //   cd rust && cargo build -p ip-cli && IP_BIN=$PWD/target/debug/ip ../packs/build.sh /tmp/packs
 //   cd ../apps/flutter
 //   OPENIP_KERNEL=$PWD/../../rust/target/debug/ip OPENIP_PACK=/tmp/packs/office.ipctx \
-//     flutter test integration_test/onboarding_real_kernel_test.dart -d linux
+//     tool/personal.sh test integration_test/onboarding_real_kernel_test.dart -d linux
 //
 // 环境变量 OPENIP_SHOTS 指到目录时存每一步的截图（只在 Linux X11 上有用，要装 ImageMagick）。
 

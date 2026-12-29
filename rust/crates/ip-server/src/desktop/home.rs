@@ -40,7 +40,7 @@ impl Home {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
                 return Err(StartError::locked(format!(
-                    "数据目录被占用：{}。另一个 OpenIP 正在用它，先退出那一个",
+                    "数据目录被占用：{}。另一个窗口或程序正在用它，先退出那一个",
                     dir.display()
                 )));
             }
@@ -79,7 +79,7 @@ impl Home {
             Database::new(self.team_database(), tcms_embed::SCHEMA_VERSION),
         ];
         let backups = self.dir.join("backups");
-        tokio::task::spawn_blocking(move || prepare(&databases, &backups, env!("CARGO_PKG_VERSION")))
+        tokio::task::spawn_blocking(move || prepare(&databases, &backups, super::VERSION))
             .await
             .map_err(|e| StartError::db(format!("检查数据库出错：{e}")))?
     }
@@ -185,7 +185,7 @@ fn prepare(databases: &[Database], backups: &Path, release: &str) -> Result<(), 
         let version = db.version_in(&db.path)?;
         if let Some(v) = version.filter(|v| *v > db.known) {
             return Err(StartError::db_newer(format!(
-                "{} 是更新版本的 OpenIP 建的（第 {v} 版，这个程序只认到第 {} 版），请升级程序。数据没有改动",
+                "{} 是更新版本的程序建的（第 {v} 版，这个程序只认到第 {} 版），请升级程序。数据没有改动",
                 db.path.display(),
                 db.known
             )));

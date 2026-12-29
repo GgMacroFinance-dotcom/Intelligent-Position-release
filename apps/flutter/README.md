@@ -1,5 +1,7 @@
 # 各平台 App（Flutter）
 
+这份代码出两个独立的产品：ToB 的 App（连主机用，直接用 `flutter` 编）和桌面版（ToC，自带内核，用 `tool/personal.sh` 编），身份怎么分见 [`desktop.md`](../../docs/ip/desktop.md) 4.5。下面没写明的都是两边共有的。
+
 intelligent-position 的 App，一份 Dart 代码出 Android、iOS、macOS、Windows、Linux 五个平台。连用户自己的主机（`ip serve`），在手机和电脑上处理待办、和数字员工对话。为什么用 Flutter、和网页控制台是什么关系（原来的 Tauri 桌面 App 2026-12-02 删了），见 [`docs/ip/apps-plan.md`](../../docs/ip/apps-plan.md) 第 9 节；推进清单是 backlog F-13 起。
 
 现在能做的（F-13 到 F-17、F-22、F-28）。桌面和手机是同一套天穹外壳：协调员是中间的太阳，员工是绕着它转的行星，左上角是待办，底栏有连接状态、新建 Bot 和“面板”。点行星或“面板”打开三栏浮空窗：左栏是待办、对话、任务、岗位和员工列表，中间是内容，右栏是员工详情和高级设置。设置在底栏左边的头像按钮里。
@@ -18,7 +20,7 @@ intelligent-position 的 App，一份 Dart 代码出 Android、iOS、macOS、Win
 - **管理**（F-18，只给“管理”权限的设备，在设置里）：**设备**页添加设备（6 位配对码、二维码、配对链接）、改名、改权限、吊销；**定时任务**页看下次和上次运行，立即运行一次；**记忆**页按岗位改决策者笔记和岗位记忆摘要，删更正，抹掉、关掉对话的记忆，清空；**路由规则**页试一试、采纳或忽略规则草案、编辑整套规则（条件、交给谁、顺序、语义匹配、兜底）。
 - **系统通知**（F-16）：App 不在前台（手机切到别的 App、桌面窗口没有焦点）时，主机发来的通知弹成系统通知，同一件事的新通知替换旧的，在别处处理过了就撤掉；点通知去那个对话，没有对话的去待办。通知哪些事、带不带预览、静音、按岗位关，在设置的“通知”页改，存在主机上（和控制台“设备与通知”页是同一份设置）。连上主机后才向系统要通知权限。手机锁屏、App 被系统关掉以后要靠下面的锁屏推送。
 - **桌面托盘**（F-17，macOS、Windows、Linux）：关窗口只是藏到托盘，连接不断，照样弹通知；从托盘菜单“退出”才真的退出。托盘提示“N 件待办”，macOS、Linux 图标旁边再显示数字。托盘菜单里勾“开机启动”：Linux、Windows 开机后只在托盘里，不弹窗口；macOS 要 13 以上，在“系统设置 > 通用 > 登录项”里也能关。点托盘图标、点通知、再打开一次 App 都把开着的那个窗口叫出来，不另起一个。Linux 的托盘要桌面支持 AppIndicator（GNOME 要装 AppIndicator 扩展）。
-- **本机模式**（G-4，macOS、Windows、Linux，还不能用）：第一次打开选“在这台电脑上用”，App 拉起随包带的内核 `ip desktop` 当子进程，自己连上，不用配对；内核意外退出时自动重启一次，再退出就显示原因、“重启”和“打开日志”；托盘“退出”等内核停好才退，App 崩了内核也会跟着退。约定见 [`desktop.md`](../../docs/ip/desktop.md) 4.1。发布的安装包还不带内核，所以看不到这个入口（带内核的测试包见下面“打桌面版的包”）。
+- **本机模式**（G-4，只在桌面版里有，还没发布）：第一次打开选“在这台电脑上用”，App 拉起随包带的内核 `ip desktop` 当子进程，自己连上，不用配对；内核意外退出时自动重启一次，再退出就显示原因、“重启”和“打开日志”；托盘“退出”等内核停好才退，App 崩了内核也会跟着退。约定见 [`desktop.md`](../../docs/ip/desktop.md) 4.1。ToB 的 App 没有这个入口。
 - **引导页**（G-5，和本机模式一起）：第一次用本机模式分三步：选模型、填 key，可以“试一下”；导入 I.P. 包，可以跳过；进和协调员的对话。没导入时各页显示“还没有数字员工”和导入入口。导入先预览、再由人确认，写完重启内核。对着真内核走一遍的测试是 `integration_test/onboarding_real_kernel_test.dart`，怎么跑写在文件开头。
 - **扫码配对**（F-19，Android、iOS、macOS）：“连接主机”页点“扫配对二维码”，扫控制台或 App“设备”页上的码，扫到后和手填一样先确认主机再配对。相机画面在本机解码（纯 Dart 的 zxing2），不用谷歌的 ML Kit。第一次扫时系统会要相机权限。
 - **工具页**（G-10，只在本机模式有）：“设置 → 工具”列出导入的 I.P. 包还缺哪些工具，用户自己接 MCP 服务器：网上的服务，或者这台电脑上的程序。先试连，再选给哪些岗位、交出哪些工具，存好后重启内核。岗位和员工页上标“缺工具：…”，点了就到这一页。规则见 [`desktop.md`](../../docs/ip/desktop.md) 7.3
@@ -116,8 +118,10 @@ cd ../apps/flutter && dart run tool/gen_protocol.dart
 | `lib/src/protocol/wire.dart` | 从 Rust 生成的协议类型（F-20），`tool/gen_protocol.dart` 生成，不要手改 |
 | `tool/gen_protocol.dart` | 从 ts-rs 导出的 `rust/web/src/types/*.ts` 生成 `wire.dart`；`--check` 只查是不是最新的 |
 | `tool/check_licenses.dart` | 依赖许可检查 |
-| `lib/src/version.dart` | App 的版本号，和内核同一个，用 `tool/package/version.sh` 改 |
-| `tool/package/` | 打带内核的安装包，和装好以后的检查（G-8） |
+| `lib/src/product.dart` | 这次编的是哪个产品：名字、应用标识、版本号、发布标签 |
+| `product/personal.env` | 桌面版（ToC）的身份，只写在这里；`product.cmake` 把它读给 Linux、Windows 的工程 |
+| `tool/personal.sh` | 编、跑、测桌面版 |
+| `tool/package/` | 打桌面版的安装包，和装好以后的检查（G-8） |
 | `tool/fake_kernel.dart` | 假内核：照 `desktop.md` 4.1 冒充 `ip desktop`，给本机模式的测试用，不进安装包 |
 
 ## 开发
@@ -142,16 +146,16 @@ Android 模拟器里连电脑上的主机用 `http://10.0.2.2:7878`（会让你�
 
 ```sh
 (cd ../../rust && cargo build --locked -p ip-cli)
-OPENIP_KERNEL=$PWD/../../rust/target/debug/ip flutter run -d linux
-OPENIP_KERNEL=$PWD/../../rust/target/debug/ip flutter test integration_test/real_kernel_test.dart -d linux
+OPENIP_KERNEL=$PWD/../../rust/target/debug/ip tool/personal.sh run -d linux
+OPENIP_KERNEL=$PWD/../../rust/target/debug/ip tool/personal.sh test integration_test/real_kernel_test.dart -d linux
 ```
 
 只改界面时用假内核更快，它只有一位员工、回复是固定文字、不调模型：
 
 ```sh
-dart compile exe tool/fake_kernel.dart -o /tmp/openip-kernel
-OPENIP_KERNEL=/tmp/openip-kernel flutter run -d linux
-OPENIP_KERNEL=/tmp/openip-kernel flutter test integration_test/local_mode_test.dart -d linux
+dart compile exe -DIP_VERSION=$(tool/package/version.sh) tool/fake_kernel.dart -o /tmp/openip-kernel
+OPENIP_KERNEL=/tmp/openip-kernel tool/personal.sh run -d linux
+OPENIP_KERNEL=/tmp/openip-kernel tool/personal.sh test integration_test/local_mode_test.dart -d linux
 ```
 
 加 `FAKE_KERNEL=empty` 看没导入 I.P. 包时的样子；别的毛病见 `tool/fake_kernel.dart` 开头。测试加 `OPENIP_SHOTS=<目录>` 会存每一步的截图。
@@ -162,7 +166,7 @@ OPENIP_KERNEL=/tmp/openip-kernel flutter test integration_test/local_mode_test.d
 
 ```bash
 (cd ../../rust && cargo build --locked -p ip-cli)
-OPENIP_KERNEL=$PWD/../../rust/target/debug/ip flutter test integration_test/tools_page_test.dart -d linux
+OPENIP_KERNEL=$PWD/../../rust/target/debug/ip tool/personal.sh test integration_test/tools_page_test.dart -d linux
 ```
 
 ## 界面语言
@@ -203,21 +207,21 @@ dart run tool/gen_protocol.dart --check
 flutter build linux --release
 ```
 
-CI 的 `flutter` 工作流在 PR 改到 `apps/flutter/` 或 `rust/web/src/types/` 时跑上面这些（只用 Linux）。安装包只在手动触发或打 `app-v*` 标签时打：Android（APK，配了发布密钥的 secrets 时用正式密钥签名，没配时是调试签名），和带内核的 Windows、Linux 桌面版（见下一节）；手动触发可选 `build=apk` 单独打 Android 安装包。打标签时这几个包挂到同名 Release，还没有就建草稿；手动触发时填 `release_tag`（比如 `app-v0.8.0`），可以补挂到一个已有的 Release，不会新建。签名公证的 macOS 包和 TestFlight 走 `app-release` 工作流，iOS 能不能编过看 `flutter-ios` 工作流。
+CI 的 `flutter` 工作流在 PR 改到 `apps/flutter/` 或 `rust/web/src/types/` 时跑上面这些（只用 Linux）。安装包只在手动触发或打 `app-v*` 标签时打，都是 ToB 的 App：Linux（tar.gz）、Android（APK，配了发布密钥的 secrets 时用正式密钥签名，没配时是调试签名）、Windows（Inno Setup 安装程序，没有代码签名）；手动触发可选 `build=apk` 单独打 Android 安装包。打标签时这几个包挂到同名 Release，还没有就建草稿；手动触发时填 `release_tag`（比如 `app-v0.8.0`），可以补挂到一个已有的 Release，不会新建。签名公证的 macOS 包和 TestFlight 走 `app-release` 工作流，iOS 能不能编过看 `flutter-ios` 工作流。
 
 ### 打桌面版的包（App 和内核一起，G-8）
 
-规格见 [`desktop.md`](../../docs/ip/desktop.md) 第 10 节。脚本在 `tool/package/`，每个系统要在那个系统上跑，先编好内核（`cargo build --release --locked -p ip-cli`）和 App（`flutter build <系统> --release`）：
+规格见 [`desktop.md`](../../docs/ip/desktop.md) 第 10 节。脚本在 `tool/package/`，每个系统要在那个系统上跑，先编好内核（`cargo build --release --locked -p ip-cli`）和 App（`tool/personal.sh build <系统> --release`）：
 
 | 脚本 | 出什么 |
 | --- | --- |
 | `linux.sh <ip> <构建号> <输出目录>` | AppImage 和 `.deb`，架构随本机（x64、arm64） |
 | `windows.ps1 -Kernel <ip.exe> -Build <构建号> -Out <输出目录>` | Inno Setup 安装程序，没有代码签名 |
 | `macos.sh <arm64 的 ip> <x86_64 的 ip> <签名身份> <输出的 dmg>` | 两种架构合一的 `.dmg`；签名身份给 `-` 是临时签名 |
-| `version.sh [新版本]` | 核对或一起改 App 和内核的版本号 |
+| `version.sh [新版本]` | 核对或一起改桌面版的 App 和内核的版本号 |
 | `attach_release.sh <目录>` | 把包挂到 GitHub Release，只在发布的工作流里用 |
 
-CI 的 `desktop-package` 工作流用它们出测试包，再跑 `test_deb.sh`、`test_windows.ps1`、`test_macos.sh` 装好、打开、查内核、卸载。发布时 `flutter` 工作流调用它，把 Windows、Linux 的包挂到 Release；签名公证的 macOS 包由 `app-release` 用同一个 `macos.sh` 打。
+CI 的 `desktop-package` 工作流用它们出测试包，再跑 `test_deb.sh`、`test_windows.ps1`、`test_macos.sh` 装好、打开、查内核、卸载。装的时候旁边放着已经发布的 ToB 的 App，查两个互不影响。发布时打 `desktop-v*` 标签，`desktop-release` 工作流调用它，把 Windows、Linux 的包挂到 Release，再用同一个 `macos.sh` 打签名公证的 macOS 包。
 
 依赖只用和 Apache-2.0 兼容的许可（BSD、MIT、Apache-2.0），`tool/check_licenses.dart` 按每个包的 LICENSE 正文查，认不出的就失败。现在的直接依赖：`flutter_secure_storage`、`flutter_markdown_plus`、`markdown`、`url_launcher`、`flutter_local_notifications`（都是 BSD-3-Clause），`tray_manager`、`window_manager`（MIT），扫码用的 `camera`、`zxing2`（BSD-3-Clause）和 `camera_macos`（MIT），拖文件用的 `desktop_drop`（Apache-2.0）。按包放行的例外只有 `dbus`（MPL-2.0，`flutter_local_notifications` 在 Linux 上用，原样使用）。Android 原生那边另有两个 Gradle 依赖：`com.google.firebase:firebase-messaging`（Apache-2.0，运行时要手机上闭源的谷歌 Play 服务）和 `androidx.core`（Apache-2.0）；只在测试时用的 `junit`（EPL-1.0）不进 App。
 

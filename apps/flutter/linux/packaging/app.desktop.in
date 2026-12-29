@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Intelligent Position
+Name=@IP_NAME@
 Comment=AI-native organization on your own computer
 Comment[zh_CN]=在自己的电脑上和数字员工一起干活
-Exec=intelligent-position
-Icon=dev.intelligent_position.ip_app
+Exec=@EXECUTABLE@
+Icon=@IP_APP_ID@
 Terminal=false
 Categories=Office;
-StartupWMClass=dev.intelligent_position.ip_app
+StartupWMClass=@IP_APP_ID@

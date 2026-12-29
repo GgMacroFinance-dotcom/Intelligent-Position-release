@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'l10n/l10n.dart';
+import 'product.dart';
 import 'protocol/models.dart';
 
 /// 点了一条通知：去 `threadId` 那个对话，为空时去“待办”。
@@ -97,10 +98,9 @@ class LocalNotifier implements SystemNotifier {
           ),
           linux: LinuxInitializationSettings(defaultActionName: tr('打开')),
           windows: WindowsInitializationSettings(
-            appName: 'intelligent-position',
-            appUserModelId: 'IntelligentPosition.IpApp',
-            // 通知激活回调的标识，固定不变；换了它，旧通知点了就打不开 App。
-            guid: '6b0f3c1e-5a8d-4f2b-9c7e-2d1a4e8b7f30',
+            appName: kProductName,
+            appUserModelId: kWindowsAppId,
+            guid: kWindowsToastGuid,
           ),
         ),
         onDidReceiveNotificationResponse: tapped,

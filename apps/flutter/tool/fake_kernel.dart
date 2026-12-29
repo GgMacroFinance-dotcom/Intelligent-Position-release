@@ -1,8 +1,8 @@
 // 假内核：照 docs/ip/desktop.md 4.1 的约定冒充 `ip desktop`，给“本机”模式的测试用，等真的内核（C3）做好。
 // 只有一位员工，不调模型，回复是固定文字。不进安装包。
 //
-//   dart compile exe tool/fake_kernel.dart -o ip
-//   OPENIP_KERNEL=$PWD/ip flutter run -d linux
+//   dart compile exe -DIP_VERSION=$(tool/package/version.sh) tool/fake_kernel.dart -o ip
+//   OPENIP_KERNEL=$PWD/ip tool/personal.sh run -d linux
 //
 // 环境变量 FAKE_KERNEL 让它出各种毛病：
 //   error        没就绪，写一行 {"error":"model_key_missing",…} 后以非零退出
@@ -22,7 +22,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:ip_app/src/version.dart';
+import 'package:ip_app/src/product.dart';
 
 typedef Json = Map<String, Object?>;
 

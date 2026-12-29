@@ -9,6 +9,7 @@ import 'package:ip_app/src/desktop/kernel.dart';
 import 'package:ip_app/src/desktop/model_setup.dart';
 import 'package:ip_app/src/protocol/client.dart';
 import 'package:ip_app/src/protocol/models.dart';
+import 'package:ip_app/src/product.dart';
 import 'package:ip_app/src/storage.dart';
 
 final _dart = [
@@ -46,7 +47,7 @@ void main() {
   KernelSupervisor kernel(String mode, {Duration? startTimeout, Duration? stopTimeout, ModelKeyStore? keys}) {
     final k = KernelSupervisor(
       executable: _dart,
-      arguments: ['tool/fake_kernel.dart'],
+      arguments: ['-DIP_VERSION=$kAppVersion', 'tool/fake_kernel.dart'],
       home: home.path,
       environment: () async => {...?await keys?.load(), 'FAKE_KERNEL': mode},
       startTimeout: startTimeout ?? const Duration(seconds: 20),
@@ -214,10 +215,19 @@ void main() {
   });
 
   test('数据目录和模型 key', () async {
-    expect(kernelHome(os: 'windows', environment: {'LOCALAPPDATA': r'C:\u\Local'}), r'C:\u\Local\OpenIP');
-    expect(kernelHome(os: 'macos', environment: {'HOME': '/Users/u'}), '/Users/u/Library/Application Support/OpenIP');
-    expect(kernelHome(os: 'linux', environment: {'HOME': '/home/u'}), '/home/u/.local/share/openip');
-    expect(kernelHome(os: 'linux', environment: {'HOME': '/home/u', 'XDG_DATA_HOME': '/d'}), '/d/openip');
+    expect(kernelHome(os: 'windows', environment: {'LOCALAPPDATA': r'C:\u\Local'}), 'C:\\u\\Local\\$kProductFileName');
+    expect(
+      kernelHome(os: 'macos', environment: {'HOME': '/Users/u'}),
+      '/Users/u/Library/Application Support/$kProductFileName',
+    );
+    expect(
+      kernelHome(os: 'linux', environment: {'HOME': '/home/u'}),
+      '/home/u/.local/share/${kProductFileName.toLowerCase()}',
+    );
+    expect(
+      kernelHome(os: 'linux', environment: {'HOME': '/home/u', 'XDG_DATA_HOME': '/d'}),
+      '/d/${kProductFileName.toLowerCase()}',
+    );
     expect(kernelHome(os: 'linux', environment: {}), isNull);
 
     final keys = ModelKeyStore(MemorySecretStore());

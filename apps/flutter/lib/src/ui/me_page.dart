@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../l10n/l10n.dart';
+import '../product.dart';
 import '../push/lock_push.dart';
 import '../protocol/client.dart';
 import '../protocol/models.dart';
@@ -59,7 +60,7 @@ class NotifySection extends StatelessWidget {
           ListTile(
             leading: Icon(Icons.notifications_off_outlined, color: theme.colorScheme.error),
             title: Text(tr('系统没允许这个 App 发通知')),
-            subtitle: Text(tr('在系统设置里给 intelligent-position 打开通知，或者点右边再问一次。')),
+            subtitle: Text(tr('在系统设置里给 {app} 打开通知，或者点右边再问一次。', {'app': kProductName})),
             trailing: TextButton(onPressed: state.askNotificationPermission, child: Text(tr('再问一次'))),
           ),
         ListTile(

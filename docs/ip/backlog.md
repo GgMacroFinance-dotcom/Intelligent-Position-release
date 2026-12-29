@@ -92,6 +92,7 @@
 | ~~E-19~~ | 已做（2026-12-09，敏感，等工程师审，[#210](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/210)）：换引擎、或中间有内置循环做过事时，引擎拿到一份交接摘要（计划、改过的文件、测试结果、最近的工具步骤）和员工之前的回复。见 [m2-spec](m2-spec.md) D-66。只用假引擎测过 |
 | E-20 | 高危操作先问人：内置工具、经 `/mcp` 的调用、Claude Code、Antigravity、用 API key 的 Codex 自己的命令都已做（m2-spec D-67；只用假模型测过，Codex 另用真 CLI 连假模型接口跑过）。剩用订阅的 Codex、“以后都批准”、重启后接着做，见 [#214](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/214) |
 | ~~E-23~~ | 已做（2026-12-09，敏感，等工程师审，[#212](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/212)）：Linux 上外部引擎进程包一层 bubblewrap，macOS 上内置 shell 用 `sandbox-exec`，Claude Code 打开自带的沙箱。见 [m2-spec](m2-spec.md) D-73。外层只在 CI 上用真 bwrap 测过；CI 的 Ubuntu 24.04 上外层里起不来 bwrap，这时退回不包外层（引擎自己的沙箱优先），嵌套能跑通的主机还没实测；没用真引擎在外层里跑过 |
+| E-24 | ToB 的安装脚本默认从仓库的“最新 Release”取包，而最新的是 App 的，默认安装会失败。待做，见 [#277](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/277) |
 
 ## F. 桌面端和手机端 App
 
@@ -132,7 +133,7 @@
 
 F-13、F-22 的桌面适配：按扣除导航后的宽度切换会话单栏和双栏，缩放窗口时保留打开的会话和草稿。Mac 记住主窗口的位置和大小。星图支持触控板双指平移、捏合，以及按滚轮位移缩放。
 
-## G. 桌面版（OpenIP 个人版）
+## G. 桌面版（ToC）
 
 下载即用的桌面软件，规格见 [desktop.md](desktop.md)（2026-12-26 写）。编号 G-1 到 G-10 对应规格第 9 节的 C1–C10。讨论和状态在各条的 issue 里。
 

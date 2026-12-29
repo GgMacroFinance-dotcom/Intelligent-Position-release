@@ -4,11 +4,16 @@
 // future. If not, the values below would default to using the project name when this becomes a
 // 'flutter create' template.
 
+// 下面三个是 ToB 的 App 的身份。桌面版（ToC）由 tool/personal.sh 从 product/personal.env 传进来盖掉（docs/ip/desktop.md 4.5）。
+IP_NAME = intelligent-position
+IP_FILE_NAME = intelligent-position
+IP_APP_ID = dev.intelligentposition.ipApp
+
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = intelligent-position
+PRODUCT_NAME = $(IP_FILE_NAME)
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = dev.intelligentposition.ipApp
+PRODUCT_BUNDLE_IDENTIFIER = $(IP_APP_ID)
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 intelligent-position contributors. Apache-2.0

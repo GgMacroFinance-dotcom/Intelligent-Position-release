@@ -2473,7 +2473,7 @@ dependencies = [
 
 [[package]]
 name = "ip-cli"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2507,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "ip-connectors"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "ip-core"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde-saphyr",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "ip-data"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "ip-core",
@@ -2554,7 +2554,7 @@ dependencies = [
 
 [[package]]
 name = "ip-engines"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "ip-core",
  "ip-models",
@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "ip-mcp"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "http",
  "ip-core",
@@ -2585,7 +2585,7 @@ dependencies = [
 
 [[package]]
 name = "ip-models"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "axum",
  "reqwest",
@@ -2599,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "ip-pack"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "ip-router",
  "serde",
@@ -2613,7 +2613,7 @@ dependencies = [
 
 [[package]]
 name = "ip-relay"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -2629,7 +2629,7 @@ dependencies = [
 
 [[package]]
 name = "ip-router"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "ip-core",
  "regex",
@@ -2642,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "ip-runtime"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "ip-core",
@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "ip-server"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "ip-store"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "deadpool-postgres",
  "ip-core",
@@ -2730,7 +2730,7 @@ dependencies = [
 
 [[package]]
 name = "ip-tools"
-version = "0.9.0"
+version = "0.8.0"
 dependencies = [
  "ip-models",
  "nix 0.30.1",

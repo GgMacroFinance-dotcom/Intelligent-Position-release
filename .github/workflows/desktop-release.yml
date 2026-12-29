@@ -1,0 +1,209 @@
+name: desktop-release
+
+# 发布桌面版（ToC，docs/ip/desktop.md 第 10 节）。它是独立的产品，标签是 desktop-v*，和 ToB 的 App（app-v*，flutter.yml、
+# app-release.yml）、ToB 的内核（v*，runtime-release.yml）各发各的。标签前缀要和 apps/flutter/product/personal.env 的
+# IP_RELEASE_TAG 一样，`product_test.dart` 查。
+# 只建 Release 草稿，公开由维护者点。手动触发只打签名的 macOS 包，留成 Actions 的产物，不挂 Release。
+# 要的 secrets 和 app-release.yml 的 macOS 部分是同一组。
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # 和 flutter.yml 的 FLUTTER_VERSION 一起改。
+  FLUTTER_VERSION: 3.47.9
+  # App 和内核都只支持 macOS 13 以上，Rust 编内核时看这个，和 desktop-package.yml 的一起改。
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+
+defaults:
+  run:
+    shell: bash
+    working-directory: apps/flutter
+
+jobs:
+  # 标签和代码里写的版本号要一样，不然“检查新版本”会一直说有新版。
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          . product/personal.env
+          version="$(tool/package/version.sh)"
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "$IP_RELEASE_TAG$version" ] ||
+            { echo "标签是 $GITHUB_REF_NAME，代码里是 $IP_RELEASE_TAG$version"; exit 1; }
+
+  # Windows、Linux 的包和 I.P. 包：装、开、卸都测过才往下走。
+  packages:
+    if: github.ref_type == 'tag'
+    needs: check
+    uses: ./.github/workflows/desktop-package.yml
+    with:
+      skip_macos: true
+
+  attach-packages:
+    needs: packages
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: ${{ runner.temp }}/dist
+          merge-multiple: true
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ls -l "$RUNNER_TEMP/dist" && tool/package/attach_release.sh "$RUNNER_TEMP/dist"
+
+  macos-signed:
+    needs: check
+    runs-on: macos-latest
+    # 公证排队的时间不定：新账号第一次提交苹果常要做深度检查，2026-12-01 第一次试跑等满 30 分钟还没处理完。
+    timeout-minutes: 150
+    permissions:
+      contents: write # 打标签时把安装包挂到 Release 上
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      # 先编内核，再放签名用的证书：编译会跑第三方的构建脚本。
+      - name: Build kernel for both architectures
+        working-directory: rust
+        run: cargo build --release --locked -p ip-cli --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: Import Developer ID certificate
+        env:
+          P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          printf '%s' "$P12_B64" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/devid.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/devid.p12"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')"
+          test -n "$identity" || { echo "钥匙串里没有 Developer ID Application 证书"; exit 1; }
+          echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Write App Store Connect API key
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: |
+          printf '%s\n' "$ASC_API_KEY_P8" > "$RUNNER_TEMP/asc.p8"
+          chmod 600 "$RUNNER_TEMP/asc.p8"
+      - run: flutter pub get --enforce-lockfile
+      - name: Build macOS release
+        run: tool/personal.sh build macos --release --no-pub --build-number=${{ github.run_number }}
+      # 放进内核、从里往外签名（hardened runtime，公证要求）、打成 dmg。
+      - name: Sign and create disk image
+        run: |
+          target=../../rust/target
+          . product/personal.env
+          name="$IP_FILE_NAME-$IP_VERSION-${{ github.run_number }}-macOS.dmg"
+          tool/package/macos.sh "$target/aarch64-apple-darwin/release/ip" "$target/x86_64-apple-darwin/release/ip" \
+            "$SIGN_IDENTITY" "build/release/$name"
+          echo "DMG=build/release/$name" >> "$GITHUB_ENV"
+      # 先提交拿到编号，再单独等结果：等不到时也知道编号，dmg 照样作为 artifact 留下，
+      # 苹果处理完后可以在任意一台 Mac 上对这个 dmg 跑 stapler staple，不用重新打包、重新提交。
+      - name: Notarize
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          auth=(--key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_API_KEY_ID" --issuer "$ASC_ISSUER_ID")
+          field() { python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1], ""))' "$1"; }
+          id="$(xcrun notarytool submit "$DMG" "${auth[@]}" --no-wait --output-format json | field id)"
+          test -n "$id" || { echo "提交公证没拿到编号"; exit 1; }
+          echo "NOTARY_ID=$id" >> "$GITHUB_ENV"
+          echo "公证提交编号：$id"
+          # wait 超时或网络断了会返回非零，结果以 info 查到的状态为准。
+          xcrun notarytool wait "$id" "${auth[@]}" --timeout 110m || true
+          status="$(xcrun notarytool info "$id" "${auth[@]}" --output-format json | field status)"
+          echo "公证状态：$status"
+          case "$status" in
+            Accepted) ;;
+            "In Progress")
+              echo "::error::苹果 110 分钟内没处理完公证（编号 $id）。dmg 已作为 artifact 上传；处理完后在 Mac 上 xcrun stapler staple 这个 dmg，或者重跑本工作流。"
+              exit 1 ;;
+            *)
+              xcrun notarytool log "$id" "${auth[@]}" || true
+              exit 1 ;;
+          esac
+      - name: Staple and verify
+        run: |
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+      # 公证没过或没等到也上传：artifact 名字里写明，免得当成能发的包；也不以 desktop- 开头，attach-packages 不会拿到它。
+      - name: Checksums
+        if: always() && env.DMG != ''
+        run: |
+          (cd build/release && shasum -a 256 *.dmg > SHA256SUMS-macOS)
+          cat build/release/SHA256SUMS-macOS
+          if [ "${{ job.status }}" = success ]; then
+            echo "ARTIFACT_NAME=macos-signed-${{ github.run_number }}" >> "$GITHUB_ENV"
+          else
+            echo "ARTIFACT_NAME=macos-NOT-NOTARIZED-${{ github.run_number }}" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && env.ARTIFACT_NAME != ''
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: apps/flutter/build/release/
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+      # 打标签时挂到同名 Release 上；Release 还没有就建一个草稿，发布说明由维护者定稿后再公开。
+      - name: Attach to release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tool/package/attach_release.sh build/release
+      - name: Clean up signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP/asc.p8"
+
+  # 签名公证过的包在两种芯片上各装一次、打开、查内核：hardened runtime 只有正式签名时才开。失败不挡已经挂上去的草稿。
+  macos-install:
+    needs: macos-signed
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-signed-${{ github.run_number }}
+          path: ${{ runner.temp }}/dist
+      - name: Install and open next to the ToB app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download app-v0.8.2 --repo "$GITHUB_REPOSITORY" --pattern "*-macOS.dmg" --dir "$RUNNER_TEMP/tob"
+          tool/package/test_macos.sh "$RUNNER_TEMP"/dist/*.dmg "$(tool/package/version.sh)" "$RUNNER_TEMP"/tob/*.dmg

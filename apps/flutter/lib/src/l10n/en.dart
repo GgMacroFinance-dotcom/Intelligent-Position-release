@@ -560,8 +560,8 @@ const Map<String, String> en = {
   '主机没有通知设置（版本太旧），请升级主机。': 'The host has no notification settings (too old). Please update the host.',
   '连上主机后才能改。': 'Connect to a host to change this.',
   '系统没允许这个 App 发通知': 'The system has not allowed this app to send notifications',
-  '在系统设置里给 intelligent-position 打开通知，或者点右边再问一次。':
-      'Turn on notifications for intelligent-position in system settings, or click the button to ask again.',
+  '在系统设置里给 {app} 打开通知，或者点右边再问一次。':
+      'Turn on notifications for {app} in system settings, or click the button to ask again.',
   '再问一次': 'Ask again',
   '通知哪些事': 'Notify me about',
   '通知里显示内容预览': 'Show content previews in notifications',
@@ -961,10 +961,10 @@ const Map<String, String> en = {
   // ── 桌面托盘、开机启动 ──
   '要 macOS 13 以上': 'Requires macOS 13 or later',
   '这个版本不支持': 'Not supported in this version',
-  'intelligent-position：{count} 件待办': 'intelligent-position: {count} to-dos',
+  '{app}：{count} 件待办': '{app}: {count} to-dos',
   '这个平台不支持': 'Not supported on this platform',
   '读不到设置': 'Cannot read the setting',
-  '打开 intelligent-position': 'Open intelligent-position',
+  '打开 {app}': 'Open {app}',
   '开机启动': 'Launch at login',
   '开机启动（{_autostartUnavailable}）': 'Launch at login ({_autostartUnavailable})',
   '退出': 'Quit',
@@ -1046,8 +1046,8 @@ const Map<String, String> en = {
   '推送中转拒绝登记（{statusCode}）': 'The push relay refused registration ({statusCode})',
   '推送中转回的地址不对': 'The push relay returned an invalid address',
   '连不上推送中转：{e}': 'Cannot reach the push relay: {e}',
-  '没有相机权限。到系统设置里给 intelligent-position 打开相机，再回来扫。':
-      'No camera permission. Allow camera access for intelligent-position in system settings, then come back to scan.',
+  '没有相机权限。到系统设置里给 {app} 打开相机，再回来扫。':
+      'No camera permission. Allow camera access for {app} in system settings, then come back to scan.',
   '打不开相机：{e}': 'Cannot open the camera: {e}',
   '这台设备上找不到相机。': 'No camera found on this device.',
 

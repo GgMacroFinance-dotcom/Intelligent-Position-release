@@ -5,8 +5,8 @@
 // 模型服务是这个测试里起的假 HTTP 服务，不调真模型。没导入时的空状态用假内核的 empty 模式另走一遍。
 // 内核现在是假的（tool/fake_kernel.dart），等真的 `ip desktop`（C3）做好换成真的再跑：
 //
-//   dart compile exe tool/fake_kernel.dart -o /tmp/openip-kernel
-//   OPENIP_KERNEL=/tmp/openip-kernel flutter test integration_test/local_mode_test.dart -d linux
+//   dart compile exe -DIP_VERSION=$(tool/package/version.sh) tool/fake_kernel.dart -o /tmp/openip-kernel
+//   OPENIP_KERNEL=/tmp/openip-kernel tool/personal.sh test integration_test/local_mode_test.dart -d linux
 
 import 'dart:convert';
 import 'dart:io';

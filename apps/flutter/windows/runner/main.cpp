@@ -3,14 +3,15 @@
 #include <windows.h>
 
 #include "flutter_window.h"
+#include "product.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // 只开一个（F-17）：已经开着时把那个窗口叫出来（藏在托盘里的也算），自己退出。
-  HANDLE single = ::CreateMutexW(nullptr, TRUE, L"Local\\IntelligentPosition.IpApp");
+  HANDLE single = ::CreateMutexW(nullptr, TRUE, IP_SINGLE_INSTANCE_MUTEX);
   if (single != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
-    HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"intelligent-position");
+    HWND existing = ::FindWindowW(IP_WINDOW_CLASS, IP_WINDOW_TITLE);
     if (existing != nullptr) {
       ::ShowWindow(existing, ::IsIconic(existing) ? SW_RESTORE : SW_SHOW);
       ::SetForegroundWindow(existing);
@@ -39,7 +40,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"intelligent-position", origin, size)) {
+  if (!window.Create(IP_WINDOW_TITLE, origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

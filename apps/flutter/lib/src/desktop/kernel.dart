@@ -9,7 +9,7 @@ import 'package:flutter/foundation.dart';
 
 import '../l10n/l10n.dart';
 import '../protocol/client.dart' show kProtocol;
-import '../version.dart';
+import '../product.dart';
 
 enum KernelState { stopped, starting, running, stopping, failed }
 
@@ -76,12 +76,12 @@ String? kernelHome({Map<String, String>? environment, String? os}) {
   switch (os ?? Platform.operatingSystem) {
     case 'windows':
       final local = get('LOCALAPPDATA');
-      return local == null ? null : '$local\\OpenIP';
+      return local == null ? null : '$local\\$kProductFileName';
     case 'macos':
-      return home == null ? null : '$home/Library/Application Support/OpenIP';
+      return home == null ? null : '$home/Library/Application Support/$kProductFileName';
     default:
       final data = get('XDG_DATA_HOME') ?? (home == null ? null : '$home/.local/share');
-      return data == null ? null : '$data/openip';
+      return data == null ? null : '$data/${kProductFileName.toLowerCase()}';
   }
 }
 
