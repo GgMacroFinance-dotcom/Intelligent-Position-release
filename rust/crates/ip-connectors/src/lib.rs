@@ -20,6 +20,8 @@ pub mod fake;
 pub mod slack;
 mod ws_proxy;
 
+pub use ws_proxy::WsConnector;
+
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// 外部会话 key，格式由渠道决定，ip 只当作不透明字符串。Slack 用 `<team>/<channel>/<thread_ts>`。

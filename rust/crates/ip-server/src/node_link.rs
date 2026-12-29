@@ -12,8 +12,7 @@
 //! - 这台的通知（通知规则挑出来的、定时任务重试后仍失败的）转给总控，由总控按各设备的设置推（第 3 步）；
 //!   连着总控的节点自己不发 Web Push（[`crate::App::start_notifications`]）。
 //! - 一直在读，tungstenite 才会回总控的 ping；总控太久没动静（含 ping）就当断了，重连。
-//! - 不走 `HTTPS_PROXY`：`ip-connectors` 里给 Slack 用的代理连接是模块私有的，这一版先直连（`join` 和 `ip check`
-//!   用 reqwest，照常读代理环境变量）。
+//! - wss 复用 Slack 的 HTTP CONNECT 隧道，每次重连重新建立隧道。明文 ws 只允许本机和 Tailscale，仍直连。
 //!
 //! 令牌不进日志：报错里只写总控地址、HTTP 状态码和关闭码。
 
@@ -21,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use ip_connectors::WsConnector;
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::Instant;
@@ -99,7 +99,14 @@ pub fn spawn(app: App, link: Arc<NodeLink>) {
 }
 
 pub(crate) fn spawn_with(app: App, link: Arc<NodeLink>, delays: Delays) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(run(app, link, delays))
+    // 明文节点令牌只能在原先信任的本机或 Tailscale 链路上传送，不能交给环境代理。
+    let proxy = link
+        .config
+        .hub_url
+        .trim()
+        .starts_with("https://")
+        .then(WsConnector::from_env);
+    tokio::spawn(run(app, link, delays, proxy))
 }
 
 /// 一次连接是怎么结束的。
@@ -115,7 +122,12 @@ enum Outcome {
     Dropped { welcomed: bool, reason: String },
 }
 
-async fn run(app: App, link: Arc<NodeLink>, delays: Delays) {
+struct Endpoint {
+    url: String,
+    proxy: Option<WsConnector>,
+}
+
+async fn run(app: App, link: Arc<NodeLink>, delays: Delays, proxy: Option<WsConnector>) {
     let url = match crate::node_wire::node_ws_url(&link.config.hub_url) {
         Ok(url) => url,
         Err(e) => {
@@ -123,6 +135,7 @@ async fn run(app: App, link: Arc<NodeLink>, delays: Delays) {
             return;
         }
     };
+    let endpoint = Endpoint { url, proxy };
     let hostname = hostname().await;
     // 先取一次样垫底，连上后第一次报的就有 CPU 的比例。
     let mut sampler = Sampler::new(app.disk_path());
@@ -136,7 +149,7 @@ async fn run(app: App, link: Arc<NodeLink>, delays: Delays) {
         let wait = match session(
             &app,
             &link,
-            &url,
+            &endpoint,
             hostname.as_deref(),
             &delays,
             &mut closing,
@@ -203,7 +216,7 @@ fn minutes(d: Duration) -> String {
 async fn session(
     app: &App,
     link: &NodeLink,
-    url: &str,
+    endpoint: &Endpoint,
     hostname: Option<&str>,
     delays: &Delays,
     closing: &mut watch::Receiver<bool>,
@@ -213,24 +226,42 @@ async fn session(
         welcomed: false,
         reason,
     };
+    let url = endpoint.url.as_str();
     let mut request = match url.into_client_request() {
         Ok(r) => r,
         Err(e) => return dropped(format!("总控地址不对：{e}")),
     };
-    let Ok(auth) = HeaderValue::from_str(&format!("Bearer {}", link.token)) else {
+    let Ok(mut auth) = HeaderValue::from_str(&format!("Bearer {}", link.token)) else {
         // 不把令牌写进报错。
         return Outcome::Refused;
     };
+    auth.set_sensitive(true);
     request.headers_mut().insert(header::AUTHORIZATION, auth);
-    let connect = tokio_tungstenite::connect_async(request);
+    // 每次重连都新建隧道。CONNECT 只拿到目标地址，节点令牌仅用于隧道内的升级请求。
+    // 代理拒绝或断开按网络故障重试，不能误当成总控拒绝了节点令牌。
+    let connect = async {
+        let tunnel = match &endpoint.proxy {
+            Some(proxy) => proxy.tunnel_for(request.uri()).await.map_err(dropped)?,
+            None => None,
+        };
+        let handshake = match tunnel {
+            Some((stream, via)) => {
+                tracing::debug!(proxy = %via, "已建立到总控的代理隧道");
+                tokio_tungstenite::client_async_tls_with_config(request, stream, None, None).await
+            }
+            None => tokio_tungstenite::connect_async(request).await,
+        };
+        match handshake {
+            Ok((ws, _)) => Ok(ws),
+            Err(tungstenite::Error::Http(resp)) if resp.status().as_u16() == 401 => Err(Outcome::Refused),
+            Err(tungstenite::Error::Http(resp)) => Err(dropped(format!("总控回 HTTP {}（{url}）", resp.status()))),
+            Err(e) => Err(dropped(format!("连不上 {url}：{e}"))),
+        }
+    };
     let mut ws = tokio::select! {
         r = tokio::time::timeout(delays.handshake, connect) => match r {
-            Ok(Ok((ws, _))) => ws,
-            Ok(Err(tungstenite::Error::Http(resp))) if resp.status().as_u16() == 401 => return Outcome::Refused,
-            Ok(Err(tungstenite::Error::Http(resp))) => {
-                return dropped(format!("总控回 HTTP {}（{url}）", resp.status()));
-            }
-            Ok(Err(e)) => return dropped(format!("连不上 {url}：{e}")),
+            Ok(Ok(ws)) => ws,
+            Ok(Err(outcome)) => return outcome,
             Err(_) => return dropped(format!("连 {url} 超过 {} 秒没连上", delays.handshake.as_secs())),
         },
         () = until_closing(closing) => return Outcome::Closing,
