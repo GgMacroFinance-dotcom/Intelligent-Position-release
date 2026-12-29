@@ -106,6 +106,8 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 子进程的环境是本进程的环境加 `secrets.env`，两边都有的以本进程为准（临时 `export` 的值能盖过文件）。
 
+看护进程启动时先解析 `secrets.env`。如果文件格式有误，先报错退出，不启动数据库。只缺模型 key 时照常启动 PostgreSQL 和 TCMS。在等待 key 期间，每轮用同一次读取的结果做检查和启动。此时如果文件暂时写坏，已运行的两个服务保持在线，修正后看护进程会继续尝试启动 I.P.。
+
 **崩溃**：任何一个进程意外退出，看护进程按 ip → tcms → PostgreSQL 的顺序停掉其余的，以非零退出码退出，由服务管理器过 5 秒重启整套。**停止**：收到 SIGTERM、SIGINT 时按同样顺序正常停下（ip 最多等 60 秒做完正在进行的一轮，PostgreSQL 用 fast shutdown），退出码 0。
 
 服务文件：
@@ -152,7 +154,20 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 - 单元测试：示例配置生成的 `ip.yaml` 通过和 `ip serve` 一样的校验、路径和团队上下文都对；示例改了格式时报错；MCP 服务器名不超长、不重名；systemd、launchd 服务文件的转义；`secrets.env` 的解析；只有用到的端点要 key。
 - 开发容器里（Ubuntu 24.04 x86_64，PostgreSQL 16.15，非 root 用户），用本机打的安装包跑 `install.sh`（`IP_DOWNLOAD_BASE=file://...`、`IP_PG_BIN`、`IP_NO_SERVICE=1`）：初始化成功；`ip local run` 在没填 key 时起了 PostgreSQL 和 tcms、等 key；填上（假的）key 后十几秒内 ip serve 起来，`/healthz` 正常；`ip check` 里 13 个 MCP 服务器都连上，12 个岗位都从本机 tcms 取到了上下文包；SIGTERM 后三个进程按顺序停掉、没有残留；手动杀掉 tcms 后看护进程停掉其余进程、以非零退出码退出；再运行一次 `install.sh` 走升级分支。
-- 没测：真的 systemd、launchd 服务（容器里没有）；真 Mac；从 GitHub 下载安装包和 PostgreSQL（还没发过版，开发容器的网络也连不上 theseus-rs）；真实模型对话（用的是假 key）。
+- 2026-12-29，Windows 本机 WSL2 Ubuntu 26.04 x86_64 的 systemd 用户服务实测通过，详见下文。
+- 还没测的有真 Mac 登录后的 launchd、首次发布后从 GitHub 下载内核包、真实模型对话。WSL2 的服务测试未覆盖整机重启或未登录时自动启动。
+
+### 8.1 systemd 用户服务复验（#206）
+
+使用非 root 用户，systemd 259，基线 `6a1c842` 加本次修复。用锁定依赖构建 ip 0.8.0 和 TCMS 0.1.0（`a9ca755`），使用开发构建和独立临时目录。测试前确认没有同名用户服务和占用中的目标端口。
+
+1. 用 `package.sh` 打包，在 `install.sh` 中用 `IP_DOWNLOAD_BASE=file://...` 取本机包，指定 `IP_PG_VERSION=19.0.0`，由脚本从 theseus-rs 下载并校验 PostgreSQL。用 `IP_NO_SERVICE=1` 分开验证初始化和装服务。数据库角色、团队上下文仓库和 12 个岗位令牌初始化成功，数据目录权限为 0700，密钥文件为 0600。
+2. 执行 `ip local service install`，确认用户服务为 enabled 和 active。未设置模型 key 时，PostgreSQL 和 TCMS 只监听回环地址，控制台未启动，等待超过一个轮询周期后看护进程没有重启。
+3. 在等待期间追加格式错误的行，`ip local status` 报配置问题，两个服务保持运行。修复文件并写入占位 key 后，看护进程 PID 不变，7341 和 7878 的 `/healthz` 都返回 200。没有请求模型。
+4. 用 `ip local service restart` 重启，健康检查恢复。再单独终止该实例的 TCMS 子进程，systemd 自动重启整套服务一次，健康检查再次通过。
+5. 执行 `ip local service uninstall`，用户服务消失，三个端口全部释放，配置保留，`pg_controldata` 显示 `shut down`。
+
+另用两个独立的新数据库目录检查启动时格式错误。原版报错后进程已退出，但遗留 `postmaster.pid`，`pg_controldata` 显示 `in production`。修复后在启动 PostgreSQL 前报错，未留下 PID 文件，数据库保持 `shut down`。
 
 ## 9. 以后
 
