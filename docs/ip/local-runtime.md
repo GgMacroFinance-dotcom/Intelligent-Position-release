@@ -61,15 +61,17 @@
 curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
 ```
 
-要先有 `git`（macOS 上 `xcode-select --install`）。安装脚本做的事：
+要先有 `git`（macOS 上 `xcode-select --install`）。默认选版还需要 `python3`，只用标准库。首次发布内核包之前，请先按 [Rust README](../../rust/README.md) 从源码运行。
 
-1. 按系统和 CPU 下载 `ip-runtime-<平台>.tar.gz`，用同名 `.sha256` 校验，解到 `~/.ip/app`。
+1. 分页读取 GitHub 发布列表，只看 `v主版本.次版本.补丁号` 正式版，跳过 App、桌面版、草稿和预发布。选当前系统和 CPU 同时有 `ip-runtime-<平台>.tar.gz` 和同名 `.sha256` 的最高版本，下载并校验后解到 `~/.ip/app`。
 2. 机器上有 PostgreSQL 14 以上（`pg_config` 找得到）就用它；没有就从 [theseus-rs/postgresql-binaries](https://github.com/theseus-rs/postgresql-binaries)（PostgreSQL 许可）下载一份，同样校验 `.sha256`，解到 `~/.ip/pgsql`。
 3. `ip local init`（见下一节）。
 4. `ip local service install`，装成登录后自动起的后台服务。
 5. 提示把模型的 key 填进 `~/.ip/secrets.env`。填好后几秒内自动起来，不用重启。
 
-再运行一次就是升级：换掉 `app/`，数据和配置不动，重启后台服务。可用的环境变量见脚本开头（指定版本、用已有的 PostgreSQL、换下载地址、不装服务）。
+没有匹配的正式包、发布列表查询失败或校验失败时，脚本会在替换程序前停止。若 GitHub API 限流，可稍后重试，或用 `IP_VERSION` 指定已发布的内核标签。`IP_DOWNLOAD_BASE` 可指向含有包和校验文件的镜像目录，优先于 `IP_VERSION`。这两种方式都跳过内核选版，不需要 Python。
+
+再运行一次就是升级，换掉 `app/`，数据和配置不动，重启后台服务。其他环境变量见脚本开头。
 
 ### 4.2 `ip local init` 做什么
 
@@ -142,7 +144,7 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 `rust/deploy/local/package.sh <平台> <ip> <tcms> <输出目录>` 打出 `ip-runtime-<平台>.tar.gz` 和 `.sha256`，包里是 `bin/ip`、`bin/tcms`、`share/ip.example.yaml`、`share/examples/macro-data/`、`share/macro-mcp/`（没有运行时依赖，要 Node.js 18.17 以上才能用宏观取数）、`LICENSE`、`NOTICE-tcms`（TCMS 是 MIT）、`install.sh`。
 
-`runtime-release` 工作流：打 `v*` 标签（或手动触发）时在四个平台上编译 `ip` 和 `tcms`（TCMS 从它的公开仓库取，默认 `main`），打包，然后在同一台机器上用包里的 `install.sh` 真装一遍（用机器上的 PostgreSQL、假的模型 key）、起三个进程、看两个健康检查和 `ip check` 里团队上下文一项、再停掉。Intel Mac 是交叉编译的，跑不了这一步。打标签时把包挂到 GitHub Release，安装脚本从 `releases/latest/download/` 取。
+`runtime-release` 工作流：打 `v*` 标签（或手动触发）时在四个平台上编译 `ip` 和 `tcms`（TCMS 从它的公开仓库取，默认 `main`），打包，然后在同一台机器上用包里的 `install.sh` 真装一遍（用机器上的 PostgreSQL、假的模型 key）、起三个进程、看两个健康检查和 `ip check` 里团队上下文一项、再停掉。Intel Mac 是交叉编译的，跑不了这一步。打标签时把包挂到 GitHub Release，安装脚本从所选内核版本的 `releases/download/<tag>/` 取包。
 
 这改了发布前清单 R-13（“先只发源码，预编译二进制和镜像以后再加”）：本机运行环境要下载即用，必须发预编译程序。
 

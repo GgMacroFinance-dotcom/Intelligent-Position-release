@@ -95,6 +95,8 @@ To add a new position, follow the [Role Playbook](docs/ip/role-playbook.md) *(Ch
 
 Run PostgreSQL, Team Context (`tcms`), and `ip serve` on your own machine (Linux / macOS, or WSL2 on Windows), bound strictly to `127.0.0.1` ([guide](docs/ip/local-runtime.md)):
 
+The installer needs Python 3 for automatic version selection and a published runtime package for your platform. Until the first runtime release, use Option B below.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
 # Add your model API key to ~/.ip/secrets.env — the local service starts automatically

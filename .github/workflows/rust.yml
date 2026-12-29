@@ -43,6 +43,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - name: Test local runtime installer
+        run: python3 -I deploy/local/test_install.py -v
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -87,6 +89,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - name: Test local runtime installer
+        run: python3 -I deploy/local/test_install.py -v
       - name: Test tool sandbox
         env:
           IP_REQUIRE_SEATBELT: "1"

@@ -101,6 +101,8 @@ docker compose up -d --build
 
 装了内核（`ip`）和团队上下文系统（`tcms`）的电脑就是一个运行环境：PostgreSQL、tcms、ip 都在本机，只监听 `127.0.0.1`，装成登录后自动起的后台服务，不要 Docker、不要 root。Linux 和 macOS（macOS 没在真机上跑过），Windows 用 WSL2。
 
+自动选版需要 Python 3 和对应平台的内核发布包。首个内核包发布前，请按下方说明从源码运行。
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
 # 把模型的 key 填进 ~/.ip/secrets.env，几秒后自动起来
