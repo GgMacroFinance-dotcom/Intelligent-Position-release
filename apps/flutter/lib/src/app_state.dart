@@ -361,6 +361,10 @@ class AppState extends ChangeNotifier {
 
   /// 连上后第一次拉到节点列表时，回到上次看的节点（#229）。
   bool _restoreNodePending = false;
+  // 同一条连接会轮流服务多个节点。切换后，旧节点迟到的回复不能写回新界面。
+  int _nodeEpoch = 0;
+  (String?, String?)? _queuedAlert;
+  String? pendingOverview;
 
   /// 上次看的节点不在了、退回总控时给人看的一句话；点一下节点胶囊就清掉。
   String? nodeNotice;
@@ -404,14 +408,15 @@ class AppState extends ChangeNotifier {
     _restoreNodePending = false;
     final key = _nodePrefKey;
     final p = prefs;
-    if (key == null || p == null || nodes.length <= 1) return;
+    if (key == null || p == null || nodes.isEmpty) return;
+    final epoch = _nodeEpoch;
     String? saved;
     try {
       saved = await p.read(key);
     } catch (_) {
       return;
     }
-    if (saved == null || saved == kLocalNode || _client != c) return;
+    if (saved == null || saved == kLocalNode || _client != c || epoch != _nodeEpoch) return;
     if (nodes.any((n) => n.id == saved)) {
       node = saved;
       c.node = saved;
@@ -431,11 +436,28 @@ class AppState extends ChangeNotifier {
   }
 
   /// 换到另一个节点：请求从此带上它，事件只收它的，这个节点上的东西整个重新拉。
-  Future<void> switchNode(String? id) async {
+  Future<void> switchNode(String? id) {
+    _queuedAlert = null;
+    return _switchNode(id);
+  }
+
+  Future<void> _switchNode(String? id, {String? notice}) async {
     final target = id == kLocalNode ? null : id;
-    nodeNotice = null;
+    nodeNotice = notice;
     if (target == node) return;
     final c = _client;
+    _nodeEpoch++;
+    _progressTimer?.cancel();
+    _progressTicker?.cancel();
+    _spendTimer?.cancel();
+    _reportsTimer?.cancel();
+    _schedulesTimer?.cancel();
+    _threadsTimer?.cancel();
+    _beforeThread = null;
+    _attachmentBytes.clear();
+    deletedAttachments.clear();
+    pendingOpen = null;
+    pendingOverview = null;
     node = target;
     c?.node = target;
     unawaited(_saveNode(target));
@@ -452,6 +474,12 @@ class AppState extends ChangeNotifier {
         final i = nodes.indexWhere((x) => x.id == n.id);
         if (removed) {
           if (i >= 0) nodes = [...nodes]..removeAt(i);
+          _nodeDrafts.remove(n.id);
+          if (node == n.id) {
+            _queuedAlert = null;
+            unawaited(_switchNode(null, notice: tr('节点 {name} 已移除，回到总控', {'name': n.name})));
+            return;
+          }
         } else if (i >= 0) {
           // node_changed 不带状态，留着上一次的。
           nodes = [...nodes]..[i] = _withStatus(n, n.status ?? nodes[i].status);
@@ -1218,10 +1246,11 @@ class AppState extends ChangeNotifier {
   Future<void> setAgentPaused(String agentId, {required bool paused, bool cascade = false}) async {
     final c = _client;
     if (c == null) throw RequestError(tr('未连接'));
+    final epoch = _nodeEpoch;
     final states = paused
         ? await c.pauseAgent(agentId, cascade: cascade ? true : null)
         : await c.resumeAgent(agentId, cascade: cascade ? true : null);
-    if (_client != c) return;
+    if (_client != c || _nodeEpoch != epoch) return;
     _applyHostPauses([for (final s in states) (s.agentId, s.pausedBy)]);
   }
 
@@ -1881,6 +1910,7 @@ class AppState extends ChangeNotifier {
     _token = token;
     nodes = [];
     node = null;
+    nodeNotice = null;
     _restoreNodePending = true;
     _subs
       ..add(client.statusChanges.listen(_onStatus))
@@ -1894,6 +1924,14 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _disconnect() async {
+    if (_client != null) {
+      _queuedAlert = null;
+      _nodeDrafts.clear();
+      pendingOpen = null;
+      pendingOverview = null;
+      nodeNotice = null;
+      _nodeEpoch++;
+    }
     // 取消订阅不用等：不再有事件进来就行。
     for (final s in _subs) {
       unawaited(s.cancel());
@@ -1960,7 +1998,7 @@ class AppState extends ChangeNotifier {
     serverProtocol = c.serverProtocol;
     outdated = c.outdated;
     // 重连时服务端补发了断开期间的事件，界面已经跟上，不用整个重新拉（D-29）。
-    if (s == ConnStatus.open && !c.resumed) unawaited(_loadAll());
+    if (s == ConnStatus.open && (!c.resumed || _queuedAlert != null)) unawaited(_loadAll());
     // 补发了事件也要重拉进度：断开期间时间在走，主机的估算变了。
     if (s == ConnStatus.open && c.resumed) _refreshProgressSoon();
     if (s == ConnStatus.open) {
@@ -2010,14 +2048,39 @@ class AppState extends ChangeNotifier {
   }
 
   /// [payload] 是对话 id；总控转来的节点通知是“节点 id + 换行 + 对话 id”（[alertPayload]）。
-  void _alertTapped(String? payload) => unawaited(_openAlert(payload));
-
-  Future<void> _openAlert(String? payload) async {
-    final (nodeId, threadId) = parseAlertPayload(payload);
-    if (nodeId != null && hasNodes) await switchNode(nodeId);
-    pendingOpen = (threadId,);
+  void _alertTapped(String? payload) {
+    // 冷启动时通知可能早于连接和节点列表。只保留最近一次点击。
+    _queuedAlert = parseAlertPayload(payload);
+    pendingOpen = null;
+    pendingOverview = null;
     alertTaps++;
+    if (connected && !_restoreNodePending) _routeAlert();
     notifyListeners();
+  }
+
+  void _routeAlert() {
+    final tap = _queuedAlert;
+    if (tap == null) return;
+    final (id, thread) = tap;
+    final target = id ?? kLocalNode;
+    // 未标节点的通知属于总控或单台主机，不能在当前远端打开同名对话。
+    if (target != kLocalNode && !nodes.any((n) => n.id == target && n.state == w.NodeState.online)) {
+      _queuedAlert = null;
+      final notice = tr('通知对应的节点不可用，未打开对话');
+      if (hasNodes) {
+        pendingOverview = target == '*' ? '' : notice;
+      } else {
+        nodeNotice = notice;
+      }
+      return;
+    }
+    if (target != (node ?? kLocalNode)) {
+      unawaited(_switchNode(target));
+      return;
+    }
+    if (!_loaded) return;
+    _queuedAlert = null;
+    pendingOpen = (thread,);
   }
 
   /// 关掉推进去的页面，回主界面打开这个对话（“管理”各页里点“对话”时用）。
@@ -2069,17 +2132,42 @@ class AppState extends ChangeNotifier {
   Future<void> _loadAll() async {
     final c = _client;
     if (c == null) return;
+    final epoch = _nodeEpoch;
+    bool current() => _client == c && _nodeEpoch == epoch;
     try {
-      me = await c.whoAmI();
+      final identity = await c.whoAmI();
+      if (!current()) return;
+      me = identity;
       try {
         final list = await c.listNodes();
-        if (_client != c) return;
+        if (!current()) return;
         nodes = list;
-        if (_restoreNodePending) await _restoreNode(c);
+        if (_restoreNodePending) {
+          final requested = _queuedAlert?.$1;
+          if (_queuedAlert == null ||
+              (requested != null &&
+                  requested != kLocalNode &&
+                  !nodes.any((n) => n.id == requested && n.state == w.NodeState.online))) {
+            await _restoreNode(c);
+          } else {
+            _restoreNodePending = false;
+            if (nodes.isNotEmpty && (requested == null || requested == kLocalNode)) unawaited(_saveNode(null));
+          }
+        }
       } on RequestError {
+        if (!current()) return;
         // 旧主机没有节点列表：当单台主机。
         nodes = [];
+        _restoreNodePending = false;
       }
+      if (!current()) return;
+      if (node != null && nodes.isNotEmpty && currentNode == null) {
+        _queuedAlert = null;
+        await _switchNode(null, notice: tr('节点 {name} 已移除，回到总控', {'name': node!}));
+        return;
+      }
+      _routeAlert();
+      if (!current()) return;
       final r = await Future.wait<Object>([
         c.listRoles(),
         c.listAgents(),
@@ -2090,7 +2178,7 @@ class AppState extends ChangeNotifier {
         c.listReports(),
         c.spendToday(),
       ]);
-      if (_client != c) return;
+      if (!current()) return;
       roles = r[0] as List<Role>;
       _setHostAgents(r[1] as List<Agent>);
       _setThreads(r[2] as List<ThreadSummary>);
@@ -2100,69 +2188,83 @@ class AppState extends ChangeNotifier {
       reports = r[6] as List<ReportInfo>;
       spend = r[7] as SpendToday;
       try {
-        memoryOff = (await c.listMemoryOffThreads()).toSet();
+        final off = await c.listMemoryOffThreads();
+        if (!current()) return;
+        memoryOff = off.toSet();
       } on RequestError {
+        if (!current()) return;
         // 主机太旧，没有对话记忆开关。
         memoryOff = null;
       }
       try {
-        notify = await c.getNotifySettings();
+        final settings = await c.getNotifySettings();
+        if (!current()) return;
+        notify = settings;
       } on RequestError {
+        if (!current()) return;
         // 主机太旧，没有通知设置。
         notify = null;
       }
       try {
         final pins = await c.listOrbitPins();
-        if (_client != c) return;
+        if (!current()) return;
         orbitPinsOnHost = true;
         _applyHostOrbitPins(pins);
       } on RequestError {
+        if (!current()) return;
         // 主机太旧，没有星图轨道表：拖好的轨道只留在本机。
         orbitPinsOnHost = false;
       }
       try {
         final table = await c.listAgentImportance();
-        if (_client != c) return;
+        if (!current()) return;
         importanceOnHost = true;
         _applyHostImportance(table);
       } on RequestError {
+        if (!current()) return;
         // 主机太旧，没有重要度表：调好的星球大小只留在本机，主机排队不看它。
         importanceOnHost = false;
       }
       try {
         final paused = await c.listPausedAgents();
-        if (_client != c) return;
+        if (!current()) return;
         pausedAgents.clear();
         for (final p in paused) {
           _applyHostPause(p.agentId, p.pausedBy ?? '');
         }
       } on RequestError {
+        if (!current()) return;
         // 主机太旧，不会暂停：小兵的暂停只在本机。
         pausedAgents.clear();
       }
       try {
         final queues = await c.listResourceContention();
-        if (_client != c) return;
+        if (!current()) return;
         contentionFeed.replaceAll([for (final q in queues) ?_contentionSnapshot(q)]);
       } on RequestError {
+        if (!current()) return;
         // 主机太旧，不会排队。
         contentionFeed.clear();
       }
       try {
         final board = await c.listProgress();
-        if (_client != c) return;
+        if (!current()) return;
         progress = board;
         progressOnHost = true;
         _startProgressTicker();
       } on RequestError {
+        if (!current()) return;
         // 主机太旧，没有进度表：星球头顶不画进度条，待办里没有时间轴。
         progress = null;
         progressOnHost = false;
       }
       if (isAdmin) {
         try {
-          schedules = await c.listSchedules();
+          final list = await c.listSchedules();
+          if (!current()) return;
+          schedules = list;
         } on RequestError {
+          if (!current()) return;
           schedules = [];
         }
         await _loadModelSlots(c);
@@ -2170,16 +2272,18 @@ class AppState extends ChangeNotifier {
         schedules = [];
         modelSlots = [];
       }
-      if (_client != c) return;
+      if (!current()) return;
       if (!_agentForNewChosen) agentForNew = hasRules || agents.isEmpty ? null : agents.first.id;
       loadError = null;
       _loaded = true;
+      _routeAlert();
+      if (!current()) return;
       notifyListeners();
       unawaited(refreshTools());
       if (threadId != null) await _loadThread();
     } on RequestError catch (e) {
       // 连接断了的话重连后会再拉一遍。
-      if (_client == c && c.status == ConnStatus.open) {
+      if (current() && c.status == ConnStatus.open) {
         loadError = tr('加载失败：{e}', {'e': e});
         notifyListeners();
       }
@@ -2233,8 +2337,9 @@ class AppState extends ChangeNotifier {
     final c = _client;
     final id = threadId;
     if (c == null || id == null) return;
+    final epoch = _nodeEpoch;
     final list = await c.history(id);
-    if (threadId != id) return;
+    if (_client != c || _nodeEpoch != epoch || threadId != id) return;
     messages = list;
     for (final m in list.reversed) {
       if (m.author case AgentAuthor(:final agentId)) {
@@ -2251,7 +2356,8 @@ class AppState extends ChangeNotifier {
   FilePicker pickFiles = pickFilesWithSystemDialog;
 
   /// 输入框里待发的附件：选到就上传，发消息时一起带上。挂在 [AppState] 上，窗口在三栏和窄屏之间切换时不丢。
-  final draftAttachments = <DraftAttachment>[];
+  final _nodeDrafts = <String, List<DraftAttachment>>{};
+  List<DraftAttachment> get draftAttachments => _nodeDrafts.putIfAbsent(node ?? kLocalNode, () => []);
 
   /// 取过的附件内容（显示图片用），同一个附件只取一次。
   final _attachmentBytes = <String, Future<Uint8List>>{};
@@ -2272,7 +2378,9 @@ class AppState extends ChangeNotifier {
   Future<void> attachFiles() async {
     final c = _client;
     if (c == null || !connected) throw const RequestError('尚未连接');
+    final epoch = _nodeEpoch;
     final picked = await pickFiles();
+    if (_client != c || _nodeEpoch != epoch) return;
     final uploads = <Future<void>>[];
     for (final f in picked) {
       final d = DraftAttachment(f.name, f.bytes.length);
@@ -2307,9 +2415,11 @@ class AppState extends ChangeNotifier {
   Future<Uint8List> attachmentBytes(String attachmentId) {
     final c = _client;
     if (c == null) return Future.error(const RequestError('尚未连接'));
+    final epoch = _nodeEpoch;
     return _attachmentBytes.putIfAbsent(attachmentId, () {
       final f = c.readAttachment(attachmentId);
       f.catchError((Object e) {
+        if (_nodeEpoch != epoch) return Uint8List(0);
         _attachmentBytes.remove(attachmentId);
         // 主机说删了（D-61）：记下，消息里显示“已删除”，不再去取。
         if (e is RequestError && e.message.contains(_hostSaysDeleted) && deletedAttachments.add(attachmentId)) {
@@ -2325,7 +2435,9 @@ class AppState extends ChangeNotifier {
   Future<int> deleteAttachment(String attachmentId) async {
     final c = _client;
     if (c == null || !connected) throw RequestError(tr('尚未连接'));
+    final epoch = _nodeEpoch;
     final copies = await c.deleteAttachment(attachmentId);
+    if (_nodeEpoch != epoch) return copies;
     _markAttachmentDeleted(attachmentId);
     notifyListeners();
     return copies;
@@ -2340,8 +2452,10 @@ class AppState extends ChangeNotifier {
   Future<void> send(String text) async {
     final c = _client;
     if (c == null) throw RequestError(tr('尚未连接'));
+    final epoch = _nodeEpoch;
+    final draftsForNode = draftAttachments;
     final sending = [
-      for (final d in draftAttachments)
+      for (final d in draftsForNode)
         if (d.uploaded != null) d,
     ];
     final early = threadId == null ? _beforeThread = <Message>[] : const <Message>[];
@@ -2356,7 +2470,8 @@ class AppState extends ChangeNotifier {
     } finally {
       if (identical(_beforeThread, early)) _beforeThread = null;
     }
-    draftAttachments.removeWhere(sending.contains);
+    draftsForNode.removeWhere(sending.contains);
+    if (_client != c || _nodeEpoch != epoch) return;
     final m = res.message;
     final agent = res.agentId;
     if (agent != null) threadAgent[m.threadId] = agent;
@@ -2378,7 +2493,10 @@ class AppState extends ChangeNotifier {
   Future<void> resolveApproval(Approval a, int choice, {String? note}) async {
     final c = _client;
     if (c == null) throw RequestError(tr('尚未连接'));
-    _upsertApproval(await c.resolveApproval(a.id, choice, note: note));
+    final epoch = _nodeEpoch;
+    final result = await c.resolveApproval(a.id, choice, note: note);
+    if (_nodeEpoch != epoch) return;
+    _upsertApproval(result);
     notifyListeners();
   }
 
@@ -2396,6 +2514,7 @@ class AppState extends ChangeNotifier {
   }) async {
     final c = _client;
     if (c == null) throw RequestError(tr('尚未连接'));
+    final epoch = _nodeEpoch;
     final t = await c.createTask(
       title,
       description: description,
@@ -2403,6 +2522,7 @@ class AppState extends ChangeNotifier {
       dueMs: dueMs,
       needsApproval: needsApproval,
     );
+    if (_nodeEpoch != epoch) return t;
     tasks = [t, ...tasks.where((x) => x.id != t.id)];
     notifyListeners();
     return t;
@@ -2412,7 +2532,9 @@ class AppState extends ChangeNotifier {
   Future<void> updateTask(Task t, String status) async {
     final c = _client;
     if (c == null) throw RequestError(tr('尚未连接'));
+    final epoch = _nodeEpoch;
     final next = await c.updateTask(t.id, status: status);
+    if (_nodeEpoch != epoch) return;
     tasks = [next, ...tasks.where((x) => x.id != next.id)]..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
     notifyListeners();
   }
@@ -2426,7 +2548,9 @@ class AppState extends ChangeNotifier {
     final sendDue = dueMs != null && dueMs != t.dueMs ? dueMs : null;
     final sendClear = clearDue && t.dueMs != null;
     if (sendTitle == null && sendDue == null && !sendClear) return;
+    final epoch = _nodeEpoch;
     final next = await c.updateTask(t.id, title: sendTitle, dueMs: sendDue, clearDue: sendClear);
+    if (_nodeEpoch != epoch) return;
     tasks = [next, ...tasks.where((x) => x.id != next.id)]..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
     notifyListeners();
   }
@@ -2444,11 +2568,14 @@ class AppState extends ChangeNotifier {
     final c = _client;
     if (c == null) throw RequestError(tr('尚未连接'));
     if (!reports.any((r) => r.path == path)) {
+      final epoch = _nodeEpoch;
       try {
-        reports = await c.listReports();
+        final list = await c.listReports();
+        if (epoch == _nodeEpoch) reports = list;
       } on RequestError {
         // 读不到列表就用 hint 试。
       }
+      if (_nodeEpoch != epoch) throw RequestError(tr('节点已切换，请重新打开报告'));
     }
     final agent = reportOwner(path, hint);
     if (agent == null) throw RequestError(tr('找不到报告 {path}', {'path': path}));
@@ -2475,8 +2602,9 @@ class AppState extends ChangeNotifier {
       final c = _client;
       if (c == null || !connected) return;
       try {
+        final epoch = _nodeEpoch;
         final board = await c.listProgress();
-        if (_client != c) return;
+        if (_client != c || _nodeEpoch != epoch) return;
         progress = board;
         notifyListeners();
       } on RequestError {
@@ -2497,7 +2625,10 @@ class AppState extends ChangeNotifier {
       final c = _client;
       if (c == null || !connected) return;
       try {
-        spend = await c.spendToday();
+        final epoch = _nodeEpoch;
+        final result = await c.spendToday();
+        if (_client != c || _nodeEpoch != epoch) return;
+        spend = result;
         notifyListeners();
       } on RequestError {
         // 断线重连后会整个重新拉。
@@ -2507,11 +2638,12 @@ class AppState extends ChangeNotifier {
 
   /// 拉模型槽列表（m2-spec D-53）；旧主机没有这个请求时留空，表单照旧手填。
   Future<void> _loadModelSlots(IpClient c) async {
+    final epoch = _nodeEpoch;
     try {
       final slots = await c.listModelSlots();
-      if (_client == c) modelSlots = slots;
+      if (_client == c && epoch == _nodeEpoch) modelSlots = slots;
     } on RequestError {
-      if (_client == c) modelSlots = [];
+      if (_client == c && epoch == _nodeEpoch) modelSlots = [];
     }
   }
 
@@ -2525,7 +2657,10 @@ class AppState extends ChangeNotifier {
       final c = _client;
       if (c == null || !connected) return;
       try {
-        schedules = await c.listSchedules();
+        final epoch = _nodeEpoch;
+        final result = await c.listSchedules();
+        if (_client != c || _nodeEpoch != epoch) return;
+        schedules = result;
         notifyListeners();
       } on RequestError {
         // 断线重连后会整个重新拉。
@@ -2540,7 +2675,10 @@ class AppState extends ChangeNotifier {
       final c = _client;
       if (c == null || !connected) return;
       try {
-        reports = await c.listReports();
+        final epoch = _nodeEpoch;
+        final result = await c.listReports();
+        if (_client != c || _nodeEpoch != epoch) return;
+        reports = result;
         notifyListeners();
       } on RequestError {
         // 断线重连后会整个重新拉。
@@ -2604,7 +2742,10 @@ class AppState extends ChangeNotifier {
       final c = _client;
       if (c == null || !connected) return;
       try {
-        _setThreads(await c.listThreads());
+        final epoch = _nodeEpoch;
+        final result = await c.listThreads();
+        if (_client != c || _nodeEpoch != epoch) return;
+        _setThreads(result);
         notifyListeners();
       } on RequestError {
         // 断线重连后会整个重新拉。

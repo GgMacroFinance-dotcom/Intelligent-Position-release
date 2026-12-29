@@ -32,6 +32,7 @@ import '../../progress.dart';
 import '../../protocol/client.dart';
 import '../../protocol/models.dart';
 import 'node_picker.dart' show nodeLabel, nodeStateColor, showNodeMenu;
+import 'node_overview.dart';
 import '../../star_map.dart';
 import '../common.dart';
 import '../import_pack.dart' show NoStaffHint;
@@ -782,9 +783,16 @@ class _DesktopShellState extends State<DesktopShell> {
   /// 点了系统通知：打开面板去那个对话，没有对话的展开左上角待办（F-16）。推进去的页面先关掉。
   void _handlePendingOpen() {
     final state = AppScope.read(context);
-    if (state.pendingOpen == null) return;
+    if (state.pendingOpen == null && state.pendingOverview == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final notice = state.pendingOverview;
+      if (notice != null) {
+        state.pendingOverview = null;
+        Navigator.of(context).popUntil((r) => r.isFirst);
+        unawaited(showNodeOverview(context, notice: notice.isEmpty ? null : notice));
+        return;
+      }
       final open = state.takePendingOpen();
       if (open == null) return;
       Navigator.of(context).popUntil((r) => r.isFirst);
@@ -3486,12 +3494,13 @@ class _Footer extends StatelessWidget {
     final nodes = state.hasNodes && state.status == ConnStatus.open && state.rejected == null;
     var text = host.isEmpty ? label : '$label · $host';
     var dot = color;
-    if (nodes) {
+    final notice = state.connected && state.nodeNotice != null;
+    if (notice) {
+      text = state.nodeNotice!;
+      dot = const Color(0xFFFEBC2E);
+    } else if (nodes) {
       final cur = state.currentNode;
-      if (state.nodeNotice != null) {
-        text = state.nodeNotice!;
-        dot = const Color(0xFFFEBC2E);
-      } else if (cur == null) {
+      if (cur == null) {
         text = tr('节点 · {name}', {
           'name': tr('{name}（没有这个节点）', {'name': state.node ?? kLocalNode}),
         });
@@ -3550,7 +3559,11 @@ class _Footer extends StatelessWidget {
               builder: (ctx) {
                 final capsule = _SkyGlassCapsule(
                   key: const ValueKey('footer-status'),
-                  onTap: nodes ? () => showNodeMenu(ctx) : onSettings,
+                  onTap: nodes
+                      ? () => showNodeMenu(ctx)
+                      : notice
+                      ? state.clearNodeNotice
+                      : onSettings,
                   child: statusContent,
                 );
                 return nodes ? Tooltip(message: tr('换节点'), child: capsule) : capsule;
@@ -3583,7 +3596,11 @@ class _Footer extends StatelessWidget {
               builder: (ctx) => InkWell(
                 key: const ValueKey('footer-status'),
                 customBorder: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(18)),
-                onTap: nodes ? () => showNodeMenu(ctx) : onSettings,
+                onTap: nodes
+                    ? () => showNodeMenu(ctx)
+                    : notice
+                    ? state.clearNodeNotice
+                    : onSettings,
                 child: statusContent,
               ),
             ),

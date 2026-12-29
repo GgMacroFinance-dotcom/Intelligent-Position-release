@@ -8,6 +8,9 @@ import '../../l10n/l10n.dart';
 import '../../protocol/models.dart' show kLocalNode;
 import '../../protocol/wire.dart' as w;
 import '../common.dart';
+import 'node_overview.dart';
+
+enum _MenuAction { overview }
 
 /// 节点的显示名：不在线的写明状态。
 String nodeLabel(w.NodeInfo n) => switch (n.state) {
@@ -59,18 +62,27 @@ Color nodeStateColor(w.NodeState s) => switch (s) {
 Future<void> showNodeMenu(BuildContext context) async {
   final state = AppScope.read(context);
   state.clearNodeNotice();
-  if (!state.hasNodes) return;
+  if (!state.hasNodes || !state.connected) return;
   final box = context.findRenderObject() as RenderBox?;
   if (box == null) return;
   final topLeft = box.localToGlobal(Offset.zero);
   final here = state.node ?? kLocalNode;
-  final picked = await showMenu<String>(
+  final client = state.client;
+  final picked = await showMenu<Object>(
     context: context,
     // 胶囊在屏幕底部，菜单往上开。
     position: RelativeRect.fromLTRB(topLeft.dx, topLeft.dy - 8, topLeft.dx + box.size.width, topLeft.dy),
     items: [
+      PopupMenuItem(
+        key: const ValueKey('node-menu-overview'),
+        value: _MenuAction.overview,
+        child: Row(
+          children: [const Icon(Icons.dashboard_outlined, size: 17), const SizedBox(width: 8), Text(tr('全部节点'))],
+        ),
+      ),
+      const PopupMenuDivider(),
       for (final n in state.nodes)
-        PopupMenuItem(
+        PopupMenuItem<Object>(
           key: ValueKey('node-menu-${n.id}'),
           value: n.id,
           child: Row(
@@ -88,5 +100,10 @@ Future<void> showNodeMenu(BuildContext context) async {
         ),
     ],
   );
-  if (picked != null) await state.switchNode(picked);
+  if (!context.mounted || !state.connected || state.client != client) return;
+  if (picked == _MenuAction.overview) {
+    await showNodeOverview(context);
+  } else if (picked is String && state.nodes.any((n) => n.id == picked)) {
+    await state.switchNode(picked);
+  }
 }

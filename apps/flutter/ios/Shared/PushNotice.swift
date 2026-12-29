@@ -33,8 +33,17 @@ enum PushNotice {
     c.title = message.title
     c.body = message.body
     // 同一个对话的通知归成一组。
-    c.threadIdentifier = message.threadId ?? ""
-    c.userInfo = [threadKey: message.threadId ?? "", tagKey: message.tag]
+    let thread = message.threadId ?? ""
+    let destination: String
+    if let node = message.node, !node.isEmpty {
+      destination = "\(node)\n\(thread)"
+    } else if thread.isEmpty && message.tag.hasPrefix("node:") && message.tag.hasSuffix(":offline") {
+      destination = "*\n"
+    } else {
+      destination = thread
+    }
+    c.threadIdentifier = destination
+    c.userInfo = [threadKey: destination, tagKey: message.tag]
     c.sound = quiet ? nil : .default
     c.interruptionLevel = quiet ? .passive : .active
     if message.silent { c.relevanceScore = 0 }

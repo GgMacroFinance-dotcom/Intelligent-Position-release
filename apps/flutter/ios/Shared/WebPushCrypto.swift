@@ -88,11 +88,12 @@ struct PushMessage: Decodable, Equatable {
   let body: String
   let tag: String
   let threadId: String?
+  let node: String?
   /// “已在别处处理”：撤掉同一件事的旧通知，不再响铃。
   let silent: Bool
 
   private enum CodingKeys: String, CodingKey {
-    case title, body, tag, silent
+    case title, body, tag, silent, node
     case threadId = "thread_id"
   }
 
@@ -101,6 +102,7 @@ struct PushMessage: Decodable, Equatable {
     self.body = body
     self.tag = tag
     self.threadId = threadId
+    self.node = nil
     self.silent = silent
   }
 
@@ -110,6 +112,7 @@ struct PushMessage: Decodable, Equatable {
     body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
     tag = try c.decode(String.self, forKey: .tag)
     threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+    node = try c.decodeIfPresent(String.self, forKey: .node)
     silent = try c.decodeIfPresent(Bool.self, forKey: .silent) ?? false
   }
 

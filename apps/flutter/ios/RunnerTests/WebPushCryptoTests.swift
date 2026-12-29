@@ -119,6 +119,15 @@ final class WebPushCryptoTests: XCTestCase {
       XCTAssertEqual(PushNotice.thread(of: PushNotice.content(for: noThread, quiet: false).userInfo), "")
     }
 
+    func testNodeDestinations() throws {
+      let data = Data(#"{"node":"bj","thread_id":"t1","tag":"node:bj:task:1"}"#.utf8)
+      let node = try XCTUnwrap(PushMessage.parse(data))
+      let notice = PushNotice.content(for: node, quiet: false)
+      XCTAssertEqual(PushNotice.thread(of: notice.userInfo), "bj\nt1")
+      let offline = try XCTUnwrap(PushMessage.parse(Data(#"{"tag":"node:bj:offline"}"#.utf8)))
+      XCTAssertEqual(PushNotice.thread(of: PushNotice.content(for: offline, quiet: false).userInfo), "*\n")
+    }
+
     func testRecognisesTheSameEventAndWhoseNotificationItIs() {
       // App 自己弹的（F-16）：flutter_local_notifications 用 alertId 的十进制当通知 id。
       let local = UNNotificationRequest(

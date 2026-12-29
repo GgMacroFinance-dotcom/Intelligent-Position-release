@@ -183,6 +183,8 @@ class LocalNotifier implements SystemNotifier {
 String alertPayload(Alert alert) {
   final thread = alert.threadId ?? '';
   final node = alert.node;
+  // “*”是总览的保留值，不能拿来切换节点或发起对话。
+  if (alert.kind == 'node_offline') return '*\n';
   return node == null ? thread : '$node\n$thread';
 }
 

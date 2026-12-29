@@ -73,9 +73,22 @@ jobs:
                       yield node["name"].removesuffix("()"), node["result"]
                   yield from cases(node.get("children", []))
           with open(sys.argv[1]) as report:
-              results = dict(cases(json.load(report)["testNodes"]))
-          print(results)
-          # 6 个解密和编码的、2 个通知改写的，一个都不能少。
-          if len(results) != 8 or set(results.values()) != {"Passed"}:
-              sys.exit("Expected all 8 push tests to pass")
+              results = list(cases(json.load(report)["testNodes"]))
+          # 必测用例不能漏跑；以后新增的用例也必须通过，不限制总数。
+          required = {
+              "testAlertIdMatchesTheDartSide",
+              "testDecryptsTheRfc8291Example",
+              "testGeneratedKeysAndEncodings",
+              "testOpensWhatTheRelayForwards",
+              "testParsesTheHostMessage",
+              "testTamperedOrWrongKeysFail",
+              "testNodeDestinations",
+              "testRecognisesTheSameEventAndWhoseNotificationItIs",
+              "testRewritesTitleBodyAndWhereToGo",
+          }
+          missing = required - {name for name, _ in results}
+          failed = [(name, result) for name, result in results if result != "Passed"]
+          if missing or failed:
+              sys.exit(f"Missing push tests: {sorted(missing)}; non-passing results: {failed}")
+          print(f"All {len(results)} push tests passed")
           PY
