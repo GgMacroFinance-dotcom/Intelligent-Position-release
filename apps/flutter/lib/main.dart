@@ -1,6 +1,7 @@
 // intelligent-position 的各平台 App（docs/ip/apps-plan.md 第 9 节）。
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -59,19 +60,29 @@ void main() {
   );
   // 安卓的状态栏、导航栏和 iOS 一样透明（lib/src/ui/shell/system_bars.dart）。
   unawaited(enableEdgeToEdge());
-  runApp(IpApp(state: state));
+  final window = isDesktop ? SystemWindow() : null;
+  final app = IpApp(state: state);
+  runApp(
+    kPersonal && Platform.isWindows && window != null
+        ? ValueListenableBuilder<bool>(
+            valueListenable: window.visible,
+            builder: (_, visible, child) => TickerMode(enabled: visible, child: child!),
+            child: app,
+          )
+        : app,
+  );
   // 上次选的界面语言（设置“外观”里换），读到以后界面跟着换。
   unawaited(loadLanguage(SystemSecretStore()));
   // 上次选的主题皮肤（lib/src/ui/skin/）。
   unawaited(loadSkin(SystemSecretStore()));
   state.init();
   // 桌面：关窗口留在托盘、托盘显示待办数、开机启动（F-17）。
-  if (isDesktop) {
+  if (window != null) {
     unawaited(
       DesktopShell(
         state: state,
         tray: SystemTray(),
-        window: SystemWindow(),
+        window: window,
         autostart: platformAutoStart(),
       ).init().catchError((Object e) => debugPrint('托盘用不了：$e')),
     );
