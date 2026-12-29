@@ -782,6 +782,58 @@ async fn offline_nodes_raise_an_alert_that_is_withdrawn_when_they_return() {
 }
 
 #[tokio::test]
+async fn offline_timer_restarts_after_a_brief_reconnection() {
+    let s = start(None).await;
+    let hub = s.app.hub.clone().unwrap();
+    let mut admin = console(s.addr).await;
+    next_json(&mut admin).await;
+    let (_, token) = invite_and_join(&s, &mut admin, 1, "节点 A").await;
+    let mut rx = s.app.notifier.subscribe();
+
+    hub.set_offline_alert_after(Duration::from_secs(2));
+    let (node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
+    drop(node);
+    until(&mut admin, |v| {
+        v["type"] == "node_changed" && v["node"]["state"] == "offline"
+    })
+    .await;
+
+    // 第二次断开有自己的期限。等过第一次的期限也不应提前收到提醒。
+    let (node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
+    hub.set_offline_alert_after(Duration::from_secs(60));
+    drop(node);
+    until(&mut admin, |v| {
+        v["type"] == "node_changed" && v["node"]["state"] == "offline"
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    assert!(rx.try_recv().is_err(), "上次断开的计时器不能替本次断开发通知");
+}
+
+#[tokio::test]
+async fn offline_alert_is_dismissed_on_revoke() {
+    use crate::notify::{AlertKind, Outgoing};
+    let s = start(None).await;
+    let hub = s.app.hub.clone().unwrap();
+    let mut admin = console(s.addr).await;
+    next_json(&mut admin).await;
+    let (id, token) = invite_and_join(&s, &mut admin, 1, "节点 A").await;
+    let mut rx = s.app.notifier.subscribe();
+    hub.set_offline_alert_after(Duration::from_millis(100));
+    let (node, _) = fake_node(s.addr, &token, NODE_PROTOCOL, "e1", 0).await;
+    drop(node);
+    let Outgoing::Alert(alert) = next_outgoing(&mut rx, |o| matches!(o, Outgoing::Alert(_))).await else {
+        unreachable!()
+    };
+    assert_eq!(alert.kind, AlertKind::NodeOffline);
+    hub.revoke(&id, 0).await.unwrap();
+    assert_eq!(
+        *rx.try_recv().expect("吊销后应立即撤销离线提醒"),
+        Outgoing::Dismiss(alert.tag)
+    );
+}
+
+#[tokio::test]
 async fn fanout_asks_the_hub_and_every_node() {
     let s = start(None).await;
     let mut admin = console(s.addr).await;

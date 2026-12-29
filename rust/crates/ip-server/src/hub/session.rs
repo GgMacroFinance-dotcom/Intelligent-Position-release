@@ -308,7 +308,7 @@ pub(super) async fn run(app: App, hub: Arc<Hub>, record: NodeRecord, mut socket:
     }
     // 上面更新记录和登记连接之间可能刚被吊销：再看一眼。
     if !matches!(hub.record(&node_id).await, Ok(Some(_))) {
-        forget(&hub, &conn, &node_id);
+        forget(&mut lock(&hub.live), &conn, &node_id);
         send_close(&mut socket, CLOSE_REVOKED, "节点已吊销").await;
         return;
     }
@@ -332,7 +332,12 @@ pub(super) async fn run(app: App, hub: Arc<Hub>, record: NodeRecord, mut socket:
         "节点连上了"
     );
     hub.changed(&record, false);
-    hub.back_online(&app.notifier, &node_id);
+    {
+        let live = lock(&hub.live);
+        if live.get(&node_id).is_some_and(|c| c.id == conn.id) {
+            hub.clear_offline_alert(&node_id);
+        }
+    }
     if resume_from.is_none() {
         hub.resync(&node_id);
     }
@@ -601,8 +606,7 @@ async fn refuse_incompatible(hub: &Hub, socket: &mut WebSocket, record: &NodeRec
 }
 
 /// 如果这个连接还登记着，就去掉；返回它是不是还登记着（没被新连接替换、没被吊销）。
-fn forget(hub: &Hub, conn: &Arc<Conn>, node_id: &str) -> bool {
-    let mut live = lock(&hub.live);
+fn forget(live: &mut HashMap<String, Arc<Conn>>, conn: &Arc<Conn>, node_id: &str) -> bool {
     if live.get(node_id).is_some_and(|c| c.id == conn.id) {
         live.remove(node_id);
         true
@@ -615,15 +619,17 @@ fn forget(hub: &Hub, conn: &Arc<Conn>, node_id: &str) -> bool {
 async fn disconnected(app: &App, hub: &Arc<Hub>, conn: &Arc<Conn>, node_id: &str) {
     let name = conn.name();
     conn.fail_all(&format!("节点 {name} 断开了"));
-    if !forget(hub, conn, node_id) {
-        return;
+    {
+        // 移除连接和登记离线计时器要一起完成，不能等写完数据库才开始计时。
+        let mut live = lock(&hub.live);
+        if !forget(&mut live, conn, node_id) {
+            return;
+        }
+        hub.watch_offline(&app.notifier, node_id);
     }
     let now = ip_core::now_ms();
     match hub.update(node_id, |r| r.last_seen_ms = now).await {
-        Ok(Some(record)) => {
-            hub.changed(&record, false);
-            hub.watch_offline(app.notifier.clone(), node_id, &name);
-        }
+        Ok(Some(record)) => hub.changed(&record, false),
         Ok(None) => {}
         Err(e) => tracing::warn!(node = %node_id, "记节点最后在线时间失败：{e}"),
     }
