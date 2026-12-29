@@ -51,6 +51,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+#ifdef IP_WINDOWS_PARTNER
+  // 托盘退出用 PostQuitMessage，可能还没收到 WM_DESTROY。
+  // 在 COM 和派生窗口都还有效时先清空控制器，再销毁原生窗口。
+  // 否则 Flutter 销毁子窗口时重入的消息会访问已经释放的 view。
+  window.Destroy();
+#endif
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }
