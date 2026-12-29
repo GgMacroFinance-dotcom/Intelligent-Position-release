@@ -13,6 +13,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app_state.dart';
+import '../../product.dart' show kPersonal;
 import '../../protocol/client.dart' show ConnStatus, IpRequests, RequestError;
 import '../../protocol/models.dart';
 import '../../star_map.dart';
@@ -1001,6 +1002,13 @@ class _SidebarImportanceControl extends StatelessWidget {
       state.setManualImportance(id, next, notifySync: notifySync);
     }
 
+    final slider = Slider(
+      key: ValueKey('agent-importance-slider-$id'),
+      value: value,
+      onChanged: (v) => setTo(v, notifySync: false),
+      onChangeEnd: (_) => state.syncManualImportance(id),
+    );
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
       child: Container(
@@ -1109,12 +1117,11 @@ class _SidebarImportanceControl extends StatelessWidget {
                       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5, elevation: 1.5),
                       overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
                     ),
-                    child: Slider(
-                      key: ValueKey('agent-importance-slider-$id'),
-                      value: value,
-                      onChanged: (v) => setTo(v, notifySync: false),
-                      onChangeEnd: (_) => state.syncManualImportance(id),
-                    ),
+                    // Windows 的无障碍桥要求每个节点都能从根访问。隔开 Slider 的 OverlayPortal，
+                    // 避免从协调员切到普通员工时，锚点合并进侧栏而留下孤立的子节点。
+                    child: kPersonal && Theme.of(context).platform == TargetPlatform.windows
+                        ? Semantics(container: true, explicitChildNodes: true, child: slider)
+                        : slider,
                   ),
                 ),
                 _ImportanceStepButton(

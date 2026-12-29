@@ -59,7 +59,7 @@ jobs:
         run: flutter test
       # 同一份代码换成桌面版（ToC）的身份，再查一遍没有一样和 ToB 的相同。
       - name: Test the desktop product identity
-        run: tool/personal.sh test test/product_test.dart test/kernel_test.dart test/desktop_test.dart test/update_check_test.dart
+        run: tool/personal.sh test test/product_test.dart test/kernel_test.dart test/desktop_test.dart test/update_check_test.dart test/partner_windows_semantics_test.dart
       - name: Dependency licenses
         run: dart run tool/check_licenses.dart
       # 协议类型从 Rust 生成（F-20）：rust/web/src/types 改了却没重新生成 wire.dart 时失败。
