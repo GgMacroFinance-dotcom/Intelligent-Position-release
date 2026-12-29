@@ -96,6 +96,8 @@
 
 直接在本机运行 PostgreSQL、团队上下文（`tcms`）与 `ip serve`，仅监听 `127.0.0.1`（Linux / macOS，Windows 使用 WSL2，详见[《本机运行环境》](docs/ip/local-runtime.md)）：
 
+自动选版需要 Python 3 和对应平台的内核发布包。首个内核包发布前，请使用下方方式二。
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
 # 将模型密钥写入 ~/.ip/secrets.env，后台服务几秒后自动拉起

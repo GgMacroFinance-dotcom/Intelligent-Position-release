@@ -6,7 +6,7 @@
 #
 # 可用环境变量：
 #   IP_HOME         装在哪，默认 ~/.ip
-#   IP_VERSION      装哪个版本（发布的 tag，如 v0.8.0），默认最新
+#   IP_VERSION      装哪个版本（发布的 tag，如 v0.8.0），默认选本平台有完整安装包的最高正式版（需 python3）
 #   IP_DOWNLOAD_BASE 从别处下载安装包（镜像，或本机测试用的 file:// 目录），里面要有 ip-runtime-<平台>.tar.gz 和 .sha256
 #   IP_PG_BIN       用已经装好的 PostgreSQL（14 以上）的 bin 目录，不下载
 #   IP_PG_VERSION   下载哪个版本的 PostgreSQL（theseus-rs/postgresql-binaries 的 tag），默认它的最新版
@@ -73,19 +73,70 @@ fetch_verified() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-mkdir -p "$IP_HOME"
-chmod 700 "$IP_HOME"
+# App、桌面版和内核共用一个仓库。只从完整的正式内核包中按版本号选，
+# 不依赖 Release 的排列顺序，也不使用响应中的下载地址。
+latest_runtime() {
+  has python3 || die "自动选择内核版本需要 python3，也可以用 IP_VERSION 指定版本或用 IP_DOWNLOAD_BASE 指定镜像"
+  page=1
+  best=""
+  while :; do
+    fetch "https://api.github.com/repos/$REPO/releases?per_page=100&page=$page" "$tmp/releases.json" \
+      || die "读取 GitHub 发布列表失败（第 $page 页，可能是网络问题或 API 限流），请稍后重试或用 IP_VERSION 指定内核版本"
+    result="$(python3 -I - "$tmp/releases.json" "$archive" "$best" <<'PY'
+import json
+import re
+import sys
+
+
+def version(tag):
+    return tuple(map(int, tag[1:].split(".")))
+
+
+path, archive, best = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as src:
+        releases = json.load(src)
+except (OSError, ValueError):
+    sys.exit(1)
+if not isinstance(releases, list) or not all(isinstance(r, dict) for r in releases):
+    sys.exit(1)
+for release in releases:
+    tag = release.get("tag_name")
+    if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        continue
+    if release.get("draft") is not False or release.get("prerelease") is not False:
+        continue
+    files = {a.get("name") for a in release.get("assets", []) if a.get("state") == "uploaded"}
+    if {archive, archive + ".sha256"} <= files and (not best or version(tag) > version(best)):
+        best = tag
+print(f"{len(releases)}:{best}")
+PY
+)" || die "无法解析 GitHub 发布列表（第 $page 页），请稍后重试或用 IP_VERSION 指定内核版本"
+    best=${result#*:}
+    [ "${result%%:*}" = 100 ] || break
+    page=$((page + 1))
+  done
+  [ -n "$best" ] || die "还没有适用于 $target 的正式内核包（需要 $archive 和 .sha256）。请等待发布，或用 IP_DOWNLOAD_BASE 指向已有的安装包目录"
+  printf '%s\n' "$best"
+}
 
 # 1. 内核和团队上下文系统。
+archive="ip-runtime-$target.tar.gz"
 if [ -n "${IP_DOWNLOAD_BASE:-}" ]; then
   base="$IP_DOWNLOAD_BASE"
-elif [ -n "${IP_VERSION:-}" ]; then
-  base="https://github.com/$REPO/releases/download/$IP_VERSION"
 else
-  base="https://github.com/$REPO/releases/latest/download"
+  version="${IP_VERSION:-}"
+  if [ -z "$version" ]; then
+    say "查询适用于 $target 的 I.P. 正式版……"
+    version="$(latest_runtime)"
+    say "选用 I.P. $version"
+  fi
+  base="https://github.com/$REPO/releases/download/$version"
 fi
 say "下载 I.P.（$target）……"
-fetch_verified "$base/ip-runtime-$target.tar.gz" "$tmp/ip.tar.gz"
+fetch_verified "$base/$archive" "$tmp/ip.tar.gz"
+mkdir -p "$IP_HOME"
+chmod 700 "$IP_HOME"
 rm -rf "$IP_HOME/app.new"
 mkdir -p "$IP_HOME/app.new"
 tar -xzf "$tmp/ip.tar.gz" -C "$IP_HOME/app.new" --strip-components=1
