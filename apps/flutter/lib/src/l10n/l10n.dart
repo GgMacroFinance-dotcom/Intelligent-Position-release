@@ -72,7 +72,7 @@ String tr(String zh, [Map<String, Object?> args = const {}]) {
 }
 
 /// 界面里写的 App 名字，跟着界面语言。
-String get appName => appLanguage.value == AppLanguage.en ? kProductFileName : kProductName;
+String get appName => appLanguage.value == AppLanguage.en ? kProductNameEn : kProductName;
 
 final _placeholder = RegExp(r'\{(\w+)\}');
 

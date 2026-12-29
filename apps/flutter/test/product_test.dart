@@ -24,6 +24,7 @@ Map<String, String> personal() => {
 /// 这次编的产品里，系统认得出的每一样。
 final identity = {
   'IP_NAME': kProductName,
+  'IP_NAME_EN': kProductNameEn,
   'IP_FILE_NAME': kProductFileName,
   'linux': kLinuxAppId,
   'windows': kWindowsAppId,
@@ -35,6 +36,7 @@ void main() {
   test('ToB 的 App：发布过的身份一个都没变', () {
     expect(identity, {
       'IP_NAME': 'intelligent-position',
+      'IP_NAME_EN': 'intelligent-position',
       'IP_FILE_NAME': 'intelligent-position',
       'linux': 'dev.intelligent_position.ip_app',
       'windows': 'IntelligentPosition.IpApp',
@@ -50,7 +52,8 @@ void main() {
   test('桌面版：身份全部来自 personal.env，没有一样和 ToB 相同', () {
     final env = personal();
     expect(identity, {
-      for (final key in ['IP_NAME', 'IP_FILE_NAME', 'IP_WINDOWS_TOAST_GUID', 'IP_RELEASE_TAG']) key: env[key],
+      for (final key in ['IP_NAME', 'IP_NAME_EN', 'IP_FILE_NAME', 'IP_WINDOWS_TOAST_GUID', 'IP_RELEASE_TAG'])
+        key: env[key],
       'linux': env['IP_APP_ID'],
       'windows': env['IP_APP_ID'],
     });
@@ -63,13 +66,19 @@ void main() {
     addTearDown(() => appLanguage.value = AppLanguage.zh);
     expect(appName, kProductName);
     appLanguage.value = AppLanguage.en;
-    expect(appName, kProductFileName);
+    expect(appName, kProductNameEn);
   });
 
   test('personal.env 写得对，和 ToB 的不重', () {
     final env = personal();
     expect(env.keys, {
-      'IP_PRODUCT', 'IP_NAME', 'IP_FILE_NAME', 'IP_APP_ID', 'IP_WINDOWS_APP_GUID', 'IP_WINDOWS_TOAST_GUID', //
+      'IP_PRODUCT',
+      'IP_NAME',
+      'IP_NAME_EN',
+      'IP_FILE_NAME',
+      'IP_APP_ID',
+      'IP_WINDOWS_APP_GUID',
+      'IP_WINDOWS_TOAST_GUID', //
       'IP_VERSION', 'IP_RELEASE_TAG',
     });
     expect(env['IP_FILE_NAME'], matches(RegExp(r'^[A-Za-z][A-Za-z0-9-]*$')));
