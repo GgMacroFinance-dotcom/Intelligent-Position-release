@@ -1605,6 +1605,7 @@ class AppState extends ChangeNotifier {
         roles: allRoles,
         tasks: tasks,
         agentsWorking: agentsWorking,
+        pausedAgentIds: pausedAgents.keys.toSet(),
         schedules: schedules,
         subAgents: _subAgents,
         hostProgress: progress,

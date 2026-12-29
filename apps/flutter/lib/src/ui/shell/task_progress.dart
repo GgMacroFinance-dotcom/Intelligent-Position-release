@@ -465,11 +465,15 @@ class TaskSquadGroup {
   bool get isPrimaryRoutine => leadRuns.isNotEmpty && leadRuns.first.isRoutine;
 }
 
+/// 暂停属于员工。暂停会取消当前轮次，即使已经没有任务也要保留此人。
+typedef PausedActor = ({String id, String name, String? leadId, List<TaskProgressItem> runs});
+
 /// 顶部进度条、展开双栏面板、天穹星球悬停卡三处共用的统一只读快照。
 @immutable
 class TaskProgressSnapshot {
   const TaskProgressSnapshot({
     required this.activeRuns,
+    this.paused = const {},
     required this.completedToday,
     required this.routines,
     required this.nowMs,
@@ -477,6 +481,7 @@ class TaskProgressSnapshot {
 
   /// 此刻所有活跃并发任务，按 `createdAtMs` 降序排列（最新任务永远在最左侧头位 index 0）。
   final List<TaskProgressItem> activeRuns;
+  final Map<String, PausedActor> paused;
 
   /// 今日已完成的任务复盘（按完成时间倒序）。
   final List<TaskProgressItem> completedToday;
@@ -515,6 +520,12 @@ class TaskProgressSnapshot {
 
   /// 顶部细轨最右侧的客观实时状态英文标注（不猜测 AI 耗时：如 `6 running`、`5 active · 1 blocked`、`2 blocked`、`next 23:00`、`all clear`）。
   String get topSummaryEta {
+    if (paused.isEmpty) return _activeSummary;
+    final label = '${paused.length} paused';
+    return activeRuns.isEmpty ? label : '$_activeSummary · $label';
+  }
+
+  String get _activeSummary {
     if (activeRuns.isEmpty) {
       final next = nextUpcomingRoutine;
       if (next != null) return 'next ${next.timeLabel}';
@@ -592,7 +603,7 @@ class TaskProgressSnapshot {
 
     final idleSubCountByAgent = <String, int>{};
     for (final s in subAgents) {
-      if (!coveredSubIds.contains(s.id)) {
+      if (!coveredSubIds.contains(s.id) && !paused.containsKey(s.id)) {
         idleSubCountByAgent[s.parentAgentId] = (idleSubCountByAgent[s.parentAgentId] ?? 0) + 1;
       }
     }
@@ -607,7 +618,7 @@ class TaskProgressSnapshot {
       final leadRuns = leadRunsByAgent[id] ?? const <TaskProgressItem>[];
       final subRuns = subRunsByAgent[id] ?? const <TaskProgressItem>[];
       if (leadRuns.isEmpty && subRuns.isEmpty) {
-        if (chiefAgentId != null && id == chiefAgentId) continue;
+        if (id == chiefAgentId || paused.containsKey(id)) continue;
         standbyGroups.add(
           TaskSquadGroup(
             leadAgentId: id,
@@ -676,6 +687,7 @@ class TaskProgressSnapshot {
     required Set<String> agentsWorking,
     required List<Schedule> schedules,
     required List<SubAgentRecord> subAgents,
+    Set<String> pausedAgentIds = const {},
     ProgressBoard? hostProgress,
     List<TaskProgressItem> localRuns = const [],
     List<DailyRoutineItem> localRoutines = const [],
@@ -1076,6 +1088,25 @@ class TaskProgressSnapshot {
       );
     }
 
+    // 主机推暂停和刷新在途进度可能先后到达。按实际执行人分开，不能用
+    // 组长的暂停覆盖还在工作的下属，也不能把暂停者算进运行数、待命数或 ETA。
+    final paused = <String, PausedActor>{
+      for (final b in bodies)
+        if (b.paused || pausedAgentIds.contains(b.agent.id))
+          b.agent.id: (id: b.agent.id, name: b.agent.name, leadId: null, runs: []),
+      for (final s in subAgents)
+        if (s.status == SubAgentStatus.paused || pausedAgentIds.contains(s.id))
+          s.id: (id: s.id, name: s.name, leadId: s.parentAgentId, runs: []),
+    };
+    if (paused.isNotEmpty) {
+      active.removeWhere((run) {
+        final actor = paused[run.subAgentId ?? run.agentId];
+        if (actor == null) return false;
+        actor.runs.add(run);
+        return true;
+      });
+    }
+
     // 排序：最新任务永远压在最左侧（createdAtMs 降序；同毫秒按 id 稳定排）。
     active.sort((a, b) {
       final t = b.createdAtMs.compareTo(a.createdAtMs);
@@ -1174,7 +1205,13 @@ class TaskProgressSnapshot {
       return c != 0 ? c : a.id.compareTo(b.id);
     });
 
-    return TaskProgressSnapshot(activeRuns: active, completedToday: completed, routines: routines, nowMs: now);
+    return TaskProgressSnapshot(
+      activeRuns: active,
+      paused: paused,
+      completedToday: completed,
+      routines: routines,
+      nowMs: now,
+    );
   }
 }
 

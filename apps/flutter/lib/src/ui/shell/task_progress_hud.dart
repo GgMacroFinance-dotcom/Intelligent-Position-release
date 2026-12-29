@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import '../../star_map.dart';
 import '../skin/skin.dart';
 import 'celestial_body.dart';
+import 'run_controls.dart' show pausedLabelColor;
 import 'stone_charm.dart';
 import 'sub_agent.dart';
 import 'task_progress.dart';
@@ -379,6 +380,7 @@ class _TopTaskProgressHudState extends State<TopTaskProgressHud> {
                       actorSize: actorSize,
                       leadProgress: leadProgress,
                       allBlocked: allBlocked,
+                      hasPaused: snap.paused.isNotEmpty,
                       hoveredId: _hoveredTaskId,
                       barHovered: _barHovered,
                       clock: widget.clock,
@@ -387,13 +389,20 @@ class _TopTaskProgressHudState extends State<TopTaskProgressHud> {
                     ),
                   ),
                   SizedBox(width: 10.0 * (0.85 + 0.15 * scale)),
-                  _SkyEnglishStatus(
-                    key: const ValueKey('top-task-hud-eta'),
-                    activeCount: active.length - snap.blockedCount,
-                    blockedCount: snap.blockedCount,
-                    fallbackText: snap.topSummaryEta,
-                    scale: scale,
-                    hovered: _barHovered,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 110),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: _SkyEnglishStatus(
+                        key: const ValueKey('top-task-hud-eta'),
+                        activeCount: active.length - snap.blockedCount,
+                        blockedCount: snap.blockedCount,
+                        fallbackText: snap.topSummaryEta,
+                        pausedCount: snap.paused.length,
+                        scale: scale,
+                        hovered: _barHovered,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -433,6 +442,7 @@ class _ContinuousGlassTrack extends StatelessWidget {
     required this.actorSize,
     required this.leadProgress,
     required this.allBlocked,
+    required this.hasPaused,
     required this.hoveredId,
     required this.barHovered,
     required this.clock,
@@ -447,6 +457,7 @@ class _ContinuousGlassTrack extends StatelessWidget {
   final double actorSize;
   final double leadProgress;
   final bool allBlocked;
+  final bool hasPaused;
   final String? hoveredId;
   final bool barHovered;
   final ValueListenable<double>? clock;
@@ -545,13 +556,20 @@ class _ContinuousGlassTrack extends StatelessWidget {
           Positioned(
             left: 2,
             top: (rowHeight - actorSize * 0.85) / 2,
-            child: MiniaturizedActorBadge(
-              celestial: CelestialStyle.star,
-              size: actorSize * 0.85,
-              highlighted: barHovered,
-              frozen: frozen,
-              clock: clock,
-            ),
+            child: hasPaused
+                ? Icon(
+                    Icons.pause_circle_filled_rounded,
+                    key: const ValueKey('top-task-paused'),
+                    size: actorSize * 0.85,
+                    color: pausedLabelColor,
+                  )
+                : MiniaturizedActorBadge(
+                    celestial: CelestialStyle.star,
+                    size: actorSize * 0.85,
+                    highlighted: barHovered,
+                    frozen: frozen,
+                    clock: clock,
+                  ),
           ),
         // 3. 活跃态：全部正在执行的组长行星与石雕小兵按进度骑在细轨上，零折叠。
         for (final idx in paintOrder)
@@ -673,6 +691,7 @@ class _SkyEnglishStatus extends StatelessWidget {
     required this.activeCount,
     required this.blockedCount,
     required this.fallbackText,
+    required this.pausedCount,
     required this.scale,
     this.hovered = false,
   });
@@ -680,6 +699,7 @@ class _SkyEnglishStatus extends StatelessWidget {
   final int activeCount;
   final int blockedCount;
   final String fallbackText;
+  final int pausedCount;
   final double scale;
   final bool hovered;
 
@@ -707,6 +727,9 @@ class _SkyEnglishStatus extends StatelessWidget {
       color: lightSky ? const Color(0xFFC21E3A) : (hovered ? const Color(0xFFFFDFDC) : const Color(0xF0FFC6C2)),
     );
 
+    if (pausedCount > 0 && (activeCount == 0 || blockedCount == 0)) {
+      return Text(fallbackText, style: baseStyle);
+    }
     if (activeCount > 0 && blockedCount > 0) {
       return Text.rich(
         TextSpan(
@@ -718,6 +741,7 @@ class _SkyEnglishStatus extends StatelessWidget {
               style: baseStyle.copyWith(color: const Color(0x99FFF9EC)),
             ),
             TextSpan(text: '$blockedCount blocked', style: blockedStyle),
+            if (pausedCount > 0) TextSpan(text: '\n$pausedCount paused'),
           ],
         ),
       );
@@ -929,7 +953,9 @@ class PlanetHoverEtaCard extends StatelessWidget {
     final style = CelestialStyle.fromCelestial(body.celestial);
     final seed = ((body.agent.id.hashCode & 0x7fffffff) % 997) / 997.0;
     final hasRuns = activeRuns.isNotEmpty;
-    final badgeText = activeRuns.length > 1
+    final badgeText = body.paused
+        ? tr('已暂停')
+        : activeRuns.length > 1
         ? tr('{activeRunsCount} 项并发', {'activeRunsCount': activeRuns.length})
         : hasRuns
         ? (activeRuns.first.isBlocked
@@ -938,12 +964,16 @@ class PlanetHoverEtaCard extends StatelessWidget {
               ? tr('剩 {eta}', {'eta': formatEtaShort(activeRuns.first.etaMinutes!)})
               : tr('进行中'))
         : (nextRoutine != null ? tr('下班 {time}', {'time': nextRoutine!.timeLabel}) : tr('待命中'));
-    final badgeBg = hasRuns && activeRuns.any((r) => r.isBlocked)
+    final badgeBg = body.paused
+        ? const Color(0x18787880)
+        : hasRuns && activeRuns.any((r) => r.isBlocked)
         ? const Color(0x21E0312B)
         : hasRuns
         ? const Color(0x1C007AFF)
         : const Color(0x1E1A9E38);
-    final badgeFg = hasRuns && activeRuns.any((r) => r.isBlocked)
+    final badgeFg = body.paused
+        ? pausedLabelColor
+        : hasRuns && activeRuns.any((r) => r.isBlocked)
         ? const Color(0xFFC8251E)
         : hasRuns
         ? const Color(0xFF0060CC)
@@ -1064,7 +1094,7 @@ class PlanetHoverEtaCard extends StatelessWidget {
                     ],
                   ),
                 ),
-            ] else if (nextRoutine == null) ...[
+            ] else if (nextRoutine == null && !body.paused) ...[
               const SizedBox(height: 5),
               Text(tr('当前无进行中任务，随时可派活。'), style: TextStyle(fontSize: 10.5, color: _ink3)),
             ],
@@ -1356,6 +1386,8 @@ class _SquadProgressPanelState extends State<SquadProgressPanel> with SingleTick
                                       ? const Color(0xFFE0312B)
                                       : widget.activeSquads.isNotEmpty
                                       ? const Color(0xFFD49D2A)
+                                      : snap.paused.isNotEmpty
+                                      ? pausedLabelColor
                                       : const Color(0x4514171F),
                                 ),
                               ),
@@ -1369,18 +1401,30 @@ class _SquadProgressPanelState extends State<SquadProgressPanel> with SingleTick
                                   color: _ink,
                                 ),
                               ),
-                              if (widget.activeSquads.isNotEmpty) ...[
+                              if (widget.activeSquads.isNotEmpty && snap.paused.isEmpty) ...[
                                 const SizedBox(width: 6),
                                 Text(
                                   tr('· {activeSquadsCount} 组进行中', {'activeSquadsCount': widget.activeSquads.length}),
                                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: _ink3),
                                 ),
                               ],
-                              const Spacer(),
-                              _PanelSummaryBadge(
-                                activeCount: activeCount,
-                                blockedCount: blockedCount,
-                                fallback: snap.topSummaryEta,
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: snap.paused.isEmpty
+                                        ? _PanelSummaryBadge(
+                                            activeCount: activeCount,
+                                            blockedCount: blockedCount,
+                                            fallback: snap.topSummaryEta,
+                                          )
+                                        : Text(
+                                            snap.topSummaryEta,
+                                            style: const TextStyle(fontSize: 11.5, color: pausedLabelColor),
+                                          ),
+                                  ),
+                                ),
                               ),
                               const SizedBox(width: 8),
                               _CurtainRollUpButton(onTap: widget.onClose),
@@ -1414,7 +1458,15 @@ class _SquadProgressPanelState extends State<SquadProgressPanel> with SingleTick
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
-                                    if (widget.activeSquads.isEmpty)
+                                    for (final actor in snap.paused.values)
+                                      _PausedActorRow(
+                                        key: ValueKey('squad-paused-${actor.id}'),
+                                        actor: actor,
+                                        onTap: () => actor.leadId == null
+                                            ? widget.onOpenLead(actor.id)
+                                            : widget.onOpenSubAgent(actor.leadId!, actor.id),
+                                      ),
+                                    if (widget.activeSquads.isEmpty && snap.paused.isEmpty)
                                       Padding(
                                         padding: const EdgeInsets.symmetric(horizontal: _rowPaddingH, vertical: 16),
                                         child: Container(
@@ -1625,6 +1677,46 @@ class _CurtainPullHandleState extends State<_CurtainPullHandle> {
                 borderRadius: BorderRadius.circular(999),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PausedActorRow extends StatelessWidget {
+  const _PausedActorRow({super.key, required this.actor, required this.onTap});
+
+  final PausedActor actor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    // 暂停推送可能早于取消本轮，只保留任务名，避免把临时的“正在处理”当成标题。
+    final titles = actor.runs.where((r) => r.source != TaskProgressSource.backendTurn).map((r) => r.title).join(' · ');
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              const Icon(Icons.pause_circle_filled_rounded, size: 16, color: pausedLabelColor),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  titles.isEmpty ? actor.name : '${actor.name} · $titles',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: _ink),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(tr('已暂停'), style: const TextStyle(fontSize: 11.5, color: pausedLabelColor)),
+              const Icon(Icons.chevron_right_rounded, size: 16, color: pausedLabelColor),
+            ],
           ),
         ),
       ),

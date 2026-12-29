@@ -35,6 +35,74 @@ Harness _lead() {
 List<Map<String, Object?>> _sent(Harness h, String type) => h.host.requests.where((r) => r['type'] == type).toList();
 
 void main() {
+  for (final width in [390.0, 1280.0]) {
+    testWidgets('暂停取消本轮后，顶部和小组进程仍跟随主机单独恢复（$width）', (tester) async {
+      final h = _lead();
+      await h.savePaired();
+      await h.start(tester, size: Size(width, 850));
+      h.host.event({'type': 'turn_started', 'agent_id': 'lead-1', 'thread_id': 't-1'});
+      await tester.pumpAndSettle();
+      h.host.event({
+        'type': 'turn_cancelled',
+        'thread_id': 't-1',
+        'agent_id': 'lead-1',
+        'by': '测试',
+        'dropped': <Object>[],
+        'paused': true,
+      });
+      for (final id in ['lead-1', 's-1']) {
+        h.host.event({'type': 'agent_pause_changed', 'agent_id': id, 'paused_by': '测试'});
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('2 paused'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('top-task-hud-trigger')));
+      await tester.pumpAndSettle();
+      final lead = find.byKey(const ValueKey('squad-paused-lead-1'));
+      final sub = find.byKey(const ValueKey('squad-paused-s-1'));
+      expect(lead, findsOneWidget);
+      expect(sub, findsOneWidget);
+      expect(find.text('当前没有执行中的小组进程，所有小组均在轨待命。'), findsNothing);
+      h.host.event({'type': 'agent_pause_changed', 'agent_id': 'lead-1'});
+      await tester.pumpAndSettle();
+      expect(lead, findsNothing);
+      expect(sub, findsOneWidget);
+      expect(find.text('1 paused'), findsOneWidget);
+      h.host.event({'type': 'agent_pause_changed', 'agent_id': 's-1'});
+      await tester.pumpAndSettle();
+      expect(sub, findsNothing);
+      expect(find.text('1 paused'), findsNothing);
+      expect(_sent(h, 'pause_agent'), isEmpty);
+      expect(_sent(h, 'resume_agent'), isEmpty);
+      await h.stop(tester);
+    });
+  }
+
+  for (final id in ['lead-1', 's-1']) {
+    testWidgets('从小组进程的暂停行打开对应工作窗，不会自动恢复 $id', (tester) async {
+      final h = _lead();
+      await h.savePaired();
+      await h.start(tester, size: const Size(1280, 850));
+      h.host.event({'type': 'agent_pause_changed', 'agent_id': id, 'paused_by': '测试'});
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('top-task-paused')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('top-task-hud-trigger')));
+      await tester.pumpAndSettle();
+      final row = find.byKey(ValueKey('squad-paused-$id'));
+      expect(find.descendant(of: row, matching: find.text('已暂停')), findsOneWidget);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('squad-progress-panel')), findsNothing);
+      if (id == 'lead-1') {
+        expect(find.byKey(const ValueKey('agent-pause-lead-1')), findsOneWidget);
+      } else {
+        expect(find.byKey(const ValueKey('subagent-panel-s-1')), findsOneWidget);
+      }
+      expect(_sent(h, 'resume_agent'), isEmpty);
+      expect(_sent(h, 'stop_agent'), isEmpty);
+      await h.stop(tester);
+    });
+  }
+
   testWidgets('员工在做一轮时输入区有叫停，点两下才发 stop_agent；3 秒不点退回', (tester) async {
     final h = _lead();
     await h.savePaired();

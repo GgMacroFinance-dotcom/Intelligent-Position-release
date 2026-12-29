@@ -1420,7 +1420,10 @@ class _DesktopShellState extends State<DesktopShell> {
                               hoveredBody.agent.id,
                               roleId: hoveredBody.agent.role,
                             );
-                            if (hoveredRuns.isEmpty && hoveredNextRoutine == null && !hoveredBody.working) {
+                            if (hoveredRuns.isEmpty &&
+                                hoveredNextRoutine == null &&
+                                !hoveredBody.working &&
+                                !hoveredBody.paused) {
                               return const SizedBox.shrink();
                             }
                             final hoveredRole = hoveredBody.agent.role == 'demo'
@@ -1801,9 +1804,9 @@ const pausedDotColor = Color(0xFF8E8E93);
 
 /// 星球状态微点语义色（与左上角红绿灯待办保持同一色系：红=紧急、黄=待定、绿=正在处理，灰=暂停着）。
 Color? _statusDotColor(BotBody b, {int routingWaiting = 0}) {
+  if (b.paused) return pausedDotColor;
   if (b.urgency >= 0.8) return const Color(0xFFFF5F57);
   if (b.urgency >= 0.6 || routingWaiting > 0) return const Color(0xFFFEBC2E);
-  if (b.paused) return pausedDotColor;
   if (b.working) return const Color(0xFF28C840);
   return null;
 }
