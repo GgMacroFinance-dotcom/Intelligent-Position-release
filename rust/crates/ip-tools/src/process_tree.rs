@@ -29,14 +29,27 @@ impl ProcessTree {
 }
 
 #[cfg(windows)]
-pub(crate) struct ProcessTree(windows::Job);
+/// 持有子进程所属的 Job Object。必须保留到子进程结束，提前释放会终止整棵进程树。
+pub struct ProcessTree(windows::Job);
 
 #[cfg(windows)]
 impl ProcessTree {
     /// 先挂起着起进程，放进 job 之后再让它跑，否则它可能抢在前面起了 job 之外的子进程。
     /// 哪一步不成都不让它跑。
     pub(crate) fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
-        let job = windows::Job::new()?;
+        Self::spawn_in_job(cmd, None)
+    }
+
+    /// 在执行第一条指令之前限制每个进程能提交的内存。设置失败就不启动。
+    pub fn spawn_with_memory_limit(cmd: &mut Command, bytes: usize) -> io::Result<(Child, Self)> {
+        if bytes == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "进程内存上限不能为零"));
+        }
+        Self::spawn_in_job(cmd, Some(bytes))
+    }
+
+    fn spawn_in_job(cmd: &mut Command, memory_limit: Option<usize>) -> io::Result<(Child, Self)> {
+        let job = windows::Job::new(memory_limit)?;
         cmd.creation_flags(windows::CREATE_FLAGS);
         let mut child = cmd.spawn()?;
         if let Err(e) = job.adopt(&child) {
@@ -66,8 +79,8 @@ mod windows {
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        TerminateJobObject,
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
@@ -96,11 +109,15 @@ mod windows {
     }
 
     impl Job {
-        pub(super) fn new() -> io::Result<Self> {
+        pub(super) fn new(memory_limit: Option<usize>) -> io::Result<Self> {
             // SAFETY: 两个参数都可以为空：默认安全属性（句柄不继承）、不起名字。
             let job = owned(unsafe { CreateJobObjectW(ptr::null(), ptr::null()) })?;
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if let Some(bytes) = memory_limit {
+                info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+                info.ProcessMemoryLimit = bytes;
+            }
             // SAFETY: `info` 是这一类信息要的结构，长度如实传入，系统只读。
             check(unsafe {
                 SetInformationJobObject(

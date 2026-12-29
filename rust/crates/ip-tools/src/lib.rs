@@ -15,6 +15,8 @@ mod paths;
 #[cfg(windows)]
 mod powershell;
 mod process_tree;
+#[cfg(windows)]
+pub use process_tree::ProcessTree as WindowsProcessTree;
 mod safe_fs;
 mod sandbox;
 mod shell;

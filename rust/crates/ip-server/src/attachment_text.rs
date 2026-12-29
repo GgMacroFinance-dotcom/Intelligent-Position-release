@@ -22,7 +22,7 @@ pub use ip_core::{MIME_DOCX, MIME_PDF};
 pub const MAX_TEXT_CHARS: usize = 500_000;
 /// 转一个文件最多等多久。
 pub const TIMEOUT: Duration = Duration::from_secs(30);
-/// 子进程最多用多少内存（地址空间）。
+/// 子进程最多用多少内存（Unix 限地址空间，Windows 限提交的内存）。
 pub const MEMORY_LIMIT_BYTES: u64 = 1 << 30;
 /// docx 里的正文 XML 最多解压多少字节，挡住解压炸弹。
 const MAX_DOCX_XML_BYTES: u64 = 32 << 20;
@@ -79,15 +79,19 @@ pub async fn to_text(mime: &str, data: &[u8]) -> Option<String> {
 }
 
 async fn in_subprocess(exe: &std::path::Path, mime: &str, data: &[u8]) -> Result<String, String> {
-    let mut child = tokio::process::Command::new(exe)
-        .arg("attachment-text")
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.arg("attachment-text")
         .arg(mime)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| format!("起不来转文字的子进程：{e}"))?;
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    let (mut child, _job) =
+        ip_tools::WindowsProcessTree::spawn_with_memory_limit(&mut cmd, MEMORY_LIMIT_BYTES as usize)
+            .map_err(|e| format!("起不来限内存的转文字子进程：{e}"))?;
+    #[cfg(unix)]
+    let mut child = cmd.spawn().map_err(|e| format!("起不来转文字的子进程：{e}"))?;
     let mut stdin = child.stdin.take().ok_or("拿不到子进程的 stdin")?;
     let mut stdout = child.stdout.take().ok_or("拿不到子进程的 stdout")?;
     let input = data.to_vec();
@@ -132,6 +136,8 @@ async fn in_thread(mime: &str, data: Vec<u8>) -> Result<String, String> {
 /// 子进程的入口（`ip attachment-text <类型>`）：先给自己限内存、限 CPU 时间，从 stdin 读内容，把文字写到 stdout。
 /// 转不出来时退出码非 0。
 pub fn run_child(mime: &str) -> Result<(), String> {
+    // Windows 的限制由父进程在子进程恢复运行前设好。
+    #[cfg(unix)]
     limit_self();
     let mut data = Vec::new();
     std::io::stdin()
@@ -144,10 +150,6 @@ pub fn run_child(mime: &str) -> Result<(), String> {
         .write_all(tidy(&text).as_bytes())
         .map_err(|e| e.to_string())
 }
-
-/// Windows 上还没限内存（要用 Job Object），时间由主机那边的 [`TIMEOUT`] 管。
-#[cfg(windows)]
-fn limit_self() {}
 
 /// 给子进程自己限内存和 CPU 时间；系统不支持的限制就算了。
 #[cfg(unix)]
@@ -222,6 +224,34 @@ pub fn tidy(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    // 在独立测试进程里尝试分配，不碰用户文件；同一探针在较宽和较窄的限额下结果应当相反。
+    #[tokio::test]
+    async fn process_memory_limit_is_applied_before_the_child_runs() {
+        const PROBE: &str = "IP_TEST_PROCESS_MEMORY_PROBE";
+        if let Ok(mode) = std::env::var(PROBE) {
+            let mut buffer = Vec::<u8>::new();
+            assert_eq!(buffer.try_reserve_exact(96 << 20).is_ok(), mode == "allow");
+            return;
+        }
+        for (mode, limit) in [("deny", 64 << 20), ("allow", 192 << 20)] {
+            let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+            cmd.args([
+                "--exact",
+                "attachment_text::tests::process_memory_limit_is_applied_before_the_child_runs",
+            ])
+            .env(PROBE, mode)
+            .stdout(std::process::Stdio::piped());
+            let (child, _job) = ip_tools::WindowsProcessTree::spawn_with_memory_limit(&mut cmd, limit).unwrap();
+            let output = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+                .await
+                .unwrap()
+                .unwrap();
+            let log = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && log.contains("1 passed"), "{mode}: {log}");
+        }
+    }
 
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(
