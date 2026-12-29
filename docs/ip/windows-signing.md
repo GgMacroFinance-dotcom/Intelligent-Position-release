@@ -32,13 +32,13 @@
 
 申请表在 <https://signpath.org/apply>，由维护者自己提交，因为要接受对方的条款。表里具体问什么没看到（页面是动态加载的），先备好这些：
 
-- **Project name**: 等桌面版的新名字定了再填（desktop.md 4.5），下面说明里的名字一起换
+- **Project name**: OpenIP Partner（桌面版的名字，desktop.md 4.5）
 - **Repository**: https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release
 - **Homepage**: https://openip.space
 - **License**: Apache-2.0
 - **Download page**: https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases
-- **Description**: OpenIP is an open-source desktop app that runs AI "digital workers" on the user's own computer, with the user's own model API key. The Windows installer contains a Flutter app and a Rust kernel, both built from this repository by GitHub Actions.
-- **Files to sign**: the Inno Setup installer, the app `<name>.exe` and `ip.exe`.
+- **Description**: OpenIP Partner is an open-source desktop app that runs AI "digital workers" on the user's own computer, with the user's own model API key. The Windows installer contains a Flutter app and a Rust kernel, both built from this repository by GitHub Actions.
+- **Files to sign**: the Inno Setup installer, the app `OpenIP-Partner.exe` and `ip.exe`.
 
 ## 签名说明的草稿
 

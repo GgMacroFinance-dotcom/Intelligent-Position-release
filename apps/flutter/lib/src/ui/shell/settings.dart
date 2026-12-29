@@ -592,7 +592,7 @@ class _AboutPane extends StatelessWidget {
     return ListView(
       children: [
         SettingsGroup(
-          title: kProductName,
+          title: appName,
           children: [
             Text(
               AppScope.of(context).localMode

@@ -1463,5 +1463,5 @@ const Map<String, String> en = {
   '打不开审核页：{e}': 'Could not open the review page: {e}',
   '没登记价格：岗位的每日预算不生效，花费没有上限': 'No price registered: daily role budgets have no effect and spending is not capped',
   '这个岗位用的模型没登记价格，每日预算不生效': 'This role uses a model with no registered price, so the daily budget has no effect',
-  'OpenIP 没有这个模型的价格：花费算不出来，岗位的每日预算也不生效。要控制花费，去服务商那边设上限。': 'OpenIP has no price for this model, so it cannot track cost and daily role budgets have no effect. To cap spending, set a limit with the provider.',
+  '{app} 没有这个模型的价格：花费算不出来，岗位的每日预算也不生效。要控制花费，去服务商那边设上限。': '{app} has no price for this model, so it cannot track cost and daily role budgets have no effect. To cap spending, set a limit with the provider.',
 };

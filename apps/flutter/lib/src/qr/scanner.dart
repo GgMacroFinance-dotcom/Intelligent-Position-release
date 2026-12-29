@@ -10,7 +10,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
-import '../product.dart';
 import 'decode.dart';
 
 /// 一种扫码方式。界面测试换成假的。
@@ -36,7 +35,7 @@ String cameraErrorText(Object e) {
   };
   // camera 插件给 CameraAccessDenied 之类的代码；camera_macos 只在说明里写 Permission not granted。
   if (code.contains('AccessDenied') || code.contains('AccessRestricted') || '$e'.contains('Permission not granted')) {
-    return tr('没有相机权限。到系统设置里给 {app} 打开相机，再回来扫。', {'app': kProductName});
+    return tr('没有相机权限。到系统设置里给 {app} 打开相机，再回来扫。', {'app': appName});
   }
   return tr('打不开相机：{e}', {'e': e});
 }

@@ -6,8 +6,9 @@
 /// 是不是桌面版（ToC）。只有它带内核、有“本机”模式。
 const kPersonal = String.fromEnvironment('IP_PRODUCT') == 'personal';
 
-/// 给人看的名字。
+/// 给人看的名字，系统里显示它；界面里用 l10n.dart 的 `appName`，跟着界面语言。
 const kProductName = String.fromEnvironment('IP_NAME', defaultValue: 'intelligent-position');
+const kProductNameEn = String.fromEnvironment('IP_NAME_EN', defaultValue: 'intelligent-position');
 
 /// 只有英文字母、数字和连字符的名字：注册表的值、数据目录用它。
 const kProductFileName = String.fromEnvironment('IP_FILE_NAME', defaultValue: 'intelligent-position');

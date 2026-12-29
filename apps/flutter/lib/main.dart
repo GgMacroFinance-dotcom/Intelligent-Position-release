@@ -128,7 +128,7 @@ class _IpAppState extends State<IpApp> {
       child: ListenableBuilder(
         listenable: Listenable.merge([themeChoice, appLanguage, appSkin]),
         builder: (context, _) => MaterialApp(
-          title: kProductName,
+          title: appName,
           debugShowCheckedModeBanner: false,
           theme: shellTheme(Brightness.light),
           darkTheme: shellTheme(Brightness.dark),
