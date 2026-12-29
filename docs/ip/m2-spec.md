@@ -1625,7 +1625,7 @@ Seatbelt 不能嵌套：外层包了 `sandbox-exec`，Codex 的 `--sandbox`、Cl
 - **在子进程里转**：
   - 解析别人发来的文件可能出错，解析库遇到坏文件还可能 panic。release 版是 `panic = "abort"`，在主机进程里 panic 会让整个主机退出，而日常设备就能上传。
   - 所以 `ip serve` 把内容从 stdin 交给 `ip attachment-text <类型>`（同一个程序的隐藏子命令），从 stdout 读文字。
-  - 子进程给自己限 1 GiB 内存（macOS 上不限）和 30 秒 CPU；主机最多等 30 秒，超时就杀掉。崩了、超时了只算没转出字。
+  - Linux 子进程给自己限 1 GiB 地址空间和 30 秒 CPU，macOS 只限 CPU。Windows 主机先挂起子进程，加入每进程限制 1 GiB 提交内存的 Job Object 后才恢复执行，设置失败不发送附件。各平台主机最多等 30 秒，超时就杀掉。崩溃、超时或设置失败只算没转出字。
   - docx 的正文最多解压 32 MiB，挡住解压炸弹。
   - 测试和嵌入用时（没调 `use_subprocess`）在本进程的阻塞线程里转。
 - **依赖**（都是纯 Rust，许可在 `deny.toml` 的允许范围里）：
