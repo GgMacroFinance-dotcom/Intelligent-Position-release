@@ -220,7 +220,7 @@ pub fn history_with(me: &Agent, messages: &[Message], utc_offset_minutes: i64, f
 /// `notes` 作为 user 消息原样插进去，一项是（放在哪条消息后面，文字）。用于团队上下文对话中途的更新说明
 /// （`docs/ip/team-context.md` 第 3 节）：它们不存进对话，每轮按位置插回去，对话前面的内容不变，提示词缓存能命中。
 ///
-/// - 那条消息后面紧跟着本员工的工具结果时，插在这些工具结果后面（工具调用和结果之间不能夹别的消息）；
+/// - 锚点在一组工具调用中时，整组之后再显示说明，和期间插入的追问保持原来的先后。
 /// - 那条消息不在这一段里（被摘要盖住了，或者早于取出的历史）的，放在最前面（摘要后面），按原来的先后。
 pub fn history_with_notes(
     me: &Agent,
@@ -252,21 +252,19 @@ pub fn history_with_notes(
     } else {
         HashSet::new()
     };
-    let mut pending: Vec<&str> = Vec::new();
-    for m in &messages[start..] {
+    let history = &messages[start..];
+    let mut batches = tool_batches(history).into_iter().peekable();
+    for (index, m) in history.iter().enumerate() {
         if matches!(m.body, Body::Summary { .. }) {
             continue;
         }
         let mine = matches!(&m.author, Author::Agent { agent_id } if *agent_id == me.id);
-        if !pending.is_empty() && !(mine && matches!(m.body, Body::ToolResult { .. })) {
-            out.extend(pending.drain(..).map(|text| ChatMessage::user(text.to_string())));
+        // 第一条调用处一次输出整组。其他消息和说明仍按存储顺序处理。
+        if let Some(batch) = batches.next_if(|b| b.first == index)
+            && mine
+        {
+            batch.render(&mut out);
         }
-        pending.extend(
-            notes
-                .iter()
-                .filter(|(after, _)| *after == m.id.as_str())
-                .map(|(_, text)| *text),
-        );
         match (&m.body, mine) {
             (Body::Text { text, .. }, true) => match out.last_mut() {
                 Some(ChatMessage::Assistant { content, tool_calls }) if tool_calls.is_empty() => {
@@ -281,28 +279,6 @@ pub fn history_with_notes(
                     tool_calls: Vec::new(),
                 }),
             },
-            (Body::ToolCall { call_id, name, input }, true) => {
-                let call = ToolCall {
-                    id: call_id.clone(),
-                    name: name.clone(),
-                    arguments: arguments_string(input),
-                };
-                match out.last_mut() {
-                    Some(ChatMessage::Assistant { tool_calls, .. }) => tool_calls.push(call),
-                    _ => out.push(ChatMessage::Assistant {
-                        content: None,
-                        tool_calls: vec![call],
-                    }),
-                }
-            }
-            (Body::ToolResult { call_id, ok, output }, true) => out.push(ChatMessage::Tool {
-                tool_call_id: call_id.clone(),
-                content: if *ok {
-                    output.clone()
-                } else {
-                    format!("[失败] {output}")
-                },
-            }),
             (Body::Text { text, attachments }, false) => {
                 let at = sent_at(m.at_ms, utc_offset_minutes);
                 let mut content = match &m.author {
@@ -319,13 +295,16 @@ pub fn history_with_notes(
                 }
                 out.push(ChatMessage::User { content, images });
             }
-            // 同一对话里其他员工的工具调用和结果是它们自己的工作过程，不给本员工看。
-            (Body::ToolCall { .. } | Body::ToolResult { .. }, false) => {}
-            (Body::Summary { .. }, _) => {}
+            // 工具只在组内输出，截断或旧摘要留下的孤立结果也不会发给模型。
+            (Body::ToolCall { .. } | Body::ToolResult { .. } | Body::Summary { .. }, _) => {}
         }
+        out.extend(
+            notes
+                .iter()
+                .filter(|(after, _)| *after == m.id.as_str())
+                .map(|(_, text)| ChatMessage::user(*text)),
+        );
     }
-    out.extend(pending.into_iter().map(|text| ChatMessage::user(text.to_string())));
-    drop_dangling_tool_calls(&mut out);
     out
 }
 
@@ -423,40 +402,91 @@ fn arguments_string(input: &serde_json::Value) -> String {
     }
 }
 
-/// 历史被截断或进程在执行工具时退出，都可能留下没有结果的工具调用；
-/// OpenAI 兼容端点会拒绝这样的请求，所以补一条失败结果。
-/// 同理，截断窗口开头可能是孤立的 tool 消息，直接丢掉。
-fn drop_dangling_tool_calls(out: &mut Vec<ChatMessage>) {
-    while matches!(out.first(), Some(ChatMessage::Tool { .. })) {
-        out.remove(0);
-    }
-    let mut i = 0;
-    while i < out.len() {
-        if let ChatMessage::Assistant { tool_calls, .. } = &out[i]
-            && !tool_calls.is_empty()
-        {
-            let ids: Vec<String> = tool_calls.iter().map(|c| c.id.clone()).collect();
-            let mut j = i + 1;
-            let mut answered = Vec::new();
-            while let Some(ChatMessage::Tool { tool_call_id, .. }) = out.get(j) {
-                answered.push(tool_call_id.clone());
-                j += 1;
-            }
-            for id in ids.into_iter().filter(|id| !answered.contains(id)) {
-                out.insert(
-                    j,
-                    ChatMessage::Tool {
-                        tool_call_id: id,
-                        content: "[失败] 工具没有返回结果".into(),
-                    },
-                );
-                j += 1;
-            }
-            i = j;
-        } else {
-            i += 1;
+/// 一步先写全部调用，再写各自的结果。用原始下标记录跨度，供压缩和请求拼装共用。
+#[derive(Default)]
+struct ToolBatch<'a> {
+    first: usize,
+    last: usize,
+    calls: Vec<(&'a str, &'a str, &'a serde_json::Value)>,
+    results: HashMap<&'a str, Option<(bool, &'a str)>>,
+    answering: bool,
+}
+
+impl ToolBatch<'_> {
+    fn render(self, out: &mut Vec<ChatMessage>) {
+        let tool_calls = self
+            .calls
+            .iter()
+            .map(|&(id, name, input)| ToolCall {
+                id: id.into(),
+                name: name.into(),
+                arguments: arguments_string(input),
+            })
+            .collect();
+        match out.last_mut() {
+            Some(ChatMessage::Assistant { tool_calls: calls, .. }) if calls.is_empty() => *calls = tool_calls,
+            _ => out.push(ChatMessage::Assistant {
+                content: None,
+                tool_calls,
+            }),
+        }
+        for (id, _, _) in self.calls {
+            let content = match self.results[id] {
+                Some((true, output)) => output.to_owned(),
+                Some((false, output)) => format!("[失败] {output}"),
+                None => "[失败] 工具没有返回结果".to_owned(),
+            };
+            out.push(ChatMessage::Tool {
+                tool_call_id: id.into(),
+                content,
+            });
         }
     }
+}
+
+/// 同一员工的下一段文字或下一批调用结束旧组；其他员工、系统回报和人的追问都不截断它。
+fn tool_batches(messages: &[Message]) -> Vec<ToolBatch<'_>> {
+    let mut batches: Vec<ToolBatch<'_>> = Vec::new();
+    let mut active = HashMap::new();
+    for (i, message) in messages.iter().enumerate() {
+        let Author::Agent { agent_id } = &message.author else {
+            continue;
+        };
+        match &message.body {
+            Body::ToolCall { call_id, name, input } => {
+                let slot = active.entry(agent_id).or_insert(batches.len());
+                if *slot == batches.len()
+                    || batches[*slot].answering
+                    || batches[*slot].results.contains_key(call_id.as_str())
+                {
+                    *slot = batches.len();
+                    batches.push(ToolBatch {
+                        first: i,
+                        ..Default::default()
+                    });
+                }
+                let batch = &mut batches[*slot];
+                batch.calls.push((call_id, name, input));
+                batch.results.insert(call_id, None);
+                batch.last = i;
+            }
+            Body::ToolResult { call_id, ok, output } => {
+                if let Some(&slot) = active.get(agent_id) {
+                    let batch = &mut batches[slot];
+                    if let Some(result @ None) = batch.results.get_mut(call_id.as_str()) {
+                        *result = Some((*ok, output));
+                        batch.last = i;
+                        batch.answering = true;
+                    }
+                }
+            }
+            Body::Text { .. } => {
+                active.remove(agent_id);
+            }
+            Body::Summary { .. } => {}
+        }
+    }
+    batches
 }
 
 /// 给模型看的内容总字数，用来判断要不要压缩。
@@ -513,10 +543,11 @@ pub fn compaction_range(messages: &[Message], keep_chars: usize) -> Option<std::
         kept += size;
         cut -= 1;
     }
-    // 切点落在一组工具调用和结果中间时往前挪，让整组留在保留区。
-    let is_call = |i: usize| matches!(messages[i].body, Body::ToolCall { .. });
-    while cut > start && (matches!(messages[cut].body, Body::ToolResult { .. }) || (is_call(cut) && is_call(cut - 1))) {
-        cut -= 1;
+    // 按首条调用倒序回退，员工之间的调用区间即使交叠也不会被切开。
+    for batch in tool_batches(&messages[start..]).into_iter().rev() {
+        if start + batch.first < cut && cut <= start + batch.last {
+            cut = start + batch.first;
+        }
     }
     (cut > start
         && messages[start..cut]
