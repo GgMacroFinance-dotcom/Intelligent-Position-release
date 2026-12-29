@@ -466,8 +466,11 @@ impl App {
                 // 订阅目录里的凭据由官方 CLI 自己读，这里只建目录、不读（D-64）。没登录时到派活才报错。
                 ip_engines::AuthMode::Subscription => {
                     let dir = ip_engines::subscription::dir(&config.data_dir, ec.cli_kind());
-                    ip_engines::subscription::prepare(&dir, ec.cli_kind())
-                        .with_context(|| format!("创建订阅目录 {}", dir.display()))?;
+                    // 命令审批岗位在派活时准备独立目录，不创建或修改共享登录。
+                    if config.codex_approval_home(role).is_none() {
+                        ip_engines::subscription::prepare(&dir, ec.cli_kind())
+                            .with_context(|| format!("创建订阅目录 {}", dir.display()))?;
+                    }
                     ip_engines::Auth::Subscription(ip_engines::Subscription {
                         dir,
                         owners: config.subscriptions.owner_ids.clone(),

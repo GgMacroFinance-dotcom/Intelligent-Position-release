@@ -13,6 +13,7 @@ ip-runtime.workspace = true
 ip-tools.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile = "3"
 tokio.workspace = true
 tracing.workspace = true
 

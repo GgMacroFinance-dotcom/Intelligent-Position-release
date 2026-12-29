@@ -641,6 +641,8 @@ data_sources:
 #
 # 也可以用部署主人自己的 Claude 或 ChatGPT 订阅（见 docs/ip/m2-spec.md D-64）：把 api_key_env 换成 auth: subscription，
 # 再在主机上运行 `ip subscription login claude-code --config ip.yaml`（或 codex），走官方 CLI 自己的登录，ip 不经手凭据。
+# Codex 订阅岗位如果还配了 action_approvals 的 codex.shell(…) 规则，改用独立登录
+# ip subscription login codex --role <岗位ID> --config ip.yaml。查状态和登出也带 --role。
 # 按官方规定订阅只为主人本人工作：控制台的人和下面 owner_ids 里的渠道身份发起的才用订阅，别人发起的这一轮直接失败。
 # 用订阅时不写 price、岗位不设 budget_per_day_usd，max_concurrency 省略是 1、最多 2。
 # 给客户托管部署时，每个客户用自己的订阅登录，不替客户登录、不代付。

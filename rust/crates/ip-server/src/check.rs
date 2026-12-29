@@ -159,7 +159,7 @@ pub async fn check(config: &Config, env: &(dyn Fn(&str) -> Option<String> + Sync
     }
 
     for (role, engine) in &config.engines {
-        check_engine(role, engine, &config.data_dir, &jail, &present, &mut r).await;
+        check_engine(role, engine, config, &jail, &present, &mut r).await;
     }
 
     for (name, channel) in &config.channels {
@@ -542,7 +542,7 @@ async fn check_endpoint(
 async fn check_engine(
     role: &str,
     engine: &ip_engines::EngineConfig,
-    data_dir: &std::path::Path,
+    config: &Config,
     jail: &ip_tools::EngineJail,
     present: &(dyn Fn(&str) -> Option<String> + Sync),
     r: &mut Report,
@@ -550,18 +550,21 @@ async fn check_engine(
     check_engine_binary(role, engine, jail, present, r).await;
     check_native_sandbox(role, engine, r);
     if engine.auth() == ip_engines::AuthMode::Subscription {
-        check_subscription(role, engine, data_dir, r).await;
+        check_subscription(role, engine, config, r).await;
     }
 }
 
 /// 用订阅的引擎：调官方 CLI 的查状态命令，只看退出码，不读也不打印凭据（D-64）。
-async fn check_subscription(role: &str, engine: &ip_engines::EngineConfig, data_dir: &std::path::Path, r: &mut Report) {
+async fn check_subscription(role: &str, engine: &ip_engines::EngineConfig, config: &Config, r: &mut Report) {
     use ip_engines::subscription::{self, CliAction};
     let kind = engine.cli_kind();
     let item = format!("岗位 {role} 用的 {} 订阅", kind.label());
-    let dir = subscription::dir(data_dir, kind);
+    let (dir, scope) = match config.codex_approval_home(role) {
+        Some(dir) => (dir, format!(" --role {role}")),
+        None => (subscription::dir(&config.data_dir, kind), String::new()),
+    };
     let login = format!(
-        "在主机上运行 `ip subscription login {} --config <ip.yaml>` 登录",
+        "在主机上运行 `ip subscription login {}{scope} --config <ip.yaml>` 登录",
         kind.name()
     );
     if !dir.is_dir() {

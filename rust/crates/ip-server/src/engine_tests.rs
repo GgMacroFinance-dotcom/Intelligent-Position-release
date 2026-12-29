@@ -1497,6 +1497,15 @@ while True:
 /// 用 API key 时改成从环境变量读 key 的自定义提供方；第二轮在同一个对话里续接 thread，用量按累计值做差。
 #[tokio::test]
 async fn codex_command_approvals_ask_a_human() {
+    codex_approval_rounds(false).await;
+}
+
+#[tokio::test]
+async fn codex_subscription_command_approvals_ask_a_human() {
+    codex_approval_rounds(true).await;
+}
+
+async fn codex_approval_rounds(subscription: bool) {
     let f = fixture_approving(
         "codex",
         &["codex.shell(git push*)", "mcp__pay__*"],
@@ -1507,15 +1516,24 @@ async fn codex_command_approvals_ask_a_human() {
                 FAKE_CODEX_APP.replace("__DIR__", &bin.parent().unwrap().display().to_string()),
             )
             .unwrap();
-            let config: ip_engines::CodexConfig = serde_json::from_value(serde_json::json!({
-                "command": bin.display().to_string(),
-                "model": "codex-test",
-                "price": {"input": 1.0, "output": 2.0},
-            }))
-            .unwrap();
+            let mut settings = serde_json::json!({"command": bin.display().to_string(), "model": "codex-test"});
+            if subscription {
+                settings["auth"] = serde_json::json!("subscription");
+            } else {
+                settings["price"] = serde_json::json!({"input": 1.0, "output": 2.0});
+            }
+            let config: ip_engines::CodexConfig = serde_json::from_value(settings).unwrap();
+            let auth = if subscription {
+                let dir = home_root.parent().unwrap().join("subscriptions/codex");
+                std::fs::create_dir_all(dir.join("rules")).unwrap();
+                std::fs::write(dir.join("rules/owner.rules"), "untouched").unwrap();
+                ip_engines::Auth::Subscription(ip_engines::Subscription { dir, owners: vec![] })
+            } else {
+                ip_engines::Auth::ApiKey(Some("sk-test".into()))
+            };
             ip_engines::CodexEngine::asking(
                 config,
-                ip_engines::Auth::ApiKey(Some("sk-test".into())),
+                auth,
                 home_root,
                 ip_tools::EngineJail::None,
                 &["codex.shell(git push*)".into(), "mcp__pay__*".into()],
@@ -1526,6 +1544,23 @@ async fn codex_command_approvals_ask_a_human() {
     .await;
     let rt = f.runtime();
     let mut rx = rt.subscribe();
+
+    // 订阅仍然只供主人使用，外部渠道的非主人不能触发进程或审批。
+    if subscription {
+        let other = Author::Human {
+            name: "李四".into(),
+            via: Some(ip_core::Via {
+                channel: "slack".into(),
+                user_id: "other".into(),
+            }),
+        };
+        rt.send(&"ops-1".into(), ThreadId::new(), other, "发版").await.unwrap();
+        let RuntimeEvent::TurnFailed { error, .. } = turn_end(&mut rx).await else {
+            panic!("非主人不应使用订阅")
+        };
+        assert!(error.contains("只能为主人本人工作"), "{error}");
+        assert!(!f.fake.join("calls").exists());
+    }
 
     // 第一轮：批准。
     let thread = ThreadId::new();
@@ -1551,13 +1586,24 @@ async fn codex_command_approvals_ask_a_human() {
         args.starts_with("app-server\n-c\napproval_policy={granular={rules=true,sandbox_approval=false"),
         "{args}"
     );
-    assert!(
-        args.contains("model_provider=\"ip_openai\""),
-        "用 API key 时改用读环境变量的提供方：{args}"
-    );
     assert!(args.contains("mcp_servers.ip.bearer_token_env_var"), "{args}");
     let env = f.recorded("env", 1);
-    assert!(env.contains("CODEX_API_KEY=sk-test\n"), "{env}");
+    if subscription {
+        assert!(!args.contains("model_provider"));
+        assert!(!env.contains("CODEX_API_KEY="));
+        let shared = f.data.join("subscriptions/codex");
+        let dir = f.data.join("subscriptions/codex-approvals/6f7073");
+        assert!(env.contains(&format!("CODEX_HOME={}\n", dir.display())));
+        assert_eq!(
+            std::fs::read_to_string(shared.join("rules/owner.rules")).unwrap(),
+            "untouched"
+        );
+        assert!(!shared.join("rules/ip-action-approvals.rules").exists());
+        assert!(dir.join("rules/ip-action-approvals.rules").is_file());
+    } else {
+        assert!(args.contains("model_provider=\"ip_openai\""), "{args}");
+        assert!(env.contains("CODEX_API_KEY=sk-test\n"), "{env}");
+    }
     assert_eq!(
         f.recorded("rules", 1),
         "# intelligent-position 按 ip.yaml 的 action_approvals 生成，每轮重写，不要手改。\nprefix_rule(pattern = [\"git\", \"push\"], decision = \"prompt\")\n"
@@ -1631,7 +1677,14 @@ async fn codex_command_approvals_ask_a_human() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(session.engine, "codex:approvals");
+    assert_eq!(
+        session.engine,
+        if subscription {
+            "codex:subscription:approvals"
+        } else {
+            "codex:approvals"
+        }
+    );
     assert_eq!((session.used.prompt_tokens, session.used.completion_tokens), (200, 100));
 
     // 第三轮：没人选，2 秒后按拒绝。
@@ -1679,15 +1732,36 @@ srv.serve_forever()
 #[tokio::test]
 #[ignore = "要真的 codex：设 IP_TEST_CODEX"]
 async fn real_codex_command_approvals_ask_a_human() {
+    real_codex_approval_rounds(false).await;
+}
+
+/// 真实 CLI 读取岗位独立目录中的规则。模型仍是本机假接口，不读取真实订阅凭据。
+#[tokio::test]
+#[ignore = "要真的 codex：设 IP_TEST_CODEX"]
+async fn real_codex_subscription_approvals_ask_a_human() {
+    real_codex_approval_rounds(true).await;
+}
+
+async fn real_codex_approval_rounds(subscription: bool) {
     let codex = std::env::var("IP_TEST_CODEX").expect("设 IP_TEST_CODEX");
     let f = fixture_approving("codex", &["codex.shell(touch*)"], Some(30), |bin, home_root| {
         std::fs::remove_file(bin).unwrap();
         std::os::unix::fs::symlink(&codex, bin).unwrap();
         let config: ip_engines::CodexConfig =
-            serde_json::from_value(serde_json::json!({"command": bin.display().to_string()})).unwrap();
+            serde_json::from_value(serde_json::json!({"command": bin.display().to_string(),
+                "auth": if subscription { "subscription" } else { "api_key" }}))
+            .unwrap();
+        let auth = if subscription {
+            ip_engines::Auth::Subscription(ip_engines::Subscription {
+                dir: home_root.parent().unwrap().join("subscriptions/codex"),
+                owners: vec![],
+            })
+        } else {
+            ip_engines::Auth::ApiKey(None)
+        };
         ip_engines::CodexEngine::asking(
             config,
-            ip_engines::Auth::ApiKey(None),
+            auth,
             home_root,
             ip_tools::EngineJail::None,
             &["codex.shell(touch*)".into()],
@@ -1714,7 +1788,11 @@ async fn real_codex_command_approvals_ask_a_human() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    let codex_home = f.data.join("engines/ops-1/codex");
+    let codex_home = if subscription {
+        ip_engines::subscription::codex_approval_dir(&f.data.join("subscriptions/codex"), "ops")
+    } else {
+        f.data.join("engines/ops-1/codex")
+    };
     std::fs::create_dir_all(&codex_home).unwrap();
     std::fs::write(
         codex_home.join("config.toml"),

@@ -130,7 +130,7 @@ impl CodexEngine {
     }
 
     /// 同 [`Self::jailed`]，`rules` 是这个岗位在 `action_approvals` 里的规则（D-67）：里面有 `codex.shell(…)` 时
-    /// 这些命令先问人，改走 `codex app-server`。规则写得 Codex 做不到、或用订阅时回错（见 [`codex_app::shell_prefixes`]）。
+    /// 这些命令先问人，改走 `codex app-server`。不能表达的规则回错（见 [`codex_app::shell_prefixes`]）。
     pub fn asking(
         config: CodexConfig,
         auth: Auth,
@@ -209,10 +209,27 @@ impl CodexEngine {
             return fail("Codex 引擎需要工作目录：这个员工的 tools 不能设为 false".into());
         };
         let home = self.home_root.join(ctx.agent.id.as_str());
-        // 用订阅时所有员工共用主人登录的那个目录（会话记录也在里面，按会话 id 续接）。
+        // 订阅岗位只有配置了命令审批才单独登录。绝不向共用的登录目录写入规则。
+        let approval_role = match &self.auth {
+            Auth::Subscription(_) if !self.prompts.is_empty() => Some(ctx.role.id.as_str()),
+            _ => None,
+        };
         let codex_home = match &self.auth {
             Auth::ApiKey(_) => home.join("codex"),
-            Auth::Subscription(s) => s.dir.clone(),
+            Auth::Subscription(s) => match approval_role {
+                Some(role) => {
+                    // 子进程切到员工工作目录后，相对路径会指向别处，必须与登录时一致。
+                    let dir = match std::path::absolute(sub::codex_approval_dir(&s.dir, role)) {
+                        Ok(dir) => dir,
+                        Err(e) => return fail(format!("解析岗位 {role} 的 Codex 审批目录失败：{e}")),
+                    };
+                    if let Err(e) = sub::prepare(&dir, CliKind::Codex) {
+                        return fail(format!("准备岗位 {role} 的 Codex 审批目录失败：{e}"));
+                    }
+                    dir
+                }
+                None => s.dir.clone(),
+            },
         };
         for dir in [&home, &codex_home] {
             if let Err(e) = std::fs::create_dir_all(dir) {
@@ -224,8 +241,7 @@ impl CodexEngine {
             Some(_) => ctx.input.to_string(),
         };
 
-        // 订阅目录是主人的，不动它；用 API key 时每个员工自己的 CODEX_HOME 里按配置写或删规则文件。
-        if matches!(self.auth, Auth::ApiKey(_))
+        if (matches!(self.auth, Auth::ApiKey(_)) || approval_role.is_some())
             && let Err(e) = codex_app::write_rules(&codex_home, &self.prompts)
         {
             return fail(e);
@@ -267,7 +283,9 @@ impl CodexEngine {
         report.cost_usd = self.config.price.map_or(0.0, |p| p.cost(&turn_usage));
         report.session_usage = Some(session_usage);
         if matches!(self.auth, Auth::Subscription(_)) {
-            report.error = report.error.map(|e| sub::hint(CliKind::Codex, e));
+            report.error = report
+                .error
+                .map(|e| sub::hint_for_role(CliKind::Codex, e, approval_role));
         }
         report
     }
@@ -291,6 +309,7 @@ impl Engine for CodexEngine {
             // app-server 用自定义的模型提供方，和 `codex exec` 的会话不能互相续接。
             Auth::ApiKey(_) if !self.prompts.is_empty() => "codex:approvals",
             Auth::ApiKey(_) => "codex",
+            Auth::Subscription(_) if !self.prompts.is_empty() => "codex:subscription:approvals",
             Auth::Subscription(_) => "codex:subscription",
         }
     }
@@ -319,15 +338,8 @@ fn mcp_args(grant: &McpGrant) -> Vec<String> {
 
 /// 一个用 Codex 的岗位的 `action_approvals` 规则能不能做到（D-67，backlog E-20），能的话回要先问人的命令前缀。
 /// 启动时校验配置也用它。
-pub fn check_rules(auth: AuthMode, rules: &[String]) -> Result<Vec<Vec<String>>, String> {
-    let prompts = codex_app::shell_prefixes(rules)?;
-    if !prompts.is_empty() && auth == AuthMode::Subscription {
-        return Err(
-            "用订阅的 Codex 还不能先问人：所有员工共用部署主人的 CODEX_HOME，命令规则会被别的岗位读到。改用 API key，或去掉 codex.shell(…) 规则"
-                .into(),
-        );
-    }
-    Ok(prompts)
+pub fn check_rules(_auth: AuthMode, rules: &[String]) -> Result<Vec<Vec<String>>, String> {
+    codex_app::shell_prefixes(rules)
 }
 
 /// TOML 字符串字面量（`-c key=value` 的值按 TOML 解析）。
