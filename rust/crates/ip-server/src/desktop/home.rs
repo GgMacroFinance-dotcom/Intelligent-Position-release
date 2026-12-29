@@ -24,6 +24,15 @@ pub struct Home {
     _lock: File,
 }
 
+// Unix 的 flock 由同一份打开文件描述共享。并发启动子进程时，fork 到 exec
+// 之间继承的描述符可能比 Home 活得久。主动解锁，避免立即重开时误报占用。
+#[cfg(unix)]
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = self._lock.unlock();
+    }
+}
+
 impl Home {
     /// 没有就建，占住它。别的进程占着时回 `home_locked`。
     pub fn open(dir: &Path) -> Result<Self, StartError> {
@@ -288,6 +297,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("新目录");
         let first = Home::open(&home).unwrap();
+        // 模拟并发 fork 后尚未 exec 的子进程持有同一打开文件的副本。
+        #[cfg(unix)]
+        let _inherited = first._lock.try_clone().unwrap();
         assert_eq!(Home::open(&home).err().unwrap().code, "home_locked");
         drop(first);
         Home::open(&home).unwrap();
