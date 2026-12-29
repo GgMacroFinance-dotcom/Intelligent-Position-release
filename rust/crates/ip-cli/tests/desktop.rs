@@ -26,6 +26,8 @@ impl Kernel {
             .arg("--home")
             .arg(home)
             .env_remove("OPENIP_MODEL")
+            // 就绪消息和令牌脱敏断言需要内核默认的日志级别，不继承开发机的过滤规则。
+            .env_remove("RUST_LOG")
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
