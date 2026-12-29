@@ -196,7 +196,7 @@ C4 第一个 PR 去掉了 App Sandbox，并在 GitHub 的 Mac 上测了（工作
 
 系统里（开始菜单、程序列表、窗口标题、通知）显示“Partner 智能伙伴”，文件和文件夹叫 `Partner`；App 界面里跟着界面语言，英文界面只写 Partner。
 
-要改只改 `personal.env`，`product_test.dart` 查格式对不对、有没有和 ToB 重。应用标识建议用 `tech.openip.partner`（按惯例把自己的域名倒过来写，`openip.tech` 已经在用），等维护者确认。英文名、应用标识和两个 GUID 第一次对外发布以后就不能再改：再改，就等于又一个新 App，用户的旧数据接不上。
+要改只改 `personal.env`，`product_test.dart` 查格式对不对、有没有和 ToB 重。应用标识是 `online.openip.partner`（按惯例把自己的域名倒过来写，域名 `openip.online` 是维护者 2026-12-29 给的）。英文名、应用标识和两个 GUID 第一次对外发布以后就不能再改：再改，就等于又一个新 App，用户的旧数据接不上。
 
 Developer ID 签名和公证不用先在苹果那边登记 bundle id；以后要用推送、iCloud、App Group 或上架商店时才要。图标现在和 ToB 的一样，要不要换由维护者定。
 
@@ -550,7 +550,7 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 第一次用这套发布前：
 
 - C9 真机验收做完，维护者同意发布；
-- 应用标识和图标定下来（4.5）；
+- 图标定下来（4.5）；
 - README 给桌面版另加一张下载表，不和 ToB 的 App 混在一起。
 
 **Windows 签名（2026-12-27 查的）。** 原来写“买证书，否则会被 SmartScreen 拦住”，不准确：[微软说](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)签了名的新程序照样先提示，信誉靠下载量慢慢积累，EV 证书也不再例外。签名的好处是显示发布者名字，而且信誉能跟着证书带到下一版；没签名的每一版都从头积累。能选的（[微软的比较](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)）：
@@ -587,7 +587,7 @@ Linux 上：
 
 | 事 | 建议 | 什么时候要定 |
 | --- | --- | --- |
-| 桌面版的应用标识、图标 | 标识用 `tech.openip.partner`，图标先和 ToB 一样（4.5） | 第一次对外发布前，最好在 C9 验收前 |
+| 桌面版的图标 | 先和 ToB 一样（4.5） | 第一次对外发布前，最好在 C9 验收前 |
 | “工具”页的细节 | 按 7.3 | C10 前 |
 | 其余建议 | 见 2.2 | 审这份规格时 |
 | Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | C4 先按 `%LOCALAPPDATA%` 做了 | C8 前 |
