@@ -101,6 +101,69 @@ void main() {
       expect(snap.topSummaryEta, '3 running');
     });
 
+    test('按实际执行人暂停，不让旧任务和迟到的轮次挤进运行数、待命数和 ETA', () {
+      const now = 1764300000000;
+      const lead = Agent(id: 'lead', role: 'r', name: '组长');
+      final bodies = [_body(lead, planets.first)];
+      const sub = SubAgentRecord(
+        id: 'sub',
+        parentAgentId: 'lead',
+        name: '小兵',
+        specialty: '',
+        charm: StoneCharmStyle.crescent,
+        lifecycle: SubAgentLifecycle.persistent,
+        status: SubAgentStatus.running,
+        currentAction: '检查',
+      );
+      Task task(String id, String who, String status) => Task(
+        id: id,
+        title: id,
+        description: '',
+        status: status,
+        assignee: who,
+        createdByName: '我',
+        createdAtMs: now - 30000,
+        updatedAtMs: now - 5000,
+      );
+
+      TaskProgressSnapshot collect(Set<String> paused) => TaskProgressSnapshot.collect(
+        bodies: bodies,
+        roles: const [],
+        schedules: const [],
+        subAgents: const [sub],
+        agentsWorking: const {'lead', 'sub'},
+        pausedAgentIds: paused,
+        nowMs: now,
+        tasks: [
+          task('first', 'lead', 'in_progress'),
+          task('second', 'lead', 'blocked'),
+          task('third', 'sub', 'in_progress'),
+        ],
+      );
+      final one = collect({'lead'});
+      expect(one.topSummaryEta, '1 running · 1 paused');
+      expect(one.paused['lead']!.runs, hasLength(2));
+      expect(one.activeRuns.single.subAgentId, 'sub');
+      expect(one.blockedCount, 0);
+      expect(one.maxRemainingMinutes, one.activeRuns.single.etaMinutes);
+      final both = collect({'lead', 'sub'});
+      expect(both.topSummaryEta, '2 paused');
+      expect(both.activeRuns, isEmpty);
+      expect(both.maxRemainingMinutes, isNull);
+      expect(both.soonestRemainingMinutes, isNull);
+      final groups = both.squadGroups(leadBodies: bodies, roles: const [], subAgents: const [sub]);
+      expect(groups.active, isEmpty);
+      expect(groups.standby, isEmpty);
+      final onlySub = collect({'sub'});
+      expect(onlySub.topSummaryEta, '1 active · 1 blocked · 1 paused');
+      expect(onlySub.paused['sub']!.leadId, 'lead');
+      expect(
+        onlySub.squadGroups(leadBodies: bodies, roles: const [], subAgents: const [sub]).active.single.idleSubAgents,
+        0,
+      );
+      expect(collect({}).topSummaryEta, '2 active · 1 blocked');
+    });
+
     test('解析 5 段 cron 时刻并按日内先后排序固定例行', () {
       expect(parseCronDailyTime('0 8 * * *').label, '08:00');
       expect(parseCronDailyTime('30 9 * * 1-5').label, '09:30');
