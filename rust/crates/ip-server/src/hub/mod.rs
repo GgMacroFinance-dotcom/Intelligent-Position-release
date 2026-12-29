@@ -12,7 +12,7 @@ mod tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use axum::extract::State;
@@ -50,6 +50,12 @@ struct Resume {
     last_seq: u64,
 }
 
+/// 每个节点最多有一个离线计时器或一条待撤销的离线通知。
+enum OfflineAlert {
+    Waiting(tokio::task::AbortHandle),
+    Sent(Weak<crate::notify::Notifier>),
+}
+
 /// 总控的共享状态，挂在 [`App`] 上（`app.hub`）。
 pub struct Hub {
     name: String,
@@ -78,8 +84,7 @@ pub struct Hub {
     local_status: Mutex<Option<HostStatus>>,
     /// 节点断开多久还没回来才发“离线”通知（第 3 步）。测试里调短。
     offline_alert_after: Mutex<Duration>,
-    /// 发过“离线”通知、还没撤的节点。
-    offline_alerted: Mutex<std::collections::HashSet<String>>,
+    offline_alerts: Mutex<HashMap<String, OfflineAlert>>,
 }
 
 impl Hub {
@@ -104,7 +109,7 @@ impl Hub {
             next_conn: AtomicU64::new(1),
             local_status: Mutex::new(None),
             offline_alert_after: Mutex::new(Duration::from_secs(OFFLINE_ALERT_AFTER_SECS)),
-            offline_alerted: Mutex::new(std::collections::HashSet::new()),
+            offline_alerts: Mutex::new(HashMap::new()),
         }
     }
 
@@ -223,6 +228,7 @@ impl Hub {
             conn.fail_all(&format!("节点 {} 已吊销", record.name));
             conn.close(CLOSE_REVOKED);
         }
+        self.clear_offline_alert(id);
         self.changed(&record, true);
         tracing::info!(node = %record.id, name = %record.name, "节点已吊销");
         self.list(local_agents).await
@@ -361,19 +367,36 @@ impl Hub {
 
     /// 节点断开后等一阵（[`OFFLINE_ALERT_AFTER_SECS`]）：还没连回来、也没被吊销，就发一条“离线”通知
     /// （要人处理那一档）。网络抖一下马上连回来的不发。
-    fn watch_offline(self: &Arc<Self>, notifier: Arc<crate::notify::Notifier>, node_id: &str, name: &str) {
-        let hub = self.clone();
-        let node_id = node_id.to_string();
-        let name = name.to_string();
+    fn watch_offline(self: &Arc<Self>, notifier: &Arc<crate::notify::Notifier>, id: &str) {
+        let mut alerts = lock(&self.offline_alerts);
+        // 重连在 welcome 前就失败，不能重复发已经弹出的提醒。
+        if matches!(alerts.get(id), Some(OfflineAlert::Sent(_))) {
+            return;
+        }
+        let hub = Arc::downgrade(self);
+        let notifier = Arc::downgrade(notifier);
+        let node_id = id.to_owned();
         let wait = *lock(&self.offline_alert_after);
-        tokio::spawn(async move {
+        let timer = tokio::spawn(async move {
             tokio::time::sleep(wait).await;
-            if hub.conn(&node_id).is_some() || !matches!(hub.record(&node_id).await, Ok(Some(_))) {
+            let (Some(hub), Some(notifier)) = (hub.upgrade(), notifier.upgrade()) else {
+                return;
+            };
+            // 等待中可能改了名字。查库期间也可能重连、再次断开或被吊销。
+            let record = hub.record(&node_id).await;
+            // 和断线登记保持同一个锁顺序。校验、标为已发和广播之间不能插入撤销。
+            let live = lock(&hub.live);
+            let mut alerts = lock(&hub.offline_alerts);
+            if !matches!(alerts.get(&node_id), Some(OfflineAlert::Waiting(t)) if t.id() == tokio::task::id()) {
                 return;
             }
-            if !lock(&hub.offline_alerted).insert(node_id.clone()) {
+            alerts.remove(&node_id);
+            let Ok(Some(record)) = record else { return };
+            if live.contains_key(&node_id) {
                 return;
             }
+            let name = record.name;
+            alerts.insert(node_id.clone(), OfflineAlert::Sent(Arc::downgrade(&notifier)));
             tracing::warn!(node = %node_id, name = %name, "节点 {} 秒没连回来，发离线通知", wait.as_secs());
             notifier.alert(crate::notify::Alert {
                 kind: crate::notify::AlertKind::NodeOffline,
@@ -390,14 +413,26 @@ impl Hub {
                 node: None,
             });
         });
+        if let Some(OfflineAlert::Waiting(old)) =
+            alerts.insert(id.to_owned(), OfflineAlert::Waiting(timer.abort_handle()))
+        {
+            old.abort();
+        }
     }
 
-    /// 节点连回来了：发过离线通知的撤掉。
-    fn back_online(&self, notifier: &crate::notify::Notifier, node_id: &str) {
-        if lock(&self.offline_alerted).remove(node_id) {
-            notifier.send(crate::notify::Outgoing::Dismiss(crate::node_wire::node_tag(
-                node_id, "offline",
-            )));
+    /// 重连或吊销时，取消这一段离线的计时，已经发出的通知按原标签撤掉。
+    fn clear_offline_alert(&self, id: &str) {
+        let mut alerts = lock(&self.offline_alerts);
+        match alerts.remove(id) {
+            Some(OfflineAlert::Waiting(timer)) => timer.abort(),
+            Some(OfflineAlert::Sent(notifier)) => {
+                if let Some(notifier) = notifier.upgrade() {
+                    notifier.send(crate::notify::Outgoing::Dismiss(crate::node_wire::node_tag(
+                        id, "offline",
+                    )));
+                }
+            }
+            None => {}
         }
     }
 
