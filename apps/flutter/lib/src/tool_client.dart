@@ -7,6 +7,7 @@ import 'host.dart';
 import 'host_http.dart';
 import 'l10n/l10n.dart';
 import 'local_tools.dart';
+import 'protocol/wire.dart' show HostStatus;
 
 typedef Json = Map<String, dynamic>;
 
@@ -110,6 +111,10 @@ class ToolClient {
 
   final HostAddress host;
   final String token;
+
+  /// 仅 Windows 本机内核提供，和工具页共用受管理权限保护的 HTTP 连接。
+  Future<HostStatus> hostStatus() async =>
+      HostStatus.fromJson(await _json('GET', '/host-status', limit: const Duration(seconds: 5)));
 
   Future<ToolsView> view() async =>
       ToolsView.fromJson(await _json('GET', '/tools', limit: const Duration(seconds: 15)));

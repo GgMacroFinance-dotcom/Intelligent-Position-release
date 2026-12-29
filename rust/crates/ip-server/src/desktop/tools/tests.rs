@@ -284,6 +284,19 @@ async fn only_the_app_can_test_a_tool() {
                 .header("Origin", "https://evil.example"),
         ),
         (401, http.get(format!("{}/tools", kernel.base))),
+        #[cfg(windows)]
+        (
+            403,
+            http.get(format!("{}/host-status", kernel.base))
+                .bearer_auth(&daily.token),
+        ),
+        #[cfg(windows)]
+        (
+            403,
+            http.get(format!("{}/host-status", kernel.base))
+                .bearer_auth(&kernel.token)
+                .header("Origin", "https://evil.example"),
+        ),
     ];
     for (status, request) in requests {
         assert_eq!(request.json(&body).send().await.unwrap().status(), status);

@@ -65,6 +65,11 @@ pub fn router(app: Option<App>) -> Router {
         _ => env!("CARGO_PKG_VERSION"),
     };
     let base = Router::new().route("/healthz", get(move || healthz(version)));
+    #[cfg(windows)]
+    let base = match &app {
+        Some(app) if app.team.is_some() => base.merge(desktop::status::routes(app)),
+        _ => base,
+    };
     match app {
         Some(app) => base
             .route("/", get(console::index))

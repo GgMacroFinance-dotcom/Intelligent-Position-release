@@ -18,6 +18,7 @@ import 'package:ip_app/src/pack_client.dart';
 import 'package:ip_app/src/pairing.dart';
 import 'package:ip_app/src/protocol/client.dart';
 import 'package:ip_app/src/protocol/models.dart' hide Json;
+import 'package:ip_app/src/protocol/wire.dart' show HostStatus;
 import 'package:ip_app/src/push/lock_push.dart';
 import 'package:ip_app/src/qr/scanner.dart';
 import 'package:ip_app/src/storage.dart';
@@ -218,6 +219,15 @@ class FakePacks implements PackClient {
 
 /// 假的“工具”接口：情况回 [viewJson]，试连记下来、回 [offers]。
 class FakeTools implements ToolClient {
+  HostStatus? sample;
+  int samples = 0;
+
+  @override
+  Future<HostStatus> hostStatus() async {
+    samples++;
+    return sample ?? (throw const HostHttpError('offline'));
+  }
+
   Json viewJson = {'servers': <Object>[], 'needs': <Object>[]};
   int views = 0;
 

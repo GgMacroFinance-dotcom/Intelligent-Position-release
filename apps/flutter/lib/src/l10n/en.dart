@@ -1186,6 +1186,8 @@ const Map<String, String> en = {
   '切换': 'Switch',
   '内核': 'Kernel',
   '内核版本': 'Kernel version',
+  '物理内存': 'Physical memory',
+  '数据目录所在磁盘': 'Data folder drive',
   '数据目录': 'Data folder',
   '日志': 'Logs',
   '正在退出，等员工做完手上这一轮…': 'Quitting, waiting for agents to finish the current turn…',

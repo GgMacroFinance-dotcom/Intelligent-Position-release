@@ -149,7 +149,7 @@ F-13、F-22 的桌面适配：按扣除导航后的宽度切换会话单栏和�
 | ~~G-8~~ | C8：三个系统的安装包带上内核，签名、发布，见 [#251](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/251) | 已做（2026-12-28）：在 GitHub 的机器上测的，真电脑留到 G-9；发布流程没真跑过，对外发布要维护者同意；Windows 签名等第一次发布后[申请](windows-signing.md) |
 | G-9 | C9：三台真电脑上验收 | 待做，见 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252) |
 | ~~G-10~~ | C10：“工具”页，用户自己接 MCP 服务器；I.P. 包声明需要什么工具，见 [#253](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/253) | 已做（2026-12-27）：Linux 上用真的 App 和内核走通，真电脑留到 G-9 |
-| G-11 | Windows：转附件的子进程用 Job Object 限制提交内存（每个进程 1 GiB），还差主机状态的 CPU、内存、磁盘 | 进行中，见 [#264](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/264) |
+| ~~G-11~~ | Windows：附件转换子进程限制提交内存（每个进程 1 GiB，#280），本机设置显示 CPU、物理内存和数据目录所在磁盘的用量 | 已做，见 [#264](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/264) |
 | G-12 | Windows 上没装 Python 时，四个岗位照说明算不了数 | 待做。第一批 I.P. 包先不放这四个岗位，见 [#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265) |
 
 ## 现在不做

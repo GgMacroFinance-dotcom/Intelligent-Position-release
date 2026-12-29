@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/desktop/kernel.dart';
 import 'package:ip_app/src/desktop/shell.dart';
+import 'package:ip_app/src/protocol/wire.dart' show HostStatus;
 
 import 'desktop_test.dart' show FakeTray, FakeWindow;
 import 'harness.dart';
@@ -43,6 +44,37 @@ class FakeKernel extends KernelSupervisor {
 
 void main() {
   const desktop = Size(1280, 800);
+
+  testWidgets('Windows 本机设置显示当前用量，断线清空，关掉设置停止取样', (tester) async {
+    final h = Harness(kernel: FakeKernel()..instant = true);
+    h.tools.sample = const HostStatus(
+      atMs: 1,
+      cpuPercent: 39,
+      memUsedBytes: 3 << 30,
+      memTotalBytes: 8 << 30,
+      diskUsedBytes: 16 << 30,
+      diskTotalBytes: 128 << 30,
+    );
+    await h.saveModel();
+    h.secrets.values['local.mode'] = 'on';
+    await h.start(tester, size: desktop);
+    expect(h.tools.samples, 0);
+    await h.openSettings(tester);
+    expect(find.text('39%'), findsOneWidget);
+    expect(find.text('3.0 / 8.0 GiB'), findsOneWidget);
+    expect(find.text('16.0 / 128.0 GiB'), findsOneWidget);
+    h.tools.sample = null;
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(h.tools.samples, 2);
+    expect(find.text('39%'), findsNothing);
+    expect(find.text('3.0 / 8.0 GiB'), findsNothing);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 16));
+    expect(h.tools.samples, 2);
+    await h.stop(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('没带内核的安装包：连接页没有“在这台电脑上用”', (tester) async {
     final h = Harness();
