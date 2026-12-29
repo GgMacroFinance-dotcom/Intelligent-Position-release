@@ -12,6 +12,8 @@
 
 mod home;
 mod settings;
+#[cfg(windows)]
+pub(crate) mod status;
 mod team;
 mod tools;
 

@@ -2,10 +2,14 @@
 //!
 //! - 节点每 [`STATUS_EVERY_SECS`] 秒取一次样，用 `status` 帧发给总控；总控自己也取样。
 //!   总控收到后推 `node_status` 帧给控制台，`list_nodes` 里带最近一次的值。
-//! - CPU 是两次取样之间忙的比例（`/proc/stat`），内存是 `MemTotal` 减 `MemAvailable`（`/proc/meminfo`），
-//!   磁盘是数据目录所在的文件系统（`statvfs`），已用的算法和 `df` 一样（总块数减空闲块数）。
-//! - 没有 `/proc` 的系统（macOS）上 CPU 和内存没有值，磁盘照样有。
-//! - 只有当前值，不存历史。一次取样只读两个很小的 `/proc` 文件、调一次 `statvfs`，15 秒一次，不在热路径上。
+//! - CPU 是两次取样之间忙的比例，内存是物理内存总量减可用量，磁盘量数据目录所在的文件系统。
+//!   Linux 读 `/proc`，Unix 磁盘用 `statvfs`，Windows 用 Win32。macOS 只报磁盘。
+//! - 只有当前值，不存历史。
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::{fs_usage, read_cpu, read_memory};
 
 use std::path::{Path, PathBuf};
 
@@ -81,7 +85,7 @@ fn pair_ok(used: Option<u64>, total: Option<u64>) -> bool {
 #[derive(Debug)]
 pub struct Sampler {
     disk_path: PathBuf,
-    /// 上一次 `/proc/stat` 第一行的（总计，空闲）。
+    /// 上一次的（总计，空闲），单位随平台，取差值时相消。
     last_cpu: Option<(u64, u64)>,
 }
 
@@ -94,11 +98,18 @@ impl Sampler {
         }
     }
 
-    /// 取一次样。同步读文件：都是很小的 `/proc` 文件和一次 `statvfs`。
+    /// 在桌面内核启动时留一份 CPU 计数，首次打开设置时就能计算两次采样间的比例。
+    #[cfg(windows)]
+    pub(crate) fn primed(disk_path: PathBuf) -> Self {
+        Self {
+            disk_path,
+            last_cpu: read_cpu(),
+        }
+    }
+
+    /// 取一次样。单项取不到时留空，不丢掉其他项。
     pub fn sample(&mut self, now_ms: i64) -> HostStatus {
-        let cpu = std::fs::read_to_string("/proc/stat")
-            .ok()
-            .and_then(|s| cpu_counters(&s));
+        let cpu = read_cpu();
         let cpu_percent = match (self.last_cpu, cpu) {
             (Some(prev), Some(cur)) => cpu_busy_percent(prev, cur),
             _ => None,
@@ -106,10 +117,7 @@ impl Sampler {
         if cpu.is_some() {
             self.last_cpu = cpu;
         }
-        let (mem_used_bytes, mem_total_bytes) = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|s| mem_usage(&s))
-            .map_or((None, None), |(u, t)| (Some(u), Some(t)));
+        let (mem_used_bytes, mem_total_bytes) = read_memory().map_or((None, None), |(u, t)| (Some(u), Some(t)));
         let (disk_used_bytes, disk_total_bytes) =
             disk_usage(&self.disk_path).map_or((None, None), |(u, t)| (Some(u), Some(t)));
         HostStatus {
@@ -126,7 +134,22 @@ impl Sampler {
     }
 }
 
+#[cfg(unix)]
+fn read_cpu() -> Option<(u64, u64)> {
+    std::fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|s| cpu_counters(&s))
+}
+
+#[cfg(unix)]
+fn read_memory() -> Option<(u64, u64)> {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| mem_usage(&s))
+}
+
 /// `/proc/stat` 第一行（所有核合计）的（总计，空闲）。空闲算 idle 加 iowait；总计不含 guest（已算在 user 里）。
+#[cfg(any(unix, test))]
 fn cpu_counters(stat: &str) -> Option<(u64, u64)> {
     let line = stat.lines().next()?;
     let mut fields = line.split_ascii_whitespace();
@@ -154,6 +177,7 @@ fn cpu_busy_percent(prev: (u64, u64), cur: (u64, u64)) -> Option<u8> {
 }
 
 /// `/proc/meminfo` 的（已用，总共）字节数。已用 = `MemTotal` − `MemAvailable`。
+#[cfg(any(unix, test))]
 fn mem_usage(meminfo: &str) -> Option<(u64, u64)> {
     let mut total = None;
     let mut available = None;
@@ -209,12 +233,6 @@ fn fs_usage(dir: &Path) -> Option<(u64, u64)> {
     (total > 0).then_some((used.min(total), total))
 }
 
-/// Windows 上还没做，磁盘没有值（docs/ip/desktop.md 6.1）。
-#[cfg(windows)]
-fn fs_usage(_: &Path) -> Option<(u64, u64)> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,10 +265,6 @@ mod tests {
     #[test]
     fn disk_usage_walks_up_to_an_existing_dir() {
         let dir = std::env::temp_dir().join("ip-host-status-missing").join("a").join("b");
-        if cfg!(windows) {
-            assert!(disk_usage(&dir).is_none(), "还没做");
-            return;
-        }
         let (used, total) = disk_usage(&dir).unwrap();
         assert!(total > 0 && used <= total);
         assert!(disk_usage(Path::new("")).is_some());
@@ -262,7 +276,7 @@ mod tests {
         let first = s.sample(1);
         assert_eq!(first.at_ms, 1);
         assert!(first.cpu_percent.is_none());
-        assert_eq!(first.disk_total_bytes.is_some(), cfg!(unix));
+        assert!(first.disk_total_bytes.is_some());
         let second = s.sample(2);
         if cfg!(target_os = "linux") {
             assert!(second.mem_total_bytes.is_some());

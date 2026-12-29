@@ -1,10 +1,15 @@
 // “本机”模式的界面（docs/ip/desktop.md 4.1）：内核没起来时的整页，和设置“通用”里的本机一组。
 
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../desktop/kernel.dart';
 import '../l10n/l10n.dart';
+import '../protocol/wire.dart' show HostStatus;
+import '../tool_client.dart' show ToolClient;
 import 'common.dart';
 import 'context_review.dart';
 import 'model_form.dart';
@@ -142,6 +147,8 @@ class LocalSettings extends StatelessWidget {
         SettingsRow(label: tr('团队上下文'), detail: tr('员工提的修改，在浏览器里的审核页批准'), trailing: const ContextReviewButton()),
         SettingsRow(label: tr('内核'), trailing: ValuePill(_stateLabel(kernel.state))),
         SettingsRow(label: tr('内核版本'), trailing: ValuePill(kernel.ready?.version ?? '—')),
+        if (defaultTargetPlatform == TargetPlatform.windows)
+          if (state.toolClient case final client?) _HostUsage(key: ObjectKey(kernel.ready), client: client),
         SettingsRow(
           label: tr('数据目录'),
           detail: kernel.home,
@@ -163,6 +170,65 @@ class LocalSettings extends StatelessWidget {
           label: tr('改为连接已有主机'),
           trailing: OutlinedButton(onPressed: () => _leave(context), child: Text(tr('切换'))),
         ),
+      ],
+    );
+  }
+}
+
+/// 只在设置页可见时采样。内核重启会换掉整个组件，旧进程迟到的结果不会显示。
+class _HostUsage extends StatefulWidget {
+  const _HostUsage({required super.key, required this.client});
+
+  final ToolClient client;
+
+  @override
+  State<_HostUsage> createState() => _HostUsageState();
+}
+
+class _HostUsageState extends State<_HostUsage> {
+  Timer? _timer;
+  HostStatus? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    HostStatus? status;
+    try {
+      status = await widget.client.hostStatus();
+    } on Exception {
+      // 旧内核或断线，清掉上一次的值，稍后再试。
+      status = null;
+    }
+    if (!mounted) return;
+    setState(() => _status = status);
+    _timer = Timer(const Duration(seconds: 15), _refresh);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String _usage(num? used, num? total) {
+    if (used == null || total == null || total <= 0 || used < 0 || used > total) return '—';
+    const gib = 1 << 30;
+    return '${(used / gib).toStringAsFixed(1)} / ${(total / gib).toStringAsFixed(1)} GiB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _status;
+    final cpu = s?.cpuPercent;
+    return Column(
+      children: [
+        SettingsRow(label: 'CPU', trailing: ValuePill(cpu == null ? '—' : '$cpu%')),
+        SettingsRow(label: tr('物理内存'), trailing: ValuePill(_usage(s?.memUsedBytes, s?.memTotalBytes))),
+        SettingsRow(label: tr('数据目录所在磁盘'), trailing: ValuePill(_usage(s?.diskUsedBytes, s?.diskTotalBytes))),
       ],
     );
   }

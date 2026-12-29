@@ -589,6 +589,29 @@ async fn tools_api(ready: &Value, method: &str, path: &str, body: Value) -> (u16
     .unwrap()
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn local_host_status_requires_the_kernel_token_and_reuses_the_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut kernel = Kernel::spawn(&dir.path().join("本机状态"), &[]);
+    let ready = kernel.first_line();
+    let port = ready["port"].as_u64().unwrap();
+    assert_eq!(get(port, "/host-status").0, 401);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let (code, status) = tools_api(&ready, "GET", "/host-status", Value::Null).await;
+    assert_eq!(code, 200);
+    for (used, total) in [
+        ("mem_used_bytes", "mem_total_bytes"),
+        ("disk_used_bytes", "disk_total_bytes"),
+    ] {
+        let total = status[total].as_u64().unwrap();
+        assert!(total > 0 && status[used].as_u64().unwrap() <= total);
+    }
+    let (_, next) = tools_api(&ready, "GET", "/host-status", Value::Null).await;
+    assert_eq!(next, status);
+    assert!(kernel.close().0.success());
+}
+
 /// “工具”页（7.3，第 9 节 C10）：先试连再接上，远程和本机的员工都能调；只有给了的岗位、给了的工具能用；
 /// 一直没反应的工具不耽误启动；令牌只到该到的地方，不进日志。
 #[tokio::test(flavor = "multi_thread")]
