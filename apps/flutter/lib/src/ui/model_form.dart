@@ -234,7 +234,7 @@ class _ModelFormState extends State<ModelForm> {
         if (AppScope.of(context).unpriced('${p.id}/${_model.text.trim()}')) ...[
           const SizedBox(height: 8),
           Text(
-            tr('OpenIP 没有这个模型的价格：花费算不出来，岗位的每日预算也不生效。要控制花费，去服务商那边设上限。'),
+            tr('{app} 没有这个模型的价格：花费算不出来，岗位的每日预算也不生效。要控制花费，去服务商那边设上限。', {'app': appName}),
             key: const ValueKey('model-unpriced'),
             style: muted,
           ),

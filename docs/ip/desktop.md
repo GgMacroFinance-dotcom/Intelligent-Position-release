@@ -1,4 +1,4 @@
-# 桌面版（ToC）：下载即用的桌面软件
+# 桌面版（ToC）Partner 智能伙伴：下载即用的桌面软件
 
 > 2026-12-26 写，桌面版第 0 步（C0）的规格，backlog G 组。写规格时代码一行没写，做到哪一步见 [backlog](backlog.md) 的 G 组；C6 见 6.1。
 > 现状按 release 仓库 `main` 5e6d73a、TCMS 仓库 `main` 747a4d8 的代码核对。Windows、macOS 上的行为没有实测，是读代码和配置得出的，第 9 节列了要先试的。
@@ -14,7 +14,7 @@
 
 ## 2. 决定
 
-### 2.1 已定（维护者 2026-12-26 到 28）
+### 2.1 已定（维护者 2026-12-26 到 29）
 
 | 事 | 决定 |
 | --- | --- |
@@ -29,7 +29,7 @@
 | 外部工具 | I.P. 包只声明需要什么工具，导入后提示缺哪些，由用户自己接上。第一版在 App 里做一个“工具”页给用户接（12-27） |
 | macOS 的 App Sandbox | 去掉，见 4.4（12-27） |
 | 和 ToB 的关系 | 两个完全分开的产品，各有名字和版本号；桌面版的版本号从 0.0.1 开始（12-28），见 4.2、4.5 |
-| 名字和许可 | 另起新名字，还没定，先用“OpenIP 个人版”占位（12-28）；免费开源，Apache-2.0 |
+| 名字和许可 | 英文 Partner，中文“智能伙伴”（12-29）；免费开源，Apache-2.0 |
 
 “不放任何 I.P. 信息”按这个意思写：岗位、员工、提示词、路由规则、记忆、团队上下文都不带，也没有内置模板。
 
@@ -142,7 +142,7 @@
 | macOS | `~/Library/Application Support/<英文名>` |
 | Linux | `$XDG_DATA_HOME/<英文名>`（全小写），没设时在 `~/.local/share/` 下 |
 
-英文名是 `product/personal.env` 的 `IP_FILE_NAME`（4.5），现在暂用 `OpenIP-Personal`。
+英文名是 `product/personal.env` 的 `IP_FILE_NAME`（4.5），是 `Partner`。
 
 目录里是 `ip.yaml`、`ip.db`、`tcms.db`、`context/`（上下文仓库）、`data/`（员工工作目录）、`logs/`、`backups/`。Unix 上目录权限 0700；Windows 上靠用户目录自带的 ACL。
 
@@ -175,7 +175,7 @@ C4 第一个 PR 去掉了 App Sandbox，并在 GitHub 的 Mac 上测了（工作
 
 ### 4.5 和 ToB 的 App 分开
 
-维护者 2026-12-28 定：桌面版和 ToB 是两个完全分开的产品，桌面版会有新名字。所以它是一个全新的 App，不从 ToB 的 App（最新 0.8.2）升级过来，两个能装在同一台电脑上，互不影响。代码仍共用 `apps/flutter`，编的时候选：
+维护者 2026-12-28 定：桌面版和 ToB 是两个完全分开的产品，桌面版叫 Partner，中文“智能伙伴”（12-29 定）。所以它是一个全新的 App，不从 ToB 的 App（最新 0.8.2）升级过来，两个能装在同一台电脑上，互不影响。代码仍共用 `apps/flutter`，编的时候选：
 
 - 直接用 `flutter` 编出来的是 ToB 的 App。发布过的身份一个都不变，没有“本机”模式。
 - 用 `apps/flutter/tool/personal.sh` 编出来的是桌面版。它的名字、标识、版本号、标签都只写在 `apps/flutter/product/personal.env` 一个文件里，脚本把它带给 Dart 和三个系统的原生工程。
@@ -194,11 +194,13 @@ C4 第一个 PR 去掉了 App Sandbox，并在 GitHub 的 Mac 上测了（工作
 | 数据目录 | 没有 | `IP_FILE_NAME`（4.3） |
 | 发布标签、查新版 | `app-v*` | `IP_RELEASE_TAG` |
 
-名字定了以后只改 `personal.env`，`product_test.dart` 查格式对不对、有没有和 ToB 重。应用标识和两个 GUID 现在也是暂用的，第一次对外发布前一起定下来；发布以后再改，就等于又一个新 App，用户的旧数据接不上。
+系统里（开始菜单、程序列表、窗口标题、通知）显示“Partner 智能伙伴”，文件和文件夹叫 `Partner`；App 界面里跟着界面语言，英文界面只写 Partner。
+
+要改只改 `personal.env`，`product_test.dart` 查格式对不对、有没有和 ToB 重。应用标识建议用 `tech.openip.partner`（按惯例把自己的域名倒过来写，`openip.tech` 已经在用），等维护者确认。英文名、应用标识和两个 GUID 第一次对外发布以后就不能再改：再改，就等于又一个新 App，用户的旧数据接不上。
 
 Developer ID 签名和公证不用先在苹果那边登记 bundle id；以后要用推送、iCloud、App Group 或上架商店时才要。图标现在和 ToB 的一样，要不要换由维护者定。
 
-2026-12-28 以前的测试包（0.9.0）用的是 ToB 的身份，数据在 `OpenIP` 文件夹里，新的测试包不会读它。
+2026-12-28 以前的测试包（0.9.0）用的是 ToB 的身份，数据在 `OpenIP` 文件夹里；12-28 到 29 的 0.0.1 测试包叫“OpenIP 个人版”，数据在 `OpenIP-Personal` 里。现在的测试包都不会读它们。
 
 ## 5. `.ipctx`：导出和导入
 
@@ -548,7 +550,7 @@ C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9
 第一次用这套发布前：
 
 - C9 真机验收做完，维护者同意发布；
-- 名字、应用标识定下来（4.5）；
+- 应用标识和图标定下来（4.5）；
 - README 给桌面版另加一张下载表，不和 ToB 的 App 混在一起。
 
 **Windows 签名（2026-12-27 查的）。** 原来写“买证书，否则会被 SmartScreen 拦住”，不准确：[微软说](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)签了名的新程序照样先提示，信誉靠下载量慢慢积累，EV 证书也不再例外。签名的好处是显示发布者名字，而且信誉能跟着证书带到下一版；没签名的每一版都从头积累。能选的（[微软的比较](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)）：
@@ -585,7 +587,7 @@ Linux 上：
 
 | 事 | 建议 | 什么时候要定 |
 | --- | --- | --- |
-| 桌面版的正式名字（中文、英文）、应用标识、图标 | 先用占位的（4.5） | 第一次对外发布前，最好在 C9 验收前 |
+| 桌面版的应用标识、图标 | 标识用 `tech.openip.partner`，图标先和 ToB 一样（4.5） | 第一次对外发布前，最好在 C9 验收前 |
 | “工具”页的细节 | 按 7.3 | C10 前 |
 | 其余建议 | 见 2.2 | 审这份规格时 |
 | Windows 数据目录用 `%APPDATA%` 还是 `%LOCALAPPDATA%` | C4 先按 `%LOCALAPPDATA%` 做了 | C8 前 |

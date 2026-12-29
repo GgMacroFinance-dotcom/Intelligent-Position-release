@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/desktop/autostart.dart';
+import 'package:ip_app/src/l10n/l10n.dart';
 import 'package:ip_app/src/product.dart';
 
 String find(String path, String pattern) =>
@@ -57,6 +58,13 @@ void main() {
     expect(WindowsAutoStart.name, env['IP_FILE_NAME']);
     expect(kAppVersion, env['IP_VERSION']);
   }, skip: !kPersonal);
+
+  test('界面里的名字跟着语言：中文界面用全名，英文界面只用英文名', () {
+    addTearDown(() => appLanguage.value = AppLanguage.zh);
+    expect(appName, kProductName);
+    appLanguage.value = AppLanguage.en;
+    expect(appName, kProductFileName);
+  });
 
   test('personal.env 写得对，和 ToB 的不重', () {
     final env = personal();
