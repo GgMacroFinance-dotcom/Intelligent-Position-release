@@ -96,6 +96,8 @@
 
 直接在本机运行 PostgreSQL、团队上下文（`tcms`）与 `ip serve`，仅监听 `127.0.0.1`（Linux / macOS，Windows 使用 WSL2，详见[《本机运行环境》](docs/ip/local-runtime.md)）：
 
+Linux 请先安装并验证 `bubblewrap`。本机安装器找不到沙箱工具时可能生成 `sandbox.mode: none`。配置模型密钥前请检查 `~/.ip/ip.yaml`，参见[沙箱设置](docs/ip/local-runtime.md#6-安全)。
+
 需要 Git 和 Python 3（自动选版）。Linux 安装后台服务需要可用的 systemd 用户会话。[v0.8.0 运行环境安装包](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0)含 `ip` 和 `tcms`。
 
 ```bash
@@ -104,54 +106,42 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 "$HOME/.ip/app/bin/ip" local status
 ```
 
-### 方式二 · Docker 或源码编译
+### 方式二 · Docker 或 Linux 源码编译
 
-使用 Docker 一次拉起含 `bubblewrap` 沙箱的完整环境，见[《Docker 部署》](docs/ip/deploy-docker.md)。从源码启动（Linux）：
+容器部署见[《Docker 部署》](docs/ip/deploy-docker.md)。从源码启动需要 Bash、Git、Rust 1.89+、PostgreSQL 14+ 和可用的 `bubblewrap`，选用取数工具时还需 Node.js 18.17+。保留默认隔离设置。
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
-cd Intelligent-Position-release/rust && cargo build --release --locked
-cp ip.example.yaml ip.yaml          # 配置 IP_DATABASE_URL 与模型密钥
+cd Intelligent-Position-release/rust
+cargo build --release --locked
+cp -n ip.example.yaml ip.yaml
+```
+
+已有 PostgreSQL 时，把 `IP_DATABASE_URL` 设为有权初始化的数据库连接串，跳过下面的容器示例。以下仅供本机临时开发，长期使用请设置独立凭据、持久化存储和备份。若 5432 已占用，请同步修改映射的主机端口和连接串。
+
+```bash
+docker run -d --name ip-pg -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17
+export IP_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
+docker exec ip-pg pg_isready -h 127.0.0.1 -U postgres
+```
+
+等到输出 `accepting connections` 再继续。数据库正在启动时，重复最后一条命令。示例默认用 GLM，换模型请在 `ip.yaml` 中调整端点和岗位，设置相应的环境变量。`ip check` 可能创建数据库架构和表，不发起模型推理。
+
+```bash
+read -rs -p 'GLM_API_KEY: ' GLM_API_KEY && echo
+export GLM_API_KEY
 ./target/release/ip check --config ip.yaml && ./target/release/ip serve --config ip.yaml
 ```
 
-浏览器打开 `http://127.0.0.1:7878/`，给宏观研究员发一句“点评一下本月 CPI”。
+在另一终端执行 `curl -fsS http://127.0.0.1:7878/healthz`，确认返回 `"status":"ok"`，再打开[本机控制台](http://127.0.0.1:7878/)发第一条消息。模型对话与可选取数服务另按[验收手册](docs/ip/m2-acceptance.md)验证。
 
 <details>
-<summary><b>从源码启动的完整步骤、环境变量与沙箱安全说明</b></summary>
-
-#### 环境依赖
-
-- Linux、Rust `1.89+`、Node.js `18.17+`（供 `macro-mcp/` 取数工具运行）、PostgreSQL `14+`（无需扩展）、`bubblewrap`（`sudo apt-get install -y bubblewrap`）。
-- 4 核主机首次编译约 5 分钟，之后冷启动仅需 3–4 毫秒。
-
-#### 数据库与密钥
-
-```bash
-# 仅限本地开发的 PostgreSQL 示例（生产环境请配置强密码、持久化卷与备份）
-docker run -d --name ip-pg -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17
-export IP_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
-
-# 模型密钥（ip.example.yaml 默认使用 glm/glm-5.4；切换 OpenAI 或 DeepSeek 请修改 ip.yaml）
-export GLM_API_KEY=你的密钥
-# export OPENAI_API_KEY=...
-
-# 可选宏观数据源密钥（FRED 需免费申请 key；纽约联储、财政部、SEC、国家统计局免 key 可用）
-# export FRED_API_KEY=...
-# export WHICHAPI_API_KEY=...
-```
-
-```bash
-./target/release/ip check --config ip.yaml   # 逐项打印 ✓ / ! / ✗；按需建表，不调用模型
-./target/release/ip serve --config ip.yaml   # 默认监听 127.0.0.1:7878
-```
-
-#### 安全与无隔离模式警示
+<summary><b>安全与隔离</b></summary>
 
 - 密钥与口令**只能**放在环境变量或平台密钥管理中，严禁写入配置文件、Issue 或 PR。
 - `sandbox.mode: none` 会直接以服务账号权限在宿主机执行模型生成的 Shell 命令，且无断网和资源上限隔离。**仅限无敏感数据的一次性开发环境调试**，严禁在主力机或生产主机开启；沙箱不可用时 `ip check` 会报错，服务不会自动降级。
 - `/mcp` 要求单轮签发令牌并校验本机 `Host` 白名单，切勿通过公网反向代理暴露 `/mcp`。
-- 安全敏感路径尚未经过第二位工程师独立通读审计，进展见 [issue #111](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/111)。
+- [敏感路径独立复核](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/140)和[独立安装走查](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/127)单独跟踪。更多命令见 [Rust 使用说明](rust/README.md)。中英文快速开始核对基线为 [1503f15](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/tree/1503f15)。
 
 </details>
 

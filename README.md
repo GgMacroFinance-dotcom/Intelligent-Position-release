@@ -95,6 +95,8 @@ To add a new position, follow the [Role Playbook](docs/ip/role-playbook.md) *(Ch
 
 Run PostgreSQL, Team Context (`tcms`), and `ip serve` on your own machine (Linux / macOS, or WSL2 on Windows), bound strictly to `127.0.0.1` ([guide](docs/ip/local-runtime.md)):
 
+On Linux, install and verify `bubblewrap` before setup. The local installer can generate `sandbox.mode: none` if no sandbox tool is found. Check `~/.ip/ip.yaml` before adding model credentials. See [isolation settings](docs/ip/local-runtime.md#6-安全).
+
 You need Git and a current Python 3 for automatic version selection. Linux needs a working systemd user session for the background service. The [v0.8.0 runtime packages](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0) include `ip` and `tcms`.
 
 ```bash
@@ -103,54 +105,42 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 "$HOME/.ip/app/bin/ip" local status
 ```
 
-### Option B · Docker or Build from Source
+### Option B · Docker or a Linux source build
 
-For containerized deployment with `bubblewrap` pre-installed, see [Docker Deployment](docs/ip/deploy-docker.md). To build from source on Linux:
+For Docker, follow the [deployment guide](docs/ip/deploy-docker.md). For a source build, use Bash, Git, Rust 1.89+, Node.js 18.17+ for the optional data tools, PostgreSQL 14+ and a working `bubblewrap` installation. Keep the default isolation enabled.
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
-cd Intelligent-Position-release/rust && cargo build --release --locked
-cp ip.example.yaml ip.yaml          # Configure IP_DATABASE_URL and model API key
+cd Intelligent-Position-release/rust
+cargo build --release --locked
+cp -n ip.example.yaml ip.yaml
+```
+
+Set `IP_DATABASE_URL` to a database you can initialize. If you already have PostgreSQL, skip the container below. Otherwise, this example starts a disposable local development database. Use separate credentials, persistent storage and backups for long-term use. If port 5432 is taken, change the host port in both the mapping and the URL.
+
+```bash
+docker run -d --name ip-pg -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17
+export IP_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
+docker exec ip-pg pg_isready -h 127.0.0.1 -U postgres
+```
+
+Wait for `accepting connections` before continuing. Repeat the last command if the database is still starting. The sample uses GLM. To use another model, update the endpoint and roles in `ip.yaml` and set the corresponding environment variable. `ip check` may create schemas and tables. It does not run an inference.
+
+```bash
+read -rs -p 'GLM_API_KEY: ' GLM_API_KEY && echo
+export GLM_API_KEY
 ./target/release/ip check --config ip.yaml && ./target/release/ip serve --config ip.yaml
 ```
 
-Open `http://127.0.0.1:7878/` and message the macro analyst (e.g., *"Comment on this month's CPI"*). Note that the embedded Web Console UI is currently in Chinese; the native Flutter apps support both English and Chinese.
+In another terminal run `curl -fsS http://127.0.0.1:7878/healthz` and check for `"status":"ok"`. Open [the local console](http://127.0.0.1:7878/) to send a first message. The [acceptance guide](docs/ip/m2-acceptance.md) covers model replies and optional data services. The console is in Chinese. Flutter supports English and Chinese.
 
 <details>
-<summary><b>Full source setup, environment variables &amp; sandbox security notes</b></summary>
-
-#### Prerequisites
-
-- Linux, Rust `1.89+`, Node.js `18.17+` (for `macro-mcp/` data tools), PostgreSQL `14+` (no extensions required), and `bubblewrap` (`sudo apt-get install -y bubblewrap`).
-- First release build takes ~5 minutes on a 4-core host; subsequent server cold starts take ~3–4 ms.
-
-#### Database & Keys
-
-```bash
-# Local dev PostgreSQL (use strong credentials, persistent volumes, and backups in production)
-docker run -d --name ip-pg -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17
-export IP_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
-
-# Model key (ip.example.yaml defaults to glm/glm-5.4; switch endpoints in ip.yaml for OpenAI or DeepSeek)
-export GLM_API_KEY=...
-# export OPENAI_API_KEY=...
-
-# Optional macro data keys (FRED requires your own free API key; NY Fed, Treasury, SEC, NBS work without it)
-# export FRED_API_KEY=...
-# export WHICHAPI_API_KEY=...
-```
-
-```bash
-./target/release/ip check --config ip.yaml   # Prints ✓ / ! / ✗; initializes schema if needed, calls no model
-./target/release/ip serve --config ip.yaml   # Listens on 127.0.0.1:7878
-```
-
-#### Security & Unisolated Mode Warning
+<summary><b>Security and isolation</b></summary>
 
 - Store keys and passwords **only** in environment variables or platform secret managers—never in configs, issues, or PRs.
 - `sandbox.mode: none` runs model-generated shell commands directly under the service account without network isolation or per-command resource limits. Use it **only** in throwaway dev environments with no sensitive data. If `bubblewrap` cannot start, `ip check` fails and the server refuses to downgrade automatically.
 - `/mcp` requires a per-turn runtime token and enforces a local `Host` allowlist against DNS rebinding. Do **not** expose `/mcp` through a public reverse proxy.
-- Security-sensitive paths have not yet completed independent second-engineer review (tracked in [issue #111](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/111)).
+- Track [independent review](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/140) and [clean installation](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/127) separately. The [Chinese source guide](rust/README.md) has the full command reference. Both quick starts were checked against [1503f15](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/tree/1503f15).
 
 </details>
 
