@@ -1,4 +1,4 @@
-name: PostgreSQL transaction latency 127
+name: PostgreSQL wait sampling 127
 on:
   push:
     branches: [codex/agents-latency-127]
@@ -42,11 +42,18 @@ jobs:
           for k,v in counts.items():print('stalls',k,len(v),sorted(v,reverse=True)[:10])
           PY
           failures=0
-          for n in 1 2 3 4; do
+          for compression in off on on off; do
+            echo "mode=$compression"
+            psql "$IP_TEST_DATABASE_URL" -qc "ALTER DATABASE postgres SET wal_compression='$compression'"
+            psql "$IP_TEST_DATABASE_URL" -Atqc 'show fsync; show synchronous_commit; show wal_compression;show full_page_writes;select wal_bytes,wal_fpi,wal_sync_time from pg_stat_wal'
+            printf '%s\n' "select 'wait', wait_event,split_part(query, ' ',1) from pg_stat_activity where state='active' and backend_type='client backend' and pid<>pg_backend_pid() and wait_event is not null;" '\watch 0.005' | psql "$IP_TEST_DATABASE_URL" -Atq >"$RUNNER_TEMP/samples" &
+            watcher=$!
             since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
             ./target/release/ip bench agents --check || failures=$((failures+1))
+            kill "$watcher" || true; wait "$watcher" || true
+            grep '^wait|' "$RUNNER_TEMP/samples" | sort | uniq -c | sort -rn | head -15 || true
             docker logs --since "$since" probe 2>&1 | python3 "$RUNNER_TEMP/summarize.py"
-            psql "$IP_TEST_DATABASE_URL" -Atqc 'select wal_bytes,wal_write,wal_sync,wal_write_time,wal_sync_time from pg_stat_wal'
+            psql "$IP_TEST_DATABASE_URL" -Atqc 'select wal_bytes,wal_fpi,wal_sync_time from pg_stat_wal'
           done
           test "$failures" -eq 0
       - name: Stop disposable PostgreSQL
