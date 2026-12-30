@@ -30,9 +30,9 @@
 
 | 系统 | 状态 |
 | --- | --- |
-| Linux x86_64、aarch64（glibc） | 在开发容器（Ubuntu 24.04，x86_64）里从安装脚本到三个进程起来、团队上下文取到包、正常停止都真跑过（PostgreSQL 16，假的模型 key） |
-| macOS Apple 芯片、Intel | 内核原来在 macOS 上编译不过（`ip-tools` 里一处文件权限的类型），已修；在 Linux 上交叉检查（`cargo clippy --target aarch64-apple-darwin`）通过。**没在真 Mac 上跑过**；发布工作流的 Apple 芯片任务会在 GitHub 的 Mac 上真装一遍 |
-| Windows | 不支持原生运行（内核用了 Unix 的文件和进程接口）。在 WSL2 的 Ubuntu 里按 Linux 装 |
+| Linux x86_64、aarch64（glibc） | 两种架构均有预编译包。发布工作流在两种架构上实际安装、启动、检查服务及团队上下文，再正常停止。 |
+| macOS Apple 芯片、Intel | Apple 芯片在 GitHub 的 macOS 环境上实装并通过自检。Intel 包为交叉编译，未在 Intel Mac 上运行。登录会话中的 launchd 仍待实机验证。 |
+| Windows | ToB 本机运行环境在 WSL2 的 Ubuntu 中按 Linux 安装。使用后台服务时需启用 systemd。桌面版 OpenIP Partner 单独发布。 |
 
 ## 3. 目录
 
@@ -61,7 +61,14 @@
 curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
 ```
 
-要先有 `git`（macOS 上 `xcode-select --install`）。默认选版还需要 `python3`，只用标准库。首次发布内核包之前，请先按 [Rust README](../../rust/README.md) 从源码运行。
+需要 Git（macOS 上可用 `xcode-select --install`）和 Python 3（自动选版）。Linux 安装用户服务前，确认 `systemctl --user` 可用。建议先安装 bubblewrap，核对生成的 `sandbox.mode`，避免员工命令在无隔离的情况下运行。安装后可直接用 `"$HOME/.ip/app/bin/ip" local status` 查看状态。
+
+如需固定版本，以下示例同时固定[安装脚本和运行环境包](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0)。先下载并检查脚本，再执行。指定 `IP_VERSION` 会跳过自动选版。
+
+```sh
+curl -fL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/v0.8.0/rust/deploy/local/install.sh -o install-ip-v0.8.0.sh
+IP_VERSION=v0.8.0 sh install-ip-v0.8.0.sh
+```
 
 1. 分页读取 GitHub 发布列表，只看 `v主版本.次版本.补丁号` 正式版，跳过 App、桌面版、草稿和预发布。选当前系统和 CPU 同时有 `ip-runtime-<平台>.tar.gz` 和同名 `.sha256` 的最高版本，下载并校验后解到 `~/.ip/app`。
 2. 机器上有 PostgreSQL 14 以上（`pg_config` 找得到）就用它；没有就从 [theseus-rs/postgresql-binaries](https://github.com/theseus-rs/postgresql-binaries)（PostgreSQL 许可）下载一份，同样校验 `.sha256`，解到 `~/.ip/pgsql`。
@@ -146,7 +153,9 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 `rust/deploy/local/package.sh <平台> <ip> <tcms> <输出目录>` 打出 `ip-runtime-<平台>.tar.gz` 和 `.sha256`，包里是 `bin/ip`、`bin/tcms`、`share/ip.example.yaml`、`share/examples/macro-data/`、`share/macro-mcp/`（没有运行时依赖，要 Node.js 18.17 以上才能用宏观取数）、`LICENSE`、`NOTICE-tcms`（TCMS 是 MIT）、`install.sh`。
 
-`runtime-release` 工作流：打 `v*` 标签（或手动触发）时在四个平台上编译 `ip` 和 `tcms`（TCMS 从它的公开仓库取，默认 `main`），打包，然后在同一台机器上用包里的 `install.sh` 真装一遍（用机器上的 PostgreSQL、假的模型 key）、起三个进程、看两个健康检查和 `ip check` 里团队上下文一项、再停掉。Intel Mac 是交叉编译的，跑不了这一步。打标签时把包挂到 GitHub Release，安装脚本从所选内核版本的 `releases/download/<tag>/` 取包。
+手动触发 [runtime-release](../../.github/workflows/runtime-release.yml) 只生成构建产物。推送 `v*` 标签时，工作流编译四个平台的 `ip` 和 `tcms`。TCMS 默认取其公开仓库的 `main`，手动试构建可以指定 `tcms_ref`。Linux 两种架构和 Apple 芯片 macOS 使用构建机上的 PostgreSQL 实装，验证健康检查、完整的 `ip check`、团队上下文和正常停止。模型列表由本机临时 HTTP 服务提供，不向模型供应商发送占位密钥。Intel Mac 只做交叉编译。
+
+发布任务先核对四个包及对应的 SHA-256。已有同名草稿时只上传附件，维护者核对后再发布。没有草稿时先传完附件再公开，保留 App 的 Latest 入口。已公开的版本不会被覆盖。
 
 这改了发布前清单 R-13（“先只发源码，预编译二进制和镜像以后再加”）：本机运行环境要下载即用，必须发预编译程序。
 
@@ -155,7 +164,7 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 - 单元测试：示例配置生成的 `ip.yaml` 通过和 `ip serve` 一样的校验、路径和团队上下文都对；示例改了格式时报错；MCP 服务器名不超长、不重名；systemd、launchd 服务文件的转义；`secrets.env` 的解析；只有用到的端点要 key。
 - 开发容器里（Ubuntu 24.04 x86_64，PostgreSQL 16.15，非 root 用户），用本机打的安装包跑 `install.sh`（`IP_DOWNLOAD_BASE=file://...`、`IP_PG_BIN`、`IP_NO_SERVICE=1`）：初始化成功；`ip local run` 在没填 key 时起了 PostgreSQL 和 tcms、等 key；填上（假的）key 后十几秒内 ip serve 起来，`/healthz` 正常；`ip check` 里 13 个 MCP 服务器都连上，12 个岗位都从本机 tcms 取到了上下文包；SIGTERM 后三个进程按顺序停掉、没有残留；手动杀掉 tcms 后看护进程停掉其余进程、以非零退出码退出；再运行一次 `install.sh` 走升级分支。
 - 2026-12-29，Windows 本机 WSL2 Ubuntu 26.04 x86_64 的 systemd 用户服务实测通过，详见下文。
-- 还没测的有真 Mac 登录后的 launchd、首次发布后从 GitHub 下载内核包、真实模型对话。WSL2 的服务测试未覆盖整机重启或未登录时自动启动。
+- 首次正式发布和在线验收见下文。仍需在登录状态下的真实 Mac 验证 launchd，WSL2 测试未覆盖整机重启或未登录时自动启动。
 
 ### 8.1 systemd 用户服务复验（#206）
 
@@ -168,6 +177,36 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 5. 执行 `ip local service uninstall`，用户服务消失，三个端口全部释放，配置保留，`pg_controldata` 显示 `shut down`。
 
 另用两个独立的新数据库目录检查启动时格式错误。原版报错后进程已退出，但遗留 `postmaster.pid`，`pg_controldata` 显示 `in production`。修复后在启动 PostgreSQL 前报错，未留下 PID 文件，数据库保持 `shut down`。
+
+### 8.2 首次正式发布（#206）
+
+2026-12-30 发布 [v0.8.0](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0)。该标签对应 [6ac630b](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/commit/6ac630bf5fa78e8ab2e181ef4536b5568eb43ffd)，已通过 [PR #302](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/302) 合入主分支。程序为 `ip 0.8.0` 和 `tcms 0.1.0`（[a9ca755](https://github.com/GgMacroFinance-dotcom/Team-context-management-system/commit/a9ca755a3bf081cea258421703905e1186e988ce)）。发布后仓库的 Latest 仍为 App 的 `app-v0.8.2`。
+
+[首轮试构建](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52732228403)暴露了两个问题。macOS 的 `sh` 将变量后面的中文标点读入变量名，安装脚本改用花括号明确边界。Linux 上服务已启动、团队上下文检查已通过，但完整自检仍失败。旧工作流把占位密钥用于外部模型端点，又用 `grep` 只显示一行结果。新流程改用本地模型列表并检查完整退出码。本机对照试验中，错误测试密钥返回 401，即使团队上下文检查通过也会阻止发布。
+
+[修复后试构建](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52736171788)和[正式标签工作流](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52740591176)均通过。正式附件按发布页摘要和配套校验文件复核，逐包检查两个程序的架构、执行权限、安装脚本、配置、示例和许可文件。
+
+| 平台 | 压缩包字节数 | 正式构建中的验证 |
+| --- | ---: | --- |
+| Linux x86_64 | 32,127,680 | 实装、启动和正常停止。自检 17 项通过、2 项提醒、0 项失败 |
+| Linux ARM64 | 30,520,462 | 实装、启动和正常停止。自检 17 项通过、2 项提醒、0 项失败 |
+| macOS Apple 芯片 | 28,567,101 | 实装、启动和正常停止。自检 18 项通过、2 项提醒、0 项失败 |
+| macOS Intel | 31,124,312 | 交叉编译，未在 Intel Mac 运行 |
+
+Linux 构建机没有 bubblewrap，工作流的安装自检未验证 Linux 工具隔离。Apple 芯片任务检查了 Seatbelt，使用前台看护进程，没有安装登录代理。两个平台的自检均未调用真实模型。
+
+### 8.3 从公开 Release 在线安装及真实模型对话（2026-12-30）
+
+在 Windows 本机的 WSL2 Ubuntu 26.04.1 x86_64 下，用普通用户和独立的 `IP_HOME` 验收。事前确认同名 systemd 用户服务不存在，目标端口空闲。未使用已有 ToB 或桌面版的配置、数据库及模型凭据。
+
+1. 从 `v0.8.0` 标签下载 `install.sh`，与提交和安装包内的脚本逐字节核对。不指定 `IP_VERSION`、`IP_DOWNLOAD_BASE`、`IP_PG_VERSION` 或 `IP_PG_BIN`，也不跳过服务安装。脚本自动选中 `v0.8.0`，从 GitHub 下载运行环境及 theseus-rs 的 PostgreSQL 19.0.0，核对 SHA-256 后完成安装。下载期间遇到三次连接超时，脚本重试成功。落盘的 `ip`、`tcms` 与正式包中的二进制摘要一致。
+2. 初始配置有 12 个岗位和 12 份 TCMS 角色映射。主目录权限为 0700，密钥文件为 0600。缺少模型密钥时只有 PostgreSQL 和 TCMS 在回环地址监听。写入临时测试配置后，看护进程未重启，控制台自动就绪。三项服务仅监听回环地址，两个 HTTP 健康检查均返回 200。
+3. 仅在测试实例中关闭定时任务和岗位记忆，关闭测试员工的工作目录工具，设置控制台访问令牌。模型端点使用一次性本机转发，错误测试密钥返回 401，有效密钥可查询模型列表。转发器只允许一道固定的公开题，通过 SSH 在服务端调用已配置的 `gpt-6-luna`，不转发岗位提示词、工具定义或本机数据，供应商凭据留在服务端。
+4. `ip local status` 退出码为 0。通过 `ip local exec ip -- check` 检查生成并调整后的配置，20 项通过、0 项提醒、0 项失败。12 个岗位都取到了团队上下文，bubblewrap 可用。该自检使用本机转发器提供的模型目录，实际推理另由下一步验证。
+5. 通过控制台 WebSocket 向示例员工“小算”发出一次请求。题目为 `137 × 23 − 156`，要求给出乘积和最终值。收到的答复为“137 × 23 的中间值是 3151，减去 156 后的最终结果是 2995。”服务端返回 HTTP 200，控制台收到了增量、消息、用量变化和 `turn_finished` 事件。从发出请求到本轮结束用时 7.90 秒，运行环境记录 69 个 token，未核对账单。
+6. 关闭临时转发后执行 `ip local service restart`，确认看护进程已更换，两个 HTTP 服务恢复健康，原对话读回的答复完全一致。只读核对数据库，两个 schema 均存在，只有一轮对话且执行成功。用 `ip local service uninstall` 卸载本次测试服务后，端口释放，数据库状态为 `shut down`。
+
+本轮覆盖 Linux x86_64 的网上下载安装和真实对话。其余平台的范围见第 8.2 节。未验证默认 GLM 供应商的凭据或 macOS 登录代理，[#206](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/206) 保留跟踪真实 Mac 验收。
 
 ## 9. 以后
 
