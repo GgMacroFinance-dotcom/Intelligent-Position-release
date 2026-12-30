@@ -1,4 +1,4 @@
-name: PostgreSQL wait sampling 127
+name: WAL initialization crossover 127
 on:
   push:
     branches: [codex/agents-latency-127]
@@ -7,6 +7,10 @@ permissions:
   actions: read
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        order: ["on off off on", "off on on off"]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -29,10 +33,6 @@ jobs:
           nproc; grep -m1 'model name' /proc/cpuinfo
       - name: Diagnose commit delays on fresh PostgreSQL
         run: |
-          docker run -d --name probe -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17 -c log_min_duration_statement=8 -c log_parameter_max_length=0 -c track_wal_io_timing=on
-          until docker exec probe pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
-          export IP_TEST_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
-          psql "$IP_TEST_DATABASE_URL" -Atqc 'show fsync; show synchronous_commit; show wal_sync_method'
           cat > "$RUNNER_TEMP/summarize.py" <<'PY'
           import sys,re,collections
           counts=collections.defaultdict(list)
@@ -42,20 +42,26 @@ jobs:
           for k,v in counts.items():print('stalls',k,len(v),sorted(v,reverse=True)[:10])
           PY
           failures=0
-          for compression in off on on off; do
-            echo "mode=$compression"
-            psql "$IP_TEST_DATABASE_URL" -qc "ALTER DATABASE postgres SET wal_compression='$compression'"
-            psql "$IP_TEST_DATABASE_URL" -Atqc 'show fsync; show synchronous_commit; show wal_compression;show full_page_writes;select wal_bytes,wal_fpi,wal_sync_time from pg_stat_wal'
+          for mode in ${{ matrix.order }}; do
+            echo "mode=$mode"
+            docker run -d --name probe -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17 -c log_min_duration_statement=8 -c log_parameter_max_length=0 -c track_wal_io_timing=on -c wal_init_zero="$mode"
+            until docker exec probe pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
+            export IP_TEST_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
+            psql "$IP_TEST_DATABASE_URL" -Atqc 'show fsync; show synchronous_commit; show wal_sync_method'
+            psql "$IP_TEST_DATABASE_URL" -Atqc 'show wal_init_zero;show wal_segment_size;show full_page_writes;select wal_bytes,wal_fpi,wal_sync_time from pg_stat_wal'
+            test "$(psql "$IP_TEST_DATABASE_URL" -Atqc "SELECT current_setting('fsync')||current_setting('synchronous_commit')||current_setting('full_page_writes')||current_setting('wal_init_zero')")" = "ononon$mode"
             printf '%s\n' "select 'wait', wait_event,split_part(query, ' ',1) from pg_stat_activity where state='active' and backend_type='client backend' and pid<>pg_backend_pid() and wait_event is not null;" '\watch 0.005' | psql "$IP_TEST_DATABASE_URL" -Atq >"$RUNNER_TEMP/samples" &
             watcher=$!
             since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
             ./target/release/ip bench agents --check || failures=$((failures+1))
             kill "$watcher" || true; wait "$watcher" || true
-            grep '^wait|' "$RUNNER_TEMP/samples" | sort | uniq -c | sort -rn | head -15 || true
+            grep '^wait|' "$RUNNER_TEMP/samples" | sort | uniq -c | sort -rn | head -15 | awk '{print "sample",$0}' || true
             docker logs --since "$since" probe 2>&1 | python3 "$RUNNER_TEMP/summarize.py"
             psql "$IP_TEST_DATABASE_URL" -Atqc 'select wal_bytes,wal_fpi,wal_sync_time from pg_stat_wal'
+            docker stop probe
+            docker rm -v probe
           done
           test "$failures" -eq 0
       - name: Stop disposable PostgreSQL
         if: always()
-        run: docker stop probe
+        run: if docker inspect probe > /dev/null 2>&1; then docker stop probe; fi
