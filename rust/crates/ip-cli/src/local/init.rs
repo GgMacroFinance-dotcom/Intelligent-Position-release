@@ -197,7 +197,10 @@ pub async fn run(args: InitArgs) -> Result<()> {
     println!("✓ 初始化完成");
     if sandbox == config_gen::LocalSandbox::None {
         println!();
-        println!("注意：这台电脑上没有 bubblewrap，员工的 shell 命令不隔离，以你的身份直接运行。");
+        println!(
+            "警告：未找到可用的沙箱，本机配置为无隔离模式。员工的 shell 命令以你的权限运行，没有沙箱网络隔离和每条命令的资源上限。"
+        );
+        println!("仅限无敏感数据的一次性调试环境。正常使用前请先配置 bubblewrap 或 macOS seatbelt 并重新自检。");
         println!(
             "      Linux 上装 bubblewrap（如 sudo apt install bubblewrap）后，把 ip.yaml 里 sandbox.mode 改回 bubblewrap。"
         );

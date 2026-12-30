@@ -6,6 +6,18 @@ use ip_tools::{EngineJail, Sandbox, SandboxError};
 
 use crate::config::{Config, SandboxMode};
 
+/// 自检和启动日志使用同一条提示。Windows 的 ToB 服务默认拒绝执行无隔离的 shell。
+pub(crate) fn no_sandbox_warning(config: &Config) -> &'static str {
+    if cfg!(windows) && !config.unisolated_shell {
+        "无隔离模式（sandbox.mode: none）：Windows 上默认不执行员工的 shell 命令"
+    } else {
+        "无隔离模式（sandbox.mode: none）：员工的 shell 命令以服务账号权限直接运行，没有沙箱网络隔离和每条命令的资源上限。仅限无敏感数据的一次性调试环境"
+    }
+}
+
+pub(crate) const SANDBOX_HELP: &str =
+    "请检查 Linux 的 bubblewrap 安装与运行权限，或在 macOS 上使用 seatbelt 并检查 sandbox-exec";
+
 /// 内置 shell 的沙箱。`mode: none` 时返回 `Sandbox::None`。
 pub async fn tool_sandbox(config: &Config) -> Result<Sandbox, SandboxError> {
     let s = &config.sandbox;

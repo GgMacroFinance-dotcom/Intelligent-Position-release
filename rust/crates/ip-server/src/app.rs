@@ -349,7 +349,7 @@ impl App {
         let store = Store::connect(&db).await.context("连接数据库")?;
         let sandbox = crate::sandbox_setup::tool_sandbox(config)
             .await
-            .context("工具沙箱不可用；开发机上可在配置里写 sandbox: { mode: none }（macOS 上写 mode: seatbelt）")?;
+            .with_context(|| format!("工具沙箱不可用。{}", crate::sandbox_setup::SANDBOX_HELP))?;
         // 控制台在线改过的组织（D-42）：合并到 ip.yaml 上，整份校验通过才用。
         let overlay = crate::org_admin::load(&store).await;
         let (effective, overlay) = crate::org_admin::merge_at_startup(config, overlay);
@@ -379,10 +379,7 @@ impl App {
         let allowed_origins = config.allowed_origins()?;
         match &sandbox {
             Sandbox::None if team.is_some() => tracing::warn!("没有可用的隔离：数字员工的每条 shell 命令都先问人"),
-            Sandbox::None if cfg!(windows) && !config.unisolated_shell => {
-                tracing::warn!("Windows 上没有隔离，数字员工的 shell 命令一律不执行")
-            }
-            Sandbox::None => tracing::warn!("工具沙箱已关闭：数字员工的 shell 命令直接在本机执行"),
+            Sandbox::None => tracing::warn!("{}", crate::sandbox_setup::no_sandbox_warning(config)),
             _ => {
                 for missing in sandbox.missing_limits() {
                     tracing::warn!("工具沙箱：{missing}");
