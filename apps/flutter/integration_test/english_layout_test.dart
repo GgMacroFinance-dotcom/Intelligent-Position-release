@@ -126,7 +126,13 @@ void main() {
         await binding.setSurfaceSize(null);
         appLanguage.value = AppLanguage.zh;
       });
-      await h.start(tester, size: size);
+      // 刘海和底部横条的安全区以物理像素上报，固定逻辑宽度时仍要保留设备倍率。
+      final ratio = tester.view.devicePixelRatio;
+      final safe = EdgeInsets.fromViewPadding(tester.view.padding, ratio);
+      await h.start(tester, size: size, devicePixelRatio: ratio);
+      final context = tester.element(key('create-bot-bubble'));
+      expect(MediaQuery.sizeOf(context), size);
+      expect(MediaQuery.paddingOf(context), safe);
       addReviews(h);
       h.host.event({'type': 'turn_started', 'agent_id': 'robin', 'thread_id': 't12'});
       await tester.pumpAndSettle();

@@ -100,11 +100,11 @@ class Harness {
   Future<void> saveModel() =>
       ModelKeyStore(secrets).save(ModelSetup.parse(modelProviders.first, model: 'glm-5.4', key: 'sk-old').toEnv());
 
-  Future<void> start(WidgetTester tester, {Size size = const Size(390, 844)}) async {
+  Future<void> start(WidgetTester tester, {Size size = const Size(390, 844), double devicePixelRatio = 1}) async {
     // 宽窗口的天穹一直在流动，pumpAndSettle 会等不完；测试里停在一帧。
     CosmosBackdrop.animate = false;
-    tester.view.physicalSize = size;
-    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size * devicePixelRatio;
+    tester.view.devicePixelRatio = devicePixelRatio;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(IpApp(state: state));
     await state.init();
