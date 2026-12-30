@@ -37,15 +37,15 @@ intelligent-position（I.P.）的首要目标是做一个有影响力的开源�
 | 执行层 | 各岗位员工取数、写报告、干活 | 便宜的云端模型 | 换成岗位专家小模型，只需换端点 |
 | 路由 | 决定请求交给哪个岗位 | 规则，匹配不到就出决策卡给人 | 人改过的决定沉淀成新规则，人批准后生效 |
 | 工具与数据 | 沙箱里的工具、MCP 服务器、公开数据 | 支持本机和远程 MCP。需要浏览器的岗位按[工具白名单](browser.md)配置 Playwright MCP。[Docker 部署](deploy-docker.md)可选独立浏览器容器和网络，限可信单机（E-16） | 仍待模型实际操作网页的验证 |
-| 渠道与外部引擎 | Slack 线程、Codex | Slack 在真实工作区的公开频道里走通过一次（2026-11-16，经本机转发器连接）；Codex 用真实的跑通过一次示例项目（2026-11-14） | Claude Code 引擎已实现（2026-11-21，D-36），只用假的模型接口核对过 |
-| 团队上下文 | 所有岗位共享的规则、事实、术语和资料 | 独立的团队上下文系统（TCMS，仓库 `Team-context-management-system`）经 MCP 接入，见 `team-context.md`；2026-11-23 用真实模型和造的题评测过，链路通了（backlog D-5，`evals/2026-11-23-team-context/`）；开了 `share_memory` 的岗位把岗位记忆里对整个团队都成立的提给 TCMS，人批准后进团队范围（2026-11-24，只用假模型测过） | 用真实的岗位记忆看提上去的值不值得 |
-| 存储 | 事件日志、对话、任务、审批、记忆、全文搜索 | PostgreSQL（`ip-store`，schema `ip`，和团队上下文系统共用一个库；2026-11-24 改完，backlog D-6） | 任务更新、记忆更正写入的并发问题（#111 第 1、2 条） |
+| 渠道与外部引擎 | Slack、Codex、Claude Code、Antigravity | [Slack 公开频道](acceptance-2026-11-16-slack.md)经转发器跑通。[命令审批验收](acceptance-2026-12-30-engine-approvals.md)覆盖 Codex 订阅和 Antigravity | Slack 直接走代理的真实环境见 [#135](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/135) |
+| 团队上下文 | 共享规则、事实、术语和资料 | ToB 可通过 MCP 接独立 [TCMS](team-context.md)，Partner 使用内嵌版本。后者从空数据开始，可导入不含 Git 历史的上下文快照 | 外部工具由用户自行连接 |
+| 存储 | 事件、会话、任务、审批、记忆、搜索 | ToB 使用 PostgreSQL，见[迁移复核](acceptance-2026-12-30-postgres.md)。[Partner](desktop.md) 使用本机 SQLite | 任务和更正并发已修，保留双后端回归 |
 
-harness 从第一天就用 Rust 写，目的是充分利用硬件效率。代码在仓库 `rust/` 下，13 个 crate。规模：2026-11-30 `rust/` 下 git 跟踪的 `.rs` 文件共约 5.8 万物理行（含测试和生成文件）。性能算功能的一部分，新增热路径要带 `ip bench` 基准。
+Rust 工作区由 `rust/Cargo.toml` 定义。基线 1503f15 下有 14 个成员，可用 `cargo metadata --manifest-path rust/Cargo.toml --no-deps --format-version 1` 核对。2026-11-30 统计的 5.8 万行包括测试和生成文件，只描述当时的规模。新增热路径要带 `ip bench` 基准。
 
 ## 模型与接口
 
-真实运行用 OpenAI 的两个模型，接口走 OpenAI 现行的 Responses 方式。都是已定。
+当前 [ToB 示例](../../rust/ip.example.yaml)默认使用 GLM-5.4。用户可按岗位配置端点。Partner 初装不附带岗位或模型凭据。下表是 2026-11 的 OpenAI 验收配置，供复现实验时对照。
 
 | 角色 | 模型 | 每日预算 |
 | --- | --- | --- |
@@ -55,13 +55,13 @@ harness 从第一天就用 Rust 写，目的是充分利用硬件效率。代码
 
 - 第一次真实调用发现：这两个模型在旧的 chat completions 格式里不能带工具。解决办法是给模型客户端加 Responses 接口，已加（PR #31）。
 - 旧格式保留，给其他厂商和以后的本地小模型用。每个端点在配置里写明用哪一种。
-- 不换模型，不走第三方转接网关。
+- 当时的对照实验固定端点和模型。实际部署的选择以各自配置为准。
 - 配置里的模型价格 2026-11-14 按 OpenAI 的模型文档核对过，补了缓存命中和缓存写入的价格（PR #54）。用之前请再核对。
 - 密钥只放环境变量或云端环境的密钥设置，不进仓库、PR 和聊天。
 
 ## 数据
 
-宏观岗位直接调 Finance Macro Data API 取美国和全球数据，中国数据也要加进这个 API。
+宏观岗位通过外部 `macro-mcp` 取得数据，相关适配独立于通用桌面内核。
 
 - Finance Macro Data API 就是 which-api 仓库里的 `packages/macro-mcp`，一个 MCP 服务器，原有 12 个工具。数据来自纽约联储、FRED、美国财政部、TIC、Federal Register、SEC。已定。开源版放在本仓库的 `macro-mcp/`，现在 13 个工具（9 个美国、4 个中国国家统计局），FRED 经 WhichAPI 托管服务取（维护者 2026-11-13 定，见 backlog C-2）。
 - 测试部署在 Render 免费套餐上，闲置会休眠，休眠后第一次连接约等 1 分钟。
@@ -72,18 +72,18 @@ FRED 数据只留 Finance Macro Data API 这一个来源，`examples/public-data
 
 ## 当前状态
 
-到 2026-11-15，三个里程碑的代码都已合并。真实验收做了一部分，没验的在表里写明。
+最近核对 [1503f15](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/tree/1503f15d3dc90febd4e0661b67e453b38aa2171e)（2026-12-30）。下表区分当时的实测与后续验证。
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 骨架 | 存储、模型客户端、工具沙箱、运行时、服务端 | 代码已合并。随宏观岗位用真实模型跑通过（2026-11-11）；沙箱断网没验，验收的主机没装 bubblewrap |
-| M1 可用的员工 | 控制台、路由、任务与决策卡、协调层、MCP 客户端、预算、公开数据 | 代码已合并。宏观岗位用真实模型和美国数据跑通过一次（2026-11-11，见 `acceptance-2026-11-11.md`）；中国数据（国家统计局）没验 |
+| M1 可用的员工 | 控制台、路由、任务、决策卡和 MCP | [美国数据验收](acceptance-2026-11-11.md)和[国家统计局托管版境外验收](acceptance-2026-11-21-hosted-nbs.md)各有记录。开源工具在境外主机直连统计局仍待验。 |
 | M2 对外工作 | Slack 渠道、MCP 服务端、Codex 引擎 | 代码已合并。Codex 用真实的跑通过一次示例项目（2026-11-14，见 `acceptance-2026-11-14-codex.md`）；Slack 在真实工作区里走通过一次（2026-11-16，见 `acceptance-2026-11-16-slack.md`：经本机转发器连接，回复里没有真实数据） |
 
 - 一位工程师已在 #111 提出审阅意见，第二位的独立通读仍待完成。敏感路径的已知限制和测试证据见[存量复核记录](review-140.md)。
 - 宏观岗位的真实验收 2026-11-11 通过一次（美国数据，当天约 0.57 美元）。发布前还差什么，见 `release-checklist.md`。
-- CI 已恢复（2026-11-13）。`main` 上 `rust` 工作流 check 和 bench 都通过。
-- 主页写的是“宏观研报岗位已上线”（维护者 2026-11-16 定，依据是 2026-11-11 用真实模型和美国数据跑通过一次）和“Finance Macro Data API 测试版已部署”。页面上标了“示意”的数字还是占位值。
+- CI 的结果按具体提交核对，见 [Actions](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions)。历史发布清单中的状态只适用于当时的基线。
+- [主页原型](../../homepage/)区分宏观研报的自托管试用、维护者中转站的[运维值班](acceptance-2026-12-01-ops.md)和虚构材料上的岗位测试。示意数字仍为占位值。
 - 员工记忆七步都已做，默认开（维护者 2026-11-16 定，之前默认关）：人写的决策者笔记和岗位记忆摘要会放进系统提示词；后台会从结束的对话里提炼摘要，再按岗位合并成记忆摘要，员工下一轮开工就带上；员工可以用两个只读工具查本岗位以前的对话记录；人说“记住”“忘掉”时员工会记一条更正，下次合并时生效；控制台有“记忆”页。2026-11-15 用真实模型（gpt-6-luna）把整条流程跑通了一遍，合并提示词的两处小问题已改。2026-11-24 补验了员工照不照摘要做：在一个对话里定一条规矩，合并后新对话里的报告都照做了（gpt-6-luna 3 遍，`evals/2026-11-24-memory-follow/`）。
 
 ## 路线与先后
@@ -118,7 +118,7 @@ FRED 数据只留 Finance Macro Data API 这一个来源，`examples/public-data
 
 ## 开源发布门槛
 
-公开之前要满足六条，下面没打勾的还没完成。
+以下六条记录最初的发布条件。仓库于 2026-11-21 公开，独立复核仍需单独完成。
 
 - [x] 宏观岗位真实验收通过一次（2026-11-11，美国数据；维护者 2026-11-16 确认）。
 - [x] 从一个干净的新仓库公开，只带 `main` 的代码，现有仓库留作私有存档。2026-11-16 已迁到新仓库 `Intelligent-Position-release`（不带历史），2026-11-21 维护者改成公开。原因：已关闭的 PR #1 里有 nightly-lab 的非商用代码，删分支也去不掉。新建仓库由维护者动手。
@@ -139,6 +139,7 @@ FRED 数据只留 Finance Macro Data API 这一个来源，`examples/public-data
 
 | 敏感路径 | 位置 |
 | --- | --- |
+| 2026-12-30 | #111 第 6 条。核对当前模型配置、双产品存储、外部取数和验收范围，保留历史决策及原始验收结果。 |
 | 工具与沙箱 | `crates/ip-tools/` |
 | 令牌与鉴权 | `ip-server` 的 `ws.rs`、`mcp.rs`，`ip-runtime` 的 `gateway.rs`，`app.rs` 和 `config.rs` 里涉及密钥的部分 |
 | MCP | `crates/ip-mcp/` |
