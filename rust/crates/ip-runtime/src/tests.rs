@@ -1846,6 +1846,47 @@ async fn role_memory_is_on_by_default_and_respects_the_switch_roles_and_limits()
 }
 
 /// 开了记忆的运行时参数：闲置 6 小时后提炼。
+/// 固定慢整理与清空的先后顺序。整理占着 pass 时，清空不能抢先拿住 write 挡住员工（#111 第 2 条）。
+#[tokio::test]
+async fn pending_memory_clear_waits_for_pass_without_blocking_corrections() {
+    let f = fixture(vec![], memory_on()).await;
+    let me = agent("a1");
+    let store = f.runtime.store();
+    let thread = ThreadId::new();
+    store
+        .append_message(ip_core::Message::text(thread.clone(), human(), "记住：显示日期"))
+        .await
+        .unwrap();
+    let note = || crate::memory_tools::call(&f.runtime.shared, &me, &thread, "memory_note", r#"{"text":"显示日期"}"#);
+
+    // 直接持有整理锁模拟慢模型，不发网络请求。先让清空操作实际排队。
+    let pass = f.runtime.shared.memory_pass.lock().await;
+    let clear = f.runtime.memory_lock();
+    tokio::pin!(clear);
+    tokio::select! {
+        biased;
+        _ = &mut clear => panic!("清空应等待整理结束"),
+        _ = tokio::task::yield_now() => {}
+    }
+    let wait = std::time::Duration::from_secs(5);
+    let out = tokio::time::timeout(wait, note())
+        .await
+        .expect("写更正不应等慢模型")
+        .unwrap();
+    assert!(out.ok, "{out:?}");
+    assert_eq!(store.pending_memory_note_count(&me.role).await.unwrap(), 1);
+    drop(pass);
+    let guard = tokio::time::timeout(wait, clear).await.expect("整理结束后清空应获得锁");
+    crate::memory::clear_role(store, &me.role, ip_core::now_ms())
+        .await
+        .unwrap();
+    drop(guard);
+    assert_eq!(store.pending_memory_note_count(&me.role).await.unwrap(), 0);
+    // 清空不会永久关闭岗位记忆，后来的更正可以写入。
+    assert!(note().await.unwrap().ok);
+    assert_eq!(store.pending_memory_note_count(&me.role).await.unwrap(), 1);
+}
+
 /// #111 第 2 条：员工记更正和人关掉、清空记忆共用一把写锁；两个员工同时记也不超过上限。
 #[tokio::test]
 async fn memory_notes_respect_the_admin_lock_and_the_pending_limit() {
