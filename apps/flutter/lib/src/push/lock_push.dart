@@ -127,7 +127,7 @@ Future<String> registerWithRelay(Uri relay, String platform, String token) async
     req.headers.contentType = ContentType.json;
     req.write(jsonEncode({'platform': platform, 'token': token}));
     final resp = await req.close().timeout(const Duration(seconds: 15));
-    final body = await resp.transform(utf8.decoder).join();
+    final body = await resp.transform(utf8.decoder).join().timeout(const Duration(seconds: 15));
     if (resp.statusCode != 200) throw PushError(tr('推送中转拒绝登记（{statusCode}）', {'statusCode': resp.statusCode}));
     final endpoint = (jsonDecode(body) as Map<String, Object?>)['endpoint'];
     if (endpoint is! String || !sameRelay(relay, endpoint)) throw PushError(tr('推送中转回的地址不对'));
@@ -179,7 +179,9 @@ class LockPush extends ChangeNotifier {
   LockPushState state = LockPushState.off;
   String? error;
   bool? _available;
-  Future<void>? _running;
+  Future<void> _tail = Future<void>.value();
+  int _revision = 0;
+  bool _clearing = false;
 
   static const _enabledKey = 'push.enabled';
   static String _recordKey(String host) => 'push.v1.$host';
@@ -193,61 +195,81 @@ class LockPush extends ChangeNotifier {
   /// 人有没有在“我”页关掉。默认开着。
   Future<bool> enabled() async => await store.read(_enabledKey) != 'false';
 
-  /// 按现在的情况登记一遍：同一个令牌和地址再告诉主机一次（主机的数据库可能换过），令牌变了就换新地址。
-  /// 同一时间只跑一个。
-  Future<void> sync(IpClient client, String host, {required bool permitted}) {
-    final running = _running;
-    if (running != null) return running;
-    final f = _sync(client, host, permitted).whenComplete(() => _running = null);
-    _running = f;
-    return f;
+  // 设备令牌、订阅和本机记录共用同一条操作队列。关闭或忘记主机时立即作废尚未发出的登记。
+  // 已经送达主机的请求要等它写完记录再清理，避免漏掉新地址。
+  Future<void> _enqueue(Future<void> Function() action) {
+    final result = _tail.then((_) => action());
+    _tail = result.catchError((Object _) {});
+    return result;
   }
 
-  Future<void> _sync(IpClient client, String host, bool permitted) async {
+  /// 重连时仍把同一个订阅告诉主机。清理期间到达的旧令牌通知不能再次登记。
+  Future<void> sync(IpClient client, String host, {required bool permitted}) {
+    if (_clearing) return _tail;
+    final revision = _revision;
+    return _enqueue(() => _sync(client, host, permitted, revision));
+  }
+
+  Future<void> _sync(IpClient client, String host, bool permitted, int revision) async {
+    if (revision != _revision) return;
     try {
       _available ??= await channel.available();
     } catch (_) {
       _available = false;
     }
+    if (revision != _revision) return;
     if (_available != true) return _set(LockPushState.unavailable);
     if (!permitted || !await enabled()) return _set(LockPushState.off);
+    if (revision != _revision) return;
     _set(LockPushState.registering);
     try {
       final reg = await channel.registration();
       final old = await _read(host);
+      if (revision != _revision) return;
       var endpoint = old?.token == reg.token ? old?.endpoint : null;
       endpoint ??= await _register(relay, channel.platform, reg.token);
+      if (revision != _revision) return;
       await client.subscribePush(endpoint, reg.p256dh, reg.auth);
-      // 换了地址：主机上旧的那个删掉，不然一台设备最多 5 个订阅很快就满了。
       if (old != null && old.endpoint != endpoint) {
         await client.unsubscribePush(old.endpoint).catchError((Object _) {});
       }
       await _write(host, _Record(reg.token, endpoint));
-      _set(LockPushState.on);
+      if (revision == _revision) _set(LockPushState.on);
     } catch (e) {
-      _set(LockPushState.failed, '$e');
+      if (revision == _revision) _set(LockPushState.failed, '$e');
     }
   }
 
   /// “我”页的开关。
-  Future<void> setEnabled(bool on, IpClient? client, String host) async {
-    await store.write(_enabledKey, on ? 'true' : 'false');
-    if (on) {
-      if (client != null) await sync(client, host, permitted: true);
-      return;
-    }
-    await forget(client, host);
-    _set(LockPushState.off);
+  Future<void> setEnabled(bool on, IpClient? client, String host) {
+    if (!on) return _clear(client, host, disable: true);
+    final revision = _revision;
+    return _enqueue(() async {
+      await store.write(_enabledKey, 'true');
+      if (client != null) await _sync(client, host, true, revision);
+    });
   }
 
-  /// 关掉或者断开主机：告诉主机删掉订阅，删掉密钥和推送令牌。主机连不上也照样删本机的。
-  Future<void> forget(IpClient? client, String host) async {
-    final old = await _read(host);
-    if (old != null && client != null) {
-      await client.unsubscribePush(old.endpoint).catchError((Object _) {});
-    }
-    await store.delete(_recordKey(host));
-    if (_available == true) await channel.reset().catchError((Object _) {});
+  /// 忘记主机时清理本机订阅，但保留用户的推送偏好。
+  Future<void> forget(IpClient? client, String host) => _clear(client, host, disable: false);
+
+  Future<void> _clear(IpClient? client, String host, {required bool disable}) {
+    final revision = ++_revision;
+    _clearing = true;
+    return _enqueue(() async {
+      try {
+        if (disable) await store.write(_enabledKey, 'false');
+        final old = await _read(host);
+        if (old != null && client != null) {
+          await client.unsubscribePush(old.endpoint).catchError((Object _) {});
+        }
+        await store.delete(_recordKey(host));
+        if (_available == true) await channel.reset().catchError((Object _) {});
+        _set(LockPushState.off);
+      } finally {
+        if (_revision == revision) _clearing = false;
+      }
+    });
   }
 
   Future<_Record?> _read(String host) async {

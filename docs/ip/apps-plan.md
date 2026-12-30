@@ -223,7 +223,7 @@ App 连非本机地址时只接受 `https://` 和 `*.ts.net`，局域网 IP 的�
 | ~~F-18~~ | （已做，2026-11-21）“管理”权限才显示的页，拆成四个 PR：设备、定时任务、记忆、路由规则，都放在“我”页的“管理”一节里 | F-13 |
 | ~~F-19~~ | （已做，2026-11-21）扫码配对（手机和 macOS 用摄像头扫控制台的二维码），扫到后照常先确认主机再配对 | F-13 |
 | ~~F-20~~ | （已做，2026-11-21）协议的 Dart 类型从 Rust 生成，协议改了 Dart 编译期就能发现：① 生成器、② 回复和事件、③ 请求都改用生成的类型 | F-13 |
-| F-21 | 手机锁屏推送（m2-spec D-35，原 F-12 的一部分），拆成：① 方案（已做，#39）；② 主机 `push.hosts` 和负载上限（敏感，已做，#40）；③ 中转 `ip-relay`（敏感，已做，#41）；④ Android 收 FCM（原生代码解密、弹通知，已做）；⑤ iPhone 收 APNs 和通知扩展（敏感，已做）；⑥ 用真账号部署中转、在真手机上收（已做：2026-12-02 中转部署在 `https://push.openip.tech`，接了 APNs 正式环境和 FCM；同一天在实体安卓手机上用正式签名的 APK（flutter 运行 46868603838，构建号 126）配对 mobius 主机，锁屏收到推送；维护者说 iPad 上也收到过，TestFlight 正式包还没收过） | F-16 |
+| F-21 | 手机锁屏推送（D-35）。主机、中转、Android、iPhone 均有实现。⑥ 部分通过，2026-12-02 中转已部署，[实体 Android 锁屏收取通过](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/162)。iPad 有反馈。iPhone 的 [TestFlight 上传和验收步骤](f21-iphone-handoff.md)已核对，实体 iPhone 解密与点击回执、工程师复核仍见 [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137)。 | F-16 |
 | ~~F-22~~ | （已做，2026-11-21）Bot 星图，见 9.7 | F-13 |
 
 验证照项目规则：只在 Linux 桌面、模拟器或假服务上跑过的写明，在真手机和真主机上跑过才写“可用”。

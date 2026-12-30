@@ -27,7 +27,7 @@ intelligent-position 的 App，一份 Dart 代码出 Android、iOS、macOS、Win
 - **锁屏推送**（F-21，Android 和 iPhone）：App 被系统关掉、手机锁屏以后也能收到通知。连上主机、有了通知权限后，App 向推送中转（`rust/crates/ip-relay`）登记系统的推送令牌（Android 是 FCM，iPhone 是 APNs）和这台手机自己的 Web Push 公钥，再把中转给的地址告诉主机；主机照旧发加密的 Web Push，中转原样转给 FCM 或 APNs，手机用自己的私钥解开，中转看不到内容。Android 由原生代码（`android/app/src/main/kotlin/…/IpPush.kt`）解密、弹通知，“已在别处处理”直接撤掉原来那条。iPhone 由通知扩展（`ios/NotificationService/`）解密、改写苹果送来的通知，解不开时显示“有一条新通知”；App 在后台还连着时自己弹过的同一件事，推送到了只替换、不再响铃；“已在别处处理”撤掉原来那条，换成一条不响铃、不亮屏的（iOS 不让通知扩展什么都不显示）。设置里“这台设备的通知”里有“锁屏推送”开关，关掉会删掉主机上的订阅和手机上的密钥。Android 要谷歌 Play 服务；构建时没给推送参数、iPhone 版没用开发者账号签名（见下）就没有这个功能。
 - 断线自动重连（500 毫秒起翻倍，最多 8 秒），带上次的事件序号让主机补发断开期间的事件；补不上就整个重新拉。App 从后台回到前台时马上重连。主机吊销了这台设备（401）时不再重连，提示重新配对。
 
-还没有的（按顺序做，见 backlog）：锁屏推送还没用真的 Firebase、APNs、推送中转在真手机上收过（F-21 之六）。
+锁屏推送（F-21）已有 [Android 实测记录](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/162)。iPhone 需要持机人确认 TestFlight 的锁屏正文和点击结果，详见[验收步骤](../../docs/ip/f21-iphone-handoff.md)。
 
 ## 锁屏推送的构建参数（F-21）
 
@@ -251,6 +251,6 @@ flutter test integration_test -d <设备> \
 - 星图：同一台假模型的主机上配了一位协调员和十位员工，用脚本造了员工提问、协调员派活、任务过期、受阻、快到期、一轮失败、慢回复几种情况，在真的 Linux 版里看了位置、大小、理由和气泡，宽屏和手机宽度都点过。Impeller 的 GL 后端在这台机器的 Mesa 软件渲染上画 1 像素的圆描边会出方块、在透明度图层里画背景模糊会整块丢掉，已经绕开（轨道画成折线，气泡不做淡入动画）；真显卡上没试过。
 - 待办和看报告（F-14）：同一台主机上把手写的报告放进员工工作目录，在真的 Linux 版（手机宽度）里从完成的任务结果打开报告、在报告里打开上一份、把受阻的任务改成已取消，主机上核对过状态。
 - 任务页和岗位页（F-15）：真的 Linux 版（手机宽度）里用真键盘新建了任务（选负责人、选截止日期），主机上署了设备名、另开了执行对话；岗位页显示了主机算的当天费用和缓存命中，从岗位页点开和员工的新对话。
-- 锁屏推送（F-21 之四）：`flutter test` 里 7 个测试用假的推送通道和假中转走登记、换令牌、开关、点通知；Kotlin 的解密用 RFC 8291 附录 A 的例子在 JVM 上核对过（`./gradlew :app:testDebugUnitTest`，4 个）。没用真的 Firebase 项目、没在真手机上收过推送。
-- 锁屏推送（F-21 之五，iPhone）：2026-11-22，Swift 的解密测试（RFC 8291 附录 A 的例子，6 个）在 Linux 容器里用 Swift 6.0.3 和接口相同的 swift-crypto 跑过；`flutter test` 里用模拟的原生端测过方法通道 `ip/push` 的约定。CI 的 `flutter-ios` 工作流（macOS、Flutter 3.47.9）第一次跑（#50）：`flutter build ios --debug --no-codesign` 和 `--simulator` 都编过（App 带着通知扩展），8 个 Swift 测试（解密 6 个、通知改写 2 个）在 iPhone 模拟器上全过。没签名，没在真 iPhone、真 APNs 上收过推送；真机上怎么验在 `docs/ip/f21-iphone-handoff.md`。
-- Android：2026-11-21 在容器里装了 Android SDK，`flutter build apk --debug` 编过（改锁屏推送之前和之后各一次），没在模拟器或真手机上跑过。iOS 只在 CI 上编过、在模拟器上跑过 Swift 单元测试，App 没在模拟器或真机上打开过；macOS、Windows 没编过也没跑过（容器里没有 Xcode）；CI 的安装包任务没触发过。真手机、真主机上的 HTTPS、Tailscale 都没试过。
+- Android 锁屏推送：模拟通道覆盖登记、换令牌、关闭与点击，Kotlin 解密测试使用 RFC 8291 附录 A 的示例。2026-12-02 实体 Android 的正式签名 APK 已收到锁屏通知，见 [#162](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/162)。
+- iPhone 锁屏推送：`flutter-ios` 编译未签名设备包和模拟器包，在模拟器验证通知改写和解密。2026-12-14 [app-v0.8.2 上传成功](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/49304208706/job/151704196028)。实体 iPhone 收取单独跟踪，见 [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137)。
+- 2026-11-21 的初始构建只验证了 Android 调试包。后续平台验收请按日期参考 [App 计划](../../docs/ip/apps-plan.md)，不要把早期构建状态当成当前测试覆盖。
