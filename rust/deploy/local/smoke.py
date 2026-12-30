@@ -27,6 +27,33 @@ class ModelList(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def configure_model_list(home, server):
+    config = home / "ip.yaml"
+    secrets = home / "secrets.env"
+    url = f"http://127.0.0.1:{server.server_port}/v1"
+    for path, old, new in [
+        (config, "base_url: https://open.bigmodel.cn/api/paas/v4", f"base_url: {url}"),
+        (secrets, "# GLM_API_KEY=", "GLM_API_KEY=local-smoke-test"),
+    ]:
+        text = path.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            raise RuntimeError(f"unexpected template in {path.name}")
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def check_runtime(ip, config):
+    subprocess.run([ip, "local", "status"], check=True, timeout=15)
+    result = subprocess.run(
+        [ip, "local", "exec", "ip", "--", "check", "--config", config],
+        stdout=subprocess.PIPE, encoding="utf-8", timeout=120,
+    )
+    print(result.stdout, flush=True)
+    result.check_returncode()
+    for item in ("✓ 端点 glm", "✓ 团队上下文 macro-researcher"):
+        if item not in result.stdout:
+            raise RuntimeError(f"missing check: {item}")
+
+
 def smoke():
     # Only edit the disposable install created by the release workflow.
     root = Path(os.environ["RUNNER_TEMP"]).resolve()
@@ -35,17 +62,8 @@ def smoke():
         raise RuntimeError("expected the temporary CI install")
     ip = home / "app/bin/ip"
     config = home / "ip.yaml"
-    secrets = home / "secrets.env"
     with HTTPServer(("127.0.0.1", 0), ModelList) as server:
-        url = f"http://127.0.0.1:{server.server_port}/v1"
-        for path, old, new in [
-            (config, "base_url: https://open.bigmodel.cn/api/paas/v4", f"base_url: {url}"),
-            (secrets, "# GLM_API_KEY=", "GLM_API_KEY=local-smoke-test"),
-        ]:
-            text = path.read_text(encoding="utf-8")
-            if text.count(old) != 1:
-                raise RuntimeError(f"unexpected template in {path.name}")
-            path.write_text(text.replace(old, new), encoding="utf-8")
+        configure_model_list(home, server)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with (root / "run.log").open("w") as log:
@@ -64,16 +82,7 @@ def smoke():
                             time.sleep(2)
                     else:
                         raise RuntimeError("runtime did not become healthy")
-                    subprocess.run([ip, "local", "status"], check=True, timeout=15)
-                    result = subprocess.run(
-                        [ip, "local", "exec", "ip", "--", "check", "--config", config],
-                        stdout=subprocess.PIPE, encoding="utf-8", timeout=120,
-                    )
-                    print(result.stdout, flush=True)
-                    result.check_returncode()
-                    for item in ("✓ 端点 glm", "✓ 团队上下文 macro-researcher"):
-                        if item not in result.stdout:
-                            raise RuntimeError(f"missing check: {item}")
+                    check_runtime(ip, config)
                 finally:
                     if proc.poll() is None:
                         proc.terminate()
