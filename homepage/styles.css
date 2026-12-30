@@ -313,6 +313,10 @@ h3 { font-size: 20px; font-weight: 600; }
 .feat-main p { color: var(--muted); margin: 0; }
 .feat-main .eyebrow { margin: 0 0 6px; }
 .badge.live { color: var(--ok); }
+.feat-main p a, .live-pos p a { white-space: nowrap; text-underline-offset: 3px; }
+@media (max-width: 520px) {
+  .feat-main .pos-top, .live-pos .pos-top { flex-direction: column; }
+}
 .badge.wip { color: var(--muted); border-color: var(--line-2); }
 .feat-flow { margin: 0; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; }
 .feat-flow div { padding: 14px 20px; border-bottom: 1px solid var(--line); }

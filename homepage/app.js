@@ -312,12 +312,19 @@
   // ---------- 展示岗位 ----------
   const grid = $("#pos-grid");
   const miniBar = (mix) => `<div class="mini-bar">${mix.map((v, i) => `<div style="width:${v}%;background:${D.slots[i].color}"></div>`).join("")}</div>`;
+  const evidenceLinks = (position) => {
+    const records = D.proof.evidence[position.evidence] || [];
+    return records.map(([label, file]) => {
+      const url = D.links.github + "/blob/main/docs/ip/" + file;
+      return `<a href="${esc(url)}" target="_blank" rel="noopener" aria-label="${esc(position.name + " · " + label)}">${esc(label)}</a>`;
+    }).join(" · ");
+  };
   // 主展示：宏观研报
   const F = D.proof.featured;
   $("#featured").innerHTML = `
     <div class="feat-main">
       <div class="pos-top"><div><p class="eyebrow">${esc(F.en)}</p><h3>${esc(F.name)}</h3></div><span class="badge ${esc(F.statusKind || "live")}">● ${esc(F.status)}</span></div>
-      <p>${esc(F.line)}</p>
+      <p>${esc(F.line)} ${evidenceLinks(F)}</p>
       <div class="cta-row"><a class="btn btn-solid" href="#api">调用同一套数据 API</a><button class="btn btn-ghost" type="button" id="feat-open">查看 Context 构成</button></div>
     </div>
     <dl class="feat-flow">${F.flow.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
@@ -329,7 +336,7 @@
     .map(
       (p) => `<article class="live-pos">
       <div class="pos-top"><div><p class="eyebrow">${esc(p.en)}</p><h3>${esc(p.name)}</h3></div><span class="badge ${esc(p.statusKind || "live")}">● ${esc(p.status)}</span></div>
-      <p>${esc(p.line)}</p>
+      <p>${esc(p.line)} ${evidenceLinks(p)}</p>
     </article>`,
     )
     .join("");
