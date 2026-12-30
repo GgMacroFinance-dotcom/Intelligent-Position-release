@@ -1,7 +1,7 @@
 # 给岗位配浏览器（Playwright MCP）
 
 > 2026-11-24 写。对应 [`backlog.md`](backlog.md) 的 E-5，决定见 [M2 规格](m2-spec.md) D-39。
-> 状态：本机（macOS，Google Chrome，`@playwright/mcp` 0.0.86）经 `ip-mcp` 用真的 Playwright MCP 跑过第 5 节的测试：只交出白名单里的工具，打开本机网页、读快照、点链接、页内查找都通，`file://` 和元数据地址被挡住。没让模型用过它（真模型、假模型都没有），没在 Linux 主机和 Docker 里跑过。现在没有哪个岗位要用浏览器，示例配置里这一段是注释掉的。
+> 本机 stdio 方式已在 macOS 上用 Google Chrome 验证。Docker 的 HTTP 方式和隔离验证见[部署说明](deploy-docker.md)。两种方式均需显式配置，未用真实模型操作网页。
 
 ## 1. 为什么用 Playwright MCP
 
@@ -79,7 +79,7 @@ mcp_servers:
 
 **同一项配置共用一个浏览器。** 一个 stdio 服务器只有一个浏览器上下文，这一项给了的员工共用标签页。所以一个岗位配一项（`roles` 只写一个岗位）；一个岗位有几个员工同时上网时，标签页会互相干扰，可以让员工用 `browser_tabs` 开自己的标签页，现在没有更好的办法。
 
-**Docker 部署里还没有浏览器。** 镜像里有 Node.js 20，没有浏览器。打算的做法是把浏览器放进单独的容器、只连一个和数据库、TCMS 隔开的网络，见 backlog E-16。
+**Docker 使用独立容器。** 按[部署说明](deploy-docker.md)启用浏览器，用 `url` 和 `allow_http` 替换 stdio 的启动配置，保留 `roles` 和 `tools`。不同 HTTP 会话不共享 Cookie。会话内可调用 `browser_snapshot` 直接读取快照，导航返回的文件路径位于浏览器容器内。
 
 ## 5. 怎么验证
 

@@ -699,7 +699,10 @@ mcp_servers:
   #   timeout_secs: 60
   # 浏览器（Playwright MCP，要 Node.js 20 以上和 Google Chrome）：配法、风险和白名单为什么这样定见 docs/ip/browser.md。
   # 子进程不在沙箱里，tools 白名单一定要写，挡住 browser_run_code_unsafe（在它自己的进程里执行任意代码）。
+  # Docker 部署启用 docker-compose.browser.yml 后，用下面两行替换 command、args 和 cwd，保留 roles、tools。
   # browser:
+  #   # url: http://browser:8931/mcp
+  #   # allow_http: true
   #   command: npx
   #   args: [-y, "@playwright/mcp@0.0.86", --headless, --isolated, --no-webmcp, --image-responses, omit,
   #          "--blocked-origins=http://169.254.169.254;http://metadata.google.internal"]
