@@ -178,14 +178,23 @@ Source and platform verification notes live in [`apps/flutter/README.md`](apps/f
   </picture>
 </p>
 
-- **Rust Harness ([`rust/`](rust/))**: 13 crates covering domain model, PostgreSQL event store, Tokio worker runtime, `bubblewrap` sandbox, ActionGate approvals, router, MCP client/server, multi-node Hub/Node relay, and Web Push relay.
+- **Rust Harness ([`rust/`](rust/))**: 14 crates covering domain model, PostgreSQL event store, Tokio worker runtime, `bubblewrap` sandbox, ActionGate approvals, router, MCP client/server, multi-node Hub/Node relay, and Web Push relay.
 - **Embedded Web Console (`rust/web/`)**: Zero-build vanilla JS compiled into the `ip` binary with TypeScript types generated from Rust via `ts-rs`.
 - **Flutter Clients ([`apps/flutter/`](apps/flutter/))**: One codebase targeting macOS, Windows, Linux, iOS, and Android with English and Chinese localization and Metal/Impeller cosmos rendering.
 - **Macro Data MCP ([`macro-mcp/`](macro-mcp/))**: Standalone MIT-licensed MCP server exposing 13 US & China macroeconomic series tools.
 
 ## Honest Status Ledger
 
-Two positions (Macro Research and Ops & Testing) have run with real models and real data (Ops & Testing is live in production); nine more positions have each completed an end-to-end real-model run on synthetic materials. Expand below for the unvarnished, component-by-component verification log:
+Macro Research and Ops & Testing have run on real data. Nine other positions completed end-to-end runs with synthetic material. App development and model evaluation proceed in parallel. Independent installation and code reviews remain open.
+
+**16 macro tasks** · [December 1, 2026 report](docs/ip/evals/2026-12-01-macro-rerun/README.md). Both models attempted all 16 tasks. The first scores used [#143](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/143). After five grader fixes, [#145](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/145) rescored the same outputs without calling either model again.
+
+| Model | Original pass / fail | Rescored pass / fail | Total cost | Approx. total time |
+| --- | --- | --- | --- | --- |
+| gpt-6-luna | 13 / 3 | 16 / 0 | $0.034 | 383 s |
+| gpt-6-astra | 11 / 5 | 16 / 0 | $3.72 | 1112 s |
+
+These results cover this task set. See the [ToB example configuration](rust/ip.example.yaml) for current model defaults.
 
 <details>
 <summary><b>Component-by-component verification status</b></summary>
@@ -193,7 +202,7 @@ Two positions (Macro Research and Ops & Testing) have run with real models and r
 | Area | Verified Reality |
 | --- | --- |
 | **Macro research end-to-end** | Verified with real models and real US data on 2026-11-11 ([record](docs/ip/acceptance-2026-11-11.md)). |
-| **Evaluation suite (`ip eval`)** | 2-question smoke set run repeatedly; 16-question macro benchmark compared `gpt-6-luna` vs `gpt-6-astra` (16/16 after 5 grader fixes on the same outputs; `astra` costs ~110× more per question, so analyst defaults to `luna`, [record](docs/ip/evals/2026-12-01-macro-rerun/README.md)). |
+| **Evaluation suite (`ip eval`)** | The table above covers the December run. The [November 30 report](docs/ip/evals/2026-11-30-macro-models/README.md) separately records a data service outage. |
 | **China macro data (NBS)** | Verified live from mainland network (2026-11-15) and from overseas via hosted API (2026-11-21, [record](docs/ip/acceptance-2026-11-21-hosted-nbs.md)); running open-source `macro-mcp` directly from an overseas host is untested. |
 | **Sandbox network isolation** | Automated tests pass on hosts with `bubblewrap`; the cloud acceptance host lacked `bubblewrap`, so live acceptance is still pending. |
 | **Slack integration** | One real run in a public channel via local forwarder (2026-11-16, [record](docs/ip/acceptance-2026-11-16-slack.md)); private channels and DMs untested. |
@@ -201,14 +210,14 @@ Two positions (Macro Research and Ops & Testing) have run with real models and r
 | **9 additional roles** | Doc writing (2026-12-03, `gpt-6-luna`, [record](docs/ip/acceptance-2026-12-03-doc.md)) and 8 more roles (2026-12-14, `glm-5.4`, [record](docs/ip/acceptance-2026-12-14-roles.md)) each passed full delegation on synthetic material; not yet tested on live team Slack/App workflows. |
 | **External engine (Codex)** | Verified once on `examples/ops-demo` from the console (2026-11-14, [record](docs/ip/acceptance-2026-11-14-codex.md)); not yet verified on a real production repository. |
 | **7-step role memory** | Implemented and on by default (`memory: { enabled: false }` disables); full flow verified with real models (2026-11-15) plus 3-run rule-adherence check (2026-11-24, [record](docs/ip/evals/2026-11-24-memory-follow/README.md)). |
-| **Multi-node Hub / Nodes** | Hub registration, outbound WSS, 15s telemetry, cross-node `node:"*"` summary, and `ip bench hub` CI benchmark implemented; tested on a single host, awaiting two-host cloud acceptance. |
+| **Multi-node Hub / Nodes** | [Two cloud Linux hosts](docs/ip/multi-node.md#133-双云复验) passed WSS proxy reconnection, task recovery and a cross-host model conversation. Authentication and notifications await independent review. |
 | **Role-specific small models** | Endpoint hooks ready; fine-tuned weights not yet plugged in. |
 
 </details>
 
 ## Roadmap
 
-Priority order is locked in [`docs/ip/backlog.md`](docs/ip/backlog.md) and [`docs/ip/project-spec.md`](docs/ip/project-spec.md): no feature creep before real end-to-end verification.
+The [project spec](docs/ip/project-spec.md) lists outstanding release evidence. The [backlog](docs/ip/backlog.md) tracks individual tasks.
 
 - [x] Macro research position verified end-to-end with real models & live data
 - [x] Deterministic evaluation harness (`ip eval`) across all 11 positions
@@ -216,7 +225,7 @@ Priority order is locked in [`docs/ip/backlog.md`](docs/ip/backlog.md) and [`doc
 - [x] Ops & Testing position live in production on the maintainer's relay
 - [x] Native Flutter desktop & mobile apps (macOS, Windows, Linux, Android, iOS)
 - [ ] Independent engineer audit of security-sensitive paths & clean-room install check
-- [ ] Multi-node Hub + remote host acceptance across two live cloud servers
+- [x] [Two-host cloud acceptance for the multi-node hub](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/297)
 - [ ] Role-specific fine-tuned small models benchmarked against the 16-question eval set
 
 ## Documentation

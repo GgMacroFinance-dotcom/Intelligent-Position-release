@@ -179,14 +179,23 @@ export GLM_API_KEY=你的密钥
   </picture>
 </p>
 
-- **Rust 内核（[`rust/`](rust/)）**：13 个 crate，覆盖领域模型、PostgreSQL 事件存储、Tokio 并发运行时、`bubblewrap` 沙箱、ActionGate 审批、路由、MCP 客户端/服务端、多节点 Hub/Node 中继与锁屏推送中继。
+- **Rust 内核（[`rust/`](rust/)）**：14 个 crate，覆盖领域模型、PostgreSQL 事件存储、Tokio 并发运行时、`bubblewrap` 沙箱、ActionGate 审批、路由、MCP 客户端/服务端、多节点 Hub/Node 中继与锁屏推送中继。
 - **内置 Web 控制台（`rust/web/`）**：零构建原生 JS 直接编译进 `ip` 二进制，前后端类型由 `ts-rs` 自动对齐。
 - **五端原生 App（[`apps/flutter/`](apps/flutter/)）**：一套代码覆盖 macOS、Windows、Linux、iOS、Android，内置中英文切换与 Metal/Impeller 星图渲染。
 - **宏观数据 MCP（[`macro-mcp/`](macro-mcp/)）**：MIT 开源，提供 13 个中美宏观经济数据工具（9 个美国 + 4 个中国国家统计局）。
 
 ## 逐项真实状态
 
-一句话总结：宏观研报和运维测试已用真实模型与真实数据跑通（运维测试已上线值班），另外 9 个岗位各在虚构材料上用真实模型跑通过一次完整链路；待完成工程师独立通读与双机云端多节点验收。
+宏观研报和运维测试已用真实数据验收，另 9 个岗位分别用虚构材料做过端到端测试。App 开发与模型评测并行，独立安装走查和工程师审阅仍待完成。
+
+**宏观 16 题** · [2026-12-01 实测记录](docs/ip/evals/2026-12-01-macro-rerun/README.md)。每个模型跑完全部 16 题。初判使用 [#143](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/143) 的规则，[#145](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/145) 修正五处判分问题后对相同输出重判，未再次调用模型。
+
+| 模型 | 初判通过 / 未通过 | 重判通过 / 未通过 | 总费用 | 总用时约 |
+| --- | --- | --- | --- | --- |
+| gpt-6-luna | 13 / 3 | 16 / 0 | 0.034 美元 | 383 秒 |
+| gpt-6-astra | 11 / 5 | 16 / 0 | 3.72 美元 | 1112 秒 |
+
+结果只覆盖这组题目，当前默认模型以 [ToB 配置示例](rust/ip.example.yaml) 为准。
 
 <details>
 <summary><b>展开查看逐项真实状态记录</b></summary>
@@ -194,7 +203,7 @@ export GLM_API_KEY=你的密钥
 | 模块 | 当前真实状态 |
 | --- | --- |
 | **宏观研报端到端** | 2026-11-11 用真实模型与真实美国数据完整跑通（[验收记录](docs/ip/acceptance-2026-11-11.md)）。 |
-| **质量评测 `ip eval`** | 2 题冒烟集多次实跑；16 题宏观评测集对比 `gpt-6-luna` 与 `gpt-6-astra`，修正 5 处判分器缺陷后同批报告重判均 16/16，`astra` 贵约 110 倍，研究员继续默认用 `luna`（[记录](docs/ip/evals/2026-12-01-macro-rerun/README.md)）。 |
+| **质量评测 `ip eval`** | 宏观 16 题的两次评分见上表。[11 月 30 日首轮](docs/ip/evals/2026-11-30-macro-models/README.md)另有一次数据服务不可达。 |
 | **中国数据（国家统计局）** | 2026-11-15 境内网络实测跑通，2026-11-21 境外经托管版实测取数成功（[记录](docs/ip/acceptance-2026-11-21-hosted-nbs.md)）；境外主机本机直跑开源版未测。 |
 | **沙箱断网隔离** | 装有 `bubblewrap` 的主机自动测试全部通过；真实验收云主机当时未装 `bubblewrap`，现场验收待补。 |
 | **Slack 渠道** | 2026-11-16 在真实工作区公开频道经本机转发器跑通一次（[记录](docs/ip/acceptance-2026-11-16-slack.md)）；私信与私有频道未验。 |
@@ -202,14 +211,14 @@ export GLM_API_KEY=你的密钥
 | **其余 9 个执行岗位** | 文档写作（2026-12-03，`gpt-6-luna`，[记录](docs/ip/acceptance-2026-12-03-doc.md)）与其余 8 个岗位（2026-12-14，`glm-5.4`，[记录](docs/ip/acceptance-2026-12-14-roles.md)）均在虚构材料上跑通完整链路；真实团队材料与 Slack/App 联动待验。 |
 | **外部引擎 Codex** | 2026-11-14 在 `examples/ops-demo` 示例项目经控制台跑通一次（[记录](docs/ip/acceptance-2026-11-14-codex.md)）；尚未在真实生产仓库验证。 |
 | **七步岗位记忆** | 默认开启（`memory: { enabled: false }` 可关）；2026-11-15 完整跑通，2026-11-24 实测 3 遍员工遵循岗位记忆规则（[记录](docs/ip/evals/2026-11-24-memory-follow/README.md)）。 |
-| **多节点总控与组网** | 节点注册、出站 WSS、15 秒资源心跳、`node:"*"` 跨节点汇总及 `ip bench hub` CI 基准均已落地，单机实测通过，待两台真实云主机验收。 |
+| **多节点总控与组网** | [两台云 Linux 复验](docs/ip/multi-node.md#133-双云复验)通过 WSS 代理重连、任务恢复和跨机真实模型对话。鉴权及通知仍待独立复核。 |
 | **岗位专家小模型** | 端点挂钩已就绪，待接入现成后训练权重并用评测集验证。 |
 
 </details>
 
 ## 路线图
 
-优先级已锁定在 [`docs/ip/backlog.md`](docs/ip/backlog.md) 与 [`docs/ip/project-spec.md`](docs/ip/project-spec.md)，真实跑通前不堆砌新功能：
+[项目规格](docs/ip/project-spec.md)列出下一版还缺的证据。[待办表](docs/ip/backlog.md)追踪每个事项。
 
 - [x] 宏观研报岗位用真实模型、真实数据跑通
 - [x] 质量评测 `ip eval` 覆盖全部 11 个岗位（宏观含 16 题评测集）
@@ -217,7 +226,7 @@ export GLM_API_KEY=你的密钥
 - [x] 运维测试岗位在真实中转站上线值班
 - [x] 桌面与手机五端原生 App（macOS、Windows、Linux、Android、iOS）
 - [ ] 工程师通读敏感路径代码并照手册从零跑通
-- [ ] 多节点在两台真实云主机上完成验收
+- [x] [两台云 Linux 完成多节点实测](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/297)
 - [ ] 接入岗位专家小模型并在评测集完成量化对比
 
 ## 文档索引
