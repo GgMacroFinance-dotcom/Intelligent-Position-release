@@ -128,9 +128,40 @@ jobs:
       - name: Test
         run: cargo test --locked --no-fail-fast
 
-  bench:
+  # 在独立的运行器编译一次。下游按本次构建的产物名取回同一个二进制，单独重跑测量时也一样。
+  bench-build:
     runs-on: ubuntu-latest
     needs: check
+    outputs:
+      artifact: ${{ steps.binary.outputs.artifact }}
+      sha256: ${{ steps.binary.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build release
+        id: binary
+        run: |
+          cargo build --release --locked
+          echo "artifact=bench-ip-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum target/release/ip | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.binary.outputs.artifact }}
+          path: rust/target/release/ip
+          if-no-files-found: error
+          retention-days: 7
+
+  # 两个存储基准各写 5 万条消息、2 万条任务。分别测量，避免共用磁盘或给随后测并发的数据库留下写入负载。
+  bench-measure:
+    runs-on: ubuntu-latest
+    needs: bench-build
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [postgres, sqlite, runtime]
     defaults:
       run:
         # 显式指定 bash 启用 pipefail，避免 tee 掩盖基准命令的失败。
@@ -150,34 +181,65 @@ jobs:
     env:
       IP_TEST_DATABASE_URL: postgres://ip:ip@127.0.0.1:5432/ip
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
         with:
-          workspaces: rust
-      - name: Build release
-        run: cargo build --release --locked
-      - name: Startup and memory targets
-        run: ./target/release/ip bench startup --check | tee -a "$GITHUB_STEP_SUMMARY"
+          name: ${{ needs.bench-build.outputs.artifact }}
+          path: rust/target/release
+      - name: Verify benchmark binary
+        env:
+          EXPECTED_SHA256: ${{ needs.bench-build.outputs.sha256 }}
+        run: |
+          echo "$EXPECTED_SHA256  target/release/ip" | sha256sum --check
+          chmod +x target/release/ip
+          printf 'ip SHA-256: `%s`\n' "$EXPECTED_SHA256" >> "$GITHUB_STEP_SUMMARY"
       - name: Store write and search targets
+        if: matrix.suite != 'runtime'
+        env:
+          IP_TEST_BACKEND: ${{ matrix.suite }}
         run: ./target/release/ip bench store --check | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Startup and memory targets
+        if: matrix.suite == 'runtime'
+        run: ./target/release/ip bench startup --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Concurrent agents targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench agents --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Event fan-out and replay targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench events --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Notification rules targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench notify --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Push relay targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench relay --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Team context fetch targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench team --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Report delivery rewrite targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench deliver --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Progress board targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench progress --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Model queue targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench gate --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Action approval rule targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench approvals --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Multi-node hub targets
+        if: matrix.suite == 'runtime'
         run: ./target/release/ip bench hub --check | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # 保留原有的 bench 检查名，三组测量缺一不可。
+  bench:
+    if: always()
+    needs: [bench-build, bench-measure]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all performance checks
+        working-directory: .
+        env:
+          BUILD: ${{ needs.bench-build.result }}
+          MEASURE: ${{ needs.bench-measure.result }}
+        run: test "$BUILD" = success && test "$MEASURE" = success
