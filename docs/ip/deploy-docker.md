@@ -2,7 +2,7 @@
 
 > 一台 Linux 云主机上，用 `docker compose` 起 harness。镜像里带工具沙箱 bubblewrap，可选带 Codex。
 > 相关文件都在 `rust/` 下：`Dockerfile`、`docker-compose.yml`、`deploy/env.example`。
-> 团队上下文系统（TCMS）是可选的第三个服务，见“团队上下文”一节。
+> 团队上下文系统（TCMS）和浏览器均可选，见下文对应章节。
 
 ## 要求
 
@@ -74,6 +74,58 @@
    ```bash
    ssh -L 7878:127.0.0.1:7878 <主机>
    ```
+
+## 浏览器（可选）
+
+默认部署只加载 `docker-compose.yml`。需要浏览器时才叠加 [docker-compose.browser.yml](../../rust/docker-compose.browser.yml)。原有 PostgreSQL、TCMS 和 `ip` 镜像都沿用原配置。桌面版不加载这份文件。
+
+1. 在 Linux 主机的 `rust/.env` 中取消这一行的注释。已有的 `COMPOSE_PROFILES=tcms` 可保留。若已有其他 Compose 文件，把浏览器文件追加到原列表。
+
+   ```dotenv
+   COMPOSE_FILE=docker-compose.yml:docker-compose.browser.yml
+   ```
+
+2. 在 `ip.yaml` 已有的 `mcp_servers` 下添加一项。把 `web-researcher` 换成实际岗位 ID，保留工具白名单。不要同时配置本机启动用的 `command`、`args`、`cwd`。若 `ip` 使用出站代理，在现有 `NO_PROXY` 中追加 `browser`，保留其他内部服务的例外。
+
+   ```yaml
+   mcp_servers:
+     browser:
+       url: http://browser:8931/mcp
+       allow_http: true
+       roles: [web-researcher]
+       tools: [browser_navigate, browser_navigate_back, browser_snapshot, browser_find,
+               browser_click, browser_type, browser_fill_form, browser_select_option,
+               browser_press_key, browser_hover, browser_wait_for, browser_tabs,
+               browser_handle_dialog, browser_close]
+       timeout_secs: 90
+   ```
+
+3. 在 `rust/` 按前面的步骤构建后运行以下命令。启用或停用会重建 `ip` 容器，请避开正在执行的任务。
+
+   ```bash
+   docker compose config --services
+   docker compose pull browser
+   docker compose up -d ip
+   docker compose ps
+   docker compose logs --tail 50 ip
+   ```
+
+   `ip` 等待 `browser` 健康后启动。确认日志显示浏览器 MCP 已连接，交给员工的工具数为 14。若返回 403，核对 URL 与 `--allowed-hosts=browser:8931`。该版本匹配的是带端口的目标 Host。
+
+4. 停用时先从 `ip.yaml` 移除该项，在原 Compose 配置下执行 `docker compose rm -sf browser`，再从 `COMPOSE_FILE` 移除浏览器文件并执行 `docker compose up -d ip`。不要删除数据卷。
+
+### 隔离范围
+
+- [微软官方镜像](https://github.com/microsoft/playwright-mcp#docker)固定为 [v0.0.86](https://mcr.microsoft.com/en-us/artifact/mar/playwright/mcp/tags) 及其多架构摘要。镜像用普通用户运行无头 Chromium，入口带 `--no-sandbox`。容器丢弃全部 capabilities，根文件系统只读，快照和临时文件使用内存盘。没有挂载宿主目录或业务数据卷，也不加载 `ip` 的密钥文件。
+- 按 [Compose 网络](https://docs.docker.com/compose/how-tos/networking/)分开服务。PostgreSQL 和 TCMS 只连 `default`，浏览器只连 `playwright`，仅 `ip` 跨两个网络。浏览器需要出网，仍能访问 `ip` 和宿主机路由可达的地址。不要把数据库或 TCMS 发布到浏览器能访问的地址。
+- **仅适用于可信单机。** MCP 接口无鉴权，不映射端口。Host 校验不能认证调用方，能直连的进程可绕过 I.P. 的岗位和工具白名单。不要将其他容器加入 `playwright`，不要反向代理此端口。浏览器的来源拦截不能替代网络策略。多租户或处理不可信网页时，应先在网络层限制内网、宿主机和云元数据访问。
+- 不同 HTTP 会话各用独立浏览器上下文。同一项配置下的员工仍会共用会话，按岗位分开配置。更多限制见[浏览器说明](browser.md)。
+
+### 验证浏览器隔离
+
+在同时启用浏览器和 TCMS 的**临时验收部署**上，四个服务都健康后，从 `rust/` 运行 `sh deploy/test-browser.sh`。脚本使用现有容器内的 Node.js，无需模型或外部网站。
+
+脚本从 `ip` 验证两个后端可连接，再从浏览器检查名称解析和到实际容器 IP 的 TCP 连接。还会检查错误 Host 被拒绝，并用临时测试页验证同一会话保留 Cookie、另一会话看不到它。
 
 ## 团队上下文（可选）
 
@@ -502,6 +554,20 @@ docker compose start ip
 ```
 
 ## 实测结果
+
+### 浏览器隔离（2026-12-30，E-16）
+
+WSL2 Ubuntu x86_64，Docker Engine 29.1.3，Compose 2.40.3。使用 Playwright MCP v0.0.86 与官方 PostgreSQL 17.12 镜像。为独立验证网络，测试环境用本地编译的 `ip` 和 `tcms` 二进制替代这两个服务的镜像构建，沿用 Compose 的网络定义。未在生产环境操作，未调用模型。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 默认配置与 TCMS | 分别在启用和停用 TCMS 时检查合并配置。未加载浏览器文件时仅有默认网络，加载后 PostgreSQL、TCMS 的配置保持不变。 |
+| 后端隔离 | 四个服务均健康。`ip` 能连两个后端。浏览器只连一个网络，未发布端口，无法解析到后端容器地址，也无法直连其实际 IP 上的 5432 和 7341 端口。 |
+| MCP 与会话 | 错误 Host 收到 403。同一会话内第二次访问能读到 Cookie，另一会话访问同一页面读不到。 |
+| 工具白名单 | `ip serve` 登记 14 个工具，隐藏 11 个。用 `ip-mcp` 的 HTTP 测试客户端验证了导航、快照、点击与页内查找，未授权岗位看不到工具，执行代码的工具被拒绝。 |
+| 停用 | 按上述步骤移除浏览器后，`ip` 只连接默认网络。PostgreSQL 和 TCMS 容器未重建，`ip` 和 TCMS 健康检查均返回 200。 |
+
+### 原有部署（2026-11-11）
 
 2026-11-11 在 Docker 29.9.2、Compose v5.6.1、Linux 6.18 内核上实测。这台机器没有 AppArmor，所以 `apparmor=unconfined` 这一项没测到；它是给 Ubuntu 这类默认开 AppArmor 的主机准备的。
 

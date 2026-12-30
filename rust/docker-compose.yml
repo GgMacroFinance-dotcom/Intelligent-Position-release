@@ -7,6 +7,7 @@
 #   docker compose up -d --build
 #
 # 团队上下文系统（tcms 服务）是可选的：在 .env 里写 COMPOSE_PROFILES=tcms 才起，步骤见 docs/ip/deploy-docker.md“团队上下文”。
+# 浏览器另用 docker-compose.browser.yml 显式启用，默认不创建浏览器或附加网络。
 services:
   # 存储用的 PostgreSQL（docs/ip/postgres-migration-plan.md）。团队上下文系统（tcms 服务）也连这一个，用自己的 schema。
   # 不映射到主机端口，只有同一个 compose 网络里的容器连得到。
