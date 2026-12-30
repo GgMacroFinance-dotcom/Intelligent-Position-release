@@ -1797,9 +1797,9 @@ Seatbelt 不能嵌套：外层包了 `sandbox-exec`，Codex 的 `--sandbox`、Cl
 - **配置和命令**：`hub: {enabled, name, public_url, call_timeout_secs}`；`node: {hub_url, token_env, max_scope}`，`hub_url` 只接受 https（本机和 `*.ts.net` 可用 http）。`ip node invite`、`ip node list`（总控）；`ip node join`、`ip node leave`（节点）；`ip check` 多一项。
 - **基准**：`ip bench hub`，经总控转发比直连多出的时间，目标每个请求不到 5 ms。
 - **定下的**（维护者说“按 plan 执行”，照 Claude 的建议，可以改）：总控是 `ip serve` 里的开关，不单独一个进程；`node.max_scope` 默认 `admin`；团队上下文这一版各节点一份；节点留着自己的控制台，只监听 `127.0.0.1`；不自动挑节点。
-- **分步**：1 注册和转发（这一步）；2 节点状态（CPU、内存、磁盘，`node_status`）和控制台界面；3 汇总（`node: "*"`）和通知；4 部署文档和 App；5 两台以上真实主机验收。
+- **分步**：1 注册和转发；2 节点状态（CPU、内存、磁盘，`node_status`）和控制台界面；3 汇总（`node: "*"`）和通知；4 部署文档和 App；5 在至少两台云 Linux 主机上用真实模型验收。
 - **不做**：跨节点自动分配、跨节点派活、搬员工、共用团队上下文、指标历史、总控高可用和级联、远程安装升级、从总控进节点终端或看日志、换令牌。
-- 测试：第 1 到 3 步只在一台机器上用假模型、假节点、假总控测过，没在多台真实主机上跑过。
+- 第 5 步已于 2026-12-30 通过[双云复验](multi-node.md#133-双云复验)，覆盖经代理的 WSS 自动重连、任务恢复、跨机真实模型对话和数据隔离。
 
 ---
 
