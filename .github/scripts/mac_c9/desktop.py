@@ -109,8 +109,7 @@ def verify():
     forbidden = [term for term in CASE["must_not_contain"] if term in answer]
     print("answer:", json.dumps(answer,ensure_ascii=False)[:2200])
     print("elapsed ms",info[0][3],"required",groups,"forbidden",forbidden)
-    assert all(groups) and not forbidden, "answer did not pass unchanged smoke criteria"
-    return rows
+    return rows, all(groups) and not forbidden
 
 
 def main():
@@ -157,10 +156,10 @@ def main():
     paste(CASE["question"])
     screen("10-question")
     key(36)
-    wait(lambda:db("select count(*) from turns where finished_ms is not null")[0][0],"reply",540)
+    wait(lambda:db("select count(*) from turns where finished_ms is not null")[0][0],"reply",810)
     time.sleep(2)
     screen("11-reply")
-    before=verify()
+    before, passed = verify()
     stop(app)
     app=launch()
     wait(kernel,"cold launch")
@@ -175,7 +174,9 @@ def main():
     assert db("select count(*) from items","tcms.db")==[(5,)]
     assert db("select count(*) from turns")==[(1,)]
     stop(app)
-    print("PASS: cold restart retained one conversation; both client and kernel stopped")
+    print("cold restart retained one conversation; both client and kernel stopped")
+    assert passed, "answer did not pass unchanged smoke criteria"
+    print("PASS: original question and grading criteria")
 
 
 def select_math(stage):

@@ -21,7 +21,8 @@ fetch https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907
 # 只用本机 CPU。客户端的“本机 Ollama”使用相同的 OpenAI 兼容接口，地址固定在回环。
 if lsof -nP -iTCP:11434 -sTCP:LISTEN >/dev/null; then echo "Port in use" >&2; exit 1; fi
 "$server" -m "$PWD/model.gguf" --host 127.0.0.1 --port 11434 --alias qwen3.5-4b \
-  -ngl 0 -t 3 -tb 3 -np 1 -c 8192 --temp 0 --seed 252 --jinja --chat-template-kwargs '{"enable_thinking":false}' > model.log 2>&1 &
+  -ngl 0 -t 3 -tb 3 -np 1 -c 8192 --temp 0 --seed 252 --jinja \
+  --reasoning on --reasoning-format deepseek --reasoning-budget 768 > model.log 2>&1 &
 model_pid=$!
 stop() {
   grep -E "prompt eval time|eval time|total time|POST /v1/chat/completions" model.log | tail -12 || true
