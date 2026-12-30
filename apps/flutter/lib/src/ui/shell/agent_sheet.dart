@@ -1256,7 +1256,10 @@ class AgentSheetContent extends StatelessWidget {
       runSpacing: 6,
       children: [
         if (b != null) panelChip(b == map.chief ? tr('幕僚长') : roleNameFor(state.allRoles, b.agent.role), roleColor),
-        panelChip('${celestial.name} ${celestial.english}', panelGold),
+        panelChip(
+          celestial.name == celestial.english ? celestial.name : '${celestial.name} ${celestial.english}',
+          panelGold,
+        ),
         if (b != null && b != map.chief) ...[
           panelChip(
             tr('紧急度 {percent}% · {band}', {

@@ -412,7 +412,11 @@ class _CreateBotModalState extends State<CreateBotModal> {
                                                         style: TextStyle(fontSize: 11.5, color: inkSecondary),
                                                       ),
                                                       const SizedBox(width: 8),
-                                                      NodePicker(textStyle: TextStyle(fontSize: 12.5, color: ink)),
+                                                      Flexible(
+                                                        child: NodePicker(
+                                                          textStyle: TextStyle(fontSize: 12.5, color: ink),
+                                                        ),
+                                                      ),
                                                     ],
                                                   ),
                                                 const SizedBox(height: 12),
