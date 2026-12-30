@@ -15,9 +15,6 @@ on:
         required: true
         default: v0.8.0
         type: string
-  push:
-    branches: [codex/tob-macos-launchd-206]
-    paths: [".github/workflows/runtime-macos.yml", "rust/deploy/local/test_launchd.py", "rust/deploy/local/smoke.py", "rust/deploy/local/install.sh"]
 
 permissions:
   contents: read
@@ -44,7 +41,7 @@ jobs:
       - name: Install and validate the LaunchAgent in the login session
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
-          IP_VERSION: ${{ inputs.version || 'v0.8.0' }}
+          IP_VERSION: ${{ inputs.version }}
           FROM_BUILD: ${{ inputs.from_build }}
           HOMEBREW_NO_AUTO_UPDATE: "1"
         shell: bash

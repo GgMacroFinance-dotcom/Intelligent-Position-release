@@ -99,6 +99,8 @@ On Linux, install and verify `bubblewrap` before setup. The local installer can 
 
 You need Git and a current Python 3 for automatic version selection. Linux needs a working systemd user session for the background service. The [v0.8.0 runtime packages](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0) include `ip` and `tcms`.
 
+**macOS** — Install from a logged-in desktop using the current script below. For an existing v0.8.0 setup, see the [LaunchAgent upgrade instructions](docs/ip/local-runtime.md#41-一条命令). The original v0.8.0 installer lacks the locale fix.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
 # Add your model API key to ~/.ip/secrets.env — the local service starts automatically
