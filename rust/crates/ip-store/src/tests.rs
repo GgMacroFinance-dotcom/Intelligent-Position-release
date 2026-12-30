@@ -133,6 +133,30 @@ async fn duplicate_id_fails_alone(backend: Backend) {
     assert_eq!(events.len(), 2, "失败的写入不应留下事件");
 }
 
+#[tokio::test]
+async fn thread_conflict_rolls_back_message_and_event_on_postgres() {
+    let store = TestDb::on(Backend::Postgres).open().await;
+    // 强制最后一步失败：同样是唯一约束冲突，但不能误报成消息 id 重复。
+    pg(&store)
+        .reader()
+        .await
+        .unwrap()
+        .batch_execute("CREATE UNIQUE INDEX test_unique_preview ON threads (preview)")
+        .await
+        .unwrap();
+    let first = store.append_message(text("a", 1, "重复预览")).await.unwrap();
+    let (failed, next) = tokio::join!(
+        store.append_message(text("b", 2, "重复预览")),
+        store.append_message(text("c", 3, "正常写入"))
+    );
+    assert!(matches!(failed, Err(StoreError::Db(_))));
+    let events = store.events_after(first, 10).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].seq, next.unwrap());
+    assert!(store.thread_messages(&"b".into(), None, 10).await.unwrap().is_empty());
+    assert_eq!(store.recent_threads(10).await.unwrap().len(), 2);
+}
+
 async fn concurrent_appends_are_batched_and_ordered(backend: Backend) {
     let store = TestDb::on(backend).open().await;
     let tasks: Vec<_> = (0..1000)
