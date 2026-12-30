@@ -1,14 +1,39 @@
 # 未完成事项
 
-> 2026-11-11 整理。这是两位工程师和他们的 Claude 挑活的地方：从上往下做，做完一条就在同一个 PR 里把它划掉或改状态。
-> 四组的先后已经和维护者对过（2026-11-11）：A 验证，B 评测，C 开源准备，D 里先做上下文与记忆，再做第二个岗位，小模型测试放在最后。
+> 这里列出未完成事项和下一步。先核对[开放 issue](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues?q=is%3Aissue+is%3Aopen)及[已有 PR](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pulls)。下表按 2026-12-30 的 1503f15 整理，后续以各 issue 的讨论、关联 PR 和验收证据为准。
 > 规则见 [`CLAUDE.md`](../../CLAUDE.md) 和 [`rust/CONTRIBUTING.md`](../../rust/CONTRIBUTING.md)。
 > 2026-11-16 之前提到的 PR 编号（如 PR #31）指私有开发仓库里的 PR，那个仓库不公开。本仓库从 2026-11-16 的初始提交开始。
 
-状态：**进行中** 有人在做；**待做** 可以直接接；**等人** 要维护者或工程师本人动手，Claude 做不了。
+状态按剩余工作填写。代码合并、自动化通过、真实环境验收、独立工程师复核分别记录。
 
-> 2026-11-30 起（issue #111 第 9 条）：没做完的事项各有一个 GitHub issue（标签 [`backlog`](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues?q=is%3Aopen+label%3Abacklog)），讨论、负责人、验收条件和状态在 issue 里；这里每条只留一句话和链接。新事项先开 issue（用“功能建议”或“问题报告”模板，加 `backlog` 标签），再在这里加一行。已做完的旧记录留在这里不搬。
+> 新事项使用[待办模板](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/new?template=backlog.yml)。详细范围、负责人和验收条件写进 issue。下表只留一句下一步，完成后移出。长篇实测放入对应验收文档。
 > 标签：`backlog` 未完成事项；`waiting-on-human` 要维护者或工程师动手；`security-review` 敏感路径、等工程师复核（存量清单 #140）；`paused` 暂停。
+
+| 编号 | 范围 | 状态 | 下一步 |
+| --- | --- | --- | --- |
+| [#111](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/111) | 审阅跟进 | 待复核 | 对照[12 条记录](review-111.md)核对修复、测试和待人工事项。 |
+| [#127](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/127) | A-5 独立安装 | 等工程师 | 由未参与实现的人照手册从零部署，记录卡点。 |
+| [#128](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/128) | C-3 独立通读 | 等工程师 | 一位已提交意见，第二位按固定版本复核。 |
+| [#140](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/140) | C-3 敏感路径 | 等工程师 | [25 项清单](review-140.md)已有测试证据，各项仍需独立确认。 |
+| [#132](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/132) | D-6 数据库迁移 | 待补证 | 生产库已迁移，补当时的自检通过记录，见[只读核对](acceptance-2026-12-30-postgres.md)。 |
+| [#206](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/206) | D-17 本机运行环境 | 待实机 | 已发布并通过 Linux 验收，剩真实 Mac 登录自启和 Intel 实装。 |
+| [#216](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/216) | D-18 多节点 | 待复核 | [双云复验](multi-node.md#133-双云复验)已通过，确认鉴权和通知的工程师复核情况。 |
+| [#135](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/135) | E-12 Slack 代理 | 待实测 | 仅允许代理出网的主机上收发消息，补独立复核。 |
+| [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137) | F-21 手机推送 | 待实机 | Android 已实测，剩 iPhone TestFlight 包锁屏接收和独立复核。 |
+| [#233](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/233) | F-26 英文排版 | 待实机 | 桌面和 iPhone 模拟器已验，剩实体手机复核。 |
+| [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252) | G-9 Partner | 待实机 | Windows 有[复验记录](acceptance-2026-12-29-partner-windows.md)，剩 macOS 和 Linux。 |
+| [#139](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/139) | F-23 宽屏适配 | 待排期 | 叫停及暂停已做。共享资源冲突反馈和 Slack 文件收发分别立项。 |
+| [#133](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/133) | E-2 外部数据 | 待做 | 在外部 MCP 接入央行序列，补境外本机直连统计局实测。 |
+| [#232](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/232) | 主题皮肤 | 待评估 | 试做主题的宽窄屏走查与开放决策。 |
+| [#130](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/130) | D-3 专家小模型 | 待定 | 选模型和运行环境，再跑 16 题评测。 |
+| [#134](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/134) | E-7 规格 | 待定 | 记录 Q-06 至 Q-08 的决定或继续等待的依据。 |
+| [#129](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/129) | D-2 提示缓存 | 暂停 | 协调员对话增长或成本上升后重新测量。 |
+| [#138](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/138) | F-12 移动端 | 暂停 | 多主机切换、分享到员工、语音输入，开工前分别立项。 |
+
+<details>
+<summary>历史记录 · A 至 G 组的原始计划、实现经过和验收说明</summary>
+
+以下保留当时的决策、原始编号及链接，方便从旧 PR 追溯。旧表中的“待做”或“完成”只反映相应记录的日期。当前任务以上表为入口。
 
 ## A. 先验证（最优先）
 
@@ -122,7 +147,7 @@
 | ~~F-18~~ | 已做（2026-11-21）：Flutter：“管理”权限才显示的页，拆成四个 PR：① 设备、② 定时任务、③ 记忆、④ 路由规则，都放在“我”页的“管理”一节（日常权限看不到）。**① 已做（2026-11-21）**：设备页列出配对过的设备（在线、最后在线、配对时间，标出这台），添加设备生成 6 位配对码、二维码和配对链接（扫码地址用主机地址，能复制），那台设备配上或过期后收起；改名、改权限（给“管理”要确认）、吊销（要确认）；把这台自己降成“日常”时退出设备页、“管理”一节消失。服务端没改。新测试 4 个（共 89 个）跑在假主机上，Linux 版编过，没连真主机试过。**② 已做（2026-11-21）**：定时任务页列出 ip.yaml 里的定时任务（说明、消息、cron 和时区、发给谁、下次运行、上次运行结果，失败标红，有对话的能点开），立即运行一次后提示并能打开那个对话；没有定时任务时说明在 ip.yaml 里配。只看和立即运行，不改配置（控制台也一样）。新测试 2 个（共 91 个）。**③ 已做（2026-11-21）**：记忆页按岗位看和改：决策者笔记、岗位记忆摘要（各自保存，保存后输入框换成主机存下的内容，别的操作不动没保存的改动），人要求的更正（看对话、删），各对话的记忆（看对话、抹掉、抹掉并关掉记忆），关掉了记忆的对话（重新打开），清空要确认；岗位没开记忆时提示。对话页顶上的“关掉这个对话的记忆”开关 2026-11-22 补上了（和控制台一样：日常设备只看到提示，管理设备能关、能重新打开，关掉先确认；新测试 2 个，假主机）。新测试 2 个（共 93 个）。**④ 已做（2026-11-21）**：路由规则页：试一试一句话会分给谁；规则草案（采纳先编辑、忽略）；看规则（条件、交给谁、语义匹配、兜底、来自 ip.yaml 还是保存过）；编辑整套规则（规则名、说明、含任一、全部含、不含、正则、发送人，交给哪个岗位和员工、升级模型，上移下移删除新增，语义匹配的模型和把握，兜底），整套交给主机校验，被拒时显示原因、留在编辑。路由规则的 Dart 类型单独放在 `protocol/router.dart`，能原样转回 JSON。新测试 3 个（共 96 个） |
 | ~~F-19~~ | 已做（2026-11-21）：Flutter 扫码配对。Android、iOS、macOS 的“连接主机”页多一个“扫配对二维码”，用摄像头扫控制台或 App“设备”页的配对二维码；扫到配对链接后填好地址和配对码，照常先请人确认主机（明文局域网要勾信任）再配对；扫到别的码时提示，相机打不开或没权限时说明。Windows、Linux 不显示。相机用官方 `camera`（Android 走 CameraX）和 `camera_macos`（MIT），画面转成灰度图后用纯 Dart 的 `zxing2` 在后台 isolate 里解，不用 mobile_scanner（Android 上带谷歌闭源的 ML Kit）。Android 只要相机权限（去掉 camera 插件带进来的录音、写存储），iOS、macOS 加了相机用途说明，macOS 加了相机 entitlement。服务端没改。新测试 9 个（共 105 个）：解码跑在 zxing2 自己画的二维码上（Y 平面、BGRA、ARGB），界面跑在假相机和假主机上；Linux 版编过。真相机在哪个平台上都还没扫过，Android、iOS、macOS 版也没在这里编过 |
 | ~~F-20~~ | 已做（2026-11-21）：Flutter：协议的 Dart 类型从 Rust 生成，协议改了 Dart 编译期就能发现。拆成三步：① 生成器和生成结果、CI 检查，② 回复和事件的解析改用生成的类型（`models.dart`、`router.dart`），③ 发请求改用生成的类型（`client.dart`，敏感路径）。**① 已做（2026-11-21）**：`apps/flutter/tool/gen_protocol.dart` 读 ts-rs 导出的 `rust/web/src/types/*.ts`，生成 `lib/src/protocol/wire.dart`（60 个类型：别名、枚举、类、按字段区分的 sealed 类，都带 `fromJson`、`toJson`；认不出的枚举值和种类不报错，原样留着）；flutter CI 加了“生成结果是最新的”检查，`rust/web/src/types/` 改了也跑。新测试 5 个（共 110 个）。**② 已做（2026-11-21）**：`models.dart`、`router.dart` 里的回复、事件、帧都先用生成的类型解析，再转成界面用的样子；改规则存回去也经过生成的类型。Rust 那边改了这些类型的字段，重新生成后 Dart 就编不过。解析变严了：少了协议里必有的字段时报错，不再悄悄补默认值；测试里的假数据补齐了缺的字段（任务的 `depth`、设备的配对和在线时间、用量的 `cache_write_tokens` 等）。认不出的种类、枚举值照旧不报错。新测试 1 个（共 111 个）。**③ 已做（2026-11-21）**：`client.dart` 发的请求都用生成的 `Request` 拼，字段名写错或 Rust 改了请求的字段都编不过；`hasRules` 改成解析整个 `RulesView`。没改连接、令牌和重连。现有测试照旧逐个核对发出去的 JSON |
-| F-21 | 手机锁屏推送：代码已做，剩真账号部署中转、真手机上收。等人，见 [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137) |
+| F-21 | 手机锁屏推送：中转已部署，[Android 实机收取通过](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/162)。iPhone TestFlight 包及独立复核见 [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137) |
 | ~~F-22~~ | 已做（2026-11-21，维护者给了样稿）：Flutter App 的“星图”页。照 Obsidian 图谱样稿的深色玻璃风格，背景星空；幕僚长（协调员）是中心的太阳，其他员工是八大行星和知名恒星；离太阳越近越紧急（在问你、过期、失败、受阻、快到期、在做、空闲），图标越大越重要（工作量和岗位预算）；理由在点开的半透明气泡里照原样给人看，气泡里能直接回答提问、和这位员工对话。算法见 [apps-plan.md](apps-plan.md) 9.7。服务端没改。16 个新测试跑在假主机上；真的 Linux 版连本机 `ip serve`（模型是假的）造了提问、派活、过期、受阻、快到期、失败、慢回复几种情况核对过，宽屏和手机宽度都点过，端到端测试加了星图这一步。真手机、真显卡没试过 |
 | F-23 | Flutter 宽屏外壳的后端适配：清单大部分已做（历史见 issue 和 [flutter-desktop-backend-adaptation.md](flutter-desktop-backend-adaptation.md)），剩 ④ 共享资源争用反馈、⑥ Slack 收发文件。待做，见 [#139](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/139)；App 已支持叫停、暂停与恢复，顶部进度条、星球悬停卡和小组进程同步显示暂停状态，见 [#231](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/231) |
 | ~~F-24~~ | 已做（①②④ 2026-11-27、28，③ 2026-11-28）。员工的任务进度和“要人看”的时间点（维护者 2026-11-27 提出）：星图上每位员工头顶一根进度条，再估出什么时候要人来看。当天维护者定：分两步，第一步主机按历史推算，不改提示词、不多调模型；第二步员工自报计划，等第一步有了真实数据再定。设计见 [progress-design.md](progress-design.md)，协议见 m2-spec D-43。**① 主机端已做（2026-11-27，改了 `ws.rs`，敏感，等工程师审）**：每一轮记一行 `turns`（迁移 0003），内存里记谁在跑、谁在排队；按同岗位最近做完的任务和轮次估进度、预计做完和最晚的时刻，排队、委派、等人分开算；`list_progress`（日常权限）回每位员工的状态、头顶那一项和 14 种要人看的时间点（含 D-41 的等你验收）；样本不够就留空；`ip bench progress` 接入 CI。只在假模型、假主机上测过。**② App 已做（2026-11-28，改了 `protocol/client.dart`，敏感，等工程师审）**：星图（手机星图页、桌面天穹）每颗星球头顶一根进度条，在做的随时间往前走，估不出的来回走，在等你、受阻、停着的换颜色；气泡和员工面板“在做什么”里列手上每件事的进度和依据；待办里“接下来要你看的”时间轴（手机在等你处理的事后面，桌面在红绿灯上面），别处已经列了的不重复；事件后隔 1 秒、没事件时每分钟重拉，旧主机不显示。顺带修了手机宽度下星图气泡顶栏多出 4 像素（名字、岗位、天体三样放不下）。8 个新测试（共 161 个）跑在假主机上；真的 Linux 版连本机真的 `ip serve`（模型是假的、每步等 1.5 秒）在桌面宽度下看过：攒了 5 个做完的任务后新任务的进度条从 0 往前走、待办里列出“交回结果”，主机给了“可能赶不上截止”；手机宽度只在测试里跑过，没在真窗口里看过。**④ 员工自报计划已做（2026-11-28 维护者定开始做；改了 `gateway.rs`，敏感，等工程师审）**，规格见 m2-spec D-45、设计见 progress-design.md 第 5 节：岗位写 `report_plan: true` 的员工多一个 `update_plan` 工具（参数照开源 Codex 的同名工具，多一个 `needs_human`），开工先列步骤、做一步报一步；计划按对话存（迁移 0004，记下第一次的步数和改了几次，给 ③ 核对用）；有计划的任务进度按“做完几步 / 一共几步”，做完一步以后时间按这件事自己的速度；标了要人拍板的那一步列成新的时间点“计划里要你拍板”，不再按历史猜；App 列出计划的步骤，改岗位时能开关。默认关，示例配置给研究员打开。真实模型试过（2026-11-28，[记录](evals/2026-11-28-plan-follow/README.md)）：评测集 `evals/plan-follow.yaml` 3 题，`gpt-6-luna` 3 遍都是 3/3，合计约 0.004 美元；好几步的活先列计划、做一步报一步，要人定主题的标出那一步并发了卡片，一问一答的不列；代价是每次报计划都单独占一次模型调用，3 步的小活模型调用约 3.5 倍、花费约 2–3 倍。**③ 已核对（2026-11-28，[记录](evals/2026-11-28-progress-accuracy/README.md)）**：`ip eval` 加了任务题（`task: true`，派人派的任务、员工发卡片时过几秒按推荐项替人回答、每 0.5 秒记一次进度估计，`--rescore` 用存下的结果重新打分），评测集 `evals/progress-accuracy.yaml` 18 题，`gpt-6-luna` 关计划、开计划各跑两遍，4 遍都是 18/18，合计约 0.084 美元。剩余时间误差中位数关计划 2–5 秒、开计划 5–7 秒（任务干活 2–45 秒）；按历史估前半程偏乐观（估÷实 0.6–0.8），最晚时刻只兜住 48–64%；按计划估一半以后偏悲观（估÷实 2.4–5.8）；计划里标的要人拍板 8/8 准，按历史猜的“可能会问你”基本没用；开计划花费多 20–26%。改法见 F-27 |
@@ -147,7 +172,7 @@ F-13、F-22 的桌面适配：按扣除导航后的宽度切换会话单栏和�
 | ~~G-6~~ | C6：Windows 原生支持，见 [#249](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/249) | 已做（2026-12-27）：在 GitHub 的 Windows 机器上测的，真电脑留到 G-9 |
 | ~~G-7~~ | C7：`.ipctx` 导出、导入，第一批单独发布的 I.P. 包，见 [#250](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/250) | 已做（2026-12-27）：包在 `packs/`，还没对外发布；App 接真内核在 G-5 验，真电脑留到 G-9 |
 | ~~G-8~~ | C8：三个系统的安装包带上内核，签名、发布，见 [#251](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/251) | 已做（2026-12-28）：在 GitHub 的机器上测的，真电脑留到 G-9；发布流程没真跑过，对外发布要维护者同意；Windows 签名等第一次发布后[申请](windows-signing.md) |
-| G-9 | C9：三台真电脑上验收 | [Windows 实测](acceptance-2026-12-29-windows.md)岗位题通过，客户端两次退出待复验。macOS、Linux 待验，见 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252) |
+| G-9 | C9：三台真电脑上验收 | [Windows 初验](acceptance-2026-12-29-windows.md)后已补[发送复测](acceptance-2026-12-29-partner-windows.md)、[托盘退出](acceptance-2026-12-29-partner-exit.md)和[内存短测](acceptance-2026-12-29-partner-rendering.md)。macOS、Linux 仍待验，见 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252) |
 | ~~G-10~~ | C10：“工具”页，用户自己接 MCP 服务器；I.P. 包声明需要什么工具，见 [#253](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/253) | 已做（2026-12-27）：Linux 上用真的 App 和内核走通，真电脑留到 G-9 |
 | ~~G-11~~ | Windows：附件转换子进程限制提交内存（每个进程 1 GiB，#280），本机设置显示 CPU、物理内存和数据目录所在磁盘的用量 | 已做，见 [#264](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/264) |
 | ~~G-12~~ | 模型后训练、公司法务、AI Infra、财务在 Windows 用系统 PowerShell 5.1 算数 | 固定脚本已验证，真模型评测另验。见 [#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265) |
@@ -155,3 +180,5 @@ F-13、F-22 的桌面适配：按扣除导航后的宽度切换会话单栏和�
 ## 现在不做
 
 等 A、B、C 做完再说：新渠道（飞书、邮件）、更多岗位、小模型训练。
+
+</details>
