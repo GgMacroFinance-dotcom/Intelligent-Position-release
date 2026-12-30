@@ -109,7 +109,7 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 ### Option B · Docker or a Linux source build
 
-For Docker, follow the [deployment guide](docs/ip/deploy-docker.md). A native Linux build needs Bash, Git, Rust 1.89+, C/C++ build tools, PostgreSQL 14+ and working `bubblewrap`. The sample enables the macro data server, so `ip check` also needs Node.js 18.17+ on `PATH` even before the first query. Run the commands from `rust/` after cloning. Keep the default isolation enabled. For the default `/tmp` limit, check that `bwrap --help` lists `--size` and confirm the effective limits in `ip check`.
+For Docker, follow the [deployment guide](docs/ip/deploy-docker.md). A native Linux build needs Bash, Git, Rust 1.89+, C/C++ build tools, PostgreSQL 14+ and working `bubblewrap`. The sample enables the macro data server, so `ip check` also needs Node.js 18.17+ on `PATH` even before the first query. Run the commands from `rust/` after cloning. Keep the default isolation enabled. Run the [sandbox preflight](docs/ip/m2-acceptance.md#native-preflight) before compiling and confirm all four resource limits in `ip check`.
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git

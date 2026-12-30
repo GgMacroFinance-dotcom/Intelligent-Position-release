@@ -7,7 +7,7 @@
 
 ## 0. 准备
 
-- [ ] **主机。** 选一台独立 Linux x86_64 测试机或 Linux 虚拟机。原生运行需要 Git、Rust（仓库声明最低 1.89）、C/C++ 构建工具、Node.js 18.17 以上、bubblewrap 和 PostgreSQL 14 以上。Docker 路线按[部署说明](deploy-docker.md#要求)准备 Docker Engine 和 Compose，数据库由 Compose 启动。两条路线都要让普通用户能建用户命名空间；Ubuntu 24.04 遇到限制时，按部署说明在专用测试机上处理。保留 `sandbox.mode: bubblewrap` 与 `sandbox.network: false`。
+- [ ] **主机。** 选一台独立 Linux x86_64 测试机或 Linux 虚拟机。原生运行需要 Git、Rust（仓库声明最低 1.89）、C/C++ 构建工具、Node.js 18.17 以上、bubblewrap 和 PostgreSQL 14 以上。Docker 路线按[部署说明](deploy-docker.md#要求)准备 Docker Engine 和 Compose，数据库由 Compose 启动。两条路线都需要普通用户能够创建用户命名空间和网络命名空间。保留 `sandbox.mode: bubblewrap` 与 `sandbox.network: false`。
 - [ ] **网络。** 从服务实际运行的位置确认能访问所选模型端点和数据源。首份报告用美国财政部公开数据。完整验收还要测试 Slack（含 Socket Mode 的 WebSocket）、Codex 和 FRED（直连或经 WhichAPI）。记下直连或代理。国家统计局在境外不一定能直连，可按第 4 节核对美国数据并记录差异。
 - [ ] **账号。** 示例的所有岗位默认使用 `glm/glm-5.4`。如改用 OpenAI，须同时修改各岗位的 `model.default`（例如协调员用 `openai/gpt-6-astra`，其他岗位用 `openai/gpt-6-luna`），确认账号有权限。只设置 `OPENAI_API_KEY` 不会切换岗位。完整验收另为 Codex 准备 API 凭证。Slack 准备一位同事、两个测试频道（一个在准入名单内、一个在名单外）和一个专用测试应用。用 [Slack manifest](../../rust/examples/slack/manifest.yaml) 建并安装应用，确认 Socket Mode、事件订阅、交互和 bot 权限已启用。在两个频道都把机器人拉进去，这样第 4 节才能验证准入规则。
 - [ ] **凭证。** 原生运行把凭证注入启动终端的环境；Docker 把凭证填到被 Git 忽略的 `rust/.env`。配置文件里只写变量名。
@@ -34,8 +34,32 @@ cp -n ip.example.yaml ip.yaml
 
 记下提交号、系统版本、CPU/内存、部署方式和 PostgreSQL 版本。仅在验收 Slack 时编辑 `ip.yaml`，开启 `channels.slack`，`allow.channels` 只加一个测试频道 ID，示例里的 `allow.users` 换成你和同事的 ID，保留 `approvers: requester`，保持按路由分派。核对示例的模型端点、价格和每日预算。定时任务保持关闭。第 5 节开始前再加 `engines`。
 
-- **原生：** 在 Ubuntu/Debian 上可用 `sudo apt-get install -y git build-essential cmake pkg-config bubblewrap util-linux curl` 准备系统工具。Rust 和 Node.js 装好后，只需按[根 README](../../README.zh-CN.md#快速开始)的数据库步骤启动专用 PostgreSQL，等 `pg_isready` 返回 `accepting connections`。已有 PostgreSQL 时直接指定独立验收库。不要重新复制或覆盖已编辑的 `ip.yaml`。仅当 `IP_DATABASE_URL` 指向本轮专用测试库时，才可用 `export IP_TEST_DATABASE_URL="$IP_DATABASE_URL"` 跑基准。确认 `prlimit --version`、`node --version` 能运行。用 `bwrap --help | grep -- --size` 检查是否支持临时目录限额。Ubuntu 22.04 自带的 0.6.1 缺少此选项，应改用提供该能力的发行版软件包。第 1 节要核实进程数、内存、单文件及 `/tmp` 四项[资源上限](deploy-docker.md#资源上限)，仅凭退出码 0 不能判定通过。执行 `cargo build --release --locked -p ip-cli`。后续命令均在 `rust/` 下运行。
-- **Docker：** 在 `rust/` 执行 `cp deploy/env.example .env`，填变量并设置 `INSTALL_CODEX=true` 和 `RUST_LOG=info`，再运行 `docker compose build ip`。建议为这轮设置独立的 `COMPOSE_PROJECT_NAME`，用新数据卷。控制台映射到本机 7878；先确认没有其他实例占用。
+<a id="native-preflight"></a>
+
+### 原生 Linux
+
+在 Ubuntu/Debian 上可用 `sudo apt-get install -y git build-essential cmake pkg-config bubblewrap util-linux curl` 准备系统工具。还需单独安装 Rust 和 Node.js。先以运行服务的普通用户执行以下预检。最后一条适用于采用合并 `/usr` 布局的 Ubuntu x86_64，只在断网沙箱里执行 `true`。
+
+```bash
+node --version
+prlimit --version
+bwrap --version
+bwrap --help | grep -- --size
+bwrap --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
+  --symlink usr/lib64 /lib64 --unshare-net --size 268435456 --tmpfs /tmp /usr/bin/true
+```
+
+- Ubuntu 22.04 的 bubblewrap 0.6.1 不支持 `--size`。请使用支持该选项的版本，重跑预检。
+- 若出现 `Failed RTM_NEWADDR: Operation not permitted`，当前账号无法建立断网沙箱。改用允许所需命名空间的隔离测试机，不要关闭沙箱或打开员工网络。
+- 第 1 节仍要核实进程数、内存、单文件及 `/tmp` 四项[资源上限](deploy-docker.md#资源上限)。退出码 0 也可能伴随某项不限的警告。
+
+按[根 README](../../README.zh-CN.md#快速开始)的数据库步骤启动专用 PostgreSQL，等 `pg_isready` 返回 `accepting connections`。已有 PostgreSQL 时直接指定独立验收库。不要重新复制或覆盖已编辑的 `ip.yaml`。仅当 `IP_DATABASE_URL` 指向本轮专用测试库时，才可用 `export IP_TEST_DATABASE_URL="$IP_DATABASE_URL"` 跑基准。
+
+后续命令在 `rust/` 下运行。执行 `cargo build --release --locked -p ip-cli`。若已按根 README 编译了同一提交，可直接使用生成的 `target/release/ip`。
+
+### Docker
+
+在 `rust/` 执行 `cp deploy/env.example .env`，填变量并设置 `RUST_LOG=info`，要做第 5 节时还要设置 `INSTALL_CODEX=true`，再运行 `docker compose build ip`。建议为这轮设置独立的 `COMPOSE_PROJECT_NAME`，用新数据卷。控制台映射到本机 7878；先确认没有其他实例占用。
 
 ## 1. 自检
 
@@ -203,3 +227,22 @@ engines:
 ```
 
 全程都用真实服务并达到当前手册的通过标准后，才能关闭 A-5。原生用 Ctrl-C 停服务；本轮独立的 Docker 栈可用 `docker compose stop` 停服务，保留日志和数据用于复验。
+
+<a id="replay-127"></a>
+
+### #127 干净环境复跑（2026-12-30 UTC）
+
+以 [e499aae](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/commit/e499aae6a6018f57cec4a01eba812c6943dbb071) 为基线，使用 GitHub 托管的独立 Linux x86_64 主机。每轮使用新工作目录和独立 PostgreSQL 17.12 容器，原生运行 ToB 服务，监听回环地址。无公网代理。自动化复跑不代替未参与实现的工程师走查。
+
+| 运行记录 | 通过的步骤 | 卡点和复验 |
+| --- | --- | --- |
+| [Ubuntu 22.04.5，首次构建](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52845675581) | 从源码构建、建库、服务、健康检查、Chrome 对话、报告、中文搜索。启动和两种存储基准通过，`agents` 为 12 ms | 默认岗位缺少 GLM 凭证时自检退出 1。换用同机模型后自检退出 0，但 bubblewrap 0.6.1 未限制 `/tmp` |
+| [Ubuntu 22.04.5，全新复跑](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52846241934) | 从源码重建。恢复 Node.js 后宏观 MCP 连接成功。核对取数、写入、报告正文和重新打开。启动及两种存储基准通过 | 隐藏 Node.js 时自检退出 1。仍有 `/tmp` 警告。`agents` 三次为 109、101、144 ms，中位数 109 ms，超过 80 ms，退出 1 |
+| [Ubuntu 24.04.5，复核](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52849061673) | 校验主分支构建产物，先跑 `startup` 和 `agents` 再跑 `store`。并发 31 ms，PostgreSQL 和 SQLite 均通过 | bubblewrap 0.9.0 支持 `--size`，但创建断网沙箱被拒，此轮沙箱失败，未放宽主机策略 |
+| [Ubuntu 22.04.5，限额复验](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52849478266) | 使用校验过的 bubblewrap 0.13.1，断网预检成功。自检确认 256 个进程、每个进程 1024 MiB、单文件 1024 MiB、`/tmp` 256 MiB。健康检查、Chrome 首份报告和中文搜索通过，`agents` 为 23 ms | 主分支 CI 基准二进制需要较新的 glibc，在该机从同版源码重新编译 `ip-cli`。没有更改主机安全策略 |
+
+前两台主机均为 4 vCPU、15 GiB，Node.js 22.24.0。用 llama.cpp b13797 在同机运行 Qwen3.5-4B（Q4_K_M）。仅在验收副本将示例的 GLM 端点改为回环地址的 Chat Completions 接口，移除该端点的云密钥引用，岗位模型和价格表同步改为本地模型、单价为零。未调用付费模型。
+
+- 控制台按“首份报告”发一条消息。小宏先调用 `mcp__macro__get_treasury_curve`，再调用 `write_file`。三次成功对话分别耗时 366.8、245.5 和 258.4 秒，均可点击打开报告。工具返回的观测日为 2026-12-30，2 年期和 10 年期分别为 4.83% 和 5.06%，与报告一致。默认 `data pull` 返回“没有写了 fetch 的序列”。
+- 并发基准记录的是 500 个员工的额外延迟 p95 中位数。不同机器的结果不足以判定超时原因，保留超标记录和原门槛。
+- FRED 缺凭证，工具返回 `requires_configuration`。第 5 节的独立演示副本按预期先有两个失败用例。未验收实际 Slack 协作、Codex 修复、CPI、员工 Shell 内外联网对照及整套 Docker 部署。完整 M2 待补。

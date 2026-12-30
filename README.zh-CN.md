@@ -110,7 +110,7 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 ### 方式二 · Docker 或 Linux 源码编译
 
-容器部署见[《Docker 部署》](docs/ip/deploy-docker.md)。Linux 源码启动需要 Bash、Git、Rust 1.89+、C/C++ 构建工具、PostgreSQL 14+ 和可用的 `bubblewrap`。示例默认启用宏观取数服务，即使还没提问，`ip check` 也需要能在 `PATH` 中找到 Node.js 18.17+。克隆后在 `rust/` 下运行命令，保留默认隔离设置。要启用默认的 `/tmp` 上限，先看 `bwrap --help` 是否列出 `--size`，再用 `ip check` 确认实际限额。
+容器部署见[《Docker 部署》](docs/ip/deploy-docker.md)。Linux 源码启动需要 Bash、Git、Rust 1.89+、C/C++ 构建工具、PostgreSQL 14+ 和可用的 `bubblewrap`。示例默认启用宏观取数服务，即使还没提问，`ip check` 也需要能在 `PATH` 中找到 Node.js 18.17+。克隆后在 `rust/` 下运行命令，保留默认隔离设置。编译前先做[沙箱预检](docs/ip/m2-acceptance.md#native-preflight)，再用 `ip check` 确认四项资源上限。
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
