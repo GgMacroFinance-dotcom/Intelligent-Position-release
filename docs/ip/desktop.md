@@ -59,7 +59,7 @@
 | 内核 `ip` | 单进程，空闲内存约 12 MB，启动 3–4 ms（不带配置启动时测的，不含连库和装岗位）；`/ws`、`/mcp`、网页控制台都在一个可执行文件里 | `ip desktop` 子命令 |
 | `ip-store` | 只支持 PostgreSQL，`Store` 是具体类型，没有抽象层；实现约 2,700 行（`lib.rs`、`writer.rs`）。用了 `JSONB`、`TSVECTOR` 加 GIN、advisory lock。`rusqlite` 还在，只用来导入旧库 | SQLite 后端（C1） |
 | TCMS | 独立进程。`tcms-store` 用 sqlx 的 PostgreSQL 驱动，并依赖行级安全、`LISTEN/NOTIFY`、advisory lock、`UNNEST` 批量写、数组列 | 不只是换驱动，这几样都要有 SQLite 上的替代（C2） |
-| 本机运行 `ip local` | 看护 PostgreSQL、tcms、ip 三个进程；Windows 只能在 WSL2 里用；还没发过版 | 目录、初始化的做法可以借用，看护不用 |
+| 本机运行 `ip local` | 看护 PostgreSQL、tcms、ip 三个进程；Windows 只能在 WSL2 里用。见 [ToB 运行环境](local-runtime.md) | 目录、初始化的做法可以借用，看护不用 |
 | 控制面板 | Flutter App，最新发布 0.8.2；托盘、开机自启、只开一个、通知都有；只会连远端主机 | “本机”模式（C4）、引导页（C5） |
 | Windows | 按 `std::os::unix`、`nix` 等关键字查到 19 个文件，见 6.1 | 原生支持（C6） |
 | 上下文导出导入 | 没有。要手工拷 `ip.yaml`、上下文仓库，控制台在线改的在数据库里 | `.ipctx`（C7） |
