@@ -57,8 +57,20 @@ jobs:
           curl -fsS http://127.0.0.1:11434/health || { tail -8 model.log; exit 1; }
           cd "$GITHUB_WORKSPACE/rust"
           sed -i -e 's#https://open.bigmodel.cn/api/paas/v4#http://127.0.0.1:11434/v1#' -e '/^    api_key_env: GLM_API_KEY/d' -e 's/glm-5.4/qwen3.5-4b/g' -e 's/^      qwen3.5-4b:.*/      qwen3.5-4b: { input: 0, output: 0 }/' ip.yaml
+          mkdir "$RUNNER_TEMP/no-node"
+          for x in bwrap prlimit sh bash cat awk env mount ls stat df grep readlink; do
+            ln -s "$(command -v "$x")" "$RUNNER_TEMP/no-node/$x"
+          done
+          rc=0; PATH="$RUNNER_TEMP/no-node" ./target/release/ip check --config ip.yaml > "$RUNNER_TEMP/missing" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/missing"; echo "no-node rc=$rc"
+          test "$rc" != 0
+          grep -F 'MCP 服务器 macro' "$RUNNER_TEMP/missing"
           ./target/release/ip check --config ip.yaml
-          node ../macro-mcp/bin/whichapi-macro.js call get_treasury_curve '{"limit":1}' | tee "$RUNNER_TEMP/ust"
+          grep -F 'env_inherit: [SEC_USER_AGENT, FRED_API_KEY, WHICHAPI_API_KEY, WHICHAPI_URL]' ip.yaml
+          rc=0; node ../macro-mcp/bin/whichapi-macro.js call get_fred_series '{"series_id":"DGS10","limit":1}' > "$RUNNER_TEMP/fred" 2>&1 || rc=$?
+          grep 'requires_configuration' "$RUNNER_TEMP/fred"
+          echo "no FRED credentials rc=$rc"
+          node ../macro-mcp/bin/whichapi-macro.js call get_treasury_curve '{"limit":1}' --json | tee "$RUNNER_TEMP/ust"
       - name: Server, data and baselines
         run: |
           RUST_LOG=info ./target/release/ip serve --config ip.yaml > "$RUNNER_TEMP/server.log" 2>&1 &
@@ -106,12 +118,23 @@ jobs:
           report=path.read_text()
           print(report[:850])
           assert len(report)>65
+          row=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'ust').read_text())['records'][0]
+          calls=js("return Array.from(document.querySelectorAll('#messages details.tool'), el=>{ el.open=true; return [el.querySelector('summary').textContent,el.querySelector('pre').textContent]})")
+          print('Tool sequence:',[c[0] for c in calls])
+          assert any('get_treasury_curve' in k for k,_ in calls)
+          assert any('write_file' in k for k,_ in calls)
+          assert any(k=='工具结果' and row['date'] in out for k,out in calls)
+          for value in [row['date'],str(row['yields']['2Y']),str(row['yields']['10Y'])]:
+              assert value in report,value
+          assert ('财政部' in report or 'Treasury' in report) and '%' in report
+          print('2Y 10Y date source OK')
           js("const q=document.querySelector('input[type=search]');q.value='国债';q.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
           wait("document.querySelector('#thread-list .preview')?.textContent.includes('国债')")
           print('search OK')
           js("document.querySelector('button.report-link').click()")
           wait("document.querySelector('.report-body')?.innerText.length>60")
           print('reopened report',js("return document.querySelector('.report-body').innerText.slice(0,300)"))
+          assert row['date'] in js("return document.querySelector('.report-body').innerText")
           PY
       - name: Stop disposable database
         if: always()

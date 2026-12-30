@@ -3,17 +3,20 @@
 > 对应 [backlog A-5](backlog.md) 和 [《M2 规格》](m2-spec.md) 的 M2-5、M2-6。用自己的 Linux 主机、真实模型和数据、真实 Slack 测试工作区、真实 Codex，独立复跑 M0、M1、M2。
 > 按第 0–6 节顺序做。每步记「通过 / 失败 / 受阻 / 未跑」：受阻要写缺什么。用假服务、只在控制台绕过 Slack，或取数只能用示例数据时，分别记录实际通过的部分。
 
+只复跑 [#127](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/127) 的首次部署时，按第 0、1 节准备并自检，完成第 2 节的服务、控制台和[首份报告](#first-report)，再按第 6 节记录结果。可以保留示例中已注释的 Slack 和外部引擎配置，不需要同事、Slack、Codex 或 FRED 凭证。完整 M2 仍须按顺序验收全部项目。
+
 ## 0. 准备
 
 - [ ] **主机。** 选一台独立 Linux x86_64 测试机或 Linux 虚拟机。原生运行需要 Git、Rust（仓库声明最低 1.89）、C/C++ 构建工具、Node.js 18.17 以上、bubblewrap 和 PostgreSQL 14 以上。Docker 路线按[部署说明](deploy-docker.md#要求)准备 Docker Engine 和 Compose，数据库由 Compose 启动。两条路线都要让普通用户能建用户命名空间；Ubuntu 24.04 遇到限制时，按部署说明在专用测试机上处理。保留 `sandbox.mode: bubblewrap` 与 `sandbox.network: false`。
-- [ ] **网络。** 从服务实际运行的位置确认能访问 OpenAI、Slack（包括 Socket Mode 的 WebSocket）、WhichAPI 和要用的官方数据源。记下直连或代理。国家统计局在境外不一定能直连，准备一个能取数的环境，或按第 4 节核对美国数据并记录差异。
-- [ ] **账号。** 真实 OpenAI 账号可用示例中的 `gpt-6-astra` 和 `gpt-6-luna`，并为 Codex 准备可用的 API 凭证。Slack 准备一位同事、两个测试频道（一个在准入名单内、一个在名单外）和一个专用测试应用。用 [Slack manifest](../../rust/examples/slack/manifest.yaml) 建并安装应用，确认 Socket Mode、事件订阅、交互和 bot 权限已启用。在两个频道都把机器人拉进去，这样第 4 节才能验证准入规则。
+- [ ] **网络。** 从服务实际运行的位置确认能访问所选模型端点和数据源。首份报告用美国财政部公开数据。完整验收还要测试 Slack（含 Socket Mode 的 WebSocket）、Codex 和 FRED（直连或经 WhichAPI）。记下直连或代理。国家统计局在境外不一定能直连，可按第 4 节核对美国数据并记录差异。
+- [ ] **账号。** 示例的所有岗位默认使用 `glm/glm-5.4`。如改用 OpenAI，须同时修改各岗位的 `model.default`（例如协调员用 `openai/gpt-6-astra`，其他岗位用 `openai/gpt-6-luna`），确认账号有权限。只设置 `OPENAI_API_KEY` 不会切换岗位。完整验收另为 Codex 准备 API 凭证。Slack 准备一位同事、两个测试频道（一个在准入名单内、一个在名单外）和一个专用测试应用。用 [Slack manifest](../../rust/examples/slack/manifest.yaml) 建并安装应用，确认 Socket Mode、事件订阅、交互和 bot 权限已启用。在两个频道都把机器人拉进去，这样第 4 节才能验证准入规则。
 - [ ] **凭证。** 原生运行把凭证注入启动终端的环境；Docker 把凭证填到被 Git 忽略的 `rust/.env`。配置文件里只写变量名。
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `OPENAI_API_KEY` | 真实协调员和宏观研究员 |
-| `WHICHAPI_API_KEY` | FRED 真实数据；使用时取消 `mcp_servers.macro.env_from` 的注释。拿不到时仍可测其他数据源，FRED 项记受阻 |
+| `GLM_API_KEY` | 示例默认的智谱端点。改用其他端点时，按实际使用的 `api_key_env` 设置 |
+| `OPENAI_API_KEY` | 岗位改用示例中的 OpenAI 端点时设置 |
+| `FRED_API_KEY` / `WHICHAPI_API_KEY` | FRED 优先用自己的 `FRED_API_KEY` 直连，另可用 `WHICHAPI_API_KEY` 走托管服务。`mcp_servers.macro.env_inherit` 已列出两者，不用改 YAML。都没有时，FRED 项记受阻 |
 | `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN` | 安装应用后的 Bot User OAuth Token（`xoxb-`）/ 具备 `connections:write` 的 App-Level Token（`xapp-`） |
 | `CODEX_API_KEY` | 第 5 节的真实 Codex |
 | `IP_TOKEN` | Docker 或监听非回环地址时需要；用 `openssl rand -hex 24` 生成，取消配置中 `auth_token_env: IP_TOKEN` 的注释 |
@@ -26,12 +29,12 @@
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
 cd Intelligent-Position-release/rust
 git rev-parse HEAD
-cp ip.example.yaml ip.yaml
+cp -n ip.example.yaml ip.yaml
 ```
 
-记下提交号、系统版本、CPU/内存、部署方式和 PostgreSQL 版本。编辑 `ip.yaml`：开启 `channels.slack`，`allow.channels` 只加一个测试频道 ID，示例里的 `allow.users` 换成你和同事的 ID，保留 `approvers: requester`，保持按路由分派。核对示例的模型端点、价格和每日预算。定时任务保持关闭。第 5 节开始前再加 `engines`。
+记下提交号、系统版本、CPU/内存、部署方式和 PostgreSQL 版本。仅在验收 Slack 时编辑 `ip.yaml`，开启 `channels.slack`，`allow.channels` 只加一个测试频道 ID，示例里的 `allow.users` 换成你和同事的 ID，保留 `approvers: requester`，保持按路由分派。核对示例的模型端点、价格和每日预算。定时任务保持关闭。第 5 节开始前再加 `engines`。
 
-- **原生：** 在 Ubuntu/Debian 上可用 `sudo apt-get install -y git build-essential cmake pkg-config bubblewrap util-linux curl` 准备系统工具。Rust 和 Node.js 装好后，按 [Rust 快速开始](../../rust/README.md#快速开始)启动专用 PostgreSQL（已有 PostgreSQL 时，用独立验收库），设置上表两个数据库变量。确认 `bwrap --version`、`prlimit --version`、`node --version` 能运行，然后执行 `cargo build --release --locked -p ip-cli`。后续命令均在 `rust/` 下运行。
+- **原生：** 在 Ubuntu/Debian 上可用 `sudo apt-get install -y git build-essential cmake pkg-config bubblewrap util-linux curl` 准备系统工具。Rust 和 Node.js 装好后，只需按[根 README](../../README.zh-CN.md#快速开始)的数据库步骤启动专用 PostgreSQL，等 `pg_isready` 返回 `accepting connections`。已有 PostgreSQL 时直接指定独立验收库。不要重新复制或覆盖已编辑的 `ip.yaml`。仅当 `IP_DATABASE_URL` 指向本轮专用测试库时，才可用 `export IP_TEST_DATABASE_URL="$IP_DATABASE_URL"` 跑基准。确认 `bwrap --version`、`prlimit --version`、`node --version` 能运行，然后执行 `cargo build --release --locked -p ip-cli`。后续命令均在 `rust/` 下运行。
 - **Docker：** 在 `rust/` 执行 `cp deploy/env.example .env`，填变量并设置 `INSTALL_CODEX=true` 和 `RUST_LOG=info`，再运行 `docker compose build ip`。建议为这轮设置独立的 `COMPOSE_PROJECT_NAME`，用新数据卷。控制台映射到本机 7878；先确认没有其他实例占用。
 
 ## 1. 自检
@@ -43,8 +46,8 @@ cp ip.example.yaml ip.yaml
 docker compose run --rm ip check --config /srv/ip/ip.yaml
 ```
 
-- [ ] **通过：** 退出码为 0，配置、PostgreSQL、OpenAI、工具沙箱、宏观 MCP 和 Slack 均为 ✓。默认配置关闭 `public` 数据源；只在开启它且尚未拉取的数据项上容许提示。若沙箱或上限未启用，记为相应项受阻，不能用关闭沙箱后的成功替代。保留全量脱敏输出。
-- [ ] **遇到卡点：** 先按失败项定位：连库失败就核对连接串和 schema 权限；MCP 连不上就核对 Node、`rust/` 路径和凭证；Slack 令牌错误就核对应用安装、Socket Mode 和令牌权限。自检通过只表明连通性，模型调用、取数和收发消息仍要在后面验证。
+- [ ] **通过：** 退出码为 0，核对配置、PostgreSQL、实际使用的模型端点、工具沙箱、宏观 MCP 和已启用的 Slack 均为 ✓。未使用的备用端点（如默认配置中的 OpenAI）缺少密钥时可提示跳过。`public` 默认关闭；手动开启但尚未拉取时可有提示。若沙箱或上限未启用，记为相应项受阻，不能用关闭沙箱后的成功替代。保留全量脱敏输出。
+- [ ] **遇到卡点：** 先按失败项定位：连库失败就核对连接串和 schema 权限；MCP 连不上就检查 `node --version`，并确认从 `rust/` 启动时能找到 `../macro-mcp/bin/whichapi-macro.js`；Slack 令牌错误就核对应用安装、Socket Mode 和令牌权限。自检通过只表明连通性，模型调用、取数和收发消息仍要在后面验证。
 
 ## 2. M0：服务和控制台
 
@@ -59,6 +62,19 @@ docker compose logs --tail=100 --timestamps ip
 
 - [ ] **服务：** 在服务主机执行 `curl -fsS http://127.0.0.1:7878/healthz`，得到 `"status":"ok"`。用浏览器打开 `http://127.0.0.1:7878/`；远程主机先运行 `ssh -L 7878:127.0.0.1:7878 <主机>`。若设置了访问令牌，用 `?token=<IP_TOKEN>` 登录一次。
 - [ ] **MCP 部署边界**：分别记录监听、容器端口映射及公开代理的转发范围。检查公开路由没有转发内核的 `/mcp`。本轮令牌、过期令牌等协议测试单独记录，不能用一次 401 或本机 `Host` 代表网络隔离。没有代理或没有容器的场景写明不适用。参考[部署说明](deploy-docker.md#控制台和内核的-mcp-入口)。
+
+<a id="first-report"></a>
+
+### 首份报告
+
+1. 在控制台新建对话，直接选“小宏”，发送下面一句话。会调用模型，按所选服务计费。
+
+   > 请调用 mcp__macro__get_treasury_curve（limit=1）取最新的美国国债收益率曲线，直接用 write_file 把包含观测日期、2年期与10年期两个利率原值（百分比）、简短结论和美国财政部来源的中文报告写入 reports/ust.md，最后回复 reports/ust.md。
+
+2. 展开取数和写文件事件，核对工具确实成功。等轮次显示“完成”，点击回复中的 `reports/ust.md`，对照工具结果检查观测日期、两个期限的数值、单位和来源。原生文件在 `data/workspaces/macro-1/reports/ust.md`，Docker 容器内在 `/srv/ip/data/workspaces/macro-1/reports/ust.md`。仅回复路径、报告打不开或没有真实数据时不能记通过。
+3. 如需独立核对，在原生 `rust/` 下运行 `node ../macro-mcp/bin/whichapi-macro.js call get_treasury_curve '{"limit":1}'`。取数失败时记录工具错误和日期，不用示例数字代替。此项不覆盖下方的 FRED、Slack 或 Codex 验收。
+
+### 其余 M0 检查
 - [ ] **流式回复：** 在控制台选“小宏”，发 `点评一下本月 CPI`。回复逐步出现，轮次正常结束并显示费用。
 - [ ] **Shell 与断网：** 请小宏运行 `uname -a` 和 `ls /`，在控制台展开工具事件，确认命令真正执行成功。然后请它运行 `timeout 8s bash -c 'exec 3<>/dev/tcp/example.com/443'`。先在沙箱外同一运行环境执行这条命令作为正对照；Docker 路线在这条命令前加 `docker compose exec -T ip`。沙箱外成功、员工的 shell 工具内连接失败才算通过。镜像没有 `curl`，用这个 TCP 探测；正对照失败、命令没执行或工具缺失均记受阻。
 - [ ] **真实取数：** 问 `美国 10 年期国债收益率最近一周怎么走？请用 FRED DGS10，不要用示例数据。` 展开真实取数工具 `mcp__macro__get_fred_series` 的结果，抽查回答中的数值、单位和观测日期与工具一致，并记录来源。工具拿不到数时确实应回复“未取得”，但这一项仍记受阻。
@@ -151,7 +167,7 @@ engines:
 
 ## 6. 结果交回
 
-在 A-5 的跟踪问题（项目使用 Linear 时为 INT-5）填一轮结果。每个卡点按下面模板记录；一般问题可另建 issue 并回链，安全问题按 [SECURITY.md](../../SECURITY.md) 私下报。截图、配置片段和日志先去掉密钥、令牌、数据库连接凭证、Slack 私密内容和主机敏感信息。
+在 [#127](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/127) 写明跑到哪一步、用的模型和数据。每个卡点按下面模板记录，先查重再分别建 issue 并回链，安全问题按 [SECURITY.md](../../SECURITY.md) 私下报。截图、配置片段和日志先去掉密钥、令牌、数据库连接凭证、Slack 私密内容和主机敏感信息。
 
 ```text
 复跑时间和时区：
