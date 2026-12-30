@@ -384,7 +384,7 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 **C5 做到哪（2026-12-28）。** 三步都有了。在 GitHub 的 Linux、Mac、Windows 机器上，App 对着真内核走通两条路：选模型、填 key、导入“办公”包、和协调员对话，关掉再打开不再走引导；跳过导入，自己新建一位员工再对话。模型是假的 HTTP 服务（`apps/flutter/integration_test/onboarding_real_kernel_test.dart`）。没验的：
 
 - 2026-12-28 时尚未在真实电脑上走过。后续测试包的实测进展见第 9 节 C9。
-- 当时没有用真实密钥试过服务商。后续 [Windows 对话复验](acceptance-2026-12-29-partner-windows.md)用 GLM-5.4，[Linux 云桌面](acceptance-2026-12-30-partner-linux.md)用自定义端点和一次真实模型请求，未覆盖所有服务商及错误分类。
+- 当时没有用真实密钥试过服务商。后续 [Windows 对话复验](acceptance-2026-12-29-partner-windows.md)用 GLM-5.4，[Linux 云桌面](acceptance-2026-12-30-partner-linux.md)用自定义端点和一次真实模型请求，[macOS 云桌面](acceptance-2026-12-30-partner-macos.md) 用本机兼容接口。未覆盖所有服务商及错误分类。
 - 没找没用过的人试过，是不是真能三步内开始对话留到 C9 看。
 - 欢迎消息只在界面上显示，不存进对话记录。
 
@@ -527,7 +527,7 @@ C3 按这个建议做了（**维护者还没确认**）：App 发 `/ws` 请求 `
 | C8 | 打包、签名、发布 | C4、C6 | 三个系统的 CI 里装好、启动、过健康检查、关掉、卸载 |
 | C9 | 真机验收 | C5、C7、C8、C10 | Windows、macOS、Linux 各一台真电脑，从下载、导入一个 I.P. 包到用真实模型跑完其中一个岗位的冒烟题，记录进 `docs/ip/` |
 
-2026-12-30 进展（[#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252)）：[Windows 真机](acceptance-2026-12-29-partner-windows.md)已完成数学岗位复验，[云端 Linux x64](acceptance-2026-12-30-partner-linux.md)用下载的 AppImage 走完导入、真实对话和冷启动读回。Linux 环境为 KVM 虚拟机，未覆盖物理工作站。macOS 的桌面实测仍未完成。
+2026-12-30 进展（[#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252)）：[Windows 真机](acceptance-2026-12-29-partner-windows.md)已完成数学岗位复验，[云端 Linux x64](acceptance-2026-12-30-partner-linux.md)用下载的 AppImage 走完导入、真实对话和冷启动读回。Linux 环境为 KVM 虚拟机，未覆盖物理工作站。[云端 macOS arm64](acceptance-2026-12-30-partner-macos.md) 用下载的 DMG 和独立数学包完成真实模型对话、冷启动读回和退出。按维护者确认的环境，三平台均有验收记录。没有在自有实体 Mac 或 Intel 机型上完成模型对话。
 
 C1、C2、C6 可以同时开始。C10 是后加的编号，排在 C9 前面。C9 之前一律不写“已上线”“已验证”。
 

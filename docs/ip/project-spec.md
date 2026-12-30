@@ -109,7 +109,7 @@ FRED 数据只留 Finance Macro Data API 这一个来源，`examples/public-data
 | --- | --- | --- |
 | 宏观模型比较（B-2） | [11 月 30 日首轮](evals/2026-11-30-macro-models/README.md)为 10/16 和 9/16。[12 月 1 日重跑](evals/2026-12-01-macro-rerun/README.md)时 luna 13/16、astra 11/16，修正判分后同批输出各 16/16 | 已记录 |
 | 多节点（D-18） | [双云重连和真实模型对话](multi-node.md#133-双云复验)通过，鉴权与推送复核仍见 [#216](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/216) | 工程师 |
-| 桌面与手机 | [Partner Windows](acceptance-2026-12-29-partner-windows.md)已复验，[云端 Linux x64](acceptance-2026-12-30-partner-linux.md) 已通过。macOS 实机见 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252)。Android 推送已有记录，iPhone TestFlight 见 [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137) | 维护者、工程师 |
+| 桌面与手机 | [Partner Windows](acceptance-2026-12-29-partner-windows.md)已复验，[云端 Linux x64](acceptance-2026-12-30-partner-linux.md) 和 [云端 macOS arm64](acceptance-2026-12-30-partner-macos.md) 已完成真实岗位题，验收范围见 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252)。Android 推送已有记录，iPhone TestFlight 见 [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137) | 维护者、工程师 |
 | 任务更新、记忆更正两处并发问题有结论（#111 第 1、2 条） | 代码已改、自动测试通过（#120、#121；关掉对话记忆连带撤回更正另见 #123），没做真实环境的并发故障注入 | — |
 | 根 README 照着能跑起来（#111 第 4、5 条） | 文档已改（#118）；还没有人在干净机器上照着从头跑 | 见下一行 |
 | 一位没参与实现的工程师照手册从头跑一遍，卡住的地方开 issue（backlog A-5） | 等人 | 工程师 |

@@ -8,9 +8,6 @@ on:
         description: 主分支手动运行 desktop-package 成功的 run ID（产物仍在保留期内）
         required: true
         type: string
-  push:
-    branches: [codex/partner-macos-acceptance-252]
-    paths: [".github/workflows/partner-macos-c9.yml", ".github/scripts/mac_c9/**"]
 
 permissions:
   contents: read
@@ -27,7 +24,7 @@ jobs:
       - name: Verify package source
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_RUN: ${{ inputs.package_run || '52806160374' }}
+          PACKAGE_RUN: ${{ inputs.package_run }}
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
