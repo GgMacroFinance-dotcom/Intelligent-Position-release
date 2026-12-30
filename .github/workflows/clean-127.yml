@@ -1,13 +1,14 @@
-name: Clean native acceptance 127
+name: Clean resource and benchmark checks 127
 on:
   push:
     branches: [codex/clean-install-127]
 permissions:
   contents: read
+  actions: read
 jobs:
   verify:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 55
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: rust
@@ -15,22 +16,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Fresh host
+      - uses: actions/download-artifact@v4
+        with:
+          name: bench-ip-52844662487-1
+          run-id: 52844662487
+          github-token: ${{ github.token }}
+          path: rust/target/release
+      - name: Verify binary from main e499aae
         run: |
-          git rev-parse HEAD
-          test -z "$(git status --porcelain)"
-          test ! -e ip.yaml && test ! -e data && test ! -e target
-          cat /etc/os-release | head -2
-          nproc; free -h; node -v; cargo -V; google-chrome --version; chromedriver --version
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq git build-essential cmake pkg-config bubblewrap util-linux curl
-          bwrap --version; prlimit --version
-          bwrap --ro-bind / / --unshare-net /bin/true
-      - name: Source build
-        run: |
-          cargo build --release --locked --quiet
+          echo "c663ae9f6e415f408b4bfcf8bc67927244465bbbecde87899e0385f79acbceb5  target/release/ip" | sha256sum -c -
+          chmod +x target/release/ip
           cp -n ip.example.yaml ip.yaml
-          cargo build --release --locked -p ip-cli
+          cat /etc/os-release | head -2
+          nproc; free -h; node -v
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap util-linux
+          bwrap --version; prlimit --version
+          bwrap --help | grep -- --size
       - name: New PostgreSQL and unconfigured check
         run: |
           docker run -d --name ip-pg -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17
@@ -44,6 +46,16 @@ jobs:
           echo "unconfigured rc=$rc"
           test "$rc" != 0
           grep GLM_API_KEY "$RUNNER_TEMP/base"
+      - name: Clean baseline before store writes
+        run: |
+          for name in startup agents store; do
+            ./target/release/ip bench "$name" --check
+          done
+      - name: Confirm applied limits
+        if: always()
+        run: |
+          grep '✓ 工具沙箱' "$RUNNER_TEMP/base"
+          ! grep -E '不限|不接受|未生效' "$RUNNER_TEMP/base" || exit 1
       - name: Real local model and public feed
         run: |
           cd "$RUNNER_TEMP"
@@ -57,20 +69,10 @@ jobs:
           curl -fsS http://127.0.0.1:11434/health || { tail -8 model.log; exit 1; }
           cd "$GITHUB_WORKSPACE/rust"
           sed -i -e 's#https://open.bigmodel.cn/api/paas/v4#http://127.0.0.1:11434/v1#' -e '/^    api_key_env: GLM_API_KEY/d' -e 's/glm-5.4/qwen3.5-4b/g' -e 's/^      qwen3.5-4b:.*/      qwen3.5-4b: { input: 0, output: 0 }/' ip.yaml
-          mkdir "$RUNNER_TEMP/no-node"
-          for x in bwrap prlimit sh bash cat awk env mount ls stat df grep readlink; do
-            ln -s "$(command -v "$x")" "$RUNNER_TEMP/no-node/$x"
-          done
-          rc=0; PATH="$RUNNER_TEMP/no-node" ./target/release/ip check --config ip.yaml > "$RUNNER_TEMP/missing" 2>&1 || rc=$?
-          cat "$RUNNER_TEMP/missing"; echo "no-node rc=$rc"
-          test "$rc" != 0
-          grep -F 'MCP 服务器 macro' "$RUNNER_TEMP/missing"
-          ./target/release/ip check --config ip.yaml
-          grep -F 'env_inherit: [SEC_USER_AGENT, FRED_API_KEY, WHICHAPI_API_KEY, WHICHAPI_URL]' ip.yaml
-          rc=0; node ../macro-mcp/bin/whichapi-macro.js call get_fred_series '{"series_id":"DGS10","limit":1}' > "$RUNNER_TEMP/fred" 2>&1 || rc=$?
-          grep 'requires_configuration' "$RUNNER_TEMP/fred"
-          echo "no FRED credentials rc=$rc"
-          node ../macro-mcp/bin/whichapi-macro.js call get_treasury_curve '{"limit":1}' --json | tee "$RUNNER_TEMP/ust"
+          set -o pipefail
+          ./target/release/ip check --config ip.yaml 2>&1 | tee "$RUNNER_TEMP/check"
+          grep -F '✓ 命令资源上限' "$RUNNER_TEMP/check"
+          ! grep -E '不限|不接受|未生效' "$RUNNER_TEMP/check" || exit 1
       - name: Server, data and baselines
         run: |
           RUST_LOG=info ./target/release/ip serve --config ip.yaml > "$RUNNER_TEMP/server.log" 2>&1 &
@@ -79,63 +81,6 @@ jobs:
           ss -lnt | grep :7878
           timeout 8s bash -c 'exec 3<>/dev/tcp/example.com/443' && echo 'host TCP ok' || echo 'control blocked'
           ./target/release/ip data pull --config ip.yaml
-          for name in startup store agents; do
-            rc=0; ./target/release/ip bench "$name" --check || rc=$?
-            echo "$name rc=$rc"
-          done
-          demo=$(mktemp -d /tmp/ip-ops-demo.XXXXXX)
-          cp -R examples/ops-demo/. "$demo/"
-          rc=0; (cd "$demo" && sh test.sh) || rc=$?
-          echo "ops before rc=$rc"
-      - name: Console and real report
-        run: |
-          chromedriver --port=9515 > "$RUNNER_TEMP/chrome.log" 2>&1 &
-          sleep 2
-          python3 - <<'PY'
-          import json, urllib.request, time, pathlib, os, re
-          base='http://127.0.0.1:9515/session'
-          def req(path, data):
-              request=urllib.request.Request(base+path, json.dumps(data).encode(),{'Content-Type':'application/json'})
-              return json.load(urllib.request.urlopen(request,timeout=50))['value']
-          sid=req('',{'capabilities':{'alwaysMatch':{'browserName':'chrome','goog:chromeOptions':{'args':['--headless=new','--window-size=1400,960']}}}})['sessionId']
-          base+='/'+sid
-          def js(code,*args):return req('/execute/sync',{'script':code,'args':args})
-          def wait(code,limit=40):
-              for i in range(limit):
-                  if js('return '+code):return
-                  time.sleep(1)
-              print(js("return document.body.innerText.slice(-420)"))
-              raise RuntimeError(code)
-          req('/url',{'url':'http://127.0.0.1:7878/'})
-          wait("document.querySelector('.composer option[value=macro-1]')")
-          print('Chrome OK', js("return document.querySelector('.composer option[value=macro-1]').textContent"))
-          msg='请调用 mcp__macro__get_treasury_curve（limit=1）取最新的美国国债收益率曲线，直接用 write_file 把包含观测日期、2年期与10年期两个利率原值（百分比）、简短结论和美国财政部来源的中文报告写入 reports/ust.md，最后回复 reports/ust.md。'
-          js("const s=document.querySelector('.composer select');s.value='macro-1';s.dispatchEvent(new Event('change'));document.querySelector('.composer textarea').value=arguments[0]; document.querySelector('.composer button').click()",msg)
-          wait("/完成：|这轮失败/.test(document.querySelector('.turn-note')?.textContent)",1000)
-          print(js("return document.getElementById('messages').innerText.slice(-640)"))
-          assert '完成：' in js("return document.querySelector('.turn-note').textContent")
-          path=pathlib.Path('data/workspaces/macro-1/reports/ust.md')
-          report=path.read_text()
-          print(report[:850])
-          assert len(report)>65
-          row=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'ust').read_text())['records'][0]
-          calls=js("return Array.from(document.querySelectorAll('#messages details.tool'), el=>{ el.open=true; return [el.querySelector('summary').textContent,el.querySelector('pre').textContent]})")
-          print('Tool sequence:',[c[0] for c in calls])
-          assert any('get_treasury_curve' in k for k,_ in calls)
-          assert any('write_file' in k for k,_ in calls)
-          assert any(k=='工具结果' and row['date'] in out for k,out in calls)
-          for value in [row['date'],str(row['yields']['2Y']),str(row['yields']['10Y'])]:
-              assert value in report,value
-          assert ('财政部' in report or 'Treasury' in report) and '%' in report
-          print('2Y 10Y date source OK')
-          js("const q=document.querySelector('input[type=search]');q.value='国债';q.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
-          wait("document.querySelector('#thread-list .preview')?.textContent.includes('国债')")
-          print('search OK')
-          js("document.querySelector('button.report-link').click()")
-          wait("document.querySelector('.report-body')?.innerText.length>60")
-          print('reopened report',js("return document.querySelector('.report-body').innerText.slice(0,300)"))
-          assert row['date'] in js("return document.querySelector('.report-body').innerText")
-          PY
       - name: Stop disposable database
         if: always()
         run: docker stop ip-pg || true
