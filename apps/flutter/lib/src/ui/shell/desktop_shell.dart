@@ -969,7 +969,7 @@ class _DesktopShellState extends State<DesktopShell> {
                   final hudTop = safe.top + (compact ? 12.0 : (shortLandscape ? 16.0 : 25.0));
                   final hudAvailWidth = compact
                       ? box.maxWidth - 32.0 - 120.0
-                      : box.maxWidth - hudLeft - sideRight - 140.0;
+                      : box.maxWidth - hudLeft - sideRight - 120.0;
                   final targetRailWidth = (box.maxWidth * 0.44).clamp(220.0, 720.0).toDouble();
                   final hudRailWidth = compact ? hudAvailWidth : math.min(targetRailWidth, hudAvailWidth);
                   final inboxTop = safe.top + (compact ? 48.0 : (shortLandscape ? 8.0 : 16.0));
@@ -1021,9 +1021,13 @@ class _DesktopShellState extends State<DesktopShell> {
                       ? math.min(216.0, math.max(168.0, (box.maxWidth - sideLeft - sideRight) * 0.31))
                       : Sizes.sidebar - 20;
                   final dockWidth = shortLandscape ? 176.0 : (Sizes.sidebar - 20) - 38.0 - 8.0;
-                  final dockLeft = compact ? 16.0 : sideLeft + footerWidth + 8.0;
-                  final dockBottom = compact ? safe.bottom + 16.0 + 38.0 + 8.0 : bottomInset;
                   const dockHeight = 38.0;
+                  // 窄桌面仍用双栏工作窗，但要为右侧的新建、面板和待办计数留出空间。
+                  final controlsWidth = shortLandscape && box.maxWidth - sideLeft - sideRight < 660 ? 176 : 244;
+                  final stackDock =
+                      compact || box.maxWidth - sideLeft - sideRight < footerWidth + dockWidth + controlsWidth + 16;
+                  final dockLeft = stackDock ? sideLeft : sideLeft + footerWidth + 8.0;
+                  final dockBottom = stackDock ? bottomInset + dockHeight + 8.0 : bottomInset;
                   final visibleDocked = dockedEntries.take(3).toList();
                   final dockCenterY = box.maxHeight - dockBottom - dockHeight / 2;
                   final planetStartX = visibleDocked.length >= 3 ? dockLeft + 19.0 : dockLeft + 20.0;
@@ -1384,7 +1388,8 @@ class _DesktopShellState extends State<DesktopShell> {
                       if (showApprovalPopover)
                         Positioned(
                           key: const ValueKey('completion-approval-popover'),
-                          left: dockLeft,
+                          left: math.min(dockLeft, math.max(sideLeft, box.maxWidth - sideRight - 308)),
+                          width: math.min(308.0, box.maxWidth - sideLeft - sideRight),
                           bottom: dockBottom + dockHeight,
                           child: MouseRegion(
                             onEnter: (_) => _onApprovalHoverEnter(),
@@ -1626,14 +1631,11 @@ class _DesktopShellState extends State<DesktopShell> {
                                     subAgents: state.subAgents,
                                     chiefAgentId: map.chief?.agent.id,
                                   );
-                                  final availCurtainW = math.max(
-                                    shortLandscape ? 260.0 : 300.0,
-                                    box.maxWidth - hudLeft - sideRight,
-                                  );
+                                  final availCurtainW = box.maxWidth - hudLeft - sideRight;
                                   final targetW = hudRailWidth + (_measuredHudStatusExtra ?? 116.0);
                                   final curtainW = compact
                                       ? box.maxWidth - 32.0
-                                      : targetW.clamp(shortLandscape ? 260.0 : 300.0, availCurtainW).toDouble();
+                                      : math.min(availCurtainW, math.max(shortLandscape ? 260.0 : 300.0, targetW));
                                   final curtainMaxH = compact
                                       ? (box.maxHeight - safe.top - safe.bottom - 80.0).clamp(240.0, 640.0).toDouble()
                                       : shortLandscape
@@ -2816,7 +2818,6 @@ class _CompletionApprovalPopover extends StatelessWidget {
               inner: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
             ),
             child: Container(
-              width: 308,
               constraints: BoxConstraints(maxHeight: maxHeight),
               padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
               decoration: ShapeDecoration(
@@ -3493,6 +3494,7 @@ class _Footer extends StatelessWidget {
     // 多节点（#229）：连着总控、有别的节点时，胶囊写正在看哪个节点和它的状态，点它换节点；单台主机照旧。
     final nodes = state.hasNodes && state.status == ConnStatus.open && state.rejected == null;
     var text = host.isEmpty ? label : '$label · $host';
+    var shortText = label;
     var dot = color;
     final notice = state.connected && state.nodeNotice != null;
     if (notice) {
@@ -3504,13 +3506,17 @@ class _Footer extends StatelessWidget {
         text = tr('节点 · {name}', {
           'name': tr('{name}（没有这个节点）', {'name': state.node ?? kLocalNode}),
         });
+        shortText = text;
         dot = const Color(0xFF8E8E93);
       } else {
-        text = tr('节点 · {name}', {'name': nodeLabel(cur)});
+        shortText = nodeLabel(cur);
+        text = tr('节点 · {name}', {'name': shortText});
         dot = nodeStateColor(cur.state);
       }
     }
 
+    // 英文手机底栏优先保留连接状态或节点名。提示里仍可读到完整信息。
+    final compactEnglish = MediaQuery.sizeOf(context).width < Sizes.compactMax && appLanguage.value == AppLanguage.en;
     final avatarContent = const SizedBox.square(
       dimension: 38,
       child: Icon(Icons.person_outline_rounded, size: 18, color: ink),
@@ -3534,8 +3540,10 @@ class _Footer extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                text,
+                compactEnglish && !notice ? shortText : text,
+                semanticsLabel: text,
                 key: const ValueKey('footer-status-text'),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: ink, fontSize: 12.5, fontWeight: FontWeight.w600),
               ),
@@ -3566,7 +3574,8 @@ class _Footer extends StatelessWidget {
                       : onSettings,
                   child: statusContent,
                 );
-                return nodes ? Tooltip(message: tr('换节点'), child: capsule) : capsule;
+                if (nodes) return Tooltip(message: tr('换节点'), child: capsule);
+                return compactEnglish && !notice && host.isNotEmpty ? Tooltip(message: text, child: capsule) : capsule;
               },
             ),
           ),

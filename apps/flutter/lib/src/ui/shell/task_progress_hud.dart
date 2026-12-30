@@ -1950,7 +1950,7 @@ class _SwissSquadRowState extends State<_SwissSquadRow> {
                                       ),
                                     ],
                                   ),
-                                  maxLines: 1,
+                                  maxLines: widget.isTight ? 2 : 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),

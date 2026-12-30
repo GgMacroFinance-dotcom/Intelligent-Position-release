@@ -304,50 +304,65 @@ class _CenterHeader extends StatelessWidget {
             _bodyDot(state, map, b, 15),
             const SizedBox(width: 9),
             Expanded(
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      name,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: s.ink, letterSpacing: -0.1),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: s.inkTertiary),
-                    ),
-                  ),
-                  if (statusBadge case (final label, final color)) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 2.5),
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 5.5,
-                            height: 5.5,
-                            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  // 空间紧时保留姓名和操作按钮。审批状态也显示在紧邻的横幅中。
+                  final tight = bounds.maxWidth < 220;
+                  return Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: s.ink,
+                            letterSpacing: -0.1,
                           ),
-                          const SizedBox(width: 4.5),
-                          Text(
-                            label,
-                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ],
-                ],
+                      if (!tight) ...[
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: s.inkTertiary),
+                          ),
+                        ),
+                      ],
+                      if (statusBadge case (final label, final color)
+                          when pendingCompletion == null || bounds.maxWidth >= 156) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 5.5,
+                                height: 5.5,
+                                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                              ),
+                              const SizedBox(width: 4.5),
+                              Text(
+                                label,
+                                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
               ),
             ),
             const SizedBox(width: 8),
@@ -408,6 +423,85 @@ class _CompletionApprovalBannerState extends State<_CompletionApprovalBanner> {
     final item = widget.item;
     final canAct = _busy == null && (item.source == CompletionSource.localDemo || state.connected);
 
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(color: const Color(0x24D97706), borderRadius: BorderRadius.circular(999)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.task_alt_rounded, size: 12, color: Color(0xFFB45309)),
+                  SizedBox(width: 4),
+                  Text(
+                    tr('已完成 · 待审批'),
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
+                  ),
+                ],
+              ),
+            ),
+            if (item.source == CompletionSource.localDemo)
+              Text(tr('本地演示'), style: TextStyle(fontSize: 10.5, color: s.inkTertiary)),
+          ],
+        ),
+        const SizedBox(height: 5),
+        Text(
+          item.taskTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: s.ink),
+        ),
+        if (item.summary.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            item.summary,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: s.inkSecondary, height: 1.38),
+          ),
+        ],
+      ],
+    );
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        OutlinedButton(
+          key: ValueKey('agent-completion-reject-${item.agentId}'),
+          onPressed: canAct ? () => _decide(CompletionDecision.reject) : null,
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            visualDensity: VisualDensity.compact,
+          ),
+          child: _busy == CompletionDecision.reject
+              ? SizedBox.square(dimension: 13, child: CircularProgressIndicator(strokeWidth: 2, color: s.ink))
+              : Text(tr('打回修改'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          key: ValueKey('agent-completion-approve-${item.agentId}'),
+          onPressed: canAct ? () => _decide(CompletionDecision.approve) : null,
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF15181F),
+            foregroundColor: const Color(0xFFF8FAFC),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            visualDensity: VisualDensity.compact,
+          ),
+          child: _busy == CompletionDecision.approve
+              ? const SizedBox.square(
+                  dimension: 13,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : Text(tr('审批通过'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        ),
+      ],
+    );
+
     return Container(
       key: ValueKey('agent-completion-banner-${item.agentId}'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -419,88 +513,27 @@ class _CompletionApprovalBannerState extends State<_CompletionApprovalBanner> {
         ),
         border: Border(bottom: BorderSide(color: s.edge, width: 0.5)),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          // 三栏窗的中栏也可能比手机窄。按钮放到摘要下方时仍保持原顺序和大小。
+          if (bounds.maxWidth < 360) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color(0x24D97706),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.task_alt_rounded, size: 12, color: Color(0xFFB45309)),
-                          SizedBox(width: 4),
-                          Text(
-                            tr('已完成 · 待审批'),
-                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (item.source == CompletionSource.localDemo) ...[
-                      const SizedBox(width: 6),
-                      Text(tr('本地演示'), style: TextStyle(fontSize: 10.5, color: s.inkTertiary)),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  item.taskTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: s.ink),
-                ),
-                if (item.summary.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    item.summary,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: s.inkSecondary, height: 1.38),
-                  ),
-                ],
+                details,
+                const SizedBox(height: 6),
+                Align(alignment: Alignment.centerRight, child: actions),
               ],
-            ),
-          ),
-          const SizedBox(width: 14),
-          OutlinedButton(
-            key: ValueKey('agent-completion-reject-${item.agentId}'),
-            onPressed: canAct ? () => _decide(CompletionDecision.reject) : null,
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              visualDensity: VisualDensity.compact,
-            ),
-            child: _busy == CompletionDecision.reject
-                ? SizedBox.square(dimension: 13, child: CircularProgressIndicator(strokeWidth: 2, color: s.ink))
-                : Text(tr('打回修改'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          ),
-          const SizedBox(width: 8),
-          FilledButton(
-            key: ValueKey('agent-completion-approve-${item.agentId}'),
-            onPressed: canAct ? () => _decide(CompletionDecision.approve) : null,
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF15181F),
-              foregroundColor: const Color(0xFFF8FAFC),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              visualDensity: VisualDensity.compact,
-            ),
-            child: _busy == CompletionDecision.approve
-                ? const SizedBox.square(
-                    dimension: 13,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  )
-                : Text(tr('审批通过'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          ),
-        ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: details),
+              const SizedBox(width: 14),
+              actions,
+            ],
+          );
+        },
       ),
     );
   }

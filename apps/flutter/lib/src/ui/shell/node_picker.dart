@@ -36,8 +36,14 @@ class NodePicker extends StatelessWidget {
       key: const ValueKey('node-picker'),
       value: here,
       isDense: true,
+      isExpanded: true,
       underline: const SizedBox.shrink(),
-      style: textStyle,
+      style: DefaultTextStyle.of(context).style.merge(textStyle),
+      // 收起时只占一行，菜单里仍能读到完整的节点名和状态。
+      selectedItemBuilder: (context) => [
+        for (final n in state.nodes) Text(nodeLabel(n), maxLines: 1, overflow: TextOverflow.ellipsis),
+        if (!known) Text(tr('{name}（没有这个节点）', {'name': here}), maxLines: 1, overflow: TextOverflow.ellipsis),
+      ],
       items: [
         for (final n in state.nodes) DropdownMenuItem(value: n.id, child: Text(nodeLabel(n))),
         // 正在看的节点不在列表里了（被吊销了）：也列出来，免得看上去在别的节点上。
