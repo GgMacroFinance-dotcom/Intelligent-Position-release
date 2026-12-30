@@ -1,6 +1,8 @@
 # C9 Windows 实机记录 · 2026-12-29
 
-关联 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252)。**岗位冒烟通过，客户端稳定性未通过。** Windows 上在真实 App 导入独立包并提交了一道题。发送后 App 崩溃，内核仍完成回复，重开 App 后才看到结果。保留此 Issue，等待 Windows 复验与 macOS、Linux 真机验收。
+关联 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252)。**旧个人版 0.0.1+15 初验：岗位冒烟通过，客户端稳定性未通过。** 发送后 App 崩溃，内核仍完成回复，重开 App 后才看到结果。下文保留当时的观察。
+
+> 2026-12-30 补记：新版 OpenIP Partner 已在同一台电脑上完成[对话复验](acceptance-2026-12-29-partner-windows.md)、[托盘退出复验](acceptance-2026-12-29-partner-exit.md)和[内存与停帧对照](acceptance-2026-12-29-partner-rendering.md)。旧版失败和新版复验按各自构建分别记录。
 
 ## 构建与范围
 
