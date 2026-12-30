@@ -246,3 +246,11 @@ engines:
 - 控制台按“首份报告”发一条消息。小宏先调用 `mcp__macro__get_treasury_curve`，再调用 `write_file`。三次成功对话分别耗时 366.8、245.5 和 258.4 秒，均可点击打开报告。工具返回的观测日为 2026-12-30，2 年期和 10 年期分别为 4.83% 和 5.06%，与报告一致。默认 `data pull` 返回“没有写了 fetch 的序列”。
 - 并发基准记录的是 500 个员工的额外延迟 p95 中位数。不同机器的结果不足以判定超时原因，保留超标记录和原门槛。
 - FRED 缺凭证，工具返回 `requires_configuration`。第 5 节的独立演示副本按预期先有两个失败用例。未验收实际 Slack 协作、Codex 修复、CPI、员工 Shell 内外联网对照及整套 Docker 部署。完整 M2 待补。
+
+#### 109 ms 的复查（2026-12-30 UTC）
+
+[原记录](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52846241934)的三次并发开销为 109、101、144 ms。按开销排序取中位数，对应单人基线 155 ms、处理耗时 p95 264 ms，相减得到 109 ms。这个数不含收件箱排队。基准使用固定速度的模拟模型。原日志没有分段时间，无法还原那一次具体的磁盘等待。
+
+- [分段复跑](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52853114764/job/163615509705)在同一台 Ubuntu 22.04 主机上测得 PostgreSQL 112、40、107 ms，SQLite 对照 6 ms。写库前已有超标。112 ms 这组三次里对应中位数的测量中，模型输出阶段 p95 约 151 ms，写回复阶段约 85 ms，写轮次记录阶段约 26 ms。各阶段的分位数不能直接相加。
+- PostgreSQL 单写任务在事务提交后才返回结果。[等待采样](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52855142970/job/163622368186)捕捉到 `COMMIT` 等待新 WAL 文件和普通 WAL 同步落盘。提交变慢时后续写入积压。仅改变日志文件预填零方式仍有超标。
+- [新旧版本同机对照](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52856105965)把事件、消息和对话摘要从三次 SQL 往返合成一次，缩短积压时处理每条消息的时间。保留事务、保存点、同步提交、500 名员工各 3 轮、三次取中位数及 80 ms 门槛。此改动不能消除宿主机的磁盘抖动。
