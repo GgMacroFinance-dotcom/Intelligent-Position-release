@@ -13,6 +13,7 @@ import 'ipctx.dart';
 import 'l10n/l10n.dart';
 import 'local_task_progress.dart';
 import 'local_tools.dart';
+import 'notification_session.dart';
 import 'notifications.dart';
 import 'pack_client.dart';
 import 'pack_import.dart';
@@ -1689,7 +1690,7 @@ class AppState extends ChangeNotifier {
   bool? notificationsAllowed;
 
   /// App 在不在前台（窗口有焦点、手机上没切走）。在前台时不弹通知，界面自己会更新。
-  bool foreground = true;
+  bool get foreground => _notifications.foreground;
 
   /// 点了通知、还没被主界面处理的去向：`(threadId,)`，threadId 为空是去“待办”。
   (String?,)? pendingOpen;
@@ -1697,7 +1698,8 @@ class AppState extends ChangeNotifier {
   /// 点过几次通知；桌面上每点一次把窗口叫出来一次（F-17）。
   int alertTaps = 0;
 
-  Timer? _presenceTimer;
+  bool _disposed = false;
+  late final _notifications = NotificationSession(notifier, presenceEvery);
 
   /// 新对话发给谁；null 是“自动分派”。
   String? agentForNew;
@@ -1822,18 +1824,10 @@ class AppState extends ChangeNotifier {
   // ---------- 主机 ----------
 
   Future<void> init() async {
-    await notifier.init(_alertTapped);
-    final push = lockPush;
-    if (push != null) {
-      // 点锁屏推送的通知打开 App，和点本地通知一样去那个对话或“待办”。
-      push.channel.taps.listen((t) => _alertTapped(t.isEmpty ? null : t));
-      push.channel.tokenChanges.listen((_) => unawaited(_syncLockPush()));
-      try {
-        final t = await push.channel.takeTapped();
-        if (t != null) _alertTapped(t.isEmpty ? null : t);
-      } catch (_) {}
-    }
+    await _notifications.init(lockPush?.channel, _alertTapped, _syncLockPush);
+    if (_disposed) return;
     await _openSaved();
+    if (_disposed) return;
     ready = true;
     notifyListeners();
   }
@@ -1903,6 +1897,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _connect(HostEntry entry, String token) {
+    if (_disposed) return;
     host = entry;
     rejected = null;
     final client = _clientFactory(entry.address, token);
@@ -1940,8 +1935,7 @@ class AppState extends ChangeNotifier {
     final c = _client;
     _client = null;
     _token = null;
-    _presenceTimer?.cancel();
-    _presenceTimer = null;
+    _notifications.disconnect();
     _progressTimer?.cancel();
     _progressTicker?.cancel();
     _progressTicker = null;
@@ -2002,13 +1996,15 @@ class AppState extends ChangeNotifier {
     // 补发了事件也要重拉进度：断开期间时间在走，主机的估算变了。
     if (s == ConnStatus.open && c.resumed) _refreshProgressSoon();
     if (s == ConnStatus.open) {
-      _reportPresence();
+      _notifications.connect(c.presence);
       // 第一次连上时向系统要通知权限：配对以前问，人还不知道要通知什么。
       if (notificationsAllowed == null) {
         unawaited(askNotificationPermission());
       } else {
         unawaited(_syncLockPush());
       }
+    } else {
+      _notifications.disconnect();
     }
     notifyListeners();
   }
@@ -2017,7 +2013,9 @@ class AppState extends ChangeNotifier {
 
   /// 向系统要通知权限。“我”页上被拒绝后可以再点一次。
   Future<void> askNotificationPermission() async {
-    notificationsAllowed = await notifier.requestPermission();
+    final allowed = await notifier.requestPermission();
+    if (_disposed) return;
+    notificationsAllowed = allowed;
     notifyListeners();
     await _syncLockPush();
   }
@@ -2038,7 +2036,7 @@ class AppState extends ChangeNotifier {
     if (push == null || h == null) return;
     final c = _client;
     await push.setEnabled(on, c != null && c.status == ConnStatus.open ? c : null, h.address.text);
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   /// 服务端已按这台设备的设置筛过；这里只管弹不弹：App 在前台时不弹。
@@ -2105,21 +2103,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// App 切到前台或后台（窗口得到、失去焦点）。
-  void setForeground(bool value) {
-    if (foreground == value) return;
-    foreground = value;
-    _reportPresence();
-  }
-
-  /// 告诉主机在不在前台；在前台时每 [presenceEvery] 报一次。报不上就算了，主机 30 秒后当作不在前台。
-  void _reportPresence() {
-    _presenceTimer?.cancel();
-    _presenceTimer = null;
-    final c = _client;
-    if (c == null || c.status != ConnStatus.open) return;
-    c.presence(foreground).catchError((Object _) {});
-    if (foreground) _presenceTimer = Timer(presenceEvery, _reportPresence);
-  }
+  void setForeground(bool value) => _notifications.setForeground(value);
 
   /// 改这台设备的通知设置。
   Future<void> saveNotify(NotifySettings s) async {
@@ -2855,13 +2839,14 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _threadsTimer?.cancel();
     _reportsTimer?.cancel();
     _spendTimer?.cancel();
     _schedulesTimer?.cancel();
     _progressTimer?.cancel();
     _progressTicker?.cancel();
-    _presenceTimer?.cancel();
+    _notifications.dispose();
     kernel?.removeListener(_onKernel);
     packImport.dispose();
     localTools?.dispose();

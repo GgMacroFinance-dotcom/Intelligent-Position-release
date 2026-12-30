@@ -78,6 +78,17 @@ List<Map<String, Object?>> pushRequests(Harness h) => [
 ];
 
 void main() {
+  testWidgets('释放 AppState 时取消锁屏点击和令牌更新订阅', (tester) async {
+    final (h: h, channel: channel, relay: _, push: _) = setup();
+    await h.start(tester);
+    expect(channel.tapsCtl.hasListener, isTrue);
+    expect(channel.tokensCtl.hasListener, isTrue);
+    await h.stop(tester);
+    expect(channel.tapsCtl.hasListener, isFalse);
+    expect(channel.tokensCtl.hasListener, isFalse);
+    await channel.tapsCtl.close();
+    await channel.tokensCtl.close();
+  });
   test('订阅地址要在同一个中转上', () {
     final relay = Uri.parse('https://push.example.com');
     expect(sameRelay(relay, 'https://push.example.com/w/abc'), isTrue);
