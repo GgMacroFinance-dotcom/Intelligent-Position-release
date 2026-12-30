@@ -100,6 +100,7 @@ cd ../apps/flutter && dart run tool/gen_protocol.dart
 | `lib/src/storage.dart` | 主机列表和令牌放安全存储 |
 | `lib/src/qr/` | 扫二维码（F-19）：`decode.dart` 把相机画面转成灰度图再用 zxing2 解，`scanner.dart` 是各平台的相机 |
 | `lib/src/notifications.dart` | 系统通知：弹、按标签撤、点开回调（F-16） |
+| `lib/src/notification_session.dart` | 前台心跳跟随主机连接，锁屏通知订阅跟随 App 生命周期（F-16、F-21） |
 | `lib/src/push/lock_push.dart` | 锁屏推送（F-21）：向推送中转登记、`subscribe_push`、令牌变了换地址、开关；原生那一半：Android 在 `android/app/src/main/kotlin/dev/intelligent_position/ip_app/`（`IpPush.kt` 收 FCM、存密钥、弹通知，`WebPushCrypto.kt` 解密）；iPhone 在 `ios/`（`Runner/IpPush.swift` 要 APNs 令牌、方法通道、点通知，`Shared/` 是 App 和通知扩展共用的解密、钥匙串、通知改写，`NotificationService/` 是通知扩展） |
 | `lib/src/desktop/` | 桌面的托盘和窗口（`shell.dart`）、开机启动（`autostart.dart`）（F-17）；只开一个、`--hidden` 在 `linux/runner/`、`windows/runner/` 里，macOS 的开机启动在 `macos/Runner/MainFlutterWindow.swift` |
 | `lib/src/desktop/kernel.dart` | “本机”模式的内核子进程（G-4）：找程序和数据目录、握手、看护、退出；界面在 `lib/src/ui/local_page.dart` |
