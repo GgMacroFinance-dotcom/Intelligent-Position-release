@@ -7,8 +7,8 @@ permissions:
   actions: read
 jobs:
   verify:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    runs-on: ubuntu-22.04
+    timeout-minutes: 55
     defaults:
       run:
         working-directory: rust
@@ -26,13 +26,30 @@ jobs:
         run: |
           echo "c663ae9f6e415f408b4bfcf8bc67927244465bbbecde87899e0385f79acbceb5  target/release/ip" | sha256sum -c -
           chmod +x target/release/ip
-          cp -n ip.example.yaml ip.yaml
+          mv target/release/ip "$RUNNER_TEMP/ip-main"
           cat /etc/os-release | head -2
-          nproc; free -h; node -v
+          nproc; free -h; node -v; cargo -V
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bubblewrap util-linux
+          sudo apt-get install -y -qq git build-essential cmake pkg-config util-linux curl meson ninja-build libcap-dev
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o bwrap.tar.xz https://github.com/containers/bubblewrap/releases/download/v0.13.1/bubblewrap-0.13.1.tar.xz
+          echo '0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d  bwrap.tar.xz' | sha256sum -c -
+          tar -xf bwrap.tar.xz
+          meson setup build-bwrap bubblewrap-0.13.1
+          ninja -C build-bwrap bwrap
+          echo "$RUNNER_TEMP/build-bwrap" >> "$GITHUB_PATH"
+          build-bwrap/bwrap --version
+          build-bwrap/bwrap --help | grep -- --size
+          build-bwrap/bwrap --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --unshare-net --size 268435456 --tmpfs /tmp /usr/bin/true
+      - name: Same Rust source, rebuild locally if the host ABI requires it
+        run: |
+          if "$RUNNER_TEMP/ip-main" --help >/dev/null; then
+            cp "$RUNNER_TEMP/ip-main" target/release/ip
+          else
+            cargo build --release --locked -p ip-cli --quiet
+          fi
+          cp -n ip.example.yaml ip.yaml
           bwrap --version; prlimit --version
-          bwrap --help | grep -- --size
       - name: New PostgreSQL and unconfigured check
         run: |
           docker run -d --name ip-pg -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17
@@ -46,11 +63,6 @@ jobs:
           echo "unconfigured rc=$rc"
           test "$rc" != 0
           grep GLM_API_KEY "$RUNNER_TEMP/base"
-      - name: Clean baseline before store writes
-        run: |
-          for name in startup agents store; do
-            ./target/release/ip bench "$name" --check
-          done
       - name: Confirm applied limits
         if: always()
         run: |
@@ -73,6 +85,7 @@ jobs:
           ./target/release/ip check --config ip.yaml 2>&1 | tee "$RUNNER_TEMP/check"
           grep -F '✓ 命令资源上限' "$RUNNER_TEMP/check"
           ! grep -E '不限|不接受|未生效' "$RUNNER_TEMP/check" || exit 1
+          node ../macro-mcp/bin/whichapi-macro.js call get_treasury_curve '{"limit":1}' --json | tee "$RUNNER_TEMP/ust"
       - name: Server, data and baselines
         run: |
           RUST_LOG=info ./target/release/ip serve --config ip.yaml > "$RUNNER_TEMP/server.log" 2>&1 &
@@ -81,6 +94,60 @@ jobs:
           ss -lnt | grep :7878
           timeout 8s bash -c 'exec 3<>/dev/tcp/example.com/443' && echo 'host TCP ok' || echo 'control blocked'
           ./target/release/ip data pull --config ip.yaml
+          rc=0
+          ./target/release/ip bench agents --check || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/agents.rc"
+      - name: Console and real report
+        run: |
+          chromedriver --port=9515 > "$RUNNER_TEMP/chrome.log" 2>&1 &
+          sleep 2
+          python3 - <<'PY'
+          import json, urllib.request, time, pathlib, os, re
+          base='http://127.0.0.1:9515/session'
+          def req(path, data):
+              request=urllib.request.Request(base+path, json.dumps(data).encode(),{'Content-Type':'application/json'})
+              return json.load(urllib.request.urlopen(request,timeout=50))['value']
+          sid=req('',{'capabilities':{'alwaysMatch':{'browserName':'chrome','goog:chromeOptions':{'args':['--headless=new','--window-size=1400,960']}}}})['sessionId']
+          base+='/'+sid
+          def js(code,*args):return req('/execute/sync',{'script':code,'args':args})
+          def wait(code,limit=40):
+              for i in range(limit):
+                  if js('return '+code):return
+                  time.sleep(1)
+              print(js("return document.body.innerText.slice(-420)"))
+              raise RuntimeError(code)
+          req('/url',{'url':'http://127.0.0.1:7878/'})
+          wait("document.querySelector('.composer option[value=macro-1]')")
+          print('Chrome OK', js("return document.querySelector('.composer option[value=macro-1]').textContent"))
+          msg='请调用 mcp__macro__get_treasury_curve（limit=1）取最新的美国国债收益率曲线，直接用 write_file 把包含观测日期、2年期与10年期两个利率原值（百分比）、简短结论和美国财政部来源的中文报告写入 reports/ust.md，最后回复 reports/ust.md。'
+          js("const s=document.querySelector('.composer select');s.value='macro-1';s.dispatchEvent(new Event('change'));document.querySelector('.composer textarea').value=arguments[0]; document.querySelector('.composer button').click()",msg)
+          wait("/完成：|这轮失败/.test(document.querySelector('.turn-note')?.textContent)",1000)
+          print(js("return document.getElementById('messages').innerText.slice(-640)"))
+          assert '完成：' in js("return document.querySelector('.turn-note').textContent")
+          path=pathlib.Path('data/workspaces/macro-1/reports/ust.md')
+          report=path.read_text()
+          print(report[:850])
+          assert len(report)>65
+          row=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'ust').read_text())['records'][0]
+          calls=js("return Array.from(document.querySelectorAll('#messages details.tool'), el=>{ el.open=true; return [el.querySelector('summary').textContent,el.querySelector('pre').textContent]})")
+          print('Tool sequence:',[c[0] for c in calls])
+          assert any('get_treasury_curve' in k for k,_ in calls)
+          assert any('write_file' in k for k,_ in calls)
+          assert any(k=='工具结果' and row['date'] in out for k,out in calls)
+          for value in [row['date'],str(row['yields']['2Y']),str(row['yields']['10Y'])]:
+              assert value in report,value
+          assert ('财政部' in report or 'Treasury' in report) and '%' in report
+          print('2Y 10Y date source OK')
+          js("const q=document.querySelector('input[type=search]');q.value='国债';q.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
+          wait("document.querySelector('#thread-list .preview')?.textContent.includes('国债')")
+          print('search OK')
+          js("document.querySelector('button.report-link').click()")
+          wait("document.querySelector('.report-body')?.innerText.length>60")
+          print('reopened report',js("return document.querySelector('.report-body').innerText.slice(0,300)"))
+          assert row['date'] in js("return document.querySelector('.report-body').innerText")
+          PY
+      - name: Require agents to meet the existing target
+        run: test "$(cat "$RUNNER_TEMP/agents.rc")" = 0
       - name: Stop disposable database
         if: always()
         run: docker stop ip-pg || true

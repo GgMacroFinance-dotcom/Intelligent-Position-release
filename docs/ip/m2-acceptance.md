@@ -34,7 +34,7 @@ cp -n ip.example.yaml ip.yaml
 
 记下提交号、系统版本、CPU/内存、部署方式和 PostgreSQL 版本。仅在验收 Slack 时编辑 `ip.yaml`，开启 `channels.slack`，`allow.channels` 只加一个测试频道 ID，示例里的 `allow.users` 换成你和同事的 ID，保留 `approvers: requester`，保持按路由分派。核对示例的模型端点、价格和每日预算。定时任务保持关闭。第 5 节开始前再加 `engines`。
 
-- **原生：** 在 Ubuntu/Debian 上可用 `sudo apt-get install -y git build-essential cmake pkg-config bubblewrap util-linux curl` 准备系统工具。Rust 和 Node.js 装好后，只需按[根 README](../../README.zh-CN.md#快速开始)的数据库步骤启动专用 PostgreSQL，等 `pg_isready` 返回 `accepting connections`。已有 PostgreSQL 时直接指定独立验收库。不要重新复制或覆盖已编辑的 `ip.yaml`。仅当 `IP_DATABASE_URL` 指向本轮专用测试库时，才可用 `export IP_TEST_DATABASE_URL="$IP_DATABASE_URL"` 跑基准。确认 `bwrap --version`、`prlimit --version`、`node --version` 能运行，然后执行 `cargo build --release --locked -p ip-cli`。后续命令均在 `rust/` 下运行。
+- **原生：** 在 Ubuntu/Debian 上可用 `sudo apt-get install -y git build-essential cmake pkg-config bubblewrap util-linux curl` 准备系统工具。Rust 和 Node.js 装好后，只需按[根 README](../../README.zh-CN.md#快速开始)的数据库步骤启动专用 PostgreSQL，等 `pg_isready` 返回 `accepting connections`。已有 PostgreSQL 时直接指定独立验收库。不要重新复制或覆盖已编辑的 `ip.yaml`。仅当 `IP_DATABASE_URL` 指向本轮专用测试库时，才可用 `export IP_TEST_DATABASE_URL="$IP_DATABASE_URL"` 跑基准。确认 `prlimit --version`、`node --version` 能运行。用 `bwrap --help | grep -- --size` 检查是否支持临时目录限额。Ubuntu 22.04 自带的 0.6.1 缺少此选项，应改用提供该能力的发行版软件包。第 1 节要核实进程数、内存、单文件及 `/tmp` 四项[资源上限](deploy-docker.md#资源上限)，仅凭退出码 0 不能判定通过。执行 `cargo build --release --locked -p ip-cli`。后续命令均在 `rust/` 下运行。
 - **Docker：** 在 `rust/` 执行 `cp deploy/env.example .env`，填变量并设置 `INSTALL_CODEX=true` 和 `RUST_LOG=info`，再运行 `docker compose build ip`。建议为这轮设置独立的 `COMPOSE_PROJECT_NAME`，用新数据卷。控制台映射到本机 7878；先确认没有其他实例占用。
 
 ## 1. 自检
@@ -79,21 +79,35 @@ docker compose logs --tail=100 --timestamps ip
 - [ ] **Shell 与断网：** 请小宏运行 `uname -a` 和 `ls /`，在控制台展开工具事件，确认命令真正执行成功。然后请它运行 `timeout 8s bash -c 'exec 3<>/dev/tcp/example.com/443'`。先在沙箱外同一运行环境执行这条命令作为正对照；Docker 路线在这条命令前加 `docker compose exec -T ip`。沙箱外成功、员工的 shell 工具内连接失败才算通过。镜像没有 `curl`，用这个 TCP 探测；正对照失败、命令没执行或工具缺失均记受阻。
 - [ ] **真实取数：** 问 `美国 10 年期国债收益率最近一周怎么走？请用 FRED DGS10，不要用示例数据。` 展开真实取数工具 `mcp__macro__get_fred_series` 的结果，抽查回答中的数值、单位和观测日期与工具一致，并记录来源。工具拿不到数时确实应回复“未取得”，但这一项仍记受阻。
 - [ ] **中文搜索：** 用“搜索全部消息”找一个刚才用过的中文词，要能找到对应的历史消息。
-- [ ] **性能：** 跑 `startup`、`store`、`agents`，分别记下 JSON 和退出码，每项需有 `"pass":true` 且退出码为 0。基准会创建临时 schema，用测试库。Docker 默认应用账号没有建 schema 的数据库权限，先在这轮独立 Compose 的 PostgreSQL 中建一个验收库（只需执行一次）。
+- [ ] **性能：** 只运行下方对应部署方式的一段。在空闲测试机上先跑 `startup`、`agents`，把会大量写库的 `store` 放在最后。保留每项的 JSON 和退出码，包括失败的轮次。所有 JSON 都要有 `"pass":true`，每项退出码均须为 0。基准会创建临时 schema，用测试库。Docker 默认应用账号没有建 schema 的数据库权限，先在这轮独立 Compose 的 PostgreSQL 中建一个验收库（只需执行一次）。
 
 ```bash
 # 原生：在同一终端事先设置 IP_TEST_DATABASE_URL
-for name in startup store agents; do
-  ./target/release/ip bench "$name" --check
-  printf '%s 退出码：%s\n' "$name" "$?"
-done
+(
+  failed=0
+  for name in startup agents store; do
+    rc=0
+    ./target/release/ip bench "$name" --check || rc=$?
+    printf '%s 退出码：%s\n' "$name" "$rc"
+    if [ "$rc" -ne 0 ]; then failed=1; fi
+  done
+  exit "$failed"
+)
+```
 
+```bash
 # Docker：在本轮独立 Compose 环境中建基准库
-docker compose exec -T postgres createdb -U postgres -O ip_app ip_bench
-for name in startup store agents; do
-  docker compose exec -T ip sh -c 'IP_TEST_DATABASE_URL="${IP_DATABASE_URL%/*}/ip_bench" exec ip bench "$1" --check' sh "$name"
-  printf '%s 退出码：%s\n' "$name" "$?"
-done
+docker compose exec -T postgres createdb -U postgres -O ip_app ip_bench &&
+(
+  failed=0
+  for name in startup agents store; do
+    rc=0
+    docker compose exec -T ip sh -c 'IP_TEST_DATABASE_URL="${IP_DATABASE_URL%/*}/ip_bench" exec ip bench "$1" --check' sh "$name" || rc=$?
+    printf '%s 退出码：%s\n' "$name" "$rc"
+    if [ "$rc" -ne 0 ]; then failed=1; fi
+  done
+  exit "$failed"
+)
 ```
 
 ## 3. 数据
