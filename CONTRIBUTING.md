@@ -39,7 +39,7 @@ Thank you for taking the time to contribute. **OpenIP (`intelligent-position`)**
      npm test
      ```
 4. Fill out all four sections of the PR template: what changed, whether security-sensitive paths were touched, how it was verified, and what remains unverified.
-5. Maintainers merge PRs once CI passes. PRs touching security-sensitive paths (tools & sandbox, tokens & auth, `/mcp`, external channels, external coding engines—full list in [`rust/CONTRIBUTING.md`](rust/CONTRIBUTING.md)) require an engineer's code review before merging.
+5. Maintainers merge PRs once CI passes. Check the [sensitive path list](rust/CONTRIBUTING.md#流程) for every PR, including changes to Flutter, packaging and deployment. Identify the affected categories, files and boundaries in the PR. Sensitive changes require independent code review by an engineer before merging.
 
 ## Non-Negotiable Rules
 
@@ -102,7 +102,7 @@ All participation in this project is governed by our [Code of Conduct](CODE_OF_C
      ```
    - 改 `macro-mcp/` 的，在该目录跑 `npm test`。
 4. PR 描述按模板写四段：做了什么、有没有动到敏感路径、怎么验证的、哪些还没验。
-5. CI 通过后由维护者合并。动到敏感路径（工具和沙箱、令牌与鉴权、MCP、外部渠道、外部引擎，清单在 [`rust/CONTRIBUTING.md`](rust/CONTRIBUTING.md)）的 PR，要有一位维护者读过代码才合并，会慢一些。
+5. CI 通过后由维护者合并。每个 PR 都对照[敏感路径清单](rust/CONTRIBUTING.md#流程)，包括 Flutter、打包和部署改动。涉及敏感路径时写明类别、文件和需要复核的边界，合并前要有工程师独立读过代码。
 
 #### 几条硬规矩
 
