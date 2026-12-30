@@ -146,13 +146,43 @@ rm -rf "$IP_HOME/app.old"
 mv "$IP_HOME/app.new" "$IP_HOME/app"
 rm -rf "$IP_HOME/app.old"
 ip="$IP_HOME/app/bin/ip"
-say "✓ $("$ip" --version)"
+ip_version="$("$ip" --version)"
+say "✓ ${ip_version}"
+
+install_service() {
+  # 已发布的 0.8.0 包生成的 LaunchAgent 没有 locale。先校正它打印的
+  # 文件再加载，避免先启动一份已知会让 PostgreSQL 反复退出的服务。
+  if [ "$os" = Darwin ] && [ "$ip_version" = "ip 0.8.0" ]; then
+    agent="$tmp/runtime.plist"
+    "$ip" local service install --home "$IP_HOME" --print > "$agent"
+    plutil -lint "$agent" >/dev/null
+    if ! plutil -extract EnvironmentVariables.LC_ALL raw "$agent" >/dev/null 2>&1; then
+      label=tech.openip.runtime
+      [ "$(plutil -extract Label raw "$agent")" = "$label" ] || die "用户代理名称不匹配"
+      plutil -insert EnvironmentVariables.LC_ALL -string en_US.UTF-8 "$agent"
+      domain="gui/$(id -u)"
+      dir="$HOME/Library/LaunchAgents"
+      mkdir -p "$dir"
+      if launchctl print "$domain/$label" >/dev/null 2>&1; then
+        launchctl bootout "$domain/$label"
+      fi
+      install -m 644 "$agent" "$dir/$label.plist"
+      launchctl bootstrap "$domain" "$dir/$label.plist"
+      say "已为本机运行环境补上 launchd 区域设置并加载用户代理。"
+      return
+    fi
+  fi
+  "$ip" local service install --home "$IP_HOME"
+}
 
 # 已经初始化过：这是升级，重启后台服务就好。
 if [ -f "$IP_HOME/local.json" ]; then
   if [ "${IP_NO_SERVICE:-}" != "1" ]; then
-    "$ip" local service install --home "$IP_HOME"
-    "$ip" local service restart --home "$IP_HOME"
+    install_service
+    # launchd 的安装已经卸下旧服务、重新加载了新服务。systemd 仍需显式重启。
+    if [ "$os" != Darwin ]; then
+      "$ip" local service restart --home "$IP_HOME"
+    fi
   fi
   say "✓ 升级完成。数据和配置没动。"
   exit 0
@@ -186,7 +216,7 @@ say "✓ PostgreSQL：$pg_bin"
 # 3. 初始化、装成后台服务。
 "$ip" local init --home "$IP_HOME" --pg-bin "$pg_bin"
 if [ "${IP_NO_SERVICE:-}" != "1" ]; then
-  "$ip" local service install --home "$IP_HOME"
+  install_service
 fi
 
 say ""

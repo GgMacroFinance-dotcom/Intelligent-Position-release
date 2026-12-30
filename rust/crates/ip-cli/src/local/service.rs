@@ -169,6 +169,8 @@ pub fn systemd_unit(exe: &Path, home: &Path, path_env: &str) -> String {
 
 /// launchd 用户代理：登录时起，非正常退出时重启（`SuccessfulExit = false`），日志写进 `<home>/logs`。
 pub fn launchd_plist(exe: &Path, home: &Path, path_env: &str, logs: &Path) -> String {
+    // macOS 的用户代理不继承终端的 locale。缺少有效的 LC_ALL 时，
+    // PostgreSQL 可能在启动阶段报 postmaster became multithreaded 并反复重启。
     let log = logs.join("runtime.log").display().to_string();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -190,6 +192,8 @@ pub fn launchd_plist(exe: &Path, home: &Path, path_env: &str, logs: &Path) -> St
   <dict>
     <key>PATH</key>
     <string>{path}</string>
+    <key>LC_ALL</key>
+    <string>en_US.UTF-8</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -335,6 +339,8 @@ mod tests {
         assert!(plist.contains("<string>/Users/a&amp;b/.ip/app/bin/ip</string>"));
         assert!(plist.contains("<string>/Users/a&amp;b/.ip/logs/runtime.log</string>"));
         assert!(plist.contains("<string>tech.openip.runtime</string>"));
+        assert!(plist.contains("<key>LC_ALL</key>\n    <string>en_US.UTF-8</string>"));
+        assert!(plist.contains("<key>RunAtLoad</key>\n  <true/>"));
         assert!(!plist.contains("a&b"));
     }
 }

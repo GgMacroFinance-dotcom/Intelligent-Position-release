@@ -60,7 +60,13 @@ jobs:
           else
             [[ "$IP_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           fi
-          brew list postgresql@17 >/dev/null 2>&1 || brew install postgresql@17
-          export IP_PG_BIN="$(brew --prefix postgresql@17)/bin"
+          # Apple 芯片保留 Homebrew 17 的复现场景。Intel 复用可用的本机安装，
+          # 没有时让 install.sh 下载校验过的预编译包，不在 Intel 运行器上从源码编译。
+          if [[ "$EXPECTED_ARCH" == arm64 ]]; then
+            brew list postgresql@17 >/dev/null 2>&1 || brew install postgresql@17
+            export IP_PG_BIN="$(brew --prefix postgresql@17)/bin"
+          else
+            export IP_PG_VERSION=17.12.0
+          fi
           export IP_HOME="$RUNNER_TEMP/ip-home"
           python3 -I -u rust/deploy/local/test_launchd.py
