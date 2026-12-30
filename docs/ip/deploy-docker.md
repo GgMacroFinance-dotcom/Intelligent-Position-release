@@ -75,6 +75,12 @@
    ssh -L 7878:127.0.0.1:7878 <主机>
    ```
 
+### 控制台和内核的 MCP 入口
+
+[默认端口映射](../../rust/docker-compose.yml)把 7878 绑定在宿主机回环地址。内核的 `/mcp` 与控制台共用监听端口，但每个 MCP 请求都需要本轮令牌。本机 `Host` 白名单只检查请求中的主机名，不能证明客户端就在本机。能连到哪里还取决于容器网络、端口映射和代理，见 [M2 规格第 5 节 D-17](m2-spec.md)。
+
+只公开实际需要的控制台和节点路由。若已有代理将整个站点转给 7878，请在公开站点排除内核的 `/mcp` 和其子路径。保留 `Host` 或设置 `allowed_origins` 不能替代这一步。浏览器工具和 TCMS 的同名接口属于各自的内部服务，不要经控制台代理发布。
+
 ## 浏览器（可选）
 
 默认部署只加载 `docker-compose.yml`。需要浏览器时才叠加 [docker-compose.browser.yml](../../rust/docker-compose.browser.yml)。原有 PostgreSQL、TCMS 和 `ip` 镜像都沿用原配置。桌面版不加载这份文件。
@@ -244,6 +250,10 @@ TCMS 的镜像默认从 `main` 构建。`.env` 里的 `TCMS_REF` 可以换成分
 3. 反向代理除了 `/ws`，还要把 `/node`（WebSocket）、`/node/join`、`/node/check` 转给 `127.0.0.1:7878`。nginx 的写法：
 
    ```nginx
+   # 放在同一个公开的 server 块内，避免通用代理把内核的 MCP 入口带出去。
+   location = /mcp { return 404; }
+   location ^~ /mcp/ { return 404; }
+
    location /node {
        proxy_pass http://127.0.0.1:7878;
        proxy_http_version 1.1;
@@ -368,6 +378,7 @@ Codex 自带一份 bubblewrap，也靠这三项才能在容器里跑；不用 Co
 
 **其他**：
 - 端口只绑定到 `127.0.0.1`。要对外提供，放在带 HTTPS 的反向代理后面。代理改写了 `Host`（nginx 默认会改成 `proxy_pass` 的地址）时，在 `ip.yaml` 里写 `allowed_origins: [https://<对外域名>]`，否则浏览器连 `/ws` 会得到 403；也可以让代理保留原来的 `Host`（nginx：`proxy_set_header Host $host;`）。
+- 公开代理只转发所需路径，核对[内核 MCP 入口的边界](#控制台和内核的-mcp-入口)。
 - 密钥只放在 `.env`，不进镜像，也不写进 `ip.yaml`。
 - Slack 用 Socket Mode，只需要容器能连出去，不需要开放任何入站端口。
 
