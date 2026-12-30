@@ -1,5 +1,6 @@
 // 在原生字体下检查英文天穹。假主机、内存存储，不连接真实主机或读取用户设置。
 // flutter test integration_test/english_layout_test.dart -d macos
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -103,6 +104,17 @@ Future<void> tap(WidgetTester tester, Finder target) async {
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   final widths = Platform.isIOS || Platform.isAndroid ? [375, 390] : [1280, 900, 600, 375, 390];
+  // CI 用 simctl 直接启动测试包。只有两个宽度都实际跑完才报告成功，不依赖调试服务发现。
+  if (Platform.isIOS && const bool.fromEnvironment('LAYOUT_SIMULATOR')) {
+    unawaited(
+      binding.allTestsPassed.future.then((passed) {
+        final results = binding.results;
+        final complete = widths.every((w) => results['English shell at $w'] == 'success');
+        final report = File('${Directory.systemTemp.path}/english-layout.txt');
+        report.writeAsStringSync(passed && complete ? 'passed 375 390' : 'failed: $results');
+      }),
+    );
+  }
   for (final width in widths) {
     testWidgets('English shell at $width', (tester) async {
       final h = demo();
@@ -136,6 +148,9 @@ void main() {
       await tap(tester, key('inbox-light-tab-red'));
       expect(key('action-approval-badge'), findsOneWidget);
       singleLine(tester, find.text('codex.shell'));
+      for (final tab in ['Urgent 1', 'Pending 3', 'Updates 0']) {
+        singleLine(tester, find.text(tab));
+      }
       await tap(tester, key('inbox-light-tab-yellow'));
       expect(key('inbox-completion-approve-taylor'), findsOneWidget);
       expect(key('inbox-completion-reject-taylor'), findsOneWidget);
@@ -168,6 +183,12 @@ void main() {
         expect(button.overlaps(tester.getRect(find.text('Quarterly report ready').first)), isFalse);
       }
       expect(key('agent-pause-taylor'), findsOneWidget);
+      h.host.event({'type': 'turn_started', 'agent_id': 'taylor', 'thread_id': 't1'});
+      await tester.pumpAndSettle();
+      await tester.tap(key('composer-stop'));
+      await tester.pump();
+      singleLine(tester, find.text('Confirm stop'));
+      expect(h.host.requests.where((r) => r['type'] == 'stop_agent'), isEmpty);
       await tap(tester, find.byTooltip(tr('展开员工详情')).first);
       for (final tab in ['Overview', 'Activity', 'Advanced']) {
         singleLine(tester, find.text(tab).first);

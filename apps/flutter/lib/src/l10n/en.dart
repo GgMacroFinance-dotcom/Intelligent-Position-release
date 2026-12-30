@@ -1073,9 +1073,9 @@ const Map<String, String> en = {
   '任务受阻：{title}': 'Task blocked: {title}',
   '24 小时内到期：{title}': 'Due within 24 hours: {title}',
   '有 {ongoingCount} 件任务在做': '{ongoingCount} tasks in progress',
-  '手上的事：{tasks} 件任务（人派的任务权重更高）': 'Workload: {tasks} tasks (tasks from people weigh more)',
+  '手上的事：{tasks} 件任务（人派的任务权重更高）': 'Tasks ({tasks}). User requests carry more weight.',
   '手上的事：{tasks} 件任务、{questions} 个提问（人派的任务权重更高）':
-      'Workload: {tasks} tasks, {questions} questions (tasks from people weigh more)',
+      'Tasks ({tasks}), questions ({questions}). User requests carry more weight.',
   '手上没有任务': 'No tasks on hand',
   '岗位没设每日预算，按中等算': 'The role has no daily budget, so it counts as medium',
   '岗位每日预算 \${budget}（最高的是 \${max}）': 'Role daily budget \${budget} (highest is \${max})',

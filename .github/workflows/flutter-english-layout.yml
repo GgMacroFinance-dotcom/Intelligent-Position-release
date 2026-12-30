@@ -41,5 +41,23 @@ jobs:
           ios = sorted((k for k in devices if ".iOS-" in k), key=lambda k: [int(i) for i in k.rsplit(".iOS-", 1)[1].split("-")], reverse=True)
           print(next(d["udid"] for k in ios for d in devices[k] if d["name"].startswith("iPhone")))
           ')"
+          flutter build ios --debug --simulator --no-pub -t integration_test/english_layout_test.dart \
+            --dart-define=LAYOUT_SIMULATOR=true --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false
+          app="build/ios/iphonesimulator/Runner.app"
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
           xcrun simctl bootstatus "$udid" -b
-          flutter test --no-pub integration_test/english_layout_test.dart -d "$udid"
+          xcrun simctl install "$udid" "$app"
+          data="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
+          report="$data/tmp/english-layout.txt"
+          test ! -e "$report"
+          xcrun simctl launch "$udid" "$bundle"
+          for _ in {1..120}; do
+            if [[ -s "$report" ]]; then
+              cat "$report"
+              grep -qx 'passed 375 390' "$report"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "No iPhone layout results after 240 seconds" >&2
+          exit 1
