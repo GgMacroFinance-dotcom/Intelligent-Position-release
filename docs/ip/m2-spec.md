@@ -405,18 +405,28 @@ handle.attempts();                                                    // deliver
 - 实现在 `ip-connectors/src/slack.rs`。每个信封先回 `envelope_id` 确认，再交给后台任务按顺序处理，处理慢的消息不会耽误确认。断线后按 1、2、4…… 秒退避重连，最多等 30 秒；收到 `disconnect` 立即重连。
 - 主机只能经代理出网时，WebSocket 连接按环境变量走代理，见 D-37。
 
-### D-37 Socket Mode 经 HTTP 代理连接 · 提议（backlog E-12）
+### D-37 Socket Mode 经 HTTP 代理连接（backlog E-12）
 
 问题（2026-11-16 真实验收发现）：Web API 调用（`reqwest`）读 `HTTPS_PROXY`，Socket Mode 的 WebSocket（`tokio_tungstenite::connect_async`）不读。只能经代理出网的主机上 `ip check` 能过，`ip serve` 连不上 Slack。
 
 - **读哪些环境变量**：和 reqwest 用同一套规则，都由 hyper-util 的 `Matcher::from_env` 解析（reqwest 本来就依赖 hyper-util，没有新增 crate）。`wss://` 看 `HTTPS_PROXY`/`https_proxy`，`ws://` 看 `HTTP_PROXY`/`http_proxy`，都没设时用 `ALL_PROXY`/`all_proxy`；`NO_PROXY`/`no_proxy` 里的主机直连（规则同 curl：域名后缀、IP、CIDR、`*`）。进程启动、创建 Slack 渠道时读一次。`ip.yaml` 没有新配置项。
 - **怎么连**：要走代理时先连代理，发 `CONNECT <主机>:<端口> HTTP/1.1`，代理回 2xx 后在这条隧道上做 TLS 和 WebSocket 握手。TLS 是端到端的，代理只看到主机名和端口。连代理加等它回应最多 30 秒。
+- **建连超时**：每次从请求 `apps.connections.open` 到 WebSocket 握手完成合计最多 60 秒（直连和代理都适用）。即使 CONNECT 返回 200，上游 TLS 或升级握手仍可能挂起。超时后按已有退避重新取地址并建连。停止服务可以取消建连。已建立的长连接、信封落库与确认不使用此计时器。
 - **认证**：代理地址里带用户名密码（`http://用户:密码@主机:端口`，特殊字符用百分号编码）时，用 `Proxy-Authorization: Basic …` 发给代理。日志和报错里只写代理的主机和端口，不写凭据。连上时的日志写明是直连还是经哪个代理。
 - **TLS 信任**：tokio-tungstenite（`rustls-tls-native-roots`）和 reqwest（rustls-platform-verifier）在 Linux 上都用 rustls-native-certs 读根证书，`SSL_CERT_FILE`、`SSL_CERT_DIR` 两边都认。容器用自定义 CA 时，设好这两个变量，Web API 和 WebSocket 一起生效。
 - **报错**：代理回 407 时，分“没给用户名密码”和“用户名密码不对”两种提示；回 403 时提示检查代理的放行名单；其他状态码原样带上；连不上代理、超时、代理地址是 `https://` 或 `socks5://`（暂不支持，只支持 `http://` 代理）都单独说明。这些都是连接失败，照常退避重连。
 - **本机转发器**：2026-11-16 验收时用的本机转发器不再是必须的，只作为代理不允许 `CONNECT` 时的退路。
 - 实现在 `ip-connectors/src/ws_proxy.rs`。
-- 测试：`ws_proxy` 的单元测试用本地假代理（接受 `CONNECT`、转发到本地假 WebSocket 服务器）测经代理连通、Basic 认证、`NO_PROXY` 直连、按协议选代理、407 和 403 的报错（不含凭据）、不支持的代理协议、代理连不上；Slack 测试 `socket_mode_connects_through_http_proxy` 经假代理连假 Slack，事件照常收到和确认。都是假代理、假 Slack；真实 Slack 经真实代理还没验。
+- 测试：`ws_proxy` 的单元测试用本地假代理（接受 `CONNECT`、转发到本地假 WebSocket 服务器）测经代理连通、Basic 认证、`NO_PROXY` 直连、按协议选代理、407 和 403 的报错（不含凭据）、不支持的代理协议、代理连不上；Slack 测试 `socket_mode_connects_through_http_proxy` 经假代理连假 Slack，事件照常收到和确认。模拟代理在 CONNECT 成功后挂起握手，`shutdown_interrupts_stalled_proxy_handshake` 验证停止请求会结束等待，`stalled_proxy_handshake_expires` 验证旧隧道关闭并重新发起 CONNECT。
+
+#### E-12 隔离验收（[#135](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/135)）
+
+1. 在专用测试工作区或频道使用独立的 Socket Mode 应用。限制测试频道和员工，把测试令牌留在进程环境。不要复用在线应用，避免多个客户端争收事件。
+2. 测试进程只保留回环网络，HTTP CONNECT 代理经独立的本机套接字出网。保持 Slack 默认 API 地址和端到端 TLS 校验。确认绕过代理时不能直连，设置 `HTTPS_PROXY` 后 Slack API 可达，`NO_PROXY` 只含回环地址。
+3. `ip check` 只验证凭据和取地址。启动 `ip serve` 后，还需看到 Socket Mode 经代理建连的记录。用测试账号在准入频道提及机器人，发送唯一标记，检查收到的事件、原线程内唯一的对应回复。只记录脱敏结果，不保存连接票据、代理凭据或消息原文。
+4. 停止测试实例，移除测试库与代理，清理测试令牌副本。独立工程师另行复核外部渠道路径。
+
+2026-12-30 UTC 云端预检：Linux x86_64，单独的 PostgreSQL 17 测试库，普通用户、仅回环网卡。IPv4 与 IPv6 均无外部路由，绕过代理的 Slack 请求失败。经 CONNECT 访问 Slack `api.test` 成功，WebSocket 域名的 HTTPS 探测返回 200。未带应用令牌的自检和健康检查通过。以上仅验证隔离与传输，真实应用收发仍待完成。
 
 ### D-38 回复里提到的报告作为文件发进线程 · 提议（backlog E-13）
 
