@@ -21,7 +21,7 @@
 | [#135](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/135) | E-12 Slack 代理 | 待实测 | 仅允许代理出网的主机上收发消息，补独立复核。 |
 | [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137) | F-21 手机推送 | 待实机 | Android 已实测，剩 iPhone TestFlight 包锁屏接收和独立复核。 |
 | [#233](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/233) | F-26 英文排版 | 待实机 | 桌面和 iPhone 模拟器已验，剩实体手机复核。 |
-| [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252) | G-9 Partner | 待实机 | Windows 有[复验记录](acceptance-2026-12-29-partner-windows.md)，剩 macOS 和 Linux。 |
+| [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252) | G-9 Partner | 待 Mac 实机 | [Windows](acceptance-2026-12-29-partner-windows.md) 和 [云端 Linux x64](acceptance-2026-12-30-partner-linux.md) 已完成岗位题，剩 macOS 真实桌面验收。 |
 | [#139](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/139) | F-23 宽屏适配 | 待排期 | 叫停及暂停已做。共享资源冲突反馈和 Slack 文件收发分别立项。 |
 | [#133](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/133) | E-2 外部数据 | 待做 | 在外部 MCP 接入央行序列，补境外本机直连统计局实测。 |
 | [#232](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/232) | 主题皮肤 | 待评估 | 试做主题的宽窄屏走查与开放决策。 |
@@ -172,7 +172,7 @@ F-13、F-22 的桌面适配：按扣除导航后的宽度切换会话单栏和�
 | ~~G-6~~ | C6：Windows 原生支持，见 [#249](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/249) | 已做（2026-12-27）：在 GitHub 的 Windows 机器上测的，真电脑留到 G-9 |
 | ~~G-7~~ | C7：`.ipctx` 导出、导入，第一批单独发布的 I.P. 包，见 [#250](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/250) | 已做（2026-12-27）：包在 `packs/`，还没对外发布；App 接真内核在 G-5 验，真电脑留到 G-9 |
 | ~~G-8~~ | C8：三个系统的安装包带上内核，签名、发布，见 [#251](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/251) | 已做（2026-12-28）：在 GitHub 的机器上测的，真电脑留到 G-9；发布流程没真跑过，对外发布要维护者同意；Windows 签名等第一次发布后[申请](windows-signing.md) |
-| G-9 | C9：三台真电脑上验收 | [Windows 初验](acceptance-2026-12-29-windows.md)后已补[发送复测](acceptance-2026-12-29-partner-windows.md)、[托盘退出](acceptance-2026-12-29-partner-exit.md)和[内存短测](acceptance-2026-12-29-partner-rendering.md)。macOS、Linux 仍待验，见 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252) |
+| G-9 | C9：三台真电脑上验收 | [Windows 初验](acceptance-2026-12-29-windows.md)后已补[发送复测](acceptance-2026-12-29-partner-windows.md)、[托盘退出](acceptance-2026-12-29-partner-exit.md)和[内存短测](acceptance-2026-12-29-partner-rendering.md)。[云端 Linux x64](acceptance-2026-12-30-partner-linux.md) 已完成 AppImage 导入、真实模型题、冷启动读回与退出。macOS 仍待验，见 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252) |
 | ~~G-10~~ | C10：“工具”页，用户自己接 MCP 服务器；I.P. 包声明需要什么工具，见 [#253](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/253) | 已做（2026-12-27）：Linux 上用真的 App 和内核走通，真电脑留到 G-9 |
 | ~~G-11~~ | Windows：附件转换子进程限制提交内存（每个进程 1 GiB，#280），本机设置显示 CPU、物理内存和数据目录所在磁盘的用量 | 已做，见 [#264](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/264) |
 | ~~G-12~~ | 模型后训练、公司法务、AI Infra、财务在 Windows 用系统 PowerShell 5.1 算数 | 固定脚本已验证，真模型评测另验。见 [#265](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/265) |
