@@ -1,0 +1,105 @@
+name: Agents latency investigation
+on:
+  push:
+    branches: [codex/agents-latency-127]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [ubuntu-22.04, ubuntu-24.04]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ip
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      IP_TEST_DATABASE_URL: postgres://postgres:ip@127.0.0.1:5432/postgres
+    defaults:
+      run:
+        working-directory: rust
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Instrument disposable checkout
+        run: |
+          nproc; grep -m1 "model name" /proc/cpuinfo; free -h; cargo --version
+          python3 - <<'PY'
+          from pathlib import Path
+          agent=Path('crates/ip-runtime/src/agent.rs')
+          src=agent.read_text()
+          for tag,token in [
+            ('start','let began = std::time::Instant::now();'),
+            ('roster','let roster = self.shared.roster(&self.agent.id);'),
+            ('load','let mut history = self.load(thread).await?;'),
+            ('stream','request.tools = self.tool_specs();'),
+            ('reply','let streamed = self.stream(client.stream(request), thread, usage, &endpoint).await;'),
+            ('append','self.append(self.message(thread, Body::text(text))).await?;'),
+            ('record','// 费用在结束事件之前推'),
+            ('end','let elapsed_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);')]:
+              assert src.count(token)==(2 if tag=='roster' else 1),token
+              mark='eprintln!("P {} '+tag+' {}",thread,std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros());'
+              src=src.replace(token,mark+'\n'+token if tag=='record' else token+'\n'+mark,1)
+          agent.write_text(src)
+          p=Path('crates/ip-store/src/writer.rs')
+          src=p.read_text().replace('let outcome = run_batch(', 'let n=batch.len(); let start=std::time::Instant::now();let outcome = run_batch(').replace('let error = outcome.err()', 'eprintln!("W {} {} {}", n,start.elapsed().as_micros(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros()); let error = outcome.err()')
+          p.write_text(src)
+          PY
+      - name: Build instrumented release
+        run: cargo build --release --locked -p ip-cli --quiet
+      - name: Measure on identical host
+        run: |
+          cat > "$RUNNER_TEMP/stats.py" <<'PY'
+          import math,json,sys,collections
+          p=collections.defaultdict(dict); w=[]
+          for l in open(sys.argv[1]):
+              if l.startswith('P '):
+                  _,tid,tag,t=l.split()
+                  p[tid][tag]=int(t)
+              if l.startswith('W '):
+                  _,n,dt,t=l.split();w.append((int(t),int(dt)/1000,int(n)))
+          tags="start roster load stream reply append record end".split()
+          def q(a,f=.95):return round(sorted(a)[math.ceil(len(a)*f)-1],2)
+          spans=[]
+          assert len(p)==4509,len(p)
+          allrows=list(p.values())
+          for i in range(3):
+              rows=allrows[i*1503+3:(i+1)*1503]
+              assert all(len(r)==len(tags) for r in rows)
+              times=[[(r[b]-r[a])/1000 for a,b in zip(tags,tags[1:])]+[(r['end']-r['start'])/1000] for r in rows]
+              spans.extend(times)
+              b=[(dt,n) for t,dt,n in w if rows[0]['start']<=t<=max(r['end'] for r in rows)]
+              print('phase',i+1,'all-p95', [q(a) for a in zip(*times)],'slowest5%-median', [q(a,.5) for a in zip(*sorted(times,key=lambda x:x[-1])[-75:])])
+              if b:print('writer',len(b),'p95 p99 max',q([t for t,n in b]),q([t for t,n in b],.99),max(b),'batch-max',max(n for t,n in b))
+          print('over235',sum(r[-1]>235 for r in spans),'of',len(spans))
+          PY
+          psql "$IP_TEST_DATABASE_URL" -qc 'ALTER SYSTEM SET track_wal_io_timing=on'
+          psql "$IP_TEST_DATABASE_URL" -qc 'SELECT pg_reload_conf()'
+          bench() {
+            echo "TRIAL $1"
+            cat /proc/pressure/io /proc/pressure/cpu
+            psql "$IP_TEST_DATABASE_URL" -Atqc 'select wal_bytes,wal_write,wal_sync,wal_write_time,wal_sync_time from pg_stat_wal'
+            f=/dev/shm/probe
+            rc=0
+            IP_TEST_BACKEND=$2 ./target/release/ip bench agents --check 2>"$f" || rc=$?
+            echo "agents exit=$rc"
+            psql "$IP_TEST_DATABASE_URL" -Atqc 'select wal_bytes,wal_write,wal_sync,wal_write_time,wal_sync_time from pg_stat_wal'
+            python3 "$RUNNER_TEMP/stats.py" "$f"
+            if [ "$rc" -ne 0 ]; then echo "$1" >> "$RUNNER_TEMP/missed"; fi
+          }
+          bench before postgres
+          ./target/release/ip bench store --check 2>/dev/null || echo store >> "$RUNNER_TEMP/missed"
+          bench after postgres
+          bench control sqlite
+          bench later postgres
+      - name: Report any missed original targets
+        run: |
+          if test -e "$RUNNER_TEMP/missed"; then cat "$RUNNER_TEMP/missed"; exit 1; fi
