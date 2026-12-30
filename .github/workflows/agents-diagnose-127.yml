@@ -1,4 +1,4 @@
-name: PostgreSQL storage placement 127
+name: Durable write method crossover 127
 on:
   push:
     branches: [codex/agents-latency-127]
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        order: ["volume disk disk volume", "disk volume volume disk"]
+        order: ["fdatasync open_datasync open_datasync fdatasync", "open_datasync fdatasync fdatasync open_datasync"]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -41,22 +41,15 @@ jobs:
               if m:counts[m[2]].append(round(float(m[1]),1))
           for k,v in counts.items():print('stalls',k,len(v),sorted(v,reverse=True)[:10])
           PY
-          df -Th / /mnt /var/lib/docker "$RUNNER_TEMP"; lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT | head -30
-          findmnt -T /mnt -o SOURCE,FSTYPE
           failures=0
           for mode in ${{ matrix.order }}; do
             echo "mode=$mode"
-            args=()
-            if [[ "$mode" == disk ]]; then
-              db=$(sudo mktemp -d /mnt/ip-pg.XXXXXX)
-              args+=(--mount "type=bind,src=$db,dst=/var/lib/postgresql/data")
-            fi
-            docker run -d --name probe "${args[@]}" -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17 -c log_min_duration_statement=8 -c log_parameter_max_length=0 -c track_wal_io_timing=on
+            docker run -d --name probe -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17 -c log_min_duration_statement=8 -c log_parameter_max_length=0 -c track_wal_io_timing=on -c wal_sync_method="$mode"
             until docker exec probe pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
             export IP_TEST_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
             psql "$IP_TEST_DATABASE_URL" -Atqc 'show fsync; show synchronous_commit; show wal_sync_method'
             psql "$IP_TEST_DATABASE_URL" -Atqc 'show wal_init_zero;show wal_segment_size;show full_page_writes;select wal_bytes,wal_fpi,wal_sync_time from pg_stat_wal'
-            test "$(psql "$IP_TEST_DATABASE_URL" -Atqc "SELECT current_setting('fsync')||current_setting('synchronous_commit')||current_setting('full_page_writes')||current_setting('wal_init_zero')")" = "onononon"
+            test "$(psql "$IP_TEST_DATABASE_URL" -Atqc "SELECT current_setting('fsync')||current_setting('synchronous_commit')||current_setting('full_page_writes')||current_setting('wal_init_zero')||current_setting('wal_sync_method')")" = "onononon$mode"
             printf '%s\n' "select 'wait', wait_event,split_part(query, ' ',1) from pg_stat_activity where state='active' and backend_type='client backend' and pid<>pg_backend_pid() and wait_event is not null;" '\watch 0.005' | psql "$IP_TEST_DATABASE_URL" -Atq >"$RUNNER_TEMP/samples" &
             watcher=$!
             since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
