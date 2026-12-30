@@ -67,7 +67,7 @@ fetch_verified() {
   fetch "$1.sha256" "$2.sha256" || die "下载校验和失败：$1.sha256"
   want="$(cut -d' ' -f1 < "$2.sha256" | tr -d '\r\n')"
   got="$(sha256 "$2")"
-  [ -n "$want" ] && [ "$want" = "$got" ] || die "校验和对不上：$1（期望 $want，实际 $got）"
+  [ -n "$want" ] && [ "$want" = "$got" ] || die "校验和对不上：${1}（期望 ${want}，实际 ${got}）"
 }
 
 tmp="$(mktemp -d)"
@@ -133,7 +133,7 @@ else
   fi
   base="https://github.com/$REPO/releases/download/$version"
 fi
-say "下载 I.P.（$target）……"
+say "下载 I.P.（${target}）……"
 fetch_verified "$base/$archive" "$tmp/ip.tar.gz"
 mkdir -p "$IP_HOME"
 chmod 700 "$IP_HOME"
@@ -174,7 +174,7 @@ if [ -z "$pg_bin" ]; then
       | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
     [ -n "$pg_version" ] || die "查不到 PostgreSQL 的最新版本，用 IP_PG_VERSION 指定（如 17.6.0），或用 IP_PG_BIN 指向已装好的"
   fi
-  say "下载 PostgreSQL $pg_version……"
+  say "下载 PostgreSQL ${pg_version}……"
   fetch_verified "https://github.com/$PG_REPO/releases/download/$pg_version/postgresql-$pg_version-$target.tar.gz" "$tmp/pg.tar.gz"
   rm -rf "$IP_HOME/pgsql"
   mkdir -p "$IP_HOME/pgsql"

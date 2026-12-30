@@ -69,6 +69,12 @@ cp "$FIXTURE/$file" "$dest"
         self.assertEqual(p.returncode == 0, ok, p.stdout + p.stderr)
         return self.log.read_text().splitlines(), p.stderr
 
+    def test_shell_variable_boundaries(self):
+        # macOS 的 /bin/sh 在某些 locale 下会把紧跟变量的中文标点读成变量名的一部分。
+        for line in (HERE / "install.sh").read_text().splitlines():
+            if not line.lstrip().startswith("#"):
+                self.assertNotRegex(line, r"\$[A-Za-z_0-9]+[^\x00-\x7f]")
+
     def test_default(self):
         self.page(1, [release("v0.9.9")] + [release("app-v9.0.0")] * 99)
         self.page(2, [release("desktop-v8.0.0"), release("v4.0.0", draft=True),

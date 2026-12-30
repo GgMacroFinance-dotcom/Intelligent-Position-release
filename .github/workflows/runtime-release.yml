@@ -78,26 +78,16 @@ jobs:
           fi
           export IP_HOME="$RUNNER_TEMP/ip-home"
           IP_DOWNLOAD_BASE="file://$PWD/dist" IP_PG_BIN="$pg_bin" IP_NO_SERVICE=1 sh rust/deploy/local/install.sh
-          sed -i.bak 's/^# GLM_API_KEY=$/GLM_API_KEY=fake-key-for-smoke-test/' "$IP_HOME/secrets.env"
-          "$IP_HOME/app/bin/ip" local run > "$RUNNER_TEMP/run.log" 2>&1 &
-          sup=$!
-          for _ in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:7878/healthz && break || sleep 2
-          done
-          "$IP_HOME/app/bin/ip" local status
-          curl -fsS http://127.0.0.1:7878/healthz
-          curl -fsS http://127.0.0.1:7341/healthz
-          "$IP_HOME/app/bin/ip" local exec ip -- check --config "$IP_HOME/ip.yaml" | grep '团队上下文 macro-researcher' | grep '✓'
-          kill -TERM "$sup"
-          wait "$sup"
-          tail -n 20 "$RUNNER_TEMP/run.log"
+          # ip check 会访问 /models。仅在本机用临时的模型列表验证密钥和连通性。
+          trap 'tail -n 20 "$RUNNER_TEMP/run.log" || true' EXIT
+          python3 -I rust/deploy/local/smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: ip-runtime-${{ matrix.target }}
           path: dist/*
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -107,10 +97,27 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Attach to release
+      - name: Verify packages and publish the runtime
+        working-directory: dist
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "本机运行环境安装说明见 docs/ip/local-runtime.md"
-          gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          set -euo pipefail
+          files=()
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin; do
+            archive="ip-runtime-$target.tar.gz"
+            test -s "$archive"
+            test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$archive.sha256")"
+            files+=("$archive" "$archive.sha256")
+          done
+          # 维护者预建的草稿可能还要补许可说明或验收记录，只追加附件，留给维护者核对后发布。
+          # 已经公开的版本不替换文件。新版本先传完附件再公开，保留 App 的 Latest 入口。
+          if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            test "$draft" = true || { echo "拒绝覆盖已发布的版本" >&2; exit 1; }
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --latest=false --title "I.P. 本机运行环境 $GITHUB_REF_NAME" \
+              --notes "[安装与配置](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/ip/local-runtime.md)"
+          fi

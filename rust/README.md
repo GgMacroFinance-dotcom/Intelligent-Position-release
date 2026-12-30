@@ -101,12 +101,12 @@ docker compose up -d --build
 
 装了内核（`ip`）和团队上下文系统（`tcms`）的电脑就是一个运行环境：PostgreSQL、tcms、ip 都在本机，只监听 `127.0.0.1`，装成登录后自动起的后台服务，不要 Docker、不要 root。Linux 和 macOS（macOS 没在真机上跑过），Windows 用 WSL2。
 
-自动选版需要 Python 3 和对应平台的内核发布包。首个内核包发布前，请按下方说明从源码运行。
+需要 Git 和 Python 3（自动选版）。Linux 安装后台服务需要可用的 systemd 用户会话。[v0.8.0 运行环境安装包](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0)含 `ip` 和 `tcms`。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
 # 把模型的 key 填进 ~/.ip/secrets.env，几秒后自动起来
-ip local status
+"$HOME/.ip/app/bin/ip" local status
 ```
 
 从源码试：`cargo build --release -p ip-cli`，再 `./target/release/ip local init --share . --tcms <tcms 可执行文件> --pg-bin <PostgreSQL 的 bin 目录>`、`./target/release/ip local run`。
