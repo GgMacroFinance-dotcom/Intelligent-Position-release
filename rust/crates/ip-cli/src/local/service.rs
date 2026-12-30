@@ -91,8 +91,7 @@ pub fn run(cmd: ServiceCommand) -> Result<()> {
                 }
                 Manager::Launchd => {
                     let domain = launchd_domain();
-                    // 已经装过时先卸下，再装新的。
-                    let _ = sh_quiet("launchctl", &["bootout", &format!("{domain}/{LAUNCHD_LABEL}")]);
+                    unload_launchd(&domain, &home)?;
                     sh("launchctl", &["bootstrap", &domain, &file.display().to_string()])?;
                     println!("已启动。日志在 {}", home.logs_dir().join("runtime.log").display());
                 }
@@ -101,7 +100,7 @@ pub fn run(cmd: ServiceCommand) -> Result<()> {
             Ok(())
         }
         ServiceCommand::Uninstall { home } => {
-            let _ = Home::resolve(home)?;
+            let home = Home::resolve(home)?;
             match manager {
                 Manager::Systemd => {
                     let _ = sh_quiet("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]);
@@ -112,10 +111,7 @@ pub fn run(cmd: ServiceCommand) -> Result<()> {
                     let _ = sh_quiet("systemctl", &["--user", "daemon-reload"]);
                 }
                 Manager::Launchd => {
-                    let _ = sh_quiet(
-                        "launchctl",
-                        &["bootout", &format!("{}/{LAUNCHD_LABEL}", launchd_domain())],
-                    );
+                    unload_launchd(&launchd_domain(), &home)?;
                     let file = launchd_path()?;
                     if file.exists() {
                         std::fs::remove_file(&file)?;
@@ -246,6 +242,31 @@ fn launchd_domain() -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "501".into());
     format!("gui/{uid}")
+}
+
+/// bootout 会在旧作业尚未退完时返回，立即 bootstrap 可能报错误 5。
+/// 等作业移除且本实例的 PostgreSQL 完成关库，不删除 postmaster.pid。
+fn unload_launchd(domain: &str, home: &Home) -> Result<()> {
+    use std::time::{Duration, Instant};
+
+    let target = format!("{domain}/{LAUNCHD_LABEL}");
+    let loaded = || sh_quiet("launchctl", &["print", &target]).is_ok();
+    if !loaded() {
+        return Ok(());
+    }
+    sh("launchctl", &["bootout", &target])?;
+    let pid = home.pg_data().join("postmaster.pid");
+    let start = Instant::now();
+    while loaded() || pid.try_exists()? {
+        if start.elapsed() >= Duration::from_secs(150) {
+            bail!(
+                "旧用户代理或数据库未停止，请检查 {}",
+                home.logs_dir().join("runtime.log").display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(())
 }
 
 /// 服务装了没有（只看服务文件在不在）。

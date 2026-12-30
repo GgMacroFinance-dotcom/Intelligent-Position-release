@@ -165,6 +165,14 @@ install_service() {
       mkdir -p "$dir"
       if launchctl print "$domain/$label" >/dev/null 2>&1; then
         launchctl bootout "$domain/$label"
+        # bootout 返回时旧作业可能还在停库。与新内核的 install 一样，
+        # 等旧作业和 PostgreSQL 都退出，超时不再尝试启动第二套。
+        left=150
+        while launchctl print "$domain/$label" >/dev/null 2>&1 || [ -e "$IP_HOME/pg/data/postmaster.pid" ]; do
+          [ "$left" -gt 0 ] || die "旧用户代理或数据库未停止，请检查 runtime.log"
+          sleep 1
+          left=$((left - 1))
+        done
       fi
       install -m 644 "$agent" "$dir/$label.plist"
       launchctl bootstrap "$domain" "$dir/$label.plist"

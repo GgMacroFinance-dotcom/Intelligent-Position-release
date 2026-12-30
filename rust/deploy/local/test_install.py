@@ -127,12 +127,21 @@ esac
         self.program("launchctl", r'''
 echo "launchctl $1" >> "$FIXTURE/commands"
 case "$1" in
-  print) test -n "${ALREADY_RUNNING:-}" ;;
-  bootout) test -n "${ALREADY_RUNNING:-}" ;;
-  bootstrap) grep -qx 'EnvironmentVariables.LC_ALL=en_US.UTF-8' "$3" ;;
+  print) test -n "${ALREADY_RUNNING:-}" && test ! -e "$FIXTURE/unloaded" ;;
+  bootout)
+    test -n "${ALREADY_RUNNING:-}"
+    touch "$FIXTURE/unloaded"
+    mkdir -p "$IP_HOME/pg/data"
+    touch "$IP_HOME/pg/data/postmaster.pid"
+    ;;
+  bootstrap)
+    test ! -e "$IP_HOME/pg/data/postmaster.pid"
+    grep -qx 'EnvironmentVariables.LC_ALL=en_US.UTF-8' "$3"
+    ;;
   *) exit 43 ;;
 esac
 ''')
+        self.program("sleep", 'echo "waiting for postgres" >> "$FIXTURE/commands"; rm "$IP_HOME/pg/data/postmaster.pid"')
         subprocess.run(["sh", HERE / "package.sh", "x86_64-apple-darwin", self.bin / "ip",
                         self.bin / "ip", self.root], check=True, stdout=subprocess.DEVNULL)
 
@@ -144,8 +153,10 @@ esac
         self.commands.write_text("")
         (self.home / "local.json").write_text("keep")
         self.install(IP_VERSION="v0.8.0", ALREADY_RUNNING="yes")
-        self.assertEqual(self.commands.read_text().splitlines()[-3:],
-                         ["launchctl print", "launchctl bootout", "launchctl bootstrap"])
+        self.assertEqual(self.commands.read_text().splitlines()[-6:], [
+            "launchctl print", "launchctl bootout", "launchctl print", "waiting for postgres",
+            "launchctl print", "launchctl bootstrap",
+        ])
         self.assertEqual((self.home / "local.json").read_text(), "keep")
 
     def test_launch_agent_uses_native_installer_when_locale_present(self):
