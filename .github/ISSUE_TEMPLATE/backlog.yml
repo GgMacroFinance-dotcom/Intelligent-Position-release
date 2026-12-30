@@ -1,0 +1,33 @@
+name: 项目待办
+description: 记录可单独验收的任务。安全漏洞请使用 SECURITY.md 中的私密渠道。
+labels: [backlog]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 可观察的目标
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 改动范围和位置
+      description: 哪个产品、模块或接口，哪些行为要保持不变。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收条件
+      description: 列出可以逐条检查的结果。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 验证状态与证据
+      description: 分开记录自动化、模拟服务、真实环境和独立复核，不贴密钥或生产日志。
+  - type: textarea
+    id: owner
+    attributes:
+      label: 依赖、负责人、关联的规格及 PR

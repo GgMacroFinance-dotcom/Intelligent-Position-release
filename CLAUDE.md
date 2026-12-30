@@ -21,7 +21,7 @@ intelligent-position（I.P.）是一个开源优先的“AI 原生组织架构�
 7. nightly-lab 是非商用许可，只能参考设计，不得复制代码。依赖只用与 Apache-2.0 兼容的许可。
 8. 性能是功能的一部分：新增热路径要有 `ip bench` 基准。
 9. 注释和文档用中文，标识符用英文。
-10. 做完一条，在同一个 PR 里更新 `docs/ip/backlog.md` 和 `rust/README.md` 里对应的勾选项，PR 描述里写 `Closes #<issue>`。新的待办先开 issue（加 `backlog` 标签），backlog 里只加一句话和链接，不要把实现经过写进 backlog 的表格行。
+10. 新待办用 `.github/ISSUE_TEMPLATE/backlog.yml` 记录目标、范围和验收条件，表中只写状态、下一步和链接。部分完成的 PR 用 `Refs #<issue>`，保留待验收或待复核的条目。全部满足验收条件后再用 `Closes #<issue>`，在同一 PR 从 `docs/ip/backlog.md` 当前清单移出并更新相关文档。旧记录留在折叠区，新的详细记录放回对应规格或验收文档。
 
 ## 小提示
 
