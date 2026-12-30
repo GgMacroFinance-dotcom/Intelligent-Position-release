@@ -27,6 +27,8 @@ pub(crate) enum Action {
     Append(Body),
     /// 这一轮的用量，可以出现多次，累加。
     Usage(Usage),
+    /// 会话累计值（Codex），和按轮上报的 Usage 分开处理。
+    SessionUsage(UsageSnapshot),
     /// 这一轮正常结束。
     Completed,
     /// 这一轮失败。
@@ -67,8 +69,7 @@ pub(crate) fn command(jail: &EngineJail, program: &str, workspace: &Path, writab
 
 /// 跑这一轮的进程：`prompt` 写进标准输入，输出逐行交给 `kind.parse`，到 `started + timeout` 还没结束就整组终止。
 ///
-/// 结果里的 `usage` 是进程报的原样累加，`cost_usd` 和 `session_usage` 留给引擎填：
-/// Codex 续接时报的是会话累计（要减掉以前几轮，backlog E-10），Claude Code 报的只是这一次进程。
+/// 按轮上报的用量累加（Claude Code），会话快照按基线求差（Codex）。计价留给引擎。
 pub(crate) async fn drive(
     kind: &Kind,
     mut cmd: Command,
@@ -132,8 +133,12 @@ pub(crate) async fn drive(
     };
 
     report.steps = state.steps;
-    report.usage = state.usage;
     report.session_id = state.session;
+    if let Some(snapshot) = state.snapshot {
+        snapshot.record(ctx, &mut report);
+    } else {
+        report.usage = state.usage;
+    }
     report.error = match status {
         Err(_) => {
             kill_group(pid.and_then(|p| i32::try_from(p).ok()));
@@ -208,6 +213,60 @@ pub(crate) fn add_usage(a: Usage, b: Usage) -> Usage {
     }
 }
 
+/// 会话累计值。外部引擎版本不同，某些计数器（尤其是缓存写入）可能没有上报。
+/// 缺项与显式的 0 含义不同，直到拿到会话基线时才能补值。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct UsageSnapshot {
+    pub prompt_tokens: Option<u32>,
+    pub cached_tokens: Option<u32>,
+    pub cache_write_tokens: Option<u32>,
+    pub completion_tokens: Option<u32>,
+}
+
+impl UsageSnapshot {
+    /// 多次上报的是同一个会话的快照。各项保留最后一次实际报出的数，不把快照相加。
+    pub fn update(&mut self, next: Self) {
+        self.prompt_tokens = next.prompt_tokens.or(self.prompt_tokens);
+        self.cached_tokens = next.cached_tokens.or(self.cached_tokens);
+        self.cache_write_tokens = next.cache_write_tokens.or(self.cache_write_tokens);
+        self.completion_tokens = next.completion_tokens.or(self.completion_tokens);
+    }
+
+    /// E-10：只比较实际报出的项目。某一项明确回退时，沿用按轮全额记账的规则。
+    pub fn split(self, baseline: Usage) -> (Usage, Usage) {
+        let fill = |fallback: Usage| Usage {
+            prompt_tokens: self.prompt_tokens.unwrap_or(fallback.prompt_tokens),
+            cached_tokens: self.cached_tokens.unwrap_or(fallback.cached_tokens),
+            cache_write_tokens: self.cache_write_tokens.unwrap_or(fallback.cache_write_tokens),
+            completion_tokens: self.completion_tokens.unwrap_or(fallback.completion_tokens),
+        };
+        let total = fill(baseline);
+        if total.prompt_tokens < baseline.prompt_tokens
+            || total.cached_tokens < baseline.cached_tokens
+            || total.cache_write_tokens < baseline.cache_write_tokens
+            || total.completion_tokens < baseline.completion_tokens
+        {
+            let turn = fill(Usage::default());
+            return (turn, add_usage(baseline, turn));
+        }
+        let turn = Usage {
+            prompt_tokens: total.prompt_tokens - baseline.prompt_tokens,
+            cached_tokens: total.cached_tokens - baseline.cached_tokens,
+            cache_write_tokens: total.cache_write_tokens - baseline.cache_write_tokens,
+            completion_tokens: total.completion_tokens - baseline.completion_tokens,
+        };
+        (turn, total)
+    }
+
+    pub fn record(self, ctx: &TurnContext<'_>, report: &mut TurnReport) {
+        let resumed = ctx.session.is_some() && report.session_id.as_deref().is_none_or(|id| Some(id) == ctx.session);
+        let baseline = if resumed { ctx.session_usage } else { Usage::default() };
+        let (turn, total) = self.split(baseline);
+        report.usage = turn;
+        report.session_usage = Some(total);
+    }
+}
+
 /// 写进对话前截断工具输出。
 pub(crate) fn clip(text: &str) -> String {
     ip_tools::truncate_output(text.to_string(), MAX_OUTPUT, 0)
@@ -217,6 +276,7 @@ pub(crate) fn clip(text: &str) -> String {
 struct Turn {
     session: Option<String>,
     usage: Usage,
+    snapshot: Option<UsageSnapshot>,
     steps: u32,
     completed: bool,
     failure: Option<String>,
@@ -243,6 +303,7 @@ impl Turn {
                 self.usage.cache_write_tokens += u.cache_write_tokens;
                 self.usage.completion_tokens += u.completion_tokens;
             }
+            Action::SessionUsage(snapshot) => self.snapshot.get_or_insert_default().update(snapshot),
             Action::Completed => self.completed = true,
             Action::Failed(e) => self.failure = Some(e),
             Action::Warning(w) => {

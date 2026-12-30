@@ -20,14 +20,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ip_core::Body;
-use ip_models::Usage;
 use ip_runtime::action_approval::glob;
 use ip_runtime::engine::{BoxFuture, TurnContext, TurnReport};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
 use crate::acp::{self, Client, Conn, RpcError};
-use crate::process::{GroupGuard, clip, tail};
+use crate::codex::tokens;
+use crate::process::{GroupGuard, UsageSnapshot, clip, tail};
 
 const NAME: &str = "Codex";
 
@@ -132,7 +132,7 @@ pub(crate) fn api_provider_args() -> [String; 4] {
 }
 
 /// 跑一轮：起 `codex app-server`，开或续一个 thread，交任务，处理通知和审批请求，等到 `turn/completed`。
-/// 返回的 `usage` 是 Codex 报的会话累计用量，由调用方按基线拆出这一轮的（和 `codex exec` 一样）。
+/// 和 `codex exec` 一样，按会话基线拆出这一轮的用量。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn drive(
     mut cmd: Command,
@@ -170,8 +170,8 @@ pub(crate) async fn drive(
     )
     .await;
     report.steps = turn.steps;
-    report.usage = turn.usage;
     report.session_id = turn.session.clone();
+    turn.usage.record(ctx, &mut report);
     let last = turn
         .warning
         .as_ref()
@@ -283,7 +283,7 @@ struct AppTurn<'a> {
     ctx: &'a TurnContext<'a>,
     session: Option<String>,
     /// Codex 报的会话累计用量（`thread/tokenUsage/updated` 的 `total`）。
-    usage: Usage,
+    usage: UsageSnapshot,
     steps: u32,
     done: bool,
     failure: Option<String>,
@@ -295,7 +295,7 @@ impl<'a> AppTurn<'a> {
         Self {
             ctx,
             session: None,
-            usage: Usage::default(),
+            usage: UsageSnapshot::default(),
             steps: 0,
             done: false,
             failure: None,
@@ -365,12 +365,7 @@ impl Client for AppTurn<'_> {
                 }
                 "thread/tokenUsage/updated" => {
                     if let Some(total) = params.pointer("/tokenUsage/total") {
-                        self.usage = Usage {
-                            prompt_tokens: tokens(total, "inputTokens"),
-                            cached_tokens: tokens(total, "cachedInputTokens"),
-                            cache_write_tokens: tokens(total, "cacheWriteInputTokens"),
-                            completion_tokens: tokens(total, "outputTokens"),
-                        };
+                        self.usage.update(usage_snapshot(total));
                     }
                 }
                 "turn/completed" => {
@@ -405,10 +400,13 @@ impl Client for AppTurn<'_> {
     }
 }
 
-fn tokens(v: &Value, key: &str) -> u32 {
-    v.get(key)
-        .and_then(Value::as_u64)
-        .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
+fn usage_snapshot(total: &Value) -> UsageSnapshot {
+    UsageSnapshot {
+        prompt_tokens: tokens(total, "inputTokens"),
+        cached_tokens: tokens(total, "cachedInputTokens"),
+        cache_write_tokens: tokens(total, "cacheWriteInputTokens"),
+        completion_tokens: tokens(total, "outputTokens"),
+    }
 }
 
 fn str_of<'v>(v: &'v Value, key: &str) -> &'v str {
@@ -514,6 +512,42 @@ fn item_bodies(item: &Value) -> Vec<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_partial_totals_keep_the_last_reported_counters() {
+        use ip_models::Usage;
+        let base = Usage {
+            prompt_tokens: 100,
+            cached_tokens: 35,
+            cache_write_tokens: 45,
+            completion_tokens: 10,
+        };
+        let mut snapshot = usage_snapshot(&json!({"inputTokens": 150, "cachedInputTokens": 40, "outputTokens": 11}));
+        snapshot.update(usage_snapshot(&json!({"inputTokens": 150, "outputTokens": 20})));
+        let (turn, total) = snapshot.split(base);
+        assert_eq!(
+            turn,
+            Usage {
+                prompt_tokens: 50,
+                cached_tokens: 5,
+                cache_write_tokens: 0,
+                completion_tokens: 10
+            }
+        );
+        assert_eq!(
+            total,
+            Usage {
+                prompt_tokens: 150,
+                cached_tokens: 40,
+                cache_write_tokens: 45,
+                completion_tokens: 20
+            }
+        );
+        // 明确上报的 0 仍可触发按轮记账。
+        snapshot.update(usage_snapshot(&json!({"cacheWriteInputTokens": 0})));
+        assert_eq!(snapshot.split(base).0.prompt_tokens, 150);
+        assert_eq!(UsageSnapshot::default().split(base), (Usage::default(), base));
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

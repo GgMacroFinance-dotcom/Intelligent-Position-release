@@ -217,7 +217,7 @@ async fn codex_turns_resume_with_only_new_messages() {
             serde_json::json!({"type": "item.completed", "item": {"id": "i2", "type": "command_execution", "command": "sh test.sh", "aggregated_output": "FAIL: growth", "exit_code": 1, "status": "failed"}}),
             serde_json::json!({"type": "item.completed", "item": {"id": "i3", "type": "file_change", "changes": [{"path": "growth.sh", "kind": "update"}], "status": "completed"}}),
             serde_json::json!({"type": "item.completed", "item": {"id": "i4", "type": "agent_message", "text": "修好了，测试通过。"}}),
-            serde_json::json!({"type": "turn.completed", "usage": {"input_tokens": 1_000_000, "cached_input_tokens": 400_000, "output_tokens": 100_000}}),
+            serde_json::json!({"type": "turn.completed", "usage": {"input_tokens": 1_000_000, "cached_input_tokens": 400_000, "cache_write_input_tokens": 150_000, "output_tokens": 100_000}}),
         ],
     );
     f.out(
@@ -225,6 +225,7 @@ async fn codex_turns_resume_with_only_new_messages() {
         &[
             serde_json::json!({"type": "item.completed", "item": {"id": "j1", "type": "agent_message", "text": "再跑一遍也通过。"}}),
             // 续接时 Codex 报的是整个会话的累计用量（backlog E-10）：这一轮自己只有 20 万输入（10 万命中缓存）、1 万输出。
+            // 这一轮省略缓存写入量，不代表上一轮累计值归零。
             serde_json::json!({"type": "turn.completed", "usage": {"input_tokens": 1_200_000, "cached_input_tokens": 500_000, "output_tokens": 110_000}}),
         ],
     );
@@ -232,7 +233,7 @@ async fn codex_turns_resume_with_only_new_messages() {
     f.out(
         3,
         &[
-            serde_json::json!({"type": "turn.completed", "usage": {"input_tokens": 1_300_000, "cached_input_tokens": 500_000, "output_tokens": 110_000}}),
+            serde_json::json!({"type": "turn.completed", "usage": {"input_tokens": 1_300_000, "cached_input_tokens": 500_000, "cache_write_input_tokens": 180_000, "output_tokens": 110_000}}),
             serde_json::json!({"type": "turn.failed", "error": {"message": "额度不足"}}),
         ],
     );
@@ -318,6 +319,7 @@ async fn codex_turns_resume_with_only_new_messages() {
         (usage.prompt_tokens, usage.cached_tokens, usage.completion_tokens),
         (200_000, 100_000, 10_000)
     );
+    assert_eq!(usage.cache_write_tokens, 0);
     assert!((cost_usd - 0.17).abs() < 1e-9, "{cost_usd}");
     let args = f.recorded("args", 2);
     assert!(args.contains("\nresume\nsess-1\n-\n"), "{args}");
@@ -346,6 +348,7 @@ async fn codex_turns_resume_with_only_new_messages() {
         .unwrap()
         .unwrap();
     assert_eq!(session.used.prompt_tokens, 1_300_000);
+    assert_eq!(session.used.cache_write_tokens, 180_000);
 
     // 第四轮：只多了 1 万输出（0.02），第三轮的 10 万输入没有被再记一次。
     rt.send(&"ops-1".into(), thread.clone(), human(), "再试一次")

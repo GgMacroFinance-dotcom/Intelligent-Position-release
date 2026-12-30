@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ip_core::Body;
-use ip_models::{Price, Usage};
+use ip_models::Price;
 use ip_runtime::engine::{BoxFuture, Engine, McpGrant, TurnContext, TurnReport};
 use ip_tools::EngineJail;
 use serde::Deserialize;
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::codex_app;
-use crate::process::{self, Action, clip};
+use crate::process::{self, Action, UsageSnapshot, clip};
 use crate::subscription::{self as sub, Auth, AuthMode, CliKind};
 
 const KIND: process::Kind = process::Kind {
@@ -274,14 +274,11 @@ impl CodexEngine {
             )
             .await
         };
-        // 续接的会话里，`turn.completed` 报的是整个会话的累计用量（2026-11-14 用 codex-cli 0.169.0 核对过），
-        // 只有减掉以前几轮的才是这一轮的。没续接、或者 Codex 另开了会话时，基线是 0。
-        let resumed = ctx.session.is_some() && report.session_id.as_deref().is_none_or(|id| Some(id) == ctx.session);
-        let baseline = if resumed { ctx.session_usage } else { Usage::default() };
-        let (turn_usage, session_usage) = split_usage(baseline, report.usage);
-        report.usage = turn_usage;
-        report.cost_usd = self.config.price.map_or(0.0, |p| p.cost(&turn_usage));
-        report.session_usage = Some(session_usage);
+        // 进程在上报用量前退出时，同一会话的基线仍要保留。
+        if report.session_usage.is_none() {
+            UsageSnapshot::default().record(&ctx, &mut report);
+        }
+        report.cost_usd = self.config.price.map_or(0.0, |p| p.cost(&report.usage));
         if matches!(self.auth, Auth::Subscription(_)) {
             report.error = report
                 .error
@@ -347,38 +344,10 @@ fn toml_string(s: &str) -> String {
     Value::String(s.to_string()).to_string()
 }
 
-/// 把 Codex 这次报的用量拆成（这一轮的用量，会话累计用量）。`baseline` 是会话到上一轮为止的累计值。
-///
-/// 报的数每一项都不小于基线时，按累计值处理：这一轮是两者之差。有一项比基线小，说明报的不是累计值
-/// （没续接上，或者以后的版本改成按轮报），就按这一轮的用量全额记，宁可多记也不漏记。
-fn split_usage(baseline: Usage, reported: Usage) -> (Usage, Usage) {
-    let cumulative = reported.prompt_tokens >= baseline.prompt_tokens
-        && reported.cached_tokens >= baseline.cached_tokens
-        && reported.cache_write_tokens >= baseline.cache_write_tokens
-        && reported.completion_tokens >= baseline.completion_tokens;
-    if cumulative {
-        let turn = Usage {
-            prompt_tokens: reported.prompt_tokens - baseline.prompt_tokens,
-            cached_tokens: reported.cached_tokens - baseline.cached_tokens,
-            cache_write_tokens: reported.cache_write_tokens - baseline.cache_write_tokens,
-            completion_tokens: reported.completion_tokens - baseline.completion_tokens,
-        };
-        (turn, reported)
-    } else {
-        let total = Usage {
-            prompt_tokens: baseline.prompt_tokens.saturating_add(reported.prompt_tokens),
-            cached_tokens: baseline.cached_tokens.saturating_add(reported.cached_tokens),
-            cache_write_tokens: baseline.cache_write_tokens.saturating_add(reported.cache_write_tokens),
-            completion_tokens: baseline.completion_tokens.saturating_add(reported.completion_tokens),
-        };
-        (reported, total)
-    }
-}
-
-fn tokens(v: &Value, key: &str) -> u32 {
+pub(crate) fn tokens(v: &Value, key: &str) -> Option<u32> {
     v.get(key)
         .and_then(Value::as_u64)
-        .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
+        .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -401,7 +370,7 @@ fn parse_line(line: &str) -> Vec<Action> {
         "turn.completed" => {
             let u = event.get("usage").cloned().unwrap_or_default();
             vec![
-                Action::Usage(Usage {
+                Action::SessionUsage(UsageSnapshot {
                     prompt_tokens: tokens(&u, "input_tokens"),
                     cached_tokens: tokens(&u, "cached_input_tokens"),
                     completion_tokens: tokens(&u, "output_tokens"),
@@ -531,6 +500,7 @@ pub(crate) fn mcp_text(result: Option<&Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ip_models::Usage;
 
     fn engine(config: &str) -> Arc<CodexEngine> {
         CodexEngine::new(
@@ -575,6 +545,66 @@ mod tests {
     }
 
     #[test]
+    fn missing_cache_write_does_not_charge_prior_turns_again() {
+        let baseline = Usage {
+            prompt_tokens: 1200,
+            cached_tokens: 200,
+            cache_write_tokens: 350,
+            completion_tokens: 300,
+        };
+        let actions = parse_line(
+            r#"{"type":"turn.completed","usage":{"input_tokens":1300,"cached_input_tokens":220,"output_tokens":315}}"#,
+        );
+        let [Action::SessionUsage(raw), Action::Completed] = actions.as_slice() else {
+            panic!("missing usage")
+        };
+        let (turn, total) = raw.split(baseline);
+        assert_eq!(
+            turn,
+            Usage {
+                prompt_tokens: 100,
+                cached_tokens: 20,
+                cache_write_tokens: 0,
+                completion_tokens: 15
+            }
+        );
+        assert_eq!(total.cache_write_tokens, 350);
+        // 下一轮又给出缓存写入量，只记从最后已知值开始的增量。
+        let next = UsageSnapshot {
+            cache_write_tokens: Some(375),
+            ..*raw
+        };
+        let (increment, _) = next.split(total);
+        assert_eq!(
+            increment,
+            Usage {
+                cache_write_tokens: 25,
+                ..Usage::default()
+            }
+        );
+        // 确实有一项回退时，缺的项不参与全额记账，也不会丢掉旧的累计值。
+        let reset = UsageSnapshot {
+            prompt_tokens: Some(5),
+            ..UsageSnapshot::default()
+        };
+        let (charged, carried) = reset.split(total);
+        assert_eq!(
+            charged,
+            Usage {
+                prompt_tokens: 5,
+                ..Usage::default()
+            }
+        );
+        assert_eq!(
+            carried,
+            Usage {
+                prompt_tokens: 1305,
+                ..total
+            }
+        );
+    }
+
+    #[test]
     fn resumed_sessions_are_charged_only_the_difference() {
         let usage = |prompt_tokens, cached_tokens, cache_write_tokens, completion_tokens| Usage {
             prompt_tokens,
@@ -583,6 +613,15 @@ mod tests {
             completion_tokens,
         };
         // 第一轮：没有基线，报多少记多少。
+        let split_usage = |baseline, reported: Usage| {
+            UsageSnapshot {
+                prompt_tokens: Some(reported.prompt_tokens),
+                cached_tokens: Some(reported.cached_tokens),
+                cache_write_tokens: Some(reported.cache_write_tokens),
+                completion_tokens: Some(reported.completion_tokens),
+            }
+            .split(baseline)
+        };
         let first = usage(12_492, 0, 12_489, 5);
         assert_eq!(split_usage(Usage::default(), first), (first, first));
         // 续接的第二轮报的是累计值（2026-11-14 用真实 Codex 核对的数）：只记差值。
@@ -628,11 +667,11 @@ mod tests {
                 r#"{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":200,"output_tokens":300}}"#
             ),
             [
-                Action::Usage(Usage {
-                    prompt_tokens: 1200,
-                    cached_tokens: 200,
-                    completion_tokens: 300,
-                    cache_write_tokens: 0,
+                Action::SessionUsage(UsageSnapshot {
+                    prompt_tokens: Some(1200),
+                    cached_tokens: Some(200),
+                    completion_tokens: Some(300),
+                    cache_write_tokens: None,
                 }),
                 Action::Completed
             ]
@@ -643,11 +682,11 @@ mod tests {
                 r#"{"type":"turn.completed","usage":{"input_tokens":26535,"cached_input_tokens":13175,"cache_write_input_tokens":13354,"output_tokens":134,"reasoning_output_tokens":0}}"#
             ),
             [
-                Action::Usage(Usage {
-                    prompt_tokens: 26535,
-                    cached_tokens: 13175,
-                    completion_tokens: 134,
-                    cache_write_tokens: 13354,
+                Action::SessionUsage(UsageSnapshot {
+                    prompt_tokens: Some(26535),
+                    cached_tokens: Some(13175),
+                    completion_tokens: Some(134),
+                    cache_write_tokens: Some(13354),
                 }),
                 Action::Completed
             ]
