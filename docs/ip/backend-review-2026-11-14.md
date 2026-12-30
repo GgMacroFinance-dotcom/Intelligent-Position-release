@@ -32,7 +32,7 @@
 
 ## 仍需专项处理的审阅发现
 
-以下来自源码检查，尚未加入并发故障注入测试，本轮列为待验证风险。
+以下三点是当时的判断。2026-12-30 对照主分支 1503f15，任务条件写入由 [#120](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/120) 合入，记忆写锁和撤回由 [#121](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/121)、[#123](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/123) 合入。渠道去重的后续处理见下文。自动回归与生产故障注入分开记录。
 
 > 2026-11-30 状态更新（issue #111 第 6 条）：第 1、2 条仍未处理，在 issue #111 第 1、2 条单独跟踪。第 3 条的实现已经改了：`channels.rs` 的 `once` 在串行锁里先查去重，办完业务再记，内部错误（`HubError::Failed`）不记，渠道重投时还能再办。这只说明这里描述的旧实现不在了，不代表渠道链路有跨崩溃的恰好一次保证。下面原文保留当时的记录。
 
