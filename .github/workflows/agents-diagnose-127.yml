@@ -1,4 +1,4 @@
-name: Durable write method crossover 127
+name: Message write crossover 127
 on:
   push:
     branches: [codex/agents-latency-127]
@@ -10,9 +10,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        order: ["fdatasync open_datasync open_datasync fdatasync", "open_datasync fdatasync fdatasync open_datasync"]
+        order: ["old new new old", "new old old new"]
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 42
     defaults:
       run:
         working-directory: rust
@@ -30,6 +30,11 @@ jobs:
         run: |
           echo "c663ae9f6e415f408b4bfcf8bc67927244465bbbecde87899e0385f79acbceb5  target/release/ip" | sha256sum -c -
           chmod +x target/release/ip
+          mv target/release/ip "$RUNNER_TEMP/old"
+      - name: Build candidate
+        run: |
+          cargo build --release --locked -p ip-cli --quiet
+          cp target/release/ip "$RUNNER_TEMP/new"
           nproc; grep -m1 'model name' /proc/cpuinfo
       - name: Diagnose commit delays on fresh PostgreSQL
         run: |
@@ -44,16 +49,16 @@ jobs:
           failures=0
           for mode in ${{ matrix.order }}; do
             echo "mode=$mode"
-            docker run -d --name probe -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17 -c log_min_duration_statement=8 -c log_parameter_max_length=0 -c track_wal_io_timing=on -c wal_sync_method="$mode"
+            docker run -d --name probe -e POSTGRES_PASSWORD=ip -p 127.0.0.1:5432:5432 postgres:17 -c log_min_duration_statement=8 -c log_parameter_max_length=0 -c track_wal_io_timing=on
             until docker exec probe pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
             export IP_TEST_DATABASE_URL='postgres://postgres:ip@127.0.0.1:5432/postgres'
             psql "$IP_TEST_DATABASE_URL" -Atqc 'show fsync; show synchronous_commit; show wal_sync_method'
             psql "$IP_TEST_DATABASE_URL" -Atqc 'show wal_init_zero;show wal_segment_size;show full_page_writes;select wal_bytes,wal_fpi,wal_sync_time from pg_stat_wal'
-            test "$(psql "$IP_TEST_DATABASE_URL" -Atqc "SELECT current_setting('fsync')||current_setting('synchronous_commit')||current_setting('full_page_writes')||current_setting('wal_init_zero')||current_setting('wal_sync_method')")" = "onononon$mode"
+            test "$(psql "$IP_TEST_DATABASE_URL" -Atqc "SELECT current_setting('fsync')||current_setting('synchronous_commit')||current_setting('full_page_writes')||current_setting('wal_init_zero')")" = "onononon"
             printf '%s\n' "select 'wait', wait_event,split_part(query, ' ',1) from pg_stat_activity where state='active' and backend_type='client backend' and pid<>pg_backend_pid() and wait_event is not null;" '\watch 0.005' | psql "$IP_TEST_DATABASE_URL" -Atq >"$RUNNER_TEMP/samples" &
             watcher=$!
             since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
-            ./target/release/ip bench agents --check || failures=$((failures+1))
+            "$RUNNER_TEMP/$mode" bench agents --check || failures=$((failures+1))
             kill "$watcher" || true; wait "$watcher" || true
             grep '^wait|' "$RUNNER_TEMP/samples" | sort | uniq -c | sort -rn | head -15 | awk '{print "sample",$0}' || true
             docker logs --since "$since" probe 2>&1 | python3 "$RUNNER_TEMP/summarize.py"

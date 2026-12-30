@@ -1034,51 +1034,55 @@ async fn resolve_approval(c: &Tx<'_, '_>, id: &ApprovalId, choice: u32, by: &str
 
 async fn append_message(c: &Tx<'_, '_>, message: &Message) -> Result<Seq> {
     let json = to_jsonb(message)?;
-    let seq = event(c, "message.appended", &json).await?;
     let text = message.searchable_text().map(clean_text);
     let search = text.as_deref().and_then(segment::index_text);
-    let inserted = c
-        .execute_raw(
-            "INSERT INTO messages (id, thread_id, at_ms, text, json, seq, search)
-             VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7::text::tsvector)",
-            &[
-                &clean_text(message.id.as_str()),
-                &clean_text(message.thread_id.as_str()),
-                &message.at_ms,
-                &text,
-                &json,
-                &seq,
-                &search,
-            ],
-        )
-        .await?;
-    match inserted {
-        Ok(_) => {}
-        Err(error) if is_unique_violation(&error) => return Err(StoreError::DuplicateMessage(message.id.clone())),
-        Err(error) => return Err(error.into()),
-    }
     let preview = text.as_deref().map(preview);
     // 员工的消息记下是谁，人和系统的消息不动它：对话列表按它把对话归到员工名下。
     let agent = match &message.author {
         Author::Agent { agent_id } => Some(clean_text(agent_id.as_str())),
         _ => None,
     };
-    c.execute(
-        "INSERT INTO threads (id, last_at_ms, message_count, preview, last_agent_id) VALUES ($1, $2, 1, $3, $4)
-         ON CONFLICT (id) DO UPDATE SET
-             last_at_ms = GREATEST(threads.last_at_ms, excluded.last_at_ms),
-             message_count = threads.message_count + 1,
-             preview = COALESCE(excluded.preview, threads.preview),
-             last_agent_id = COALESCE(excluded.last_agent_id, threads.last_agent_id)",
-        &[
-            &clean_text(message.thread_id.as_str()),
-            &message.at_ms,
-            &preview,
-            &agent,
-        ],
-    )
-    .await?;
-    Ok(seq)
+    // 在同一个保存点里用 RETURNING 依次传递事件序号和消息，省掉写任务串行等待的两次往返。
+    let result = c
+        .query_one(
+            "WITH logged AS (
+                 INSERT INTO events (at_ms, kind, payload)
+                 VALUES ($1, 'message.appended', $2::text::jsonb) RETURNING seq
+             ), added AS (
+                 INSERT INTO messages (id, thread_id, at_ms, text, json, seq, search)
+                 SELECT $3, $4, $5, $6, $2::text::jsonb, seq, $7::text::tsvector FROM logged
+                 RETURNING thread_id, at_ms, seq
+             ), updated AS (
+                 INSERT INTO threads (id, last_at_ms, message_count, preview, last_agent_id)
+                 SELECT thread_id, at_ms, 1, $8, $9 FROM added
+                 ON CONFLICT (id) DO UPDATE SET
+                     last_at_ms = GREATEST(threads.last_at_ms, excluded.last_at_ms),
+                     message_count = threads.message_count + 1,
+                     preview = COALESCE(excluded.preview, threads.preview),
+                     last_agent_id = COALESCE(excluded.last_agent_id, threads.last_agent_id)
+             )
+             SELECT seq FROM added",
+            &[
+                &ip_core::now_ms(),
+                &json,
+                &clean_text(message.id.as_str()),
+                &clean_text(message.thread_id.as_str()),
+                &message.at_ms,
+                &text,
+                &search,
+                &preview,
+                &agent,
+            ],
+        )
+        .await;
+    match result {
+        Err(StoreError::Db(error))
+            if is_unique_violation(&error) && error.as_db_error().and_then(|e| e.table()) == Some("messages") =>
+        {
+            Err(StoreError::DuplicateMessage(message.id.clone()))
+        }
+        other => Ok(other?.get(0)),
+    }
 }
 
 /// 对话列表里显示的摘要：最后一条文字消息的前若干个字符。
