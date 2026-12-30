@@ -119,18 +119,18 @@ harness 自身的内存目标（40 MB）不变，PostgreSQL 是另一个进程�
 5. 旧库只读打开，不改不删、不改名；确认服务正常后由人自己挪走。
 6. 旧库没有的表跳过；早期 `engine_sessions` 没有的用量列按 0。NUL 字符换成替换字符。导入完 `ANALYZE` 一次。
 
-## 7. mobius 怎么迁
+## 7. 生产库迁移（历史方案）
 
-mobius 上 I.P. 只跑运维员工小维，数据量小，停机几分钟可以接受。
+生产库已于 2026-11-24 切换，见[迁移复核记录](acceptance-2026-12-30-postgres.md)。下列步骤仅保留当时的计划。切换后已有新数据，直接换回旧库会丢失后续变更。
 
-1. 在 mobius 上单独起一个 `postgres:17` 容器给 I.P. 和 TCMS 用，**不和 Ai4sci 中转站的 PostgreSQL 共用**：那是另一个产品，有自己的升级、回滚演练和备份，混在一起出事会互相拖累。
+1. 为 I.P. 和 TCMS 单独部署 `postgres:17` 容器，与其他产品分开管理升级、回滚和备份。
 2. 停 `ip-harness`，备份 `data/ip.db`。
 3. 换新版二进制，`ip.yaml` 加 `database`，环境变量文件里放连接串。
 4. 跑 `ip store import-sqlite --config ip.yaml`，看每张表的行数。
 5. 启动服务，在控制台搜一条历史消息、看一眼待办和审批。
 6. 回滚：换回旧二进制和旧 `ip.yaml`，`ip.db` 还在。
 
-这一步是改生产主机，到时候单独请维护者点头再做。
+原计划要求生产变更前先取得维护者确认。
 
 ## 8. 拆成几个 PR
 
@@ -138,7 +138,7 @@ mobius 上 I.P. 只跑运维员工小维，数据量小，停机几分钟可以�
 2. `ip-store` 换成 PostgreSQL，连同配置 `database`、docker-compose 和初始化脚本、CI 的 PostgreSQL、README 和部署文档。原计划把配置和部署单拆一个 PR，但不一起改的话 main 上用 Docker 部署会起不来，所以合在一起。删掉 `rusqlite`。
 3. `ip store import-sqlite` 和导入测试（`ip-store` 的 `import-sqlite` 功能，只有 `ip-cli` 打开，`rusqlite` 只用来读旧库）。
 4. 连外部库的 TLS（2026-11-24 做了）。
-5. mobius 上执行（不是 PR，单独确认）。
+5. 生产库切换已完成。2026-12-30 补录了数据核对结果和停机时间，仍缺当时 `ip check` 的通过记录。
 
 ## 9. 已定的（维护者 2026-11-22）
 
