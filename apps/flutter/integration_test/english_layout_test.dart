@@ -106,6 +106,11 @@ void main() {
   final widths = Platform.isIOS || Platform.isAndroid ? [375, 390] : [1280, 900, 600, 375, 390];
   // CI 用 simctl 直接启动测试包。只有两个宽度都实际跑完才报告成功，不依赖调试服务发现。
   if (Platform.isIOS && const bool.fromEnvironment('LAYOUT_SIMULATOR')) {
+    // 模拟器可能在首个用例中途启用系统语义。提前开启，让每次句柄检查都有稳定的起点。
+    setUpAll(() {
+      binding.platformDispatcher.semanticsEnabledTestValue = true;
+    });
+    tearDownAll(binding.platformDispatcher.clearSemanticsEnabledTestValue);
     unawaited(
       binding.allTestsPassed.future.then((passed) {
         final results = binding.results;
