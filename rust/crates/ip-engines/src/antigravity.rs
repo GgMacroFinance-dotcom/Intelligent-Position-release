@@ -10,7 +10,7 @@
 //! 拿到 `stopReason` 后结束进程。组织工具以 HTTP MCP 服务器的形式在 `session/new` 里交给它，
 //! 令牌放在请求头里、经标准输入传，不进命令行参数。
 //!
-//! 只照官方文档和 ACP 规格写成，没在真的 `agy` 上跑过；换版本时要核对。
+//! 命令审批已用 agy 1.6.6 实测，见 docs/ip/acceptance-2026-12-30-engine-approvals.md。
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -480,6 +480,16 @@ fn rule_args(call: &Call, workspace: &Path) -> Value {
             m
         }
     };
+    // agy 1.6.6 把终端命令放在 rawInput.CommandLine。只在 ACP 的执行请求中补齐
+    // 审批规则和卡片用的 command，避免按整个 JSON（或路径）匹配而漏掉命令前缀。
+    if call.kind == "execute"
+        && !["command", "cmd"]
+            .iter()
+            .any(|k| args.get(*k).is_some_and(|v| !v.is_null()))
+        && let Some(Value::String(command)) = args.get("CommandLine")
+    {
+        args.insert("command".into(), Value::String(command.clone()));
+    }
     let has_main = ["command", "cmd", "path", "file_path", "url"]
         .iter()
         .any(|k| args.get(*k).is_some_and(|v| !v.is_null()));
@@ -757,6 +767,33 @@ mod tests {
         assert!(allowed("fetch", &[], w, true, &ws));
         assert!(!allowed("switch_mode", &[], w, true, &ws));
         assert!(!allowed("other", &[], w, true, &ws));
+    }
+
+    #[test]
+    fn execute_uses_antigravity_command_line_before_path() {
+        let ws = Path::new("/w");
+        let mut call = Call {
+            kind: "execute".into(),
+            input: json!({"CommandLine": "git push origin main", "WaitMsBeforeAsync": 500, "path": "repo"}),
+            title: "运行命令".into(),
+            ..Call::default()
+        };
+        let args = rule_args(&call, ws);
+        assert_eq!(args["command"], "git push origin main");
+        assert_eq!(args["CommandLine"], args["command"]);
+        assert!(call.input.get("command").is_none());
+
+        call.input["cmd"] = json!("ls");
+        assert!(rule_args(&call, ws).get("command").is_none());
+        call.input["command"] = json!("git status");
+        assert_eq!(rule_args(&call, ws)["command"], "git status");
+
+        call.kind = "edit".into();
+        call.input = json!({"CommandLine": "example", "path": "a.txt"});
+        let args = rule_args(&call, ws);
+        assert!(args.get("command").is_none());
+        assert_eq!(args["path"], "a.txt");
+        assert_eq!(args["title"], "运行命令");
     }
 
     #[test]

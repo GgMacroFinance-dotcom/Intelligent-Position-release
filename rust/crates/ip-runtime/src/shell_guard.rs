@@ -96,9 +96,9 @@ impl Shared {
         }
         let workspace = visible(&toolbox.workspace().display().to_string());
         // 命令放最后：它是员工写的，前面几行是系统写的，命令里仿写不出来。
-        self.ask_with(me, thread, "shell", |minutes| {
+        self.ask_with(me, thread, "shell", |wait| {
             format!(
-                "{why}\n{minutes} 分钟内没人选就不执行。\n工作目录：{workspace}\n\
+                "{why}\n{wait}内没人选就不执行。\n工作目录：{workspace}\n\
                  完整命令（{lines} 行，{chars} 个字）：\n{}",
                 visible(command)
             )

@@ -205,6 +205,7 @@ async fn approved_action_runs_after_the_human_says_yes() {
     let card = next_card(&mut rx).await;
     assert_eq!(card.question, "小运 要执行 shell，批准吗？");
     assert!(card.reason.contains("echo 已部署 > deployed.txt"), "{}", card.reason);
+    assert!(card.reason.contains("15 分钟内没人选"), "{}", card.reason);
     assert!(
         matches!(&card.subject, ApprovalSubject::ActionApproval { tool, thread_id, .. } if tool == "shell" && thread_id == &thread)
     );
@@ -263,11 +264,12 @@ async fn unanswered_card_times_out_as_denied() {
     until_turn_end(&mut rx).await;
     assert!(!f.workspace.path().join("late.txt").exists());
     let (ok, output) = tool_result(&f.runtime, &thread).await;
-    assert!(!ok && output.contains("1 分钟内没人批准"), "{output}");
+    assert!(card.reason.contains("1 秒内没人选"), "{}", card.reason);
+    assert!(!ok && output.contains("1 秒内没人批准"), "{output}");
     // 卡片按拒绝结掉了，之后再选会被存储挡住；那一轮也不在等了。
     let stored = f.runtime.store().approval(&card.id).await.unwrap().unwrap();
     assert!(
-        matches!(&stored.state, ApprovalState::Resolved { choice, by, .. } if *choice == ACTION_DENY && by.contains("自动拒绝"))
+        matches!(&stored.state, ApprovalState::Resolved { choice, by, .. } if *choice == ACTION_DENY && by.contains("1 秒没人选，自动拒绝"))
     );
     assert!(!f.runtime.answer_action(&stored));
     assert_eq!(f.runtime.pending_actions(), 0);

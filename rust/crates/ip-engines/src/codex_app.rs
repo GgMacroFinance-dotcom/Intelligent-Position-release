@@ -227,7 +227,13 @@ async fn converse(
     conn.notify("initialized", json!({}))
         .await
         .map_err(|e| format!("初始化失败：{e}"))?;
-    let mut params = json!({"cwd": workspace.display().to_string(), "sandbox": sandbox});
+    // 订阅会话可能默认交给 auto_review。命中规则时必须由 I.P. 的审批卡片决定，
+    // 新开和续接都显式指定，并在发出提示词前确认最终生效的策略。
+    let mut params = json!({
+        "cwd": workspace.display().to_string(),
+        "sandbox": sandbox,
+        "approvalsReviewer": "user",
+    });
     if let Some(m) = model {
         params["model"] = json!(m);
     }
@@ -243,6 +249,7 @@ async fn converse(
         .call(method, params, turn)
         .await
         .map_err(|e| format!("{what}失败：{e}"))?;
+    require_manual_approval(&started)?;
     let thread = started
         .pointer("/thread/id")
         .and_then(Value::as_str)
@@ -257,6 +264,18 @@ async fn converse(
     .await
     .map_err(|e| format!("交任务失败：{e}"))?;
     conn.serve("这一轮", turn).await.map_err(|e| e.to_string())
+}
+
+fn require_manual_approval(thread: &Value) -> Result<(), String> {
+    if thread.get("approvalsReviewer").and_then(Value::as_str) != Some("user")
+        || thread
+            .pointer("/approvalPolicy/granular/rules")
+            .and_then(Value::as_bool)
+            != Some(true)
+    {
+        return Err("Codex 未确认由用户审批命令规则，未发送任务。请检查 CLI 版本与审批策略".into());
+    }
+    Ok(())
 }
 
 /// 一轮里的状态：把通知写进对话，答审批请求。
@@ -498,6 +517,22 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn only_accepts_confirmed_user_review_of_rules() {
+        let mut reply = json!({"approvalsReviewer": "user", "approvalPolicy": {"granular": {"rules": true}}});
+        assert!(require_manual_approval(&reply).is_ok());
+        for reviewer in [json!("auto_review"), json!("guardian_subagent"), Value::Null] {
+            reply["approvalsReviewer"] = reviewer;
+            assert!(require_manual_approval(&reply).is_err());
+        }
+        reply["approvalsReviewer"] = json!("user");
+        for policy in [json!({"granular": {"rules": false}}), json!("never"), Value::Null] {
+            reply["approvalPolicy"] = policy;
+            assert!(require_manual_approval(&reply).is_err());
+        }
+        assert!(require_manual_approval(&json!({})).is_err());
     }
 
     #[test]
