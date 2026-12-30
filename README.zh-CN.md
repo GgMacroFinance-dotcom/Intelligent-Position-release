@@ -110,7 +110,7 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 ### 方式二 · Docker 或 Linux 源码编译
 
-容器部署见[《Docker 部署》](docs/ip/deploy-docker.md)。从源码启动需要 Bash、Git、Rust 1.89+、PostgreSQL 14+ 和可用的 `bubblewrap`，选用取数工具时还需 Node.js 18.17+。保留默认隔离设置。
+容器部署见[《Docker 部署》](docs/ip/deploy-docker.md)。Linux 源码启动需要 Bash、Git、Rust 1.89+、C/C++ 构建工具、PostgreSQL 14+ 和可用的 `bubblewrap`。示例默认启用宏观取数服务，即使还没提问，`ip check` 也需要能在 `PATH` 中找到 Node.js 18.17+。克隆后在 `rust/` 下运行命令，保留默认隔离设置。编译前先做[沙箱预检](docs/ip/m2-acceptance.md#native-preflight)，再用 `ip check` 确认四项资源上限。
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
@@ -135,7 +135,7 @@ export GLM_API_KEY
 ./target/release/ip check --config ip.yaml && ./target/release/ip serve --config ip.yaml
 ```
 
-在另一终端执行 `curl -fsS http://127.0.0.1:7878/healthz`，确认返回 `"status":"ok"`，再打开[本机控制台](http://127.0.0.1:7878/)发第一条消息。模型对话与可选取数服务另按[验收手册](docs/ip/m2-acceptance.md)验证。
+在另一终端执行 `curl -fsS http://127.0.0.1:7878/healthz`，确认返回 `"status":"ok"`，再打开[本机控制台](http://127.0.0.1:7878/)选“小宏”。按[首份报告验收](docs/ip/m2-acceptance.md#first-report)用美国财政部公开数据验证回复并打开保存的报告。这一步会调用模型，可能产生费用。
 
 <details>
 <summary><b>安全与隔离</b></summary>

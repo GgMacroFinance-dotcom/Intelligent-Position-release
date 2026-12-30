@@ -12,7 +12,7 @@
 | 编号 | 范围 | 状态 | 下一步 |
 | --- | --- | --- | --- |
 | [#111](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/111) | 审阅跟进 | 待复核 | 对照[12 条记录](review-111.md)核对修复、测试和待人工事项。 |
-| [#127](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/127) | A-5 独立安装 | 等工程师 | 由未参与实现的人照手册从零部署，记录卡点。 |
+| [#127](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/127) | A-5 独立安装 | 等工程师 | [自动化复跑](m2-acceptance.md#replay-127)已取得首份报告，待未参与实现的工程师独立走查并回填。 |
 | [#128](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/128) | C-3 独立通读 | 等工程师 | 一位已提交意见，第二位按固定版本复核。 |
 | [#140](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/140) | C-3 敏感路径 | 等工程师 | [25 项清单](review-140.md)已有测试证据，各项仍需独立确认。 |
 | [#132](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/132) | D-6 数据库迁移 | 待补证 | 生产库已迁移，补当时的自检通过记录，见[只读核对](acceptance-2026-12-30-postgres.md)。 |
@@ -45,7 +45,7 @@
 | A-2 | 在境内网络上跑一次 `ip data pull --only public`，核对国家统计局的指标代码（CPI、PPI、PMI、M2） | 完成（2026-11-15，PR #70）：统计局网站改版，旧接口 `easyquery.htm` 境内也返回 403，旧代码作废。中国数据改为岗位直接调 macro-mcp 的统计局工具（搜指标、浏览目录、取数、CPI/PPI/PMI/M2 快捷入口），在境内网络上真实取到数；`ip data pull` 不再拉统计局数据 |
 | A-3 | M2 真实验收：Slack 线程端到端（[验收手册](m2-acceptance.md)第 4 节） | 完成（2026-11-16，[记录](acceptance-2026-11-16-slack.md)）：真实工作区里第 1–9 步的 Slack 链路都符合，卡片、被拒提示、Markdown 的样子由维护者和一位同事确认。两处和手册不同：容器只能经代理出网，Socket Mode 经一个本机转发器连接（E-12）；取数工具连不上数据源，回复里没有真实数据。私有频道、私信、控制台“岗位”页没验 |
 | A-4 | M2 真实验收：真实 Codex 跑 `examples/ops-demo`（验收手册第 5 节） | 完成（2026-11-14，[记录](acceptance-2026-11-14-codex.md)）：`codex-cli 0.169.0` 修好 bug、写了报告、经 MCP 交回任务，追问时续接了原会话。没有 Slack，改从控制台发消息。验收中修了 Codex 引擎的 4 处：MCP 工具审批、中途 `error` 被当成失败、`"error": null` 被当成失败、缓存写入没记账。续接会话时用量重复记账见 E-10 |
-| A-5 | 一位工程师照验收手册从头跑一遍，卡住的地方开 issue | 等人，见 [#127](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/127) |
+| A-5 | 一位工程师照验收手册从头跑一遍，卡住的地方开 issue | [复跑记录](m2-acceptance.md#replay-127)，待独立走查，见 [#127](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/127) |
 
 ## B. 质量评测（紧接着做）
 

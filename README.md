@@ -109,7 +109,7 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 ### Option B · Docker or a Linux source build
 
-For Docker, follow the [deployment guide](docs/ip/deploy-docker.md). For a source build, use Bash, Git, Rust 1.89+, Node.js 18.17+ for the optional data tools, PostgreSQL 14+ and a working `bubblewrap` installation. Keep the default isolation enabled.
+For Docker, follow the [deployment guide](docs/ip/deploy-docker.md). A native Linux build needs Bash, Git, Rust 1.89+, C/C++ build tools, PostgreSQL 14+ and working `bubblewrap`. The sample enables the macro data server, so `ip check` also needs Node.js 18.17+ on `PATH` even before the first query. Run the commands from `rust/` after cloning. Keep the default isolation enabled. Run the [sandbox preflight](docs/ip/m2-acceptance.md#native-preflight) before compiling and confirm all four resource limits in `ip check`.
 
 ```bash
 git clone https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release.git
@@ -134,7 +134,7 @@ export GLM_API_KEY
 ./target/release/ip check --config ip.yaml && ./target/release/ip serve --config ip.yaml
 ```
 
-In another terminal run `curl -fsS http://127.0.0.1:7878/healthz` and check for `"status":"ok"`. Open [the local console](http://127.0.0.1:7878/) to send a first message. The [acceptance guide](docs/ip/m2-acceptance.md) covers model replies and optional data services. The console is in Chinese. Flutter supports English and Chinese.
+In another terminal run `curl -fsS http://127.0.0.1:7878/healthz` and check for `"status":"ok"`. Open [the local console](http://127.0.0.1:7878/) and select 小宏 (macro researcher). Follow the [first report check](docs/ip/m2-acceptance.md#first-report) to verify a reply and open the saved report using public Treasury data. This step calls the model and may incur charges. The console is in Chinese. Flutter supports English and Chinese.
 
 <details>
 <summary><b>Security and isolation</b></summary>
