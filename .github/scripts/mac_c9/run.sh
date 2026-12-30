@@ -15,15 +15,16 @@ mkdir llama
 tar -xzf engine.tar.gz -C llama
 server=$(find "$PWD/llama" -name llama-server -type f -print -quit)
 test -x "$server"
-fetch https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf model.gguf \
-  3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+fetch https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf model.gguf \
+  00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4
 
 # 只用本机 CPU。客户端的“本机 Ollama”使用相同的 OpenAI 兼容接口，地址固定在回环。
 if lsof -nP -iTCP:11434 -sTCP:LISTEN >/dev/null; then echo "Port in use" >&2; exit 1; fi
-"$server" -m "$PWD/model.gguf" --host 127.0.0.1 --port 11434 --alias qwen3-4b-instruct-2507 \
-  -ngl 0 -t 3 -tb 3 -np 1 -c 16384 --temp 0 --seed 252 --jinja > model.log 2>&1 &
+"$server" -m "$PWD/model.gguf" --host 127.0.0.1 --port 11434 --alias qwen3.5-4b \
+  -ngl 0 -t 3 -tb 3 -np 1 -c 8192 --temp 0 --seed 252 --jinja --chat-template-kwargs '{"enable_thinking":false}' > model.log 2>&1 &
 model_pid=$!
 stop() {
+  grep -E "prompt eval time|eval time|total time|POST /v1/chat/completions" model.log | tail -12 || true
   kill "$model_pid" 2>/dev/null || true
   wait "$model_pid" || true
 }

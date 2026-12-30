@@ -12,7 +12,7 @@ ROOT = Path(os.environ["RUNNER_TEMP"]) / "C9"
 SHOTS = ROOT / "shots"
 PACK = ROOT / "packs/math.ipctx"
 CASE = json.loads((ROOT / "case.json").read_text())
-MODEL = "qwen3-4b-instruct-2507"
+MODEL = "qwen3.5-4b"
 pid = None
 
 
@@ -157,7 +157,7 @@ def main():
     paste(CASE["question"])
     screen("10-question")
     key(36)
-    wait(lambda:db("select count(*) from turns where finished_ms is not null")[0][0],"reply",240)
+    wait(lambda:db("select count(*) from turns where finished_ms is not null")[0][0],"reply",540)
     time.sleep(2)
     screen("11-reply")
     before=verify()
