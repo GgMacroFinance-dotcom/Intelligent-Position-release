@@ -113,6 +113,10 @@ async fn node(hub_url: &str, token: &str, max_scope: &str) -> Node {
 }
 
 async fn node_with(hub_url: &str, token: &str, max_scope: &str, delays: Delays) -> Node {
+    node_via(hub_url, token, max_scope, delays, None).await
+}
+
+async fn node_via(hub_url: &str, token: &str, max_scope: &str, delays: Delays, proxy: Option<WsConnector>) -> Node {
     let dir = tempfile::tempdir().unwrap();
     let store = ip_store::testing::store_at(dir.path().join("ip.db")).await;
     let mut models = ModelRegistry::new();
@@ -163,7 +167,12 @@ async fn node_with(hub_url: &str, token: &str, max_scope: &str, delays: Delays) 
         config,
         token: token.into(),
     });
-    spawn_with(app.clone(), app.node_link.clone().unwrap(), delays);
+    let link = app.node_link.clone().unwrap();
+    if proxy.is_some() {
+        tokio::spawn(run(app.clone(), link, delays, proxy));
+    } else {
+        spawn_with(app.clone(), link, delays);
+    }
     Node { _dir: dir, app }
 }
 
@@ -400,6 +409,92 @@ async fn reconnects_and_resumes_events() {
     let (r, _) = call(&mut ws, 3, "admin", json!({"type": "list_agents"})).await;
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(hub.attempts(), 3);
+}
+
+/// 代理只连本测试的总控。第一次返回 503，后续记录 CONNECT 并转发。
+async fn proxy_for(hub: &FakeHub) -> (WsConnector, mpsc::UnboundedReceiver<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://user:pass@{}", listener.local_addr().unwrap());
+    let target = hub.addr;
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut header = vec![];
+            while !header.ends_with(b"\r\n\r\n") {
+                header.push(socket.read_u8().await.unwrap());
+            }
+            if tx.send(String::from_utf8(header).unwrap()).is_err() {
+                return;
+            }
+            if first {
+                first = false;
+                socket.write_all(b"HTTP/1.1 503 Unavailable\r\n\r\n").await.unwrap();
+                continue;
+            }
+            let mut upstream = TcpStream::connect(target).await.unwrap();
+            socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+            tokio::spawn(async move {
+                let _ = tokio::io::copy_bidirectional(&mut socket, &mut upstream).await;
+            });
+        }
+    });
+    (WsConnector::with_proxy(&url, &url, ""), rx)
+}
+
+#[tokio::test]
+async fn proxy_reconnects_after_refusal_and_hub_restart() {
+    let mut hub = FakeHub::start("ipn_test").await;
+    let (proxy, mut requests) = proxy_for(&hub).await;
+    // 假总控没有 TLS，仅在测试中显式注入代理，不改进程环境。
+    let node = node_via(&hub.url(), "ipn_test", "admin", delays(), Some(proxy)).await;
+    let (mut ws, hello) = hub.accept().await;
+    welcome(&mut ws, None).await;
+    let (r, _) = call(&mut ws, 1, "admin", json!({"type": "list_agents"})).await;
+    assert_eq!(r["ok"], true);
+    ws.send(AxMessage::Close(Some(CloseFrame {
+        code: 1001,
+        reason: "总控在关".into(),
+    })))
+    .await
+    .unwrap();
+
+    let (mut ws, again) = hub.accept().await;
+    assert_eq!(again["epoch"], hello["epoch"]);
+    welcome(&mut ws, Some(0)).await;
+    let (r, _) = call(&mut ws, 2, "admin", json!({"type": "list_agents"})).await;
+    assert_eq!(r["ok"], true);
+    assert_eq!(hub.attempts(), 2);
+    for _ in 0..3 {
+        let head = requests.try_recv().expect("首次失败、首次成功、重连都要经代理");
+        assert!(head.starts_with(&format!("CONNECT {} HTTP/1.1\r\n", hub.addr)));
+        assert!(head.contains("Proxy-Authorization: Basic "));
+        assert!(!head.contains("ipn_test") && !head.contains("Bearer "));
+    }
+    node.app.close();
+}
+
+#[tokio::test]
+async fn hub_401_through_proxy_still_uses_long_backoff() {
+    let hub = FakeHub::start("ipn_good").await;
+    let (proxy, mut requests) = proxy_for(&hub).await;
+    let node = node_via(&hub.url(), "ipn_bad", "admin", delays(), Some(proxy)).await;
+    // 第一次代理拒绝后应很快重试。第二次隧道成功，总控才会看到错误令牌。
+    tokio::time::timeout(WAIT, async {
+        while hub.attempts() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    assert_eq!(hub.attempts(), 1);
+    assert!(requests.try_recv().is_ok());
+    assert!(requests.try_recv().is_ok());
+    assert!(requests.try_recv().is_err());
+    node.app.close();
 }
 
 #[tokio::test]

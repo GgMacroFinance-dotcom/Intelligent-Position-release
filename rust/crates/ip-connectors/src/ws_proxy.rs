@@ -27,21 +27,21 @@ const PROXY_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_HEAD: usize = 16 * 1024;
 
 /// 按代理设置建 WebSocket 连接。
-pub(crate) struct WsConnector {
+pub struct WsConnector {
     matcher: Matcher,
 }
 
 impl WsConnector {
     /// 从环境变量读代理设置，和 reqwest 读的是同一组变量。
-    pub(crate) fn from_env() -> Self {
+    pub fn from_env() -> Self {
         Self {
             matcher: Matcher::from_env(),
         }
     }
 
     /// 测试用：直接给出代理设置，不读环境变量。
-    #[cfg(test)]
-    pub(crate) fn with_proxy(http: &str, https: &str, no: &str) -> Self {
+    #[cfg(any(test, feature = "fake"))]
+    pub fn with_proxy(http: &str, https: &str, no: &str) -> Self {
         Self {
             matcher: Matcher::builder().http(http).https(https).no(no).build(),
         }
@@ -50,6 +50,19 @@ impl WsConnector {
     /// 连上 `url`（`ws://` 或 `wss://`）。返回连接，以及走了哪个代理（只有主机和端口）。
     pub(crate) async fn connect(&self, url: &str) -> Result<(Ws, Option<String>), String> {
         let target: Uri = url.parse().map_err(|_| "WebSocket 地址不合法".to_string())?;
+        let Some((stream, shown)) = self.tunnel_for(&target).await? else {
+            let (ws, _) = tokio_tungstenite::connect_async(url).await.map_err(|e| e.to_string())?;
+            return Ok((ws, None));
+        };
+        let (ws, _) = tokio_tungstenite::client_async_tls_with_config(url, stream, None, None)
+            .await
+            .map_err(|e| format!("经代理 {shown} 握手失败：{e}"))?;
+        Ok((ws, Some(shown)))
+    }
+
+    /// 只为目标地址建立 HTTP CONNECT 隧道。直连时返回 None，代理失败不回退到直连。
+    /// 不接收握手请求头。调用方仍须用原地址做 TLS 校验和 WebSocket 握手。
+    pub async fn tunnel_for(&self, target: &Uri) -> Result<Option<(TcpStream, String)>, String> {
         let default_port = match target.scheme_str() {
             Some("wss") => 443,
             Some("ws") => 80,
@@ -58,18 +71,14 @@ impl WsConnector {
         let host = target.host().ok_or("WebSocket 地址里没有主机名")?;
         let port = target.port_u16().unwrap_or(default_port);
 
-        let Some(proxy) = self.proxy_for(&target) else {
-            let (ws, _) = tokio_tungstenite::connect_async(url).await.map_err(|e| e.to_string())?;
-            return Ok((ws, None));
+        let Some(proxy) = self.proxy_for(target) else {
+            return Ok(None);
         };
         let shown = label(proxy.uri());
         let stream = tokio::time::timeout(PROXY_TIMEOUT, tunnel(&proxy, &shown, host, port))
             .await
             .map_err(|_| format!("经代理 {shown} 建隧道超时（{} 秒）", PROXY_TIMEOUT.as_secs()))??;
-        let (ws, _) = tokio_tungstenite::client_async_tls_with_config(url, stream, None, None)
-            .await
-            .map_err(|e| format!("经代理 {shown} 握手失败：{e}"))?;
-        Ok((ws, Some(shown)))
+        Ok(Some((stream, shown)))
     }
 
     /// 这个地址要走的代理；直连时为 `None`。Matcher 只认 http/https，ws/wss 换成对应的协议再问。
@@ -104,9 +113,7 @@ async fn tunnel(proxy: &Intercept, shown: &str, host: &str, port: u16) -> Result
     match uri.scheme_str() {
         Some("http") => {}
         Some(other) => {
-            return Err(format!(
-                "代理 {shown} 用的是 {other}://，Socket Mode 只支持 http:// 代理"
-            ));
+            return Err(format!("代理 {shown} 用的是 {other}://，WebSocket 只支持 http:// 代理"));
         }
         None => return Err(format!("代理 {shown} 的地址没有协议")),
     }
