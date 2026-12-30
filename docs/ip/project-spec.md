@@ -101,20 +101,22 @@ FRED 数据只留 Finance Macro Data API 这一个来源，`examples/public-data
 
 现在不做：新渠道（飞书、邮件）、更多岗位、小模型训练。桌面端和手机端 App 维护者 2026-11-16 定了现在就做，2026-11-21 定各平台 App 用 Flutter 开发，见 `apps-plan.md` 第 9 节和 backlog F。
 
-## 下一次发布还差什么（2026-11-30）
+## 下一次发布还差什么（2026-12-30）
 
 把几次不同时间的决定合成一张有限的清单（issue #111 第 8 条）。都打勾才算可以发下一版；App 的视觉迭代可以继续，不在这张表里。
 
 | 门槛 | 状态 | 谁 |
 | --- | --- | --- |
-| 宏观研究员用哪个模型有真实评测结果（backlog B-2） | 完成：2026-11-30，16 题，luna 10/16、astra 9/16，[记录](evals/2026-11-30-macro-models/README.md) | — |
+| 宏观模型比较（B-2） | [11 月 30 日首轮](evals/2026-11-30-macro-models/README.md)为 10/16 和 9/16。[12 月 1 日重跑](evals/2026-12-01-macro-rerun/README.md)时 luna 13/16、astra 11/16，修正判分后同批输出各 16/16 | 已记录 |
+| 多节点（D-18） | [双云重连和真实模型对话](multi-node.md#133-双云复验)通过，鉴权与推送复核仍见 [#216](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/216) | 工程师 |
+| 桌面与手机 | [Partner Windows](acceptance-2026-12-29-partner-windows.md)已复验，另两台真机见 [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252)。Android 推送已有记录，iPhone TestFlight 见 [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137) | 维护者、工程师 |
 | 任务更新、记忆更正两处并发问题有结论（#111 第 1、2 条） | 代码已改、自动测试通过（#120、#121；关掉对话记忆连带撤回更正另见 #123），没做真实环境的并发故障注入 | — |
 | 根 README 照着能跑起来（#111 第 4、5 条） | 文档已改（#118）；还没有人在干净机器上照着从头跑 | 见下一行 |
 | 一位没参与实现的工程师照手册从头跑一遍，卡住的地方开 issue（backlog A-5） | 等人 | 工程师 |
 | 两位工程师各通读一遍代码，敏感路径优先（R-1） | 一位提了 12 条意见（#111），另一位没开始 | 工程师 |
 | 敏感路径存量复核（[#140](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/140)） | [25 项清单及测试证据](review-140.md)已整理，独立复核待确认。发布时把未复核项列入已知限制 | 工程师 |
 | ~~用户拿到 WhichAPI key 的办法（R-4）~~ | 已定（维护者 2026-12-01）：WhichAPI 只作可选项，用户用自己的 FRED key 直连 | — |
-| 首发包含哪些部分（只发 harness，还是连 App 一起） | 待维护者定 | 维护者 |
+| 首发与后续发布 | [ToB 本机运行环境 v0.8.0](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0) 已发布。Mac 登录自启及 Intel 实装见 [#206](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/206)。Partner 独立发布 | 维护者 |
 
 ## 开源发布门槛
 
