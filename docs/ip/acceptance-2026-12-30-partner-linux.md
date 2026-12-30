@@ -37,4 +37,4 @@
 
 - 临时转接完成后自动停止，确认端口已关闭。测试前后核对原 ToB 服务和推送中转的进程标识、配置文件摘要及 PostgreSQL 容器启动时间，均未变化。原服务仍在运行。没有改生产配置、迁移业务库或开放公网入口。测试会话结束后清理临时目录和密钥环。
 - [x64](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52806160374/job/163455831584) 和 [ARM64](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52806160374/job/163455831489) 的 CI 均通过 Ubuntu 22.04、24.04 和 Debian 13 容器内的 `.deb` 安装、打开、内核检查和卸载保留数据测试。x64 另对照 ToB App 0.8.2 和 Partner AppImage 同时运行。ARM64 未做真实模型桌面验收。
-- [Windows 复验](acceptance-2026-12-29-partner-windows.md)单独记录。macOS 真实桌面上的下载、导包和岗位对话仍待完成。
+- [Windows 复验](acceptance-2026-12-29-partner-windows.md)单独记录。后续已在 [GitHub 托管的 macOS 桌面](acceptance-2026-12-30-partner-macos.md)完成下载、导包和真实岗位对话。

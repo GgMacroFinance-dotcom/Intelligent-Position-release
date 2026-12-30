@@ -1,0 +1,90 @@
+name: partner-macos-c9
+
+# 仅供一次性的 GitHub 托管 Mac。使用主分支 desktop-package 已上传的测试包，不接生产主机、密钥或计费接口。
+on:
+  workflow_dispatch:
+    inputs:
+      package_run:
+        description: 主分支手动运行 desktop-package 成功的 run ID（产物仍在保留期内）
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 29
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify package source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_RUN: ${{ inputs.package_run }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          sw_vers
+          [[ "$PACKAGE_RUN" =~ ^[0-9]+$ ]]
+          mkdir "$RUNNER_TEMP/C9"
+          cd "$RUNNER_TEMP/C9"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN" > run.json
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/desktop-package.yml" and
+            .event == "workflow_dispatch" and .head_branch == "main" and
+            .head_repository.full_name == $repo and .conclusion == "success"
+          ' run.json
+          jq -r '.head_sha' run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN/artifacts" > assets.json
+          fetch() {
+            local item id digest
+            item=$(jq -ec --arg name "$1" '[.artifacts[]|select(.name==$name and .expired==false)]|select(length==1)|first' assets.json)
+            id=$(jq -r .id <<<"$item")
+            digest=$(jq -r .digest <<<"$item")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$2.zip"
+            echo "${digest#sha256:}  $2.zip" | shasum -a 256 -c -
+            ditto -x -k "$2.zip" "$2"
+          }
+          fetch desktop-macos-adhoc-TEST dmg
+          fetch desktop-packs packs
+      - name: Install and check the unmodified Partner app
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/C9"
+          (cd dmg && shasum -a 256 -c *.dmg.sha256)
+          (cd packs && shasum -a 256 -c math.ipctx.sha256)
+          shasum -a 256 dmg/*.dmg packs/math.ipctx
+          app=/Applications/OpenIP-Partner.app
+          test ! -e "$app"
+          test ! -e "$HOME/Library/Application Support/OpenIP-Partner"
+          mkdir volume
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/volume" dmg/*.dmg >/dev/null
+          ditto volume/OpenIP-Partner.app "$app"
+          hdiutil detach "$PWD/volume" >/dev/null
+          codesign --verify --deep --strict "$app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = online.openip.partner
+          plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"
+          plutil -extract CFBundleVersion raw "$app/Contents/Info.plist"
+          lipo "$app/Contents/Helpers/ip" -verify_arch arm64 x86_64
+          python3 "$GITHUB_WORKSPACE/apps/flutter/tool/package/check_kernel.py" "$app/Contents/Helpers/ip" "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+      - name: Prepare window controls and the public smoke question
+        run: |
+          set -euo pipefail
+          swiftc .github/scripts/mac_c9/Window.swift -o "$RUNNER_TEMP/C9/window"
+          ruby -ryaml -rjson -e 'q=YAML.safe_load(File.read(ARGV[0])).fetch("cases").find { |c| c.fetch("id") == "tutor-wrong-work" }; abort unless q && q["agent"] == "math-1"; puts JSON.generate(q)' rust/evals/math-smoke.yaml > "$RUNNER_TEMP/C9/case.json"
+      - name: Start loopback inference and exercise the installed UI
+        run: bash .github/scripts/mac_c9/run.sh
+      - name: Partner window evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: partner-window-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/C9/shots/*.png
+          if-no-files-found: warn
+          retention-days: 7
