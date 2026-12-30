@@ -4,7 +4,7 @@
 //! 要本机装好 Node.js、`@playwright/mcp` 和浏览器，所以默认跳过。跑法：
 //!
 //! ```sh
-//! IP_TEST_PLAYWRIGHT_MCP="npx -y @playwright/mcp@0.0.86" cargo test -p ip-mcp --test playwright -- --nocapture
+//! IP_TEST_PLAYWRIGHT_MCP="npx -y @playwright/mcp@0.0.86" cargo test -p ip-mcp --test playwright -- --ignored --nocapture
 //! ```
 //!
 //! 变量的值是启动命令，按空白拆开；推荐的参数由测试自己加。
@@ -82,13 +82,13 @@ async fn site() -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "需要浏览器和 IP_TEST_PLAYWRIGHT_MCP，显式运行见 docs/ip/browser.md"]
 async fn playwright_mcp_with_recommended_config() {
-    let Some(command) = std::env::var(ENV).ok().filter(|v| !v.trim().is_empty()) else {
-        eprintln!("没设 {ENV}，跳过 Playwright MCP 测试");
-        return;
-    };
+    let command = std::env::var(ENV).unwrap_or_default();
     let mut parts = command.split_whitespace().map(str::to_string);
-    let program = parts.next().unwrap();
+    let program = parts
+        .next()
+        .expect("请先设置非空的 IP_TEST_PLAYWRIGHT_MCP，见 docs/ip/browser.md");
     let mut args: Vec<String> = parts.collect();
     args.extend(FLAGS.iter().map(|f| f.to_string()));
 

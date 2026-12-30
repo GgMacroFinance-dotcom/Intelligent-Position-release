@@ -536,14 +536,20 @@ async fn engines_get_the_prefix_and_the_opening_on_their_first_turn() {
     assert!(!input.contains("团队上下文"), "{input}");
 }
 
-/// 连真的 `tcms serve`（只在设了 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN` 时跑，CI 里没有 tcms，跳过）。
+fn required_tcms_var(name: &str) -> String {
+    std::env::var(name)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| panic!("请先设置非空的 {name}，见 docs/ip/team-context.md"))
+}
+
+/// 连真的 `tcms serve`，显式运行见 docs/ip/team-context.md。
 /// 令牌是 `tcms token add --role macro` 发的；上下文仓库里要有 `role:macro` 能看到的规则或常驻条目。
 #[tokio::test]
+#[ignore = "需要独立的 TCMS 测试环境，会提交提议"]
 async fn real_tcms_over_http_when_configured() {
-    let (Ok(url), Ok(token)) = (std::env::var("IP_TEST_TCMS_URL"), std::env::var("IP_TEST_TCMS_TOKEN")) else {
-        eprintln!("没设 IP_TEST_TCMS_URL、IP_TEST_TCMS_TOKEN，跳过");
-        return;
-    };
+    let url = required_tcms_var("IP_TEST_TCMS_URL");
+    let token = required_tcms_var("IP_TEST_TCMS_TOKEN");
     let mut servers = BTreeMap::new();
     servers.insert(
         "tcms".to_string(),
@@ -805,16 +811,15 @@ async fn sharing_role_memory_is_off_unless_configured_and_survives_tcms_errors()
     assert_eq!(f.model.requests().len(), 1);
 }
 
-/// 把岗位记忆提给真的 `tcms serve`（和上面一样只在设了 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN` 时跑）。
+/// 向测试用 `tcms serve` 提交岗位记忆，显式运行见 docs/ip/team-context.md。
 /// 令牌的团队写在 `IP_TEST_TCMS_TEAM`，不写时是 research。提完以后用 `tcms proposals` 看得到这一条。
 #[tokio::test]
+#[ignore = "需要独立的 TCMS 测试环境，会提交岗位记忆"]
 async fn real_tcms_receives_shared_role_memory_when_configured() {
     use crate::memory::{self, Layer};
 
-    let (Ok(url), Ok(token)) = (std::env::var("IP_TEST_TCMS_URL"), std::env::var("IP_TEST_TCMS_TOKEN")) else {
-        eprintln!("没设 IP_TEST_TCMS_URL、IP_TEST_TCMS_TOKEN，跳过");
-        return;
-    };
+    let url = required_tcms_var("IP_TEST_TCMS_URL");
+    let token = required_tcms_var("IP_TEST_TCMS_TOKEN");
     let team = std::env::var("IP_TEST_TCMS_TEAM").unwrap_or_else(|_| "research".into());
     let mut servers = BTreeMap::new();
     servers.insert(
@@ -1161,21 +1166,17 @@ fn notes_go_after_their_message_and_after_its_tool_results() {
     );
 }
 
-/// 连真的 `tcms serve` 走两轮（和上面一样只在设了 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN` 时跑）：
+/// 连测试用 `tcms serve` 走两轮，显式运行见 docs/ip/team-context.md。
 /// 第一轮存下 `included`；然后跑 `IP_TEST_TCMS_EDIT`（一句 shell，改一条 `role:macro` 看得到的条目、
 /// 提交、`tcms reindex`），第二轮带上 `seen`，更新说明追加在这一轮人的消息后面；模型读一条、提一条，
 /// 请求的 `_meta` 里带着对话 id。读哪一条写在 `IP_TEST_TCMS_READ_ID`（有默认值）。设了 `IP_TEST_TCMS_DECIDE` 时
 /// 再处理这条提议、走第三轮（C3b，要 TCMS 认得 `seen_proposals`）。打出对话 id 和提议，用 `tcms proposals <id>` 看“提议时 agent 手上的”。
 #[tokio::test]
+#[ignore = "需要独立的 TCMS 测试环境和 IP_TEST_TCMS_EDIT，会修改测试仓库"]
 async fn real_tcms_tracks_seen_and_the_conversation_when_configured() {
-    let (Ok(url), Ok(token), Ok(edit)) = (
-        std::env::var("IP_TEST_TCMS_URL"),
-        std::env::var("IP_TEST_TCMS_TOKEN"),
-        std::env::var("IP_TEST_TCMS_EDIT"),
-    ) else {
-        eprintln!("没设 IP_TEST_TCMS_URL、IP_TEST_TCMS_TOKEN、IP_TEST_TCMS_EDIT，跳过");
-        return;
-    };
+    let url = required_tcms_var("IP_TEST_TCMS_URL");
+    let token = required_tcms_var("IP_TEST_TCMS_TOKEN");
+    let edit = required_tcms_var("IP_TEST_TCMS_EDIT");
     let mut servers = BTreeMap::new();
     servers.insert(
         "tcms".to_string(),

@@ -1815,7 +1815,7 @@ Seatbelt 不能嵌套：外层包了 `sandbox-exec`，Codex 的 `--sandbox`、Cl
 - 原因：Playwright MCP 没有关掉某个工具的开关，它的 `browser_run_code_unsafe` 在它自己的 Node 进程里执行任意代码，而 stdio 子进程不在沙箱里，只能在 I.P. 这一侧挡住。白名单而不是黑名单，是为了服务器以后新加的工具不会自动交给员工。
 - 推荐白名单 14 个工具（`browser_navigate`、`browser_navigate_back`、`browser_snapshot`、`browser_find`、`browser_click`、`browser_type`、`browser_fill_form`、`browser_select_option`、`browser_press_key`、`browser_hover`、`browser_wait_for`、`browser_tabs`、`browser_handle_dialog`、`browser_close`），不给执行代码、传本机文件、截图和看网络请求的工具，理由见 browser.md 第 3 节。
 - [Docker 部署](deploy-docker.md)通过独立的 Playwright MCP 容器接入（E-16），每个 HTTP 会话有独立的浏览器上下文。暂不支持保留登录状态或给同一配置下的员工逐人分配上下文。
-- 测试：`ip-mcp` 单元测试用假服务器测白名单（只交出单子里的、调别的被拒、写错的名字只警告、`call_json` 不受影响）和配置检查；`crates/ip-mcp/tests/playwright.rs` 用真的 Playwright MCP 跑推荐配置，设了 `IP_TEST_PLAYWRIGHT_MCP` 才跑，CI 不跑。2026-11-24 在 macOS 上用 Google Chrome 和 0.0.86 跑通过；Docker 的 HTTP 测试见 E-16，未让模型操作网页。
+- 测试：`ip-mcp` 单元测试用假服务器测白名单（只交出单子里的、调别的被拒、写错的名字只警告、`call_json` 不受影响）和配置检查；`crates/ip-mcp/tests/playwright.rs` 用真的 Playwright MCP 跑推荐配置，设好 `IP_TEST_PLAYWRIGHT_MCP` 并传 `--ignored` 才跑，CI 不跑。2026-11-24 在 macOS 上用 Google Chrome 和 0.0.86 跑通过；Docker 的 HTTP 测试见 E-16，未让模型操作网页。
 
 ---
 

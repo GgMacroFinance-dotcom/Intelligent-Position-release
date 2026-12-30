@@ -83,11 +83,11 @@ mcp_servers:
 
 ## 5. 怎么验证
 
-`crates/ip-mcp/tests/playwright.rs` 用真的 Playwright MCP 按第 3 节的配置跑一遍：工具列表正好是白名单、别的岗位看不到、`browser_run_code_unsafe` 调不了、打开本机起的测试页、读快照、照编号点链接、`browser_find` 找到第二页的内容、`file://` 和元数据地址被挡住。要装好 Node.js 和浏览器，所以 CI 不跑，没设变量时直接跳过：
+`crates/ip-mcp/tests/playwright.rs` 用真的 Playwright MCP 按第 3 节的配置跑一遍：工具列表正好是白名单、别的岗位看不到、`browser_run_code_unsafe` 调不了、打开本机起的测试页、读快照、照编号点链接、`browser_find` 找到第二页的内容、`file://` 和元数据地址被挡住。要装好 Node.js 和浏览器。常规 `cargo test` 会把它列为 `ignored`。单独验收时设置启动命令，并传 `--ignored`。显式运行却没填启动命令时测试会失败。
 
 ```sh
 cd rust
-IP_TEST_PLAYWRIGHT_MCP="npx -y @playwright/mcp@0.0.86" cargo test -p ip-mcp --test playwright -- --nocapture
+IP_TEST_PLAYWRIGHT_MCP="npx -y @playwright/mcp@0.0.86" cargo test -p ip-mcp --test playwright -- --ignored --nocapture
 ```
 
 升级 `@playwright/mcp` 时先跑这个测试：工具改了名或删了，白名单那条会失败；新加的工具不会自动交出去，看一眼它的说明再决定要不要加。

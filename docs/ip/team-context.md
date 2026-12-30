@@ -107,10 +107,11 @@ TCMS 连不上、超时（10 秒）或返回错误时，记一条警告日志，
 
 - 单元测试，TCMS 是测试里的假服务。测了前缀进系统提示词、对话开头那部分在同一个对话里不变、隐藏的工具不交给模型、员工能用 `context_search`、TCMS 出错时这一轮照常进行、外部引擎第一轮拿到两部分，还有配置检查的几种错误写法。模型是假的。
 - 本机起真实的 `tcms serve`（PostgreSQL 16，造的小上下文仓库），I.P. 用假模型对话：前缀进了系统提示词，对话开头是相关条目和目录，工具列表里没有 `context_get`，`context_search` 搜到了条目，`context_propose` 提的修改在 `tcms proposals` 里看得到。`ip check` 报对了正确的令牌，也报出了岗位名对不上。
-- 设了 `IP_TEST_TCMS_URL` 和 `IP_TEST_TCMS_TOKEN` 时，`ip-runtime` 的测试会连真实的 TCMS，搜一次、提一条修改。CI 里不设，跳过。
+- 真实 TCMS 的三个测试会提交提议或修改测试仓库。请使用独立的测试实例、测试令牌和测试数据。常规测试显示 `ignored`。在 `rust/` 下设好下列环境变量后，按需单独运行 `cargo test --locked -p ip-runtime <测试名> -- --ignored`。显式运行时，缺少必需的变量会报错。
+- `real_tcms_over_http_when_configured` 需要 `IP_TEST_TCMS_URL` 和 `IP_TEST_TCMS_TOKEN`，会搜一次、提一条修改。
 - `seen`、更新说明和 `_meta`（2026-12-09），单元测试，TCMS 是测试里的假服务、模型是假的：第一轮不带 `seen`，存下的是 `included`（不带 `section`）；第二轮带上第一轮的；没有变化时什么都不加；条目改了时更新说明追加成一条新消息、放在这一轮人的消息后面，系统提示词和对话开头不变，前面的消息逐条相同，下一轮还在原位、不再说一遍；同一个库上起新的运行时（当作进程重启）以后 `seen` 和更新说明接着用；带 `seen` 报错时这一轮照常做完、不带团队上下文，库里的 `seen` 不变，下一轮还带它；`context_get`、`context_read`、`context_propose` 的请求 `_meta` 里都是这个对话的 id，`context_search` 不带，工具参数不变，外部引擎经 `/mcp` 调的也带；外部引擎续接时更新说明接在新消息后面；更新说明插在工具结果后面、找不到位置的放最前面。
 - 提议批了还是拒了（C3b，2026-12-09），单元测试，模型和 TCMS 都是假的：模型提的提议记下了 id，下一轮作为 `seen_proposals` 带上，还没处理时什么都不加；批了以后更新说明里说一次（追加成新消息，前面的消息不变），以后不再带；外部引擎这一轮里经 `/mcp` 提的，这一轮做完存状态时没被盖掉。
-- 设了 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN` 和 `IP_TEST_TCMS_EDIT`（一句改条目、提交、`tcms reindex` 的 shell）时，另一个测试连真实的 TCMS 走两轮：第一轮存下 `seen`，改完条目第二轮带上它，更新说明追加在人的消息后面，模型（假的）读一条、提一条，提议记下了这个对话。CI 里不设，跳过。2026-12-09 本机起真实的 `tcms serve`（TCMS main 81fe8ef，PostgreSQL 16，`rust/evals/team-context/context` 的拷贝）跑过一次：第一轮存下 6 条，改了“中国 CPI 的写法”以后第二轮的更新说明是 TCMS 拼的那段（r1 → r2 和新全文），`seen` 里这条换成 r2；提议的“提议时 agent 手上的”记着这个对话 id，读过的那条记成 `context_read` 的 r2。模型是假的。设了 `IP_TEST_TCMS_DECIDE`（一句 shell，`$1` 是提议 id）时这个测试再处理这条提议、走第三轮（C3b）：2026-12-09 用 TCMS 分支 `claude/eager-volta-r8d164-c3b`（2c34b1c，PR #83，当时还没合并）起的 `tcms serve` 跑过一次，`tcms reject` 加备注以后，第三轮的更新说明里是“你提的提议有结果了”和这条被拒绝、审核的人的备注，记着的提议清空了。模型是假的。
+- `real_tcms_tracks_seen_and_the_conversation_when_configured` 需要 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN` 和 `IP_TEST_TCMS_EDIT`（一句改条目、提交、`tcms reindex` 的 shell），连接测试实例走两轮：第一轮存下 `seen`，改完条目第二轮带上它，更新说明追加在人的消息后面，模型（假的）读一条、提一条，提议记下了这个对话。2026-12-09 本机起真实的 `tcms serve`（TCMS main 81fe8ef，PostgreSQL 16，`rust/evals/team-context/context` 的拷贝）跑过一次：第一轮存下 6 条，改了“中国 CPI 的写法”以后第二轮的更新说明是 TCMS 拼的那段（r1 → r2 和新全文），`seen` 里这条换成 r2；提议的“提议时 agent 手上的”记着这个对话 id，读过的那条记成 `context_read` 的 r2。模型是假的。设了 `IP_TEST_TCMS_DECIDE`（一句 shell，`$1` 是提议 id）时这个测试再处理这条提议、走第三轮（C3b）：2026-12-09 用 TCMS 分支 `claude/eager-volta-r8d164-c3b`（2c34b1c，PR #83，当时还没合并）起的 `tcms serve` 跑过一次，`tcms reject` 加备注以后，第三轮的更新说明里是“你提的提议有结果了”和这条被拒绝、审核的人的备注，记着的提议清空了。模型是假的。
 - 真实模型评测（TCMS 第 7 步，2026-11-23）：10 道必须用到团队上下文才能答对的题，比较不接、接上（预算 4000 token）、小预算（只列标题，员工要自己查）三种配置。`gpt-6-luna` 每种 3 遍，不接 0/30，接上 30/30，小预算 30/30；`gpt-6-astra` 每种 1 遍，不接 1/10（判分误判），接上 10/10，小预算 10/10。两个模型都照前缀里的规则写了声明、写了“广义美元指数”；小预算时问按任务挑的条目的题都自己调了 `context_search`，有时再 `context_read`。合计约 0.48 美元。题目是专门造的，只说明链路通了，不说明真实工作里帮了多少。记录在 [`evals/2026-11-23-team-context/`](evals/2026-11-23-team-context/README.md)，跑法 `rust/evals/team-context/run.sh`。
 
 没测：
@@ -138,5 +139,5 @@ TCMS 连不上、超时（10 秒）或返回错误时，记一条警告日志，
 
 - 单元测试，模型和 TCMS 都是假的：挑出的几条提到 `team:research`，理由、证据、标题降级、脱敏、规则换成经验都对；同一版不再调模型；第二版时告诉模型提过什么，标题一样的不再发；模型输出看不懂时这一版算看过了；没有 MCP 服务器、没开 `share_memory` 时什么都不做；TCMS 拒了提议时记一次失败，不再为这一版调模型。配置检查测了没写团队、没开岗位记忆两种错误写法。
 - 本机起真实的 `tcms serve`（PostgreSQL 16，普通账号），I.P. 用假模型跑一轮：`tcms proposals` 里看得到这一条，范围 `team:research`，理由和证据是上面说的样子；`tcms accept` 以后写进了上下文仓库的 `team-research/流程.md`。
-- 设了 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN`（团队不是 research 时再设 `IP_TEST_TCMS_TEAM`）时，`ip-runtime` 的测试会连真实的 TCMS 提一条。CI 里不设，跳过。
+- `real_tcms_receives_shared_role_memory_when_configured` 需要 `IP_TEST_TCMS_URL`、`IP_TEST_TCMS_TOKEN`（团队不是 research 时再设 `IP_TEST_TCMS_TEAM`），会向测试实例提一条岗位记忆。按上面的命令单独运行。
 - 没测：真实模型挑得准不准、挑出来的值不值得进团队，要等有真实的岗位记忆以后看。没有加基准：后台任务，一版岗位记忆调一次，不在每轮的热路径上。
