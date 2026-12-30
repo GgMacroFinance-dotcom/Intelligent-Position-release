@@ -118,6 +118,7 @@
 
 - [微软官方镜像](https://github.com/microsoft/playwright-mcp#docker)固定为 [v0.0.86](https://mcr.microsoft.com/en-us/artifact/mar/playwright/mcp/tags) 及其多架构摘要。镜像用普通用户运行无头 Chromium，入口带 `--no-sandbox`。容器丢弃全部 capabilities，根文件系统只读，快照和临时文件使用内存盘。没有挂载宿主目录或业务数据卷，也不加载 `ip` 的密钥文件。
 - 按 [Compose 网络](https://docs.docker.com/compose/how-tos/networking/)分开服务。PostgreSQL 和 TCMS 只连 `default`，浏览器只连 `playwright`，仅 `ip` 跨两个网络。浏览器需要出网，仍能访问 `ip` 和宿主机路由可达的地址。不要把数据库或 TCMS 发布到浏览器能访问的地址。
+- Playwright 拦截网页直接访问 `http://ip:7878`、`http://browser:8931` 和两个常见的云元数据地址。按 [Playwright 的请求拦截说明](https://playwright.dev/docs/api/class-browsercontext#browser-context-route)禁用 Service Worker，避免它接管请求。依赖 Service Worker 的网站可能无法正常工作。拦截规则不覆盖重定向或同一服务的其他地址。
 - **仅适用于可信单机。** MCP 接口无鉴权，不映射端口。Host 校验不能认证调用方，能直连的进程可绕过 I.P. 的岗位和工具白名单。不要将其他容器加入 `playwright`，不要反向代理此端口。浏览器的来源拦截不能替代网络策略。多租户或处理不可信网页时，应先在网络层限制内网、宿主机和云元数据访问。
 - 不同 HTTP 会话各用独立浏览器上下文。同一项配置下的员工仍会共用会话，按岗位分开配置。更多限制见[浏览器说明](browser.md)。
 
@@ -125,7 +126,9 @@
 
 在同时启用浏览器和 TCMS 的**临时验收部署**上，四个服务都健康后，从 `rust/` 运行 `sh deploy/test-browser.sh`。脚本使用现有容器内的 Node.js，无需模型或外部网站。
 
-脚本从 `ip` 验证两个后端可连接，再从浏览器检查名称解析和到实际容器 IP 的 TCP 连接。还会检查错误 Host 被拒绝，并用临时测试页验证同一会话保留 Cookie、另一会话看不到它。
+脚本核对浏览器网络中只有本项目的 `ip` 和 `browser`。浏览器和 PostgreSQL 不得发布端口，TCMS 只允许将 7341 绑定到 `127.0.0.1`。检查时不要运行额外的 `docker compose run` 容器。
+
+脚本从 `ip` 验证两个后端可连接，再从浏览器直连两个后端的实际 IPv4 地址、检查名称解析。若 DNS 暂时不可用，脚本会保留 TCP 检查结果并以非零状态退出。还会验证错误 Host 返回 403、不同会话不共享 Cookie、Playwright 明确拦截对 `http://ip:7878/healthz` 的导航。
 
 ## 团队上下文（可选）
 
@@ -563,6 +566,8 @@ WSL2 Ubuntu x86_64，Docker Engine 29.1.3，Compose 2.40.3。使用 Playwright M
 | --- | --- |
 | 默认配置与 TCMS | 分别在启用和停用 TCMS 时检查合并配置。未加载浏览器文件时仅有默认网络，加载后 PostgreSQL、TCMS 的配置保持不变。 |
 | 后端隔离 | 四个服务均健康。`ip` 能连两个后端。浏览器只连一个网络，未发布端口，无法解析到后端容器地址，也无法直连其实际 IP 上的 5432 和 7341 端口。 |
+| 错误配置 | 在独立网络命名空间内，分别向浏览器网络加入第三个容器、将浏览器接入默认网络、发布浏览器端口、将 TCMS 额外发布到所有接口。四种情况都让验收脚本报错退出。模拟上游 DNS 不可用时，两项 TCP 检查均执行，名称隔离未判为通过。 |
+| 网页请求 | 浏览器容器能连接 `ip:7878`，但网页导航到 `http://ip:7878/healthz` 收到 `ERR_BLOCKED_BY_CLIENT`。另用本地测试页验证了 Service Worker 注册被阻止。 |
 | MCP 与会话 | 错误 Host 收到 403。同一会话内第二次访问能读到 Cookie，另一会话访问同一页面读不到。 |
 | 工具白名单 | `ip serve` 登记 14 个工具，隐藏 11 个。用 `ip-mcp` 的 HTTP 测试客户端验证了导航、快照、点击与页内查找，未授权岗位看不到工具，执行代码的工具被拒绝。 |
 | 停用 | 按上述步骤移除浏览器后，`ip` 只连接默认网络。PostgreSQL 和 TCMS 容器未重建，`ip` 和 TCMS 健康检查均返回 200。 |

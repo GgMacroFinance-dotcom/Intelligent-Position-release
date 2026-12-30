@@ -19,6 +19,8 @@ services:
       - --allowed-hosts=browser:8931
       - --isolated
       - --no-webmcp
+      # 让请求经过 Playwright 的来源拦截，避免网页的 Service Worker 接管请求。
+      - --block-service-workers
       - --image-responses=omit
       - --output-max-size=16777216
       - "--blocked-origins=http://169.254.169.254;http://metadata.google.internal;http://ip:7878;http://browser:8931"
