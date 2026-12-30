@@ -133,6 +133,14 @@ def exercise(home, ip, domain, target):
 
             saved = [home / name for name in ("secrets.env", "ip.yaml", "local.json", "pg/data/PG_VERSION")]
             before = [p.read_bytes() for p in saved]
+            # 用有配置、已运行的同一版本复装，覆盖 install.sh 的升级分支。
+            subprocess.run(["sh", "rust/deploy/local/install.sh"], check=True, timeout=420)
+            wait_for(lambda: pid(target) != second and running(), "service after reinstall")
+            validate_agent(home, ip)
+            require([p.read_bytes() for p in saved] == before, "reinstall changed data")
+            check_runtime(ip, home / "ip.yaml")
+            print("PASS: same-version reinstall reloaded the service and kept data and configuration")
+
             subprocess.run([ip, "local", "service", "uninstall"], check=True, timeout=165)
             wait_for(stopped, "uninstall", 165)
             require(not PLIST.exists() and [p.read_bytes() for p in saved] == before, "uninstall changed data")

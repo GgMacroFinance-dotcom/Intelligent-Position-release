@@ -30,8 +30,8 @@ RULES = {
                "desktop/kernel.dart", "desktop/model_setup.dart", "ui/model_form.dart"),
     ),
     "MCP": ("rust/crates/ip-mcp/",),
-    "本机运行环境": ("rust/crates/ip-cli/src/local/", "rust/deploy/local/install.sh",
-                      ".github/workflows/runtime-release.yml"),
+    "本机运行环境": ("rust/crates/ip-cli/src/local/", "rust/deploy/local/",
+                      ".github/workflows/runtime-release.yml", ".github/workflows/runtime-macos.yml"),
     "桌面版内核": (SERVER + "desktop/", "rust/crates/ip-cli/src/desktop.rs",
                     *under(APP, "local_tools.dart", "tool_client.dart", "host_http.dart", "ui/tools_page.dart")),
     "I.P. 包（不可信的输入）": ("rust/crates/ip-pack/", SERVER + "pack/", APP + "pack_client.dart"),
@@ -79,6 +79,8 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(list(categories(SERVER + "hub-old/session.rs")), [])
         self.assertEqual(list(categories(APP + "push/lock_push.dart")), ["推送"])
         self.assertEqual(list(categories("docs/ip/review-140.md")), [])
+        self.assertEqual(list(categories(".github/workflows/runtime-macos.yml")), ["本机运行环境"])
+        self.assertEqual(list(categories("rust/deploy/local/test_launchd.py")), ["本机运行环境"])
 
 
 if __name__ == "__main__":
