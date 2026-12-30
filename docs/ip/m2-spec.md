@@ -975,7 +975,7 @@ engines:
 
 **还没做、要注意的**
 
-- 只照官方文档和 ACP 规格写，本机连不上 antigravity.google，没在真的 `agy` 上跑过；参数、续接、权限请求、MCP 的实际行为要在主机上核对。Linux 服务器没有 Secret Service 时凭据存哪、引擎进程能不能读到，文档没写，要实测。
+- 已在 Windows 用真实 `agy` 1.6.6 验证 ACP 命令审批，环境和限制见[验收记录](acceptance-2026-12-30-engine-approvals.md)。真实会话续接、组织工具回调与无 Secret Service 的 Linux 登录仍待验证。
 - 对外托管：条款第 6 条禁止多人共用个人额度；给客户部署时每个客户在自己的部署里用自己的 Google 账号登录。条款里没有写托管给别人用的情形，商用前先问 Google。
 - 不加 `ip bench`：每轮多起一个进程，和模型调用比可以忽略。
 - 测试：`ip-engines` 单元测试测配置、参数、权限规则、选项挑选、ACP 能力解析；`ip-server` 的 `antigravity_turns_go_through_acp` 用一个说 ACP 的假 `agy`（Python 脚本）测首轮、续接、权限答复、记进对话、令牌不进参数、没登录和登录状态检查。
@@ -1094,10 +1094,11 @@ Seatbelt 不能嵌套：外层包了 `sandbox-exec`，Codex 的 `--sandbox`、Cl
 - **管到哪里**：
   - 内置循环：每次工具调用（工作目录工具、组织工具、数据工具、MCP 工具）执行前；
   - 外部引擎经 `/mcp` 调组织工具和 MCP 工具时（Codex、Claude Code、Antigravity 都一样）；
-  - Antigravity 自己的操作（2026-12-13，backlog E-20）：`session/request_permission` 先按 D-65 的权限规则答，规则拒绝的照旧拒绝、不问人；规则放行的，工具名记成 `antigravity.<ACP 的 kind>`（`antigravity.execute`、`antigravity.edit`、`antigravity.fetch` 等，和记进对话的名字一样）再比对 `action_approvals`。参数是工具调用的 `rawInput`；它没有 `command`、`path` 这类主要参数时补上第一个涉及的路径（工作目录里的写成相对路径），所以 `antigravity.execute(git push*)`、`antigravity.edit(deploy/*)` 都能写。对上的先把攒着的回复写进对话，再发卡片等人：批准选“允许一次”，拒绝、超时选“拒绝一次”，原因记进这一轮的提醒。等人时 `agy` 也在等这个回复，这一轮的时限（`turn_timeout_secs`）照算。引擎在进程内经 `TurnContext::actions`（`ActionGate`）问，不走 `/mcp`。
+  - Antigravity 自己的操作（2026-12-13，backlog E-20）：`session/request_permission` 先按 D-65 的权限规则答，规则拒绝的照旧拒绝、不问人；规则放行的，工具名记成 `antigravity.<ACP 的 kind>`（`antigravity.execute`、`antigravity.edit`、`antigravity.fetch` 等，和记进对话的名字一样）再比对 `action_approvals`。参数取自工具调用的 `rawInput`。对 `execute` 请求，已有 `command` 或 `cmd` 时沿用原字段，否则把 `CommandLine` 字符串作为审批命令。它没有 `command`、`path` 这类主要参数时补上第一个涉及的路径（工作目录里的写成相对路径），所以 `antigravity.execute(git push*)`、`antigravity.edit(deploy/*)` 都能写。对上的先把攒着的回复写进对话，再发卡片等人：批准选“允许一次”，拒绝、超时选“拒绝一次”，原因记进这一轮的提醒。等人时 `agy` 也在等这个回复，这一轮的时限（`turn_timeout_secs`）照算。引擎在进程内经 `TurnContext::actions`（`ActionGate`）问，不走 `/mcp`。
   - Codex 自己的命令（2026-12-13，backlog E-20）：岗位规则里有 `codex.shell(<命令前缀>*)` 时，这个岗位的 Codex 不用 `codex exec`，改用 `codex app-server`（逐行 JSON-RPC，`initialize` → `initialized` → `thread/start` 或 `thread/resume` → `turn/start`，等 `turn/completed`）：
     - 规则换成 Codex 自己的命令规则，每轮原子替换 `$CODEX_HOME/rules/ip-action-approvals.rules`（`prefix_rule(pattern = ["git", "push"], decision = "prompt")`）。API key 模式没有规则时删掉这个文件，订阅模式没有规则时仅使用共享目录，不改动其中的规则。
     - 审批策略 `-c approval_policy={granular={rules=true,sandbox_approval=false,mcp_elicitations=false,request_permissions=false,skill_approval=false}}`：只有对上规则的命令来要批准；要放宽沙箱的照旧直接拒绝，不问人（和 `never` 一样）；
+    - `thread/start` 和 `thread/resume` 都指定 `approvalsReviewer: "user"`。只有返回的审批人是 `user` 且 `approvalPolicy.granular.rules` 为 `true` 时才发 `turn/start`。旧版 CLI 缺字段或策略不符时停止本轮，避免自动审批代替用户。
     - 收到 `item/commandExecution/requestApproval` 就发卡片，工具名 `codex.shell`，参数是 Codex 拆出的那条命令（`commandActions` 只有一条时用它，如 `git push origin main`，不然用完整的 `/bin/bash -lc '…'`）。批准回 `accept`，命令照样在 Codex 的沙箱里跑；拒绝、超时回 `decline`，这条命令记成“没有执行”，这一轮接着做。改文件的审批（按上面的策略不会来）一律 `decline`；
     - 只能按命令前缀（按空白分的词）问：`codex.shell(git push*)` 管以 `git push` 开头的命令。不带括号（所有命令都问）、`*` 不在最后、`codex.edit(…)`（工作目录里改文件 Codex 不来要批准）启动时拒绝；
     - 用订阅的岗位配置了 `codex.shell(…)` 时，先在部署主机运行 `ip subscription login codex --role <岗位ID> --config ip.yaml`，用官方 CLI 单独登录。查状态和登出分别把 login 换成 status 和 logout。登录、检查和派活共用 `<data_dir>/subscriptions/codex-approvals/<岗位ID的UTF-8十六进制>`，同一岗位共享规则。不会复制、链接或读取共享目录里的凭据，不提供 API key，不改变订阅主人和沙箱限制。会话种类为 `codex:subscription:approvals`，不会续接共享目录的旧会话。去掉规则后恢复原来的共享登录。可继续用带 `--role` 的 logout 清理旧登录，普通 logout 仅退出共享登录。
@@ -1110,8 +1111,9 @@ Seatbelt 不能嵌套：外层包了 `sandbox-exec`，Codex 的 `--sandbox`、Cl
   - Codex 改文件先问人（见上）。没写 `codex.shell(…)` 规则的 Codex 岗位照旧用 `codex exec`、`approval_policy="never"`。
   - 卡片只批准这一次，没有“以后都批准”。
   - 进程重启后不能接着那一轮做：那一轮已经没了，操作没执行。
-- **测试**（都在假模型、假主机上，没有用真的 Claude Code 跑过 `--permission-prompt-tool`，真实 `agy` 仅做 ACP 握手）：内置循环的 `shell` 对上规则时停住、人没选时命令没跑，批准后跑、拒绝后不跑、1 秒超时按拒绝结掉卡片；没对上的不发卡片；经 `/mcp` 的 `approve_action` 批准回 allow 并带回原参数、对不上规则回 deny 不发卡片；经 `/mcp` 调 `create_task` 被拒绝时不建任务；没配规则的岗位没有 `approve_action`；启动时只结掉这类卡片；那一轮不在了再选只记一句；通知标题；配置校验；Claude Code 的参数；假 `agy` 的 `git push` 对上 `antigravity.execute(git push*)` 时批准、拒绝、2 秒超时各一轮，`ls` 不发卡片；假 `codex app-server` 的 `git push` 对上 `codex.shell(git push*)` 时批准、拒绝（同一对话续接 thread）、超时各一轮，核对参数、规则文件、API key 的提供方、会话种类；Codex 规则的配置校验。另有一个默认不跑的测试 `real_codex_command_approvals_ask_a_human`：真的 codex-cli 0.177.4 连本机的假模型接口（不调真模型），`touch approved.txt` 对上 `codex.shell(touch*)`，拒绝时文件没建、批准时建了，2026-12-13 跑通过；用 API key 的提供方没连过真的 OpenAI。Claude Code 权限提示工具的参数和回复格式照官方文档（`code.claude.com/docs/en/agent-sdk/user-input`、CLI 参考的 `--permission-prompt-tool`）写，没在真的 Claude Code 上核对过。
+- **早期测试**（假模型、假主机，当时真实 `agy` 仅做 ACP 握手）：内置循环的 `shell` 对上规则时停住、人没选时命令没跑，批准后跑、拒绝后不跑、1 秒超时按拒绝结掉卡片；没对上的不发卡片；经 `/mcp` 的 `approve_action` 批准回 allow 并带回原参数、对不上规则回 deny 不发卡片；经 `/mcp` 调 `create_task` 被拒绝时不建任务；没配规则的岗位没有 `approve_action`；启动时只结掉这类卡片；那一轮不在了再选只记一句；通知标题；配置校验；Claude Code 的参数；假 `agy` 的 `git push` 对上 `antigravity.execute(git push*)` 时批准、拒绝、2 秒超时各一轮，`ls` 不发卡片；假 `codex app-server` 的 `git push` 对上 `codex.shell(git push*)` 时批准、拒绝（同一对话续接 thread）、超时各一轮，核对参数、规则文件、API key 的提供方、会话种类；Codex 规则的配置校验。另有一个默认不跑的测试 `real_codex_command_approvals_ask_a_human`：真的 codex-cli 0.177.4 连本机的假模型接口（不调真模型），`touch approved.txt` 对上 `codex.shell(touch*)`，拒绝时文件没建、批准时建了，2026-12-13 跑通过；用 API key 的提供方没连过真的 OpenAI。Claude Code 权限提示工具的参数和回复格式照官方文档（`code.claude.com/docs/en/agent-sdk/user-input`、CLI 参考的 `--permission-prompt-tool`）写，没在真的 Claude Code 上核对过。
 - **2026-12-29 复验**。WSL2 Linux x86_64 上，模拟 Codex CLI 覆盖两种登录方式的批准、拒绝、超时、会话续接和用量差额，订阅另测非主人拒绝。真实 codex-cli 0.180.0 连本机模拟 Responses 服务，分别在普通与订阅审批目录中验证拒绝不建文件、批准才建文件。没有登录真实订阅或调用付费模型。Windows 上真实 agy 1.6.5 仅验证 ACP initialize 返回协议版本 1，审批行为由模拟 agy 验证。
+- **2026-12-30 [真实账号验收](acceptance-2026-12-30-engine-approvals.md)**。Codex 订阅和 Antigravity 的命令审批均已验证批准、拒绝和超时。等待时长为整分钟时显示分钟，否则按配置的秒数显示，默认仍为 15 分钟。
 
 ## 7. 待定问题
 

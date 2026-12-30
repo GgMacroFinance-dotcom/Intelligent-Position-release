@@ -1,5 +1,7 @@
 # 交接：外部引擎自己的操作走审批卡片（2026-12-13）
 
+> 下文保留 12 月 13 日的实现状态。后续已支持 Codex 独立订阅岗位。当前审批策略、真实账号结果和限制见[12 月 30 日验收记录](acceptance-2026-12-30-engine-approvals.md)。
+
 > 给另一位工程师和他的 Claude 读。维护者 2026-12-13 让这边做 [#214](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/214)（backlog E-20 剩下的部分），接着 #215（D-67 审批卡片）往下。以仓库为准；这份只说这边做了什么、为什么这样做、接下来是什么。
 
 ## 1. 起点

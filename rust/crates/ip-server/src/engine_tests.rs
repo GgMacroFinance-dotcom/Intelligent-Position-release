@@ -1149,8 +1149,14 @@ while True:
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "我来发版"}})
         outs = []
         for cid, cmd in (("e1", "git push origin main"), ("e2", "ls")):
-            update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": "运行 " + cmd, "kind": "execute", "status": "pending", "rawInput": {"command": cmd}})
-            o = ask({"sessionId": sid, "toolCall": {"toolCallId": cid}, "options": opts})
+            # agy 1.6.6 在 rawInput.CommandLine 里传命令。保留旧版的 command 和只带 id 的请求。
+            call = {"toolCallId": cid, "title": "运行命令", "kind": "execute", "status": "pending"}
+            if n == 1:
+                call["rawInput"] = {"command": cmd}
+            else:
+                call["rawInput"] = {"CommandLine": cmd, "WaitMsBeforeAsync": 500, "toolSummary": "运行命令"}
+            update(sid, {"sessionUpdate": "tool_call", **call})
+            o = ask({"sessionId": sid, "toolCall": call if n == 2 else {"toolCallId": cid}, "options": opts})
             outs.append(o)
             ok = o.get("optionId") == "ok"
             update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": cid, "status": "completed" if ok else "failed", "rawOutput": "跑了" if ok else "被拒绝了"})
@@ -1470,7 +1476,10 @@ while True:
     if method == "initialize":
         send({"id": mid, "result": {"userAgent": "fake", "codexHome": os.environ.get("CODEX_HOME"), "platformFamily": "unix", "platformOs": "linux"}})
     elif method in ("thread/start", "thread/resume"):
-        send({"id": mid, "result": {"thread": {"id": p.get("threadId", tid), "sessionId": tid}}})
+        # 真实订阅会话可能默认使用 auto_review，显式选择 user 才会把审批交回客户端。
+        reviewer = "auto_review" if os.path.exists(f"{d}/auto-review") else p.get("approvalsReviewer", "auto_review")
+        send({"id": mid, "result": {"thread": {"id": p.get("threadId", tid), "sessionId": tid},
+             "approvalsReviewer": reviewer, "approvalPolicy": {"granular": {"rules": True}}}})
     elif method == "turn/start":
         turn = f"turn-{n}"
         send({"id": mid, "result": {"turn": {"id": turn, "status": "inProgress", "items": []}}})
@@ -1616,6 +1625,7 @@ async fn codex_approval_rounds(subscription: bool) {
     assert_eq!(rpc[0]["method"], "initialize");
     assert_eq!(rpc[1]["method"], "initialized");
     assert_eq!(rpc[2]["method"], "thread/start");
+    assert_eq!(rpc[2]["params"]["approvalsReviewer"], "user");
     assert_eq!(
         (rpc[2]["params"]["sandbox"].as_str(), rpc[2]["params"]["model"].as_str()),
         (Some("workspace-write"), Some("codex-test"))
@@ -1662,6 +1672,7 @@ async fn codex_approval_rounds(subscription: bool) {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(rpc[2]["method"], "thread/resume");
+    assert_eq!(rpc[2]["params"]["approvalsReviewer"], "user");
     assert_eq!(rpc[2]["params"]["threadId"], "thr-1");
     let messages = rt.store().thread_messages(&thread, None, 50).await.unwrap();
     assert!(
@@ -1695,6 +1706,18 @@ async fn codex_approval_rounds(subscription: bool) {
     assert!(matches!(end, RuntimeEvent::TurnFinished { .. }), "{end:?}");
     assert_eq!(cards.len(), 1);
     assert_eq!(f.recorded("decision", 3), "decline");
+
+    // CLI 未接受人工审批设置时，连任务内容都不交给它。
+    std::fs::write(f.fake.join("auto-review"), "").unwrap();
+    rt.send(&"ops-1".into(), ThreadId::new(), human(), "不应送达的任务")
+        .await
+        .unwrap();
+    let (end, cards) = turn_answering(&f, &mut rx, &[]).await;
+    assert!(matches!(end, RuntimeEvent::TurnFailed { .. }), "{end:?}");
+    assert!(cards.is_empty());
+    let rpc = f.recorded("rpc", 4);
+    assert!(rpc.contains("thread/start"));
+    assert!(!rpc.contains("turn/start"));
 }
 
 /// 假的 OpenAI Responses 接口（流式）：第一次请求让模型跑 `FAKE_CMD`，带着命令结果再来时回“做完了”。

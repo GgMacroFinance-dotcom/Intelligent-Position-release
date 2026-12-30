@@ -10,8 +10,8 @@
 //!
 //! 管到的地方：内置循环的全部工具（`shell`、文件工具、组织工具、数据工具、MCP 工具）；外部引擎经 `/mcp`
 //! 回调的组织工具和 MCP 工具；Claude Code 自己原本要人批准的操作（经 `--permission-prompt-tool` 交给
-//! [`PROMPT_TOOL`]）；Antigravity 自己的操作、用 API key 的 Codex 自己的命令（引擎经
-//! [`crate::engine::ActionGate`] 在进程内问）。用订阅的 Codex 还不经过这里，见 D-67“没做的”。
+//! [`PROMPT_TOOL`]）；Antigravity 自己的操作、Codex 自己的命令（订阅或 API key，引擎经
+//! [`crate::engine::ActionGate`] 在进程内问）。配置命令规则的 Codex 订阅岗位用独立登录，见 D-67。
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
@@ -257,22 +257,27 @@ impl Shared {
     /// 发卡片，等人选或超时。
     pub(crate) async fn ask_action(&self, me: &Agent, thread: &ThreadId, tool: &str, args: &Value) -> Decision {
         let detail = clip(&detail(args), MAX_DETAIL_CHARS);
-        self.ask_with(me, thread, tool, |minutes| {
-            format!("要做的操作：{tool}\n参数：{detail}\n{minutes} 分钟内没人选就不执行。")
+        self.ask_with(me, thread, tool, |wait| {
+            format!("要做的操作：{tool}\n参数：{detail}\n{wait}内没人选就不执行。")
         })
         .await
     }
 
-    /// 同上，卡片的正文由 `reason` 写，它的参数是等人几分钟。
+    /// 同上，卡片的正文由 `reason` 写，参数是带单位的实际等待时长。
     pub(crate) async fn ask_with(
         &self,
         me: &Agent,
         thread: &ThreadId,
         tool: &str,
-        reason: impl FnOnce(u64) -> String,
+        reason: impl FnOnce(&str) -> String,
     ) -> Decision {
         let timeout = self.config.action_approvals.timeout();
-        let minutes = timeout.as_secs().div_ceil(60);
+        let seconds = timeout.as_secs();
+        let wait = if seconds.is_multiple_of(60) {
+            format!("{} 分钟", seconds / 60)
+        } else {
+            format!("{seconds} 秒")
+        };
         let approval = Approval {
             id: ApprovalId::new(),
             question: format!("{} 要执行 {tool}，批准吗？", me.name),
@@ -287,7 +292,7 @@ impl Shared {
                 },
             ],
             recommended: None,
-            reason: reason(minutes),
+            reason: reason(&wait),
             subject: ApprovalSubject::ActionApproval {
                 agent_id: me.id.clone(),
                 thread_id: thread.clone(),
@@ -316,18 +321,18 @@ impl Shared {
             Ok(Ok(answer)) => Some(answer),
             // 发送端没了只会是进程在收尾。
             Ok(Err(_)) => return closing(),
-            Err(_) => self.expire(&id, &format!("{minutes} 分钟没人选，自动拒绝")).await,
+            Err(_) => self.expire(&id, &format!("{wait}没人选，自动拒绝")).await,
         };
         match answer {
             Some((ACTION_APPROVE, by)) => Decision::Approved { by },
             Some((_, by)) if by.is_empty() => Decision::Denied {
-                reason: format!("{minutes} 分钟内没人批准，这个操作没有执行"),
+                reason: format!("{wait}内没人批准，这个操作没有执行"),
             },
             Some((_, by)) => Decision::Denied {
                 reason: format!("{by} 拒绝了这个操作，没有执行"),
             },
             None => Decision::Denied {
-                reason: format!("{minutes} 分钟内没人批准，这个操作没有执行"),
+                reason: format!("{wait}内没人批准，这个操作没有执行"),
             },
         }
     }
