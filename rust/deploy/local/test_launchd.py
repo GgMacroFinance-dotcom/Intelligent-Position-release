@@ -160,6 +160,19 @@ def main():
     try:
         subprocess.run(["sh", "rust/deploy/local/install.sh"], check=True, timeout=420)
         exercise(home, ip, domain, target)
+    except Exception:
+        # 只列作业状态和测试实例的启动错误，不输出 launchctl 保存的用户环境。
+        info = loaded(target)
+        for line in info.stdout.splitlines():
+            if re.match(r"^\s*(state|runs|pid|last exit code|last terminating signal|job state) =", line):
+                print(line.strip())
+        print("local health: TCMS", healthy(7341), "I.P.", healthy(7878))
+        log = home / "logs/runtime.log"
+        if log.is_file():
+            for line in log.read_text(errors="replace").splitlines()[-20:]:
+                if not re.search(r"(?i)secret|token|://|password|key|密钥|令牌", line):
+                    print(line[:240])
+        raise
     finally:
         # 异常退出也不能把代理带到后续步骤，测试目录由临时运行器回收。
         if loaded(target).returncode == 0:
