@@ -81,7 +81,8 @@ def validate_agent(home, ip):
     require(props["KeepAlive"]["SuccessfulExit"] is False, "unexpected restart policy")
     require(props["ProgramArguments"] == [str(ip.resolve()), "local", "run", "--home", str(home)],
             "wrong supervisor or home")
-    require(set(props["EnvironmentVariables"]) == {"PATH"}, "unexpected launchd environment")
+    require(set(props["EnvironmentVariables"]) == {"PATH", "LC_ALL"}, "unexpected launchd environment")
+    require(props["EnvironmentVariables"]["LC_ALL"] == "en_US.UTF-8", "expected UTF-8 locale")
     require(props["StandardErrorPath"] == props["StandardOutPath"] == str(home / "logs/runtime.log"),
             "wrong runtime log location")
     require((home / "secrets.env").stat().st_mode & 0o777 == 0o600, "secrets permissions")
@@ -159,6 +160,12 @@ def main():
     ip = home / "app/bin/ip"
     try:
         subprocess.run(["sh", "rust/deploy/local/install.sh"], check=True, timeout=420)
+        # 正式包对照：只改变该代理的一项环境变量。实际修复后删除此段。
+        subprocess.run(["launchctl", "bootout", target], check=True, timeout=165)
+        wait_for(lambda: loaded(target).returncode != 0 and not (home / "pg/data/postmaster.pid").exists(), "unload")
+        subprocess.run(["plutil", "-insert", "EnvironmentVariables.LC_ALL", "-string", "en_US.UTF-8", PLIST], check=True)
+        subprocess.run(["launchctl", "bootstrap", domain, PLIST], check=True, timeout=30)
+        print("Control: original v0.8.0 plist with LC_ALL added")
         exercise(home, ip, domain, target)
     except Exception:
         # 只列作业状态和测试实例的启动错误，不输出 launchctl 保存的用户环境。
