@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::{Access, OpenError, create_dirs, junction, list, nt, open_dir, open_file, open_root};
@@ -248,20 +248,25 @@ fn held_handles_do_not_follow_in_place_junctions() {
 /// 不管换在哪一刻，都不能读到、改到、建到外部；而且两种状态都要真的碰上过，否则等于没测。
 async fn race(tb: &Toolbox, outside: &Path, flip: impl Fn(&AtomicBool) + Send + 'static) {
     let stop = Arc::new(AtomicBool::new(false));
+    let flips = Arc::new(AtomicU64::new(0));
     let racer = {
         let stop = stop.clone();
+        let flips = flips.clone();
         std::thread::spawn(move || {
-            let mut flips = 0u64;
             while !stop.load(Ordering::Relaxed) {
                 flip(&stop);
-                flips += 1;
+                flips.fetch_add(1, Ordering::Relaxed);
             }
-            flips
         })
     };
     let (mut refused, mut opened) = (0u64, 0u64);
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(3) {
+    // 保留原来的 3 秒采样窗口。慢磁盘上样本不足时最多等到 15 秒，超时仍按同一门槛判定。
+    let enough = |flips, refused, opened| flips > 10 && refused > 10 && opened > 10;
+    while started.elapsed() < Duration::from_secs(15) {
+        if started.elapsed() >= Duration::from_secs(3) && enough(flips.load(Ordering::Relaxed), refused, opened) {
+            break;
+        }
         for (tool, path) in [
             ("read_file", "sub/secret"),
             ("edit_file", "sub/secret"),
@@ -280,10 +285,11 @@ async fn race(tb: &Toolbox, outside: &Path, flip: impl Fn(&AtomicBool) + Send + 
         }
     }
     stop.store(true, Ordering::Relaxed);
-    let flips = racer.join().unwrap();
+    racer.join().unwrap();
+    let flips = flips.load(Ordering::Relaxed);
     println!("切换 {flips} 次，拒绝 {refused} 次，正常打开 {opened} 次");
     assert!(
-        flips > 10 && refused > 10 && opened > 10,
+        enough(flips, refused, opened),
         "竞态没跑起来：切换 {flips} 次，拒绝 {refused} 次，正常打开 {opened} 次"
     );
     assert_untouched(outside);
