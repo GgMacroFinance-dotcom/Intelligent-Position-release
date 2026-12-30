@@ -31,6 +31,7 @@ both_backends! {
     lists_recent_threads_with_preview,
     tasks_upsert_and_filter,
     task_conditional_put_rejects_stale_versions,
+    two_writers_reading_one_task_version_commit_once,
     approval_resolves_exactly_once,
     settings_overwrite_and_survive_reopen,
     settings_written_together_all_or_nothing,
@@ -257,6 +258,33 @@ async fn tasks_upsert_and_filter(backend: Backend) {
     assert_eq!(store.task(&"a".into()).await.unwrap().unwrap().status, Done);
     assert!(store.task(&"zz".into()).await.unwrap().is_none());
     assert_eq!(store.last_seq().await.unwrap(), 3, "每次变更一条事件");
+}
+
+/// 两个写入方都读完同一版本才允许提交，排除只靠并发调度碰运气的情况（#111 第 1 条）。
+async fn two_writers_reading_one_task_version_commit_once(backend: Backend) {
+    use ip_core::TaskStatus::{Cancelled, Done, Open};
+    let store = TestDb::on(backend).open().await;
+    store.put_task(task("a", Open, 1)).await.unwrap();
+    let before = store.last_seq().await.unwrap();
+    let barrier = tokio::sync::Barrier::new(2);
+    let write = async |status| {
+        let (mut current, version) = store.task_versioned(&"a".into()).await.unwrap().unwrap();
+        assert_eq!(current.status, Open);
+        current.status = status;
+        barrier.wait().await;
+        store.put_task_if(current, version).await.unwrap()
+    };
+    let (done, cancelled) = tokio::join!(write(Done), write(Cancelled));
+    let (winner, seq) = match (done, cancelled) {
+        (Some(seq), None) => (Done, seq),
+        (None, Some(seq)) => (Cancelled, seq),
+        _ => panic!("同一版任务只应有一个写入成功"),
+    };
+    let (saved, version) = store.task_versioned(&"a".into()).await.unwrap().unwrap();
+    assert_eq!(saved.status, winner);
+    assert_eq!(version, seq);
+    assert_eq!(seq, before + 1);
+    assert_eq!(store.last_seq().await.unwrap(), seq, "冲突不能留下额外事件");
 }
 
 /// #111 第 1 条：按版本条件写任务。拿旧版本写不进去，也不留下 `task.put` 事件。
