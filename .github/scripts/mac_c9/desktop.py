@@ -61,6 +61,7 @@ def find(stage, *words, last=False, tries=5):
         if hits:
             return max(hits, key=lambda r: r["y"]) if last else min(hits, key=lambda r: r["y"])
         time.sleep(1)
+    print("Visible controls:", [(r["text"][:28],round(r["x"]),round(r["y"])) for r in win["rows"][:24]])
     raise RuntimeError(f"{stage}: missing {words}")
 
 
@@ -119,10 +120,12 @@ def main():
     app = launch()
     press("01-home", "电脑上用", "这台电脑", "thiscomputer", last=True)
     press("02-providers", "Ollama")
-    field = find("03-model", "已经下载", "模型名", "支持工具")
-    click(field["x"], field["y"])
+    # 空输入框未聚焦时只有“模型”标签；以其下方的操作行为基准。
+    button = find("03-model", "下一步", "Next", last=True)
+    click(button["x"], button["y"] - 58)
     paste(MODEL)
-    press("04-configured", "下一步", "Next")
+    screen("04-configured")
+    click(button["x"], button["y"])
     row = find("05-empty", "选文件", "choosefile", "pickfile", tries=18)
     first = wait(kernel, "initial kernel")
     assert db("select count(*) from messages")==[(0,)]
