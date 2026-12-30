@@ -22,7 +22,7 @@ class FakeChannel implements PushChannel {
   final tokensCtl = StreamController<void>.broadcast();
 
   @override
-  String get platform => 'fcm';
+  String platform = 'fcm';
 
   @override
   Future<bool> available() async => isAvailable;
@@ -57,14 +57,14 @@ class FakeRelay {
   }
 }
 
-({Harness h, FakeChannel channel, FakeRelay relay, LockPush push}) setup() {
+({Harness h, FakeChannel channel, FakeRelay relay, LockPush push}) setup({RelayRegister? register}) {
   final channel = FakeChannel();
   final relay = FakeRelay();
   final push = LockPush(
     channel: channel,
     relay: Uri.parse('https://push.example.com'),
     store: MemorySecretStore(),
-    register: relay.register,
+    register: register ?? relay.register,
   );
   final h = Harness(lockPush: push);
   h.host.handlers['subscribe_push'] = (_) => null;
@@ -175,6 +175,72 @@ void main() {
       {'type': 'subscribe_push', 'endpoint': 'https://push.example.com/w/sealed2', 'p256dh': 'BPUB', 'auth': 'AUTH'},
       {'type': 'unsubscribe_push', 'endpoint': 'https://push.example.com/w/sealed1'},
     ]);
+    await h.stop(tester);
+  });
+
+  testWidgets('中转登记未完成就关掉锁屏推送，迟到的结果不能恢复订阅', (tester) async {
+    final pending = Completer<String>();
+    final (:h, :channel, :push, relay: _) = setup(register: (_, _, _) => pending.future);
+    channel.platform = 'apns';
+    await h.savePaired();
+    await h.start(tester);
+    expect(push.state, LockPushState.registering);
+
+    final disabling = h.state.setLockPush(false);
+    await tester.pump();
+    pending.complete('https://push.example.com/w/delayed');
+    await tester.pumpAndSettle();
+    await disabling;
+    expect(await push.enabled(), isFalse);
+    expect(push.state, LockPushState.off);
+    expect(pushRequests(h), isEmpty);
+    expect(channel.resets, 1);
+    await h.stop(tester);
+  });
+
+  testWidgets('关闭时主机已收到订阅，迟到的确认也要对应退订，再开时重新登记', (tester) async {
+    final (:h, :channel, :relay, :push) = setup();
+    channel.platform = 'apns';
+    h.host.silent.add('subscribe_push');
+    await h.savePaired();
+    await h.start(tester);
+    final subscribe = h.host.requests.singleWhere((r) => r['type'] == 'subscribe_push');
+    final disabling = h.state.setLockPush(false);
+    channel.tokensCtl.add(null);
+    await tester.pump();
+    h.host.last.push({'type': 'reply', 'id': subscribe['id'], 'ok': true, 'data': null});
+    await tester.pumpAndSettle();
+    await disabling;
+    expect(push.state, LockPushState.off);
+    expect(pushRequests(h).map((r) => r['type']), ['subscribe_push', 'unsubscribe_push']);
+    expect(pushRequests(h).last['endpoint'], subscribe['endpoint']);
+    expect(channel.resets, 1);
+    h.host.silent.remove('subscribe_push');
+    await h.state.setLockPush(true);
+    await tester.pumpAndSettle();
+    expect(push.state, LockPushState.on);
+    expect(relay.registered.map((entry) => entry.$1), ['apns', 'apns']);
+    expect(pushRequests(h).last['endpoint'], isNot(subscribe['endpoint']));
+    await h.stop(tester);
+  });
+
+  testWidgets('忘掉主机时撤销未完成的登记，不覆盖设备上的启用偏好', (tester) async {
+    final pending = Completer<String>();
+    final (:h, :channel, :push, relay: _) = setup(register: (_, _, _) => pending.future);
+    channel.platform = 'apns';
+    await h.savePaired();
+    await h.start(tester);
+    expect(push.state, LockPushState.registering);
+    final forgetting = h.state.forgetHost();
+    await tester.pump();
+    pending.completeError(PushError('late error'));
+    await tester.pumpAndSettle();
+    await forgetting;
+    expect(pushRequests(h), isEmpty);
+    expect(push.state, LockPushState.off);
+    expect(push.error, isNull);
+    expect(await push.enabled(), isTrue);
+    expect(channel.resets, 1);
     await h.stop(tester);
   });
 

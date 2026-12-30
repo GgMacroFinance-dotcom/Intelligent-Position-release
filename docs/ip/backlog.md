@@ -19,7 +19,7 @@
 | [#206](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/206) | D-17 本机运行环境 | 待跨登录验证 | [Intel 和 Apple 芯片实装及登录域自动拉起](acceptance-2026-12-30-runtime-macos.md)已通过，尚未注销再登录。 |
 | [#216](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/216) | D-18 多节点 | 待复核 | [双云复验](multi-node.md#133-双云复验)已通过，确认鉴权和通知的工程师复核情况。 |
 | [#135](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/135) | E-12 Slack 代理 | 待实测 | 仅允许代理出网的主机上收发消息，补独立复核。 |
-| [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137) | F-21 手机推送 | 待实机 | Android 已实测，剩 iPhone TestFlight 包锁屏接收和独立复核。 |
+| [#137](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/137) | F-21 手机推送 | 待实机 | Android 已实测。[iPhone 0.8.2 (6) 上传记录](f21-iphone-handoff.md)已核对，待锁屏解密、点击与独立复核。 |
 | [#233](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/233) | F-26 英文排版 | 待实机 | 桌面和 iPhone 模拟器已验，剩实体手机复核。 |
 | [#252](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/252) | G-9 Partner | 待核对 | [Windows](acceptance-2026-12-29-partner-windows.md)、[云端 Linux](acceptance-2026-12-30-partner-linux.md) 和 [云端 macOS](acceptance-2026-12-30-partner-macos.md) 均完成岗位题。按约定的环境核对三份记录。 |
 | [#139](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/139) | F-23 宽屏适配 | 待排期 | 叫停及暂停已做。共享资源冲突反馈和 Slack 文件收发分别立项。 |
