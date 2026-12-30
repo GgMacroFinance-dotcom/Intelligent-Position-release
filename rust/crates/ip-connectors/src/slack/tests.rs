@@ -588,6 +588,103 @@ fn splitting_and_parsing_helpers() {
     assert_eq!((m.conversation.as_str(), m.may_start), ("T1/C1/1.0", true));
 }
 
+/// CONNECT 返回 200 后，上游一直不回 WebSocket 握手。保留连接，直到客户端自己结束等待。
+struct Stalled {
+    socket: tokio::net::TcpStream,
+    listener: tokio::net::TcpListener,
+    shutdown: CancellationToken,
+    task: tokio::task::JoinHandle<()>,
+    _fake: FakeSlack,
+}
+
+async fn stalled_handshake() -> Stalled {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let fake = FakeSlack::start().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = format!("http://{}", listener.local_addr().unwrap());
+    let channel = SlackChannel::with_connector(
+        SlackConfig {
+            name: "slack".into(),
+            bot_token: "xoxb-test".into(),
+            app_token: "xapp-test".into(),
+            api_url: fake.api_url(),
+            allow_channels: Vec::new(),
+            retry: quick_retry(),
+        },
+        WsConnector::with_proxy(&proxy, &proxy, ""),
+    );
+    let shutdown = CancellationToken::new();
+    let task = tokio::spawn(channel.run(Arc::new(Recorder::default()), shutdown.clone()));
+    let socket = tokio::time::timeout(Duration::from_secs(5), async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        for method in ["CONNECT ", "GET "] {
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            assert!(request.starts_with(method.as_bytes()));
+            if method == "CONNECT " {
+                socket
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+        }
+        socket
+    })
+    .await
+    .unwrap();
+    Stalled {
+        socket,
+        listener,
+        shutdown,
+        task,
+        _fake: fake,
+    }
+}
+
+#[tokio::test]
+async fn shutdown_interrupts_stalled_proxy_handshake() {
+    let stalled = stalled_handshake().await;
+    stalled.shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(2), stalled.task)
+        .await
+        .expect("握手挂起时仍应能停止")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn stalled_proxy_handshake_expires() {
+    use tokio::io::AsyncReadExt;
+
+    let mut stalled = stalled_handshake().await;
+    tokio::time::pause();
+    tokio::time::advance(SOCKET_CONNECT_TIMEOUT + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    let n = tokio::time::timeout(Duration::from_secs(2), stalled.socket.read(&mut [0u8; 1]))
+        .await
+        .expect("握手超时后应释放旧隧道")
+        .unwrap();
+    assert_eq!(n, 0);
+    // 恢复真实时钟后，按正常退避重新发 CONNECT。
+    let (mut retry, _) = tokio::time::timeout(Duration::from_secs(5), stalled.listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut method = [0; 8];
+    tokio::time::timeout(Duration::from_secs(2), retry.read_exact(&mut method))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&method, b"CONNECT ");
+    stalled.shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(2), stalled.task)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 /// D-37：设了代理时，Socket Mode 经代理的 CONNECT 隧道连上假 Slack，事件照常收到、确认。
 /// 用的是本地假代理和假 Slack，不是真实的代理和 Slack。
 #[tokio::test]

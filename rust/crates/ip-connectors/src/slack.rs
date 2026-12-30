@@ -38,6 +38,7 @@ const MAX_SECTION: usize = 2_900;
 const MAX_BUTTON: usize = 75;
 const FIRST_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+const SOCKET_CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 /// 卡片按钮的 `action_id` 前缀，后面接选项序号。
 const ACTION_PREFIX: &str = "ip_choice_";
 
@@ -307,16 +308,24 @@ impl SlackChannel {
         work: &mpsc::UnboundedSender<Stashed>,
         shutdown: &CancellationToken,
     ) -> Result<Ended, String> {
-        let open = self
-            .call("apps.connections.open", &self.config.app_token, "", None)
-            .await
-            .map_err(|e| format!("apps.connections.open 失败：{e}"))?;
-        let url = str_of(&open, "url");
-        let (ws, via) = self
-            .ws
-            .connect(url)
-            .await
-            .map_err(|e| format!("连接 Socket Mode 失败：{e}"))?;
+        // 只限制取地址和建连。代理返回 200 后，TLS 或 WebSocket 握手仍可能一直没有回应。
+        // 建连失败由外层退避后重新取地址。已建立的长连接和信封的落库、确认不受这个超时影响。
+        let connect = async {
+            let open = self
+                .call("apps.connections.open", &self.config.app_token, "", None)
+                .await
+                .map_err(|e| format!("apps.connections.open 失败：{e}"))?;
+            self.ws
+                .connect(str_of(&open, "url"))
+                .await
+                .map_err(|e| format!("连接 Socket Mode 失败：{e}"))
+        };
+        let (ws, via) = tokio::select! {
+            () = shutdown.cancelled() => return Ok(Ended::Stopped),
+            result = tokio::time::timeout(SOCKET_CONNECT_TIMEOUT, connect) => {
+                result.map_err(|_| "Slack Socket Mode 建连超时".to_string())??
+            }
+        };
         let (mut write, mut read) = ws.split();
         tracing::info!(channel = %self.config.name, proxy = via.as_deref().unwrap_or("直连"), "Slack Socket Mode 已连接");
         loop {
