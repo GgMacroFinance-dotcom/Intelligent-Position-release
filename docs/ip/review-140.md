@@ -13,6 +13,7 @@
 - [#305](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/305) 对齐根贡献指南和 PR 模板，补充已拆分的设备、事件、附件、审批、投递、通知等复核入口。
 - [#306](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/306) 修复 E-10。合成的续接样例中，省略缓存写入量时，旧逻辑把新增的 100 个输入、15 个输出记成了累计的 1300 和 315。验证覆盖缺项、显式为零、重复快照和失败轮。
 - [#307](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/307) 修复可选的真实服务测试误报。基线未配置服务时，1 项 Playwright MCP 与 3 项外部 TCMS 测试提前返回，Cargo 仍列为通过。它们不计作本次真实环境验收。
+- [#309](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/pull/309) 修正 Windows 文件工具测试的采样计时。基线和首次组合测试都遇到了 3 秒内样本不足。保留全部计数门槛和文件断言，慢机最多采样 15 秒。修改后单独跑 `ip-tools` 三轮，每轮 20 项通过。
 
 ## 逐项核对
 
@@ -53,3 +54,14 @@ PR 列给出原始实现或移除记录。测试名可在仓库中直接搜索�
 - [Linux CI](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/actions/runs/52777743586/job/163358469054) 用与基线相同的 Rust 源码跑了 Unix 引擎、Linux 沙箱与双后端测试。外部引擎用模拟进程，Slack、APNs、FCM 用测试服务。
 - Windows 上用 Flutter 3.47.9 分别跑默认身份和 `--dart-define-from-file=product/personal.env` 的全套测试，ToB 347 项通过、2 项按产品跳过，Partner 348 项通过、1 项按产品跳过。
 - 没有连接生产主机、调用付费模型或向真实设备和渠道发消息。表里的历史实测只说明对应版本和环境。
+
+## 合并前的组合回归
+
+在基线之上临时合并 #305（`dee301c`）、#306（`84298ae`）、#307（`805de01`）、#308 的初版记录（`408445c`）和 #309（`e785238`），未更新主分支。Windows 使用 Rust stable、单测试线程、独立的 PostgreSQL 17 和临时 SQLite 数据。两组测试均完成，测试库已停。
+
+| 测试 | 通过 | 失败 | 忽略 |
+| --- | ---: | ---: | ---: |
+| 默认后端全工作区，含 PostgreSQL 和存储层的双后端用例 | 772 | 0 | 5 |
+| SQLite 的 `ip-runtime`、`ip-server`、`ip-cli`、`ip-engines` | 509 | 0 | 3 |
+
+两组都忽略了 3 项外部 TCMS 测试。第一组另有 1 项真实浏览器测试和 1 项连接器文档示例。Codex 缺项和多次快照用例在两组均通过，Windows 文件工具的切换用例在第一组通过。
