@@ -12,7 +12,7 @@ utc_offset: "+08:00"              # 员工看到的消息时间按这个时区�
 org_prompt: |
   你在一家 AI 原生的研究机构工作。结论先行；引用数据注明来源和日期；不确定时直接说明。
 sandbox:
-  mode: bubblewrap                # macOS 上写 seatbelt（系统自带的 sandbox-exec）；开发机没有 bwrap 时可改为 none（不隔离）
+  mode: bubblewrap                # Linux 先安装并验证 bubblewrap。macOS 用 seatbelt（系统自带的 sandbox-exec）
   network: false                  # 员工的 shell 命令能否联网
   # engines: true                 # 外部引擎的进程也包一层 bubblewrap（只在 mode: bubblewrap 时），见 docs/ip/m2-spec.md D-73
   # engine_read_paths: []         # 引擎装在 /home 等被藏起来的目录里、自动找不全时，把安装目录写在这里

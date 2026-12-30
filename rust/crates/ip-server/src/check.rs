@@ -304,7 +304,7 @@ async fn check_sandbox(config: &Config, r: &mut Report) {
             r.push(
                 Status::Warn,
                 "工具沙箱",
-                "已关闭：员工的 shell 命令直接在本机执行，也没有每条命令的资源上限",
+                crate::sandbox_setup::no_sandbox_warning(config),
             );
             return;
         }
@@ -333,7 +333,7 @@ async fn check_sandbox(config: &Config, r: &mut Report) {
             r.push(
                 Status::Fail,
                 "工具沙箱",
-                format!("{e}。开发机上可以在配置里写 sandbox: {{ mode: none }}"),
+                format!("{e}。{}", crate::sandbox_setup::SANDBOX_HELP),
             );
             return;
         }
@@ -1011,6 +1011,39 @@ channels:
             "{}",
             down.detail
         );
+    }
+
+    #[tokio::test]
+    async fn sandbox_warning_matches_shell_policy() {
+        let mut config = Config::from_yaml(
+            r#"
+sandbox: { mode: none }
+endpoints:
+  ep: { base_url: "http://127.0.0.1:1" }
+roles:
+  - { id: worker, description: test, model: { default: ep/m } }
+agents:
+  - { id: a, role: worker, name: test }
+"#,
+        )
+        .unwrap();
+        for allow in [false, true] {
+            config.unisolated_shell = allow;
+            let mut report = Report::default();
+            check_sandbox(&config, &mut report).await;
+            let warning = status_of(&report, "工具沙箱");
+            assert_eq!(warning.status, Status::Warn);
+            assert!(warning.detail.contains("无隔离模式"));
+            if cfg!(windows) && !allow {
+                assert!(warning.detail.contains("不执行"));
+                assert!(!warning.detail.contains("直接运行"));
+            } else {
+                for text in ["服务账号权限", "网络隔离", "资源上限", "一次性调试"] {
+                    assert!(warning.detail.contains(text), "{}", warning.detail);
+                }
+            }
+        }
+        assert!(!crate::sandbox_setup::SANDBOX_HELP.contains("none"));
     }
 
     /// 连不上的 MCP 服务器逐个列为失败，写明服务仍会启动、哪些岗位用不了它。
