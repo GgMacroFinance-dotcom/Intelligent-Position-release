@@ -116,7 +116,7 @@ FRED 数据只留 Finance Macro Data API 这一个来源，`examples/public-data
 | 两位工程师各通读一遍代码，敏感路径优先（R-1） | 一位提了 12 条意见（#111），另一位没开始 | 工程师 |
 | 敏感路径存量复核（[#140](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/140)） | [25 项清单及测试证据](review-140.md)已整理，独立复核待确认。发布时把未复核项列入已知限制 | 工程师 |
 | ~~用户拿到 WhichAPI key 的办法（R-4）~~ | 已定（维护者 2026-12-01）：WhichAPI 只作可选项，用户用自己的 FRED key 直连 | — |
-| 首发与后续发布 | [ToB 本机运行环境 v0.8.0](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0) 已发布。Mac 登录自启及 Intel 实装见 [#206](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/206)。Partner 独立发布 | 维护者 |
+| 首发与后续发布 | [ToB 本机运行环境 v0.8.0](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0) 已发布。[Mac 双架构实装和 launchd 重载](acceptance-2026-12-30-runtime-macos.md)通过，待跨登录核对，见 [#206](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/206)。Partner 独立发布 | 维护者 |
 
 ## 开源发布门槛
 

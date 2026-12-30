@@ -105,6 +105,77 @@ cp "$FIXTURE/$file" "$dest"
         urls, _ = self.install()
         self.assertEqual(urls[1], DOWNLOAD + "v0.9.0/" + mac)
 
+    def macos_runtime(self):
+        # 用模拟的 Intel 安装包核对 0.8.0 兼容路径，绝不调用当前用户的 launchctl。
+        self.program("uname", 'case "$1" in -s) echo Darwin;; -m) echo x86_64;; esac')
+        self.program("ip", r'''
+echo "$*" >> "$FIXTURE/commands"
+case "$*" in
+  --version) echo "ip 0.8.0" ;;
+  *--print) echo "Label=${TEST_LABEL:-tech.openip.runtime}"
+            if [ -n "${HAS_LOCALE:-}" ]; then echo "EnvironmentVariables.LC_ALL=en_US.UTF-8"; fi ;;
+esac
+''')
+        self.program("plutil", r'''
+case "$1" in
+  -lint) test -s "$2" ;;
+  -extract) grep "^$2=" "$4" | cut -d= -f2 | grep . ;;
+  -insert) echo "$2=$4" >> "$5" ;;
+  *) exit 42 ;;
+esac
+''')
+        self.program("launchctl", r'''
+echo "launchctl $1" >> "$FIXTURE/commands"
+case "$1" in
+  print) test -n "${ALREADY_RUNNING:-}" && test ! -e "$FIXTURE/unloaded" ;;
+  bootout)
+    test -n "${ALREADY_RUNNING:-}"
+    touch "$FIXTURE/unloaded"
+    mkdir -p "$IP_HOME/pg/data"
+    touch "$IP_HOME/pg/data/postmaster.pid"
+    ;;
+  bootstrap)
+    test ! -e "$IP_HOME/pg/data/postmaster.pid"
+    grep -qx 'EnvironmentVariables.LC_ALL=en_US.UTF-8' "$3"
+    ;;
+  *) exit 43 ;;
+esac
+''')
+        self.program("sleep", 'echo "waiting for postgres" >> "$FIXTURE/commands"; rm "$IP_HOME/pg/data/postmaster.pid"')
+        subprocess.run(["sh", HERE / "package.sh", "x86_64-apple-darwin", self.bin / "ip",
+                        self.bin / "ip", self.root], check=True, stdout=subprocess.DEVNULL)
+
+    def test_legacy_launch_agent_gets_locale_before_first_load_and_upgrade(self):
+        self.macos_runtime()
+        self.install(IP_VERSION="v0.8.0")
+        self.assertIn("launchctl bootstrap", self.commands.read_text())
+        self.assertNotIn("launchctl bootout", self.commands.read_text())
+        self.commands.write_text("")
+        (self.home / "local.json").write_text("keep")
+        self.install(IP_VERSION="v0.8.0", ALREADY_RUNNING="yes")
+        self.assertEqual(self.commands.read_text().splitlines()[-6:], [
+            "launchctl print", "launchctl bootout", "launchctl print", "waiting for postgres",
+            "launchctl print", "launchctl bootstrap",
+        ])
+        self.assertEqual((self.home / "local.json").read_text(), "keep")
+
+    def test_launch_agent_uses_native_installer_when_locale_present(self):
+        self.macos_runtime()
+        self.install(IP_VERSION="v0.8.0", HAS_LOCALE="yes")
+        self.assertIn(f"local service install --home {self.home}", self.commands.read_text().splitlines())
+        self.assertNotIn("launchctl", self.commands.read_text())
+
+    def test_macos_no_service_leaves_launchd_alone(self):
+        self.macos_runtime()
+        self.install(IP_VERSION="v0.8.0", IP_NO_SERVICE="1")
+        self.assertNotIn("local service", self.commands.read_text())
+        self.assertNotIn("launchctl", self.commands.read_text())
+
+    def test_legacy_unexpected_label_never_replaces_agent(self):
+        self.macos_runtime()
+        self.install(ok=False, IP_VERSION="v0.8.0", TEST_LABEL="other.app")
+        self.assertNotIn("launchctl", self.commands.read_text())
+
     def test_no_runtime(self):
         self.page(1, [release("app-v0.8.2"), release("desktop-v0.0.1"),
                       release("v1.0.0", assets=[asset(ARCHIVE + ".sha256")])])

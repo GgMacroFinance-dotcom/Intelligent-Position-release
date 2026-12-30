@@ -31,7 +31,7 @@
 | 系统 | 状态 |
 | --- | --- |
 | Linux x86_64、aarch64（glibc） | 两种架构均有预编译包。发布工作流在两种架构上实际安装、启动、检查服务及团队上下文，再正常停止。 |
-| macOS Apple 芯片、Intel | Apple 芯片在 GitHub 的 macOS 环境上实装并通过自检。Intel 包为交叉编译，未在 Intel Mac 上运行。登录会话中的 launchd 仍待实机验证。 |
+| macOS Apple 芯片、Intel | [两个架构均已在线实装](acceptance-2026-12-30-runtime-macos.md)。在托管 Mac 的图形登录域验证了 `RunAtLoad`、重载、同版复装与卸载。未做注销后重新登录。 |
 | Windows | ToB 本机运行环境在 WSL2 的 Ubuntu 中按 Linux 安装。使用后台服务时需启用 systemd。桌面版 OpenIP Partner 单独发布。 |
 
 ## 3. 目录
@@ -63,17 +63,17 @@ curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-P
 
 需要 Git（macOS 上可用 `xcode-select --install`）和 Python 3（自动选版）。Linux 安装用户服务前，确认 `systemctl --user` 可用。建议先安装 bubblewrap，核对生成的 `sandbox.mode`，避免员工命令在无隔离的情况下运行。安装后可直接用 `"$HOME/.ip/app/bin/ip" local status` 查看状态。
 
-如需固定版本，以下示例同时固定[安装脚本和运行环境包](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0)。先下载并检查脚本，再执行。指定 `IP_VERSION` 会跳过自动选版。
+如需固定 [v0.8.0 运行环境包](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0)，请使用下面的安装脚本。指定 `IP_VERSION` 会跳过自动选版。脚本和安装包分开固定，因为原始 v0.8.0 标签内的脚本没有 macOS 登录代理的兼容修复。请先下载并检查脚本。
 
 ```sh
-curl -fL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/v0.8.0/rust/deploy/local/install.sh -o install-ip-v0.8.0.sh
+curl -fL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/8bcaf0385109d7c36bf725d5e5a48e5321a9da0e/rust/deploy/local/install.sh -o install-ip-v0.8.0.sh
 IP_VERSION=v0.8.0 sh install-ip-v0.8.0.sh
 ```
 
 1. 分页读取 GitHub 发布列表，只看 `v主版本.次版本.补丁号` 正式版，跳过 App、桌面版、草稿和预发布。选当前系统和 CPU 同时有 `ip-runtime-<平台>.tar.gz` 和同名 `.sha256` 的最高版本，下载并校验后解到 `~/.ip/app`。
 2. 机器上有 PostgreSQL 14 以上（`pg_config` 找得到）就用它；没有就从 [theseus-rs/postgresql-binaries](https://github.com/theseus-rs/postgresql-binaries)（PostgreSQL 许可）下载一份，同样校验 `.sha256`，解到 `~/.ip/pgsql`。
 3. `ip local init`（见下一节）。
-4. `ip local service install`，装成登录后自动起的后台服务。
+4. 安装用户服务并立即启动。macOS 的旧版兼容步骤见第 5 节。
 5. 提示把模型的 key 填进 `~/.ip/secrets.env`。填好后几秒内自动起来，不用重启。
 
 没有匹配的正式包、发布列表查询失败或校验失败时，脚本会在替换程序前停止。若 GitHub API 限流，可稍后重试，或用 `IP_VERSION` 指定已发布的内核标签。`IP_DOWNLOAD_BASE` 可指向含有包和校验文件的镜像目录，优先于 `IP_VERSION`。这两种方式都跳过内核选版，不需要 Python。
@@ -122,9 +122,13 @@ IP_VERSION=v0.8.0 sh install-ip-v0.8.0.sh
 | 系统 | 文件 | 要点 |
 | --- | --- | --- |
 | Linux | `~/.config/systemd/user/intelligent-position.service` | `Restart=on-failure`、`RestartSec=5`、`KillMode=mixed`（SIGTERM 只发给看护进程，由它按顺序停）、`TimeoutStopSec=150`。不登录也要跑（比如重启以后）时执行一次 `sudo loginctl enable-linger <用户>` |
-| macOS | `~/Library/LaunchAgents/tech.openip.runtime.plist` | `RunAtLoad`、`KeepAlive.SuccessfulExit=false`、`ExitTimeOut=150`，日志写 `~/.ip/logs/runtime.log` |
+| macOS | `~/Library/LaunchAgents/tech.openip.runtime.plist` | `LC_ALL=en_US.UTF-8`、`RunAtLoad`、`KeepAlive.SuccessfulExit=false`、`ExitTimeOut=150`，日志写 `~/.ip/logs/runtime.log` |
 
-服务管理器给的环境变量很少，安装服务时把当前的 `PATH` 写进服务文件，员工调的 `node`、`git`、`codex` 才找得到。装了新工具后重新运行一次 `ip local service install`。
+服务管理器不使用终端的全部环境。安装服务时把当前的 `PATH` 写进服务文件，让员工能找到 node、git、codex 等命令。macOS 用户代理还显式设置 `LC_ALL=en_US.UTF-8`，以便 PostgreSQL 从登录会话启动。它不修改系统或用户全局的区域设置。
+
+**已有 macOS v0.8.0 安装**：如果日志出现 `postmaster became multithreaded during startup`，或需更新服务的 PATH，请在原用户的图形登录会话里，保持原来的 `IP_HOME`，按第 4.1 节用新版脚本重装同一版本。脚本会重载后台服务，先等当前任务完成。旧二进制单独运行 `ip local service install` 会覆盖兼容设置。新编译的版本已在生成 plist 时加入此项，可以直接运行安装命令。
+
+重载时等待旧代理和本机 PostgreSQL 退出。超过等待时间时先查看本机运行环境的日志，勿手工删除 `postmaster.pid`。
 
 ### 5.1 命令
 
@@ -153,7 +157,7 @@ IP_VERSION=v0.8.0 sh install-ip-v0.8.0.sh
 
 `rust/deploy/local/package.sh <平台> <ip> <tcms> <输出目录>` 打出 `ip-runtime-<平台>.tar.gz` 和 `.sha256`，包里是 `bin/ip`、`bin/tcms`、`share/ip.example.yaml`、`share/examples/macro-data/`、`share/macro-mcp/`（没有运行时依赖，要 Node.js 18.17 以上才能用宏观取数）、`LICENSE`、`NOTICE-tcms`（TCMS 是 MIT）、`install.sh`。
 
-手动触发 [runtime-release](../../.github/workflows/runtime-release.yml) 只生成构建产物。推送 `v*` 标签时，工作流编译四个平台的 `ip` 和 `tcms`。TCMS 默认取其公开仓库的 `main`，手动试构建可以指定 `tcms_ref`。Linux 两种架构和 Apple 芯片 macOS 使用构建机上的 PostgreSQL 实装，验证健康检查、完整的 `ip check`、团队上下文和正常停止。模型列表由本机临时 HTTP 服务提供，不向模型供应商发送占位密钥。Intel Mac 只做交叉编译。
+手动触发 [runtime-release](../../.github/workflows/runtime-release.yml) 只生成构建产物。推送 `v*` 标签时，工作流编译四个平台的 `ip` 和 `tcms`。TCMS 默认取其公开仓库的 `main`，手动试构建可以指定 `tcms_ref`。Linux 两种架构和 Apple 芯片 macOS 使用构建机上的 PostgreSQL 实装，验证健康检查、完整的 `ip check`、团队上下文和正常停止。模型列表由本机临时 HTTP 服务提供，不向模型供应商发送占位密钥。两个 Mac 包额外交给 [runtime-macos](../../.github/workflows/runtime-macos.yml) 实装。Intel 包在 Apple 芯片上交叉编译后到原生 x86_64 运行器验收。两组登录代理检查都通过才进入发布任务。
 
 发布任务先核对四个包及对应的 SHA-256。已有同名草稿时只上传附件，维护者核对后再发布。没有草稿时先传完附件再公开，保留 App 的 Latest 入口。已公开的版本不会被覆盖。
 
@@ -164,7 +168,7 @@ IP_VERSION=v0.8.0 sh install-ip-v0.8.0.sh
 - 单元测试：示例配置生成的 `ip.yaml` 通过和 `ip serve` 一样的校验、路径和团队上下文都对；示例改了格式时报错；MCP 服务器名不超长、不重名；systemd、launchd 服务文件的转义；`secrets.env` 的解析；只有用到的端点要 key。
 - 开发容器里（Ubuntu 24.04 x86_64，PostgreSQL 16.15，非 root 用户），用本机打的安装包跑 `install.sh`（`IP_DOWNLOAD_BASE=file://...`、`IP_PG_BIN`、`IP_NO_SERVICE=1`）：初始化成功；`ip local run` 在没填 key 时起了 PostgreSQL 和 tcms、等 key；填上（假的）key 后十几秒内 ip serve 起来，`/healthz` 正常；`ip check` 里 13 个 MCP 服务器都连上，12 个岗位都从本机 tcms 取到了上下文包；SIGTERM 后三个进程按顺序停掉、没有残留；手动杀掉 tcms 后看护进程停掉其余进程、以非零退出码退出；再运行一次 `install.sh` 走升级分支。
 - 2026-12-29，Windows 本机 WSL2 Ubuntu 26.04 x86_64 的 systemd 用户服务实测通过，详见下文。
-- 首次正式发布和在线验收见下文。仍需在登录状态下的真实 Mac 验证 launchd，WSL2 测试未覆盖整机重启或未登录时自动启动。
+- 正式发布和在线验收见下文。macOS 的两个架构均完成图形会话内的用户代理验收，详见[实测记录](acceptance-2026-12-30-runtime-macos.md)。没有注销再登录。WSL2 未覆盖整机重启或未登录时自启。
 
 ### 8.1 systemd 用户服务复验（#206）
 
@@ -191,7 +195,7 @@ IP_VERSION=v0.8.0 sh install-ip-v0.8.0.sh
 | Linux x86_64 | 32,127,680 | 实装、启动和正常停止。自检 17 项通过、2 项提醒、0 项失败 |
 | Linux ARM64 | 30,520,462 | 实装、启动和正常停止。自检 17 项通过、2 项提醒、0 项失败 |
 | macOS Apple 芯片 | 28,567,101 | 实装、启动和正常停止。自检 18 项通过、2 项提醒、0 项失败 |
-| macOS Intel | 31,124,312 | 交叉编译，未在 Intel Mac 运行 |
+| macOS Intel | 31,124,312 | 当时交叉编译，[后续补验](acceptance-2026-12-30-runtime-macos.md) |
 
 Linux 构建机没有 bubblewrap，工作流的安装自检未验证 Linux 工具隔离。Apple 芯片任务检查了 Seatbelt，使用前台看护进程，没有安装登录代理。两个平台的自检均未调用真实模型。
 
@@ -206,7 +210,7 @@ Linux 构建机没有 bubblewrap，工作流的安装自检未验证 Linux 工�
 5. 通过控制台 WebSocket 向示例员工“小算”发出一次请求。题目为 `137 × 23 − 156`，要求给出乘积和最终值。收到的答复为“137 × 23 的中间值是 3151，减去 156 后的最终结果是 2995。”服务端返回 HTTP 200，控制台收到了增量、消息、用量变化和 `turn_finished` 事件。从发出请求到本轮结束用时 7.90 秒，运行环境记录 69 个 token，未核对账单。
 6. 关闭临时转发后执行 `ip local service restart`，确认看护进程已更换，两个 HTTP 服务恢复健康，原对话读回的答复完全一致。只读核对数据库，两个 schema 均存在，只有一轮对话且执行成功。用 `ip local service uninstall` 卸载本次测试服务后，端口释放，数据库状态为 `shut down`。
 
-本轮覆盖 Linux x86_64 的网上下载安装和真实对话。其余平台的范围见第 8.2 节。未验证默认 GLM 供应商的凭据或 macOS 登录代理，[#206](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/issues/206) 保留跟踪真实 Mac 验收。
+本轮覆盖 Linux x86_64 的网上下载安装和真实对话。没有验证默认 GLM 供应商的凭据。后续 [macOS 实装](acceptance-2026-12-30-runtime-macos.md)验证的是服务生命周期与自检，未重复调用真实模型。
 
 ## 9. 以后
 

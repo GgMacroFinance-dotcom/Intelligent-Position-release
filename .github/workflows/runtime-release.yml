@@ -2,7 +2,7 @@ name: runtime-release
 
 # 本机运行环境的安装包（docs/ip/local-runtime.md 第 7 节）：ip 和 tcms 的预编译程序、示例配置、macro-mcp、安装脚本。
 # 打 v* 标签时把四个平台的包和校验和挂到 GitHub Release 上，install.sh 从那里下载；手动触发时只留成 Actions 的产物。
-# 每个平台打完包后，用包里的 install.sh 在同一台机器上真装一遍、起三个进程、看健康检查，再停掉（模型的 key 是假的，不调模型）。
+# Linux 两种架构和 Apple 芯片先跑前台检查。两个 Mac 包再分别交给对应架构的登录会话实装，验证 launchd。
 on:
   push:
     tags: ["v*"]
@@ -30,7 +30,7 @@ jobs:
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, smoke: true }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, smoke: true }
           - { target: aarch64-apple-darwin, os: macos-latest, smoke: true }
-          # Intel Mac：在 Apple 芯片的机器上交叉编译，跑不了冒烟测试。
+          # Intel 包在 Apple 芯片上交叉编译，实装由下游 macos-install 的原生 Intel 运行器负责。
           - { target: x86_64-apple-darwin, os: macos-latest, smoke: false }
     runs-on: ${{ matrix.os }}
     steps:
@@ -86,9 +86,17 @@ jobs:
           name: ip-runtime-${{ matrix.target }}
           path: dist/*
 
+  macos-install:
+    needs: build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/runtime-macos.yml
+    with:
+      from_build: true
+
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, macos-install]
     runs-on: ubuntu-latest
     permissions:
       contents: write

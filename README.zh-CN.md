@@ -100,6 +100,8 @@ Linux 请先安装并验证 `bubblewrap`。本机安装器找不到沙箱工具�
 
 需要 Git 和 Python 3（自动选版）。Linux 安装后台服务需要可用的 systemd 用户会话。[v0.8.0 运行环境安装包](https://github.com/GgMacroFinance-dotcom/Intelligent-Position-release/releases/tag/v0.8.0)含 `ip` 和 `tcms`。
 
+**macOS** 请在图形登录会话中使用下面的新版脚本。已有 v0.8.0 安装请按[登录代理修复说明](docs/ip/local-runtime.md#41-一条命令)操作，原标签内的旧脚本不包含区域设置修复。
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/GgMacroFinance-dotcom/Intelligent-Position-release/main/rust/deploy/local/install.sh | sh
 # 将模型密钥写入 ~/.ip/secrets.env，后台服务几秒后自动拉起

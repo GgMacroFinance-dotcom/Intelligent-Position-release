@@ -1,0 +1,69 @@
+name: runtime-macos
+
+# 手动实装已经发布的版本，或由 runtime-release 传入本次构建好的两个 Mac 包。
+on:
+  workflow_call:
+    inputs:
+      from_build:
+        description: 实装本次构建产物
+        required: true
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 已发布的 ToB 内核标签
+        required: true
+        default: v0.8.0
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  launchd:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, arch: x86_64, target: x86_64-apple-darwin }
+          - { os: macos-latest, arch: arm64, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.from_build
+        with:
+          name: ip-runtime-${{ matrix.target }}
+          path: dist
+      - name: Install and validate the LaunchAgent in the login session
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          IP_VERSION: ${{ inputs.version }}
+          FROM_BUILD: ${{ inputs.from_build }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          sw_vers
+          launchctl print "gui/$(id -u)" > /dev/null
+          if [[ "$FROM_BUILD" == true ]]; then
+            export IP_DOWNLOAD_BASE="file://$PWD/dist"
+          else
+            [[ "$IP_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          # Apple 芯片保留 Homebrew 17 的复现场景。Intel 复用可用的本机安装，
+          # 没有时让 install.sh 下载校验过的预编译包，不在 Intel 运行器上从源码编译。
+          if [[ "$EXPECTED_ARCH" == arm64 ]]; then
+            brew list postgresql@17 >/dev/null 2>&1 || brew install postgresql@17
+            export IP_PG_BIN="$(brew --prefix postgresql@17)/bin"
+          else
+            export IP_PG_VERSION=17.12.0
+          fi
+          export IP_HOME="$RUNNER_TEMP/ip-home"
+          python3 -I -u rust/deploy/local/test_launchd.py
