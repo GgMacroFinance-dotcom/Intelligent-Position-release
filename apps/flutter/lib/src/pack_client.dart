@@ -178,6 +178,8 @@ class PackContents {
       schedules = _n(j, 'schedules'),
       memories = _n(j, 'memories'),
       context = _n(j, 'context'),
+      contextSnapshot = j['context_snapshot'] as String?,
+      contextMissing = j['context_missing'] == true,
       findings = _list(j, 'findings', PackFinding.fromJson),
       leftOut = _strings(j, 'left_out'),
       notes = _strings(j, 'notes');
@@ -187,6 +189,8 @@ class PackContents {
   final int schedules;
   final int memories;
   final int context;
+  final String? contextSnapshot;
+  final bool contextMissing;
   final List<PackFinding> findings;
   final List<String> leftOut;
   final List<String> notes;
@@ -237,8 +241,11 @@ class PackClient {
   Future<PackContents> contents() async => PackContents.fromJson(await _json('GET', '/pack/export'));
 
   /// 回整个包的内容。查到像密钥的内容、又没说 [redact] 时抛 [PackSecrets]。
-  Future<Uint8List> export(String name, {bool redact = false}) =>
-      _send('POST', '/pack/export', body: _encode({'name': name, 'redact': redact}));
+  Future<Uint8List> export(String name, {bool redact = false, String? contextSnapshot}) => _send(
+    'POST',
+    '/pack/export',
+    body: _encode({'name': name, 'redact': redact, 'context_snapshot': ?contextSnapshot}),
+  );
 
   Stream<List<int>> _encode(Json body) => Stream.value(utf8.encode(jsonEncode(body)));
 

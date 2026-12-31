@@ -121,6 +121,8 @@ pub fn spawn_ip(home: &Home, state: &State, env: &[(String, String)]) -> Result<
         .arg("serve")
         .arg("--config")
         .arg(home.config_path())
+        .arg("--export-context")
+        .arg(home.context_repo())
         .args(["--addr", &state.ip_addr.to_string()])
         .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .current_dir(&home.root)

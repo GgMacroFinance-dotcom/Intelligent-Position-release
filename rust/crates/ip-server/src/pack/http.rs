@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -118,6 +118,8 @@ struct ExportBody {
     /// 查到像密钥的内容时抹掉再导出。
     #[serde(default)]
     redact: bool,
+    /// 只有新版 ToB 客户端在看过快照后回传。旧客户端沿用原来的组织导出。
+    context_snapshot: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -137,6 +139,10 @@ struct Contents {
     memories: usize,
     /// 团队上下文有几条。
     context: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_snapshot: Option<String>,
+    /// 配置了团队上下文，但当前连接没有可用的完整导出来源。
+    context_missing: bool,
     /// 哪里有像密钥的内容。不为空时要人改掉原文，或者明确同意抹掉。
     findings: Vec<Finding>,
     /// 用了、但不带走的东西。
@@ -144,8 +150,35 @@ struct Contents {
     notes: Vec<String>,
 }
 
-async fn describe_export(State(app): State<App>) -> Result<Json<Contents>, Failure> {
-    let Exported { pack, findings, notes } = collect(&app, String::new()).await?;
+// admin_only 已检查来源和管理权限。无主机令牌时，匿名回环请求也能管理组织，
+// 但不能借这个旧权限读取整个 TCMS 仓库。这里额外要求有效的管理设备令牌。
+fn can_export_context(app: &App, headers: &HeaderMap) -> bool {
+    app.pack.is_none()
+        && app.export_context.is_some()
+        && (app.requires_token()
+            || headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.strip_prefix("Bearer "))
+                .and_then(|t| app.devices.authenticate(t))
+                .is_some_and(|device| device.scope == crate::devices::Scope::Admin))
+}
+
+fn revision(pack: &ip_pack::Pack) -> &str {
+    // 空仓库和没配仓库不同。空仓库产生第一次提交后也要重新确认。
+    pack.manifest.context_commit.as_deref().unwrap_or("empty")
+}
+
+async fn describe_export(State(app): State<App>, headers: HeaderMap) -> Result<Json<Contents>, Failure> {
+    let include = can_export_context(&app, &headers);
+    let Exported { pack, findings, notes } = collect(&app, String::new(), include).await?;
+    let context_missing = app.pack.is_none()
+        && !include
+        && (app.export_context.is_some()
+            || app
+                .org_admin
+                .as_ref()
+                .is_some_and(|a| !a.base.team_context.roles.is_empty()));
     let org = &pack.org;
     Ok(Json(Contents {
         roles: org
@@ -157,6 +190,8 @@ async fn describe_export(State(app): State<App>) -> Result<Json<Contents>, Failu
         schedules: org.schedules.len(),
         memories: pack.memory.len(),
         context: super::count_entries(&pack.context),
+        context_snapshot: include.then(|| revision(&pack).to_owned()),
+        context_missing,
         findings,
         left_out: pack.manifest.left_out,
         notes,
@@ -164,8 +199,21 @@ async fn describe_export(State(app): State<App>) -> Result<Json<Contents>, Failu
 }
 
 /// 回包的内容；查到像密钥的内容、又没说要抹掉时回 422 和在哪。
-async fn export_pack(State(app): State<App>, Json(body): Json<ExportBody>) -> Result<Response, Failure> {
-    let exported = collect(&app, body.name).await?;
+async fn export_pack(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(body): Json<ExportBody>,
+) -> Result<Response, Failure> {
+    let include = body.context_snapshot.is_some();
+    if include && !can_export_context(&app, &headers) {
+        return Err(conflict("当前连接不能导出团队上下文，请核对主机配置和管理设备权限"));
+    }
+    let exported = collect(&app, body.name, include).await?;
+    if let Some(expected) = body.context_snapshot
+        && expected != revision(&exported.pack)
+    {
+        return Err(conflict("团队上下文已更新，请重新打开导出窗口核对内容"));
+    }
     if !exported.findings.is_empty() && !body.redact {
         let refused = Refused {
             error: "查到像密钥的内容，没有导出",
@@ -185,18 +233,22 @@ async fn export_pack(State(app): State<App>, Json(body): Json<ExportBody>) -> Re
     Ok((headers, bytes).into_response())
 }
 
-async fn collect(app: &App, name: String) -> Result<Exported, Failure> {
+async fn collect(app: &App, name: String, include: bool) -> Result<Exported, Failure> {
     let admin = app
         .org_admin
         .as_ref()
         .ok_or_else(|| conflict("这台主机不是按配置启动的，不能导出"))?;
-    let context = app.pack.as_ref().map(|p| p.context.clone());
+    let context = if include {
+        app.export_context.as_deref()
+    } else {
+        app.pack.as_ref().map(|p| p.context.as_path())
+    };
     export(
         &admin.base,
         app.runtime.store(),
         ExportOptions {
             name,
-            context: context.as_deref(),
+            context,
             listed_tools: app
                 .mcp
                 .as_ref()
@@ -207,7 +259,15 @@ async fn collect(app: &App, name: String) -> Result<Exported, Failure> {
         },
     )
     .await
-    .map_err(|e| internal(format!("{e:#}")))
+    .map_err(|e| {
+        if include {
+            // 仓库位置只属于主机，错误链可能含有绝对路径。
+            tracing::warn!(error = %e, "完整导出失败");
+            conflict("完整导出失败，请管理员检查团队上下文仓库和组织配置")
+        } else {
+            internal(format!("{e:#}"))
+        }
+    })
 }
 
 #[derive(Serialize)]

@@ -153,6 +153,10 @@ IP_VERSION=v0.8.0 sh install-ip-v0.8.0.sh
 - **MCP 服务器**（`macro-mcp`、tcms 以外的）照旧以子进程运行、权限等同本服务，和云主机上一样。外部引擎在 Linux 上包一层 bubblewrap，在 macOS 上靠它们自己的 Seatbelt 沙箱（D-73）。
 - **下载**：安装包和 PostgreSQL 都用发布方给的 `.sha256` 校验；校验和和安装包来自同一个地方，只能防传坏，防不了发布地址本身被换掉。程序还没有签名（macOS 用 curl 下载不会带隔离标记，能直接运行）。
 
+### 管理设备导出 I.P. 包
+
+`ip local run` 启动的 `ip serve` 自动从本运行环境的 `context/` 只读获取最新提交。管理设备能导出整个团队的上下文，范围超过单个岗位。只向可信设备授予管理权限。没有主机令牌时，匿名本机访问仍可按以往方式导出组织，但不能导出该仓库。请使用已配对并被授予管理权限的设备，或在本机用 `ip export` 显式指定 `--context`。
+
 ## 7. 打包和发布
 
 `rust/deploy/local/package.sh <平台> <ip> <tcms> <输出目录>` 打出 `ip-runtime-<平台>.tar.gz` 和 `.sha256`，包里是 `bin/ip`、`bin/tcms`、`share/ip.example.yaml`、`share/examples/macro-data/`、`share/macro-mcp/`（没有运行时依赖，要 Node.js 18.17 以上才能用宏观取数）、`LICENSE`、`NOTICE-tcms`（TCMS 是 MIT）、`install.sh`。

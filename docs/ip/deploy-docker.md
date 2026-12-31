@@ -228,6 +228,19 @@
 
 TCMS 的镜像默认从 `main` 构建。`.env` 里的 `TCMS_REF` 可以换成分支或标签；`TCMS_BUILD_CONTEXT` 可以指向本机的一份源码。
 
+### 完整导出 I.P. 包
+
+仅当允许 I.P. 管理员读取整个团队的上下文时启用。默认 Compose 不挂载 TCMS 仓库，原有岗位 MCP 访问范围保持不变。已按上文启动 TCMS 的部署，可在同一 Compose 项目的 `.env` 中追加导出覆盖文件。若启用了浏览器，保留已有文件，按同样方式追加。
+
+```dotenv
+COMPOSE_PROFILES=tcms
+COMPOSE_FILE=docker-compose.yml:docker-compose.export.yml
+```
+
+在 `rust/` 中运行 `docker compose config --quiet`，确认使用同一项目的 `tcms-context` 卷。升级至支持 `--export-context` 的镜像后，在维护窗口用 `docker compose up -d --build ip` 重建服务。覆盖文件将卷以只读方式挂到 `/srv/tcms-export`。若使用自定义权限，确认容器里的 ip 用户能读取仓库及 Git 对象。无需给 ip 写权限，不要交给它 TCMS 的审核令牌。
+
+在新版 App 以管理员身份连接这台主机，打开“设置 → 通用 → 导出 I.P. 包”，核对快照说明和条目数量。导出只读当前提交，不同步远端，也不会给每个岗位增加权限。若 TCMS 在另一台机器，先由管理员准备可信的只读本地副本并保持同步，使用独立部署的 `--export-context` 指向它。撤销授权时移除覆盖文件、重新创建 ip 服务，保留原有 TCMS 卷。
+
 ## 多台主机接同一个控制台（可选）
 
 员工多了、一台主机放不下，或者想让不同地方的主机各跑各的员工，可以让一台主机当**总控**，其余主机作为**节点**主动连上来。控制台和 App 只连总控，在“节点”页（App 在设置“通用”里）切换看哪台。设计和协议见[《多节点》](multi-node.md)。

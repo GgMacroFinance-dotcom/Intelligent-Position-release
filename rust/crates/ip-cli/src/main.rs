@@ -38,6 +38,9 @@ enum Command {
         /// 组织配置文件（见 ip.example.yaml）。省略时只提供健康检查。
         #[arg(long)]
         config: Option<PathBuf>,
+        /// 允许管理设备导出团队上下文。指定本机可读的 TCMS 仓库根目录，只导出当前已提交的快照。
+        #[arg(long, requires = "config")]
+        export_context: Option<PathBuf>,
     },
     /// 桌面版的内核，由 App 拉起（docs/ip/desktop.md 第 4 节）：数据放 SQLite，只听本机的随机端口，就绪后往标准输出写一行
     /// JSON（端口和令牌），标准输入断开就退出。版本号是桌面版自己的，和 `ip --version` 不同。
@@ -221,7 +224,11 @@ impl From<LayerArg> for ip_runtime::memory::Layer {
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Serve { addr, config } => {
+        Command::Serve {
+            addr,
+            config,
+            export_context,
+        } => {
             // 人发的 PDF、Word 在子进程里转成文字（D-56）：就是这个程序的 `attachment-text` 子命令。
             if let Ok(exe) = std::env::current_exe() {
                 ip_server::attachment_text::use_subprocess(exe);
@@ -239,7 +246,11 @@ fn main() -> anyhow::Result<()> {
                     let app = match config {
                         Some(path) => {
                             let config = ip_server::Config::load(&path)?;
-                            Some(ip_server::App::from_config(&config).await?)
+                            let app = ip_server::App::from_config(&config).await?;
+                            Some(match export_context {
+                                Some(repo) => app.with_export_context(repo),
+                                None => app,
+                            })
                         }
                         None => None,
                     };
