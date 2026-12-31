@@ -1,0 +1,12 @@
+# 仅在授权 I.P. 管理员读取整个团队上下文时叠加，见 docs/ip/deploy-docker.md。
+# 只读复用 TCMS 的卷。禁止用 ip 镜像里的文件初始化卷，卷由 tcms 服务管理。
+services:
+  ip:
+    command: ["serve", "--addr", "0.0.0.0:7878", "--config", "/srv/ip/ip.yaml", "--export-context", "/srv/tcms-export"]
+    volumes:
+      - type: volume
+        source: tcms-context
+        target: /srv/tcms-export
+        read_only: true
+        volume:
+          nocopy: true

@@ -185,6 +185,7 @@ class FakePacks implements PackClient {
 
   final imports = <(String, Set<String>, Map<String, PackPrice>)>[];
   final exports = <(String, bool)>[];
+  String? exportedSnapshot;
 
   @override
   HostAddress get host => throw UnimplementedError();
@@ -212,7 +213,8 @@ class FakePacks implements PackClient {
   Future<PackContents> contents() async => PackContents.fromJson(contentsJson);
 
   @override
-  Future<Uint8List> export(String name, {bool redact = false}) async {
+  Future<Uint8List> export(String name, {bool redact = false, String? contextSnapshot}) async {
+    exportedSnapshot = contextSnapshot;
     exports.add((name, redact));
     return Uint8List.fromList([0x50, 0x4b, 3, 4]);
   }

@@ -58,6 +58,8 @@ pub struct App {
     pub(crate) node_link: Option<Arc<crate::node_link::NodeLink>>,
     /// 导入 I.P. 包（`docs/ip/desktop.md` 5.4）。只有桌面版有，`ip serve` 没有。
     pub(crate) pack: Option<Arc<crate::pack::Importer>>,
+    /// ToB 管理员指定的只读导出来源，不开放导入，也不改变员工的 TCMS 权限。
+    pub(crate) export_context: Option<Arc<std::path::Path>>,
     /// 数据目录（`data_dir`）：节点状态里的磁盘量它所在的文件系统（D-68 第 2 步）。不按配置启动时用当前目录。
     pub(crate) data_dir: Option<Arc<std::path::Path>>,
     /// 编在同一个进程里的团队上下文和它的审核页，只有 `ip desktop` 有（`docs/ip/desktop.md` 8.2、8.3）。
@@ -111,6 +113,7 @@ impl App {
             hub: None,
             node_link: None,
             pack: None,
+            export_context: None,
             data_dir: None,
             team: None,
             tools: None,
@@ -128,6 +131,13 @@ impl App {
     #[must_use]
     pub fn with_node_link(mut self, link: crate::node_link::NodeLink) -> Self {
         self.node_link = Some(Arc::new(link));
+        self
+    }
+
+    /// 允许已认证的管理员把本机可读的团队上下文当前快照加入 I.P. 包。
+    #[must_use]
+    pub fn with_export_context(mut self, repo: std::path::PathBuf) -> Self {
+        self.export_context = Some(repo.into());
         self
     }
 

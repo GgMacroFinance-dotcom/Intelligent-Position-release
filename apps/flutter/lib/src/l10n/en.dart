@@ -5,6 +5,11 @@
 // 占位符 {名字} 原样留着，test/l10n_test.dart 会查两边占位符一致。
 
 const Map<String, String> en = {
+  '包含团队上下文仓库当前已提交的快照和附件，不带 Git 历史或未提交的修改。':
+      'Includes the current committed team context and attachments, excluding Git history and uncommitted changes.',
+  '确认只导出组织和岗位记忆，不含团队上下文': 'Export the organization and role memories without team context',
+  '如需完整包，请管理员配置导出仓库，再用有管理权限的设备连接。':
+      'For a full export, ask your administrator to configure the export repository and connect with an admin device.',
   '请补全输入和输出价格，或同时留空': 'Enter both input and output rates or clear both fields.',
   '确认预算风险': 'Review budget risks',
   '以下模型未定价或价格为零。未定价的岗位不会按预算停止，零价调用不会扣减预算。仅在确认费用后继续。\n{models}': 'The following models have no price or a zero rate. Daily caps will not apply to unpriced roles. Free calls do not count towards spending. Check costs before proceeding.\n{models}',

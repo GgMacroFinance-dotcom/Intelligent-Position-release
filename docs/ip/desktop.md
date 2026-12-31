@@ -242,7 +242,12 @@ Developer ID 签名和公证不用先在苹果那边登记 bundle id；以后要
 
 ### 5.2 导出
 
-`ip export --out <文件>.ipctx`；App 的“设置”里有按钮（连主机时只有管理员看得到）。网页控制台还没有按钮。
+在 Flutter App 中打开“设置 → 通用 → 导出 I.P. 包”（连主机时需要管理权限）。Partner 本机模式的导出按钮在“设置 → 导入”。网页控制台没有该按钮。
+
+- ToB 主机可以通过 `ip serve --config ip.yaml --export-context <TCMS 仓库目录>` 指定一个固定的导出来源。[本机运行环境](local-runtime.md#6-安全)会自动指定自己的仓库，Docker 需由部署管理员[显式挂载只读卷](deploy-docker.md#完整导出-ip-包)。仅有岗位 MCP 令牌不能导出整个团队。
+- 使用已认证的管理设备或主机管理令牌打开预览，确认岗位、记忆及团队条目数量，再保存一个 `.ipctx`。预览和保存之间仓库有新提交时请重新预览。当前提交的条目、团队定义和附件随包带走，清单只保留来源提交号。不含旧版内容、提交记录、分支、远端配置和未提交修改。二进制附件不能自动扫描密钥，发送前另行检查。
+- 已配置团队岗位却没有导出来源，或本机匿名连接无法读取团队资料时，App 要求确认才会导出不含团队上下文的包。已指定但打不开的仓库会报错，不会把读失败当成空仓库。旧客户端仍只导出组织和岗位记忆。连接总控时导出的是总控本身，导出某一节点请直连该主机。
+- 命令行仍可用 `ip export --config ip.yaml --context <TCMS 仓库目录> --out <文件>.ipctx`。ToB 不开放导入，Partner 导入时会先预览，用户确认后才写入。
 
 导出前扫一遍所有文本里像密钥的内容（用 TCMS `tcms-core` 的 `redact` 规则）。查到就停下，列出在哪个岗位或条目，由人改掉或明确选择“抹掉再导出”，不提供“原样导出”。
 
@@ -297,8 +302,8 @@ Developer ID 签名和公证不用先在苹果那边登记 bundle id；以后要
 
 | 接口 | 请求 | 回答 |
 | --- | --- | --- |
-| `GET /pack/export` | — | 会导出什么：`roles`、`agents`、`schedules`、`memories`、`context`（条目数）、`findings`（像密钥的地方）、`left_out`、`notes` |
-| `POST /pack/export` | `{name, redact?}` | `.ipctx` 的字节；有像密钥的内容又没写 `redact: true` 时 422，带 `findings` |
+| `GET /pack/export` | — | 会导出什么：`roles`、`agents`、`schedules`、`memories`、`context`（条目数）、`findings`（像密钥的地方）、`left_out`、`notes`。ToB 可用 `context_snapshot` 表示当前版本，`empty` 表示尚无提交。`context_missing` 表示缺少来源或认证 |
+| `POST /pack/export` | `{name, redact?, context_snapshot?}` | 新版 App 回传预览中的快照标识。版本不符时返回 409，需重试预览。疑似密钥未确认抹除时返回 422。 |
 | `POST /pack/preview` | 文件的字节 | `{id, report}`，不写盘；包不合格时报错并说明原因 |
 | `POST /pack/import` | `{id, choices: {take, prices}}` | `{report, backup}`。`take` 是冲突或删掉过的那些里选“用包里的”那几项，`prices` 是给没有价格的模型填的价格 |
 

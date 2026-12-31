@@ -486,6 +486,33 @@ void main() {
     await h.stop(tester);
   });
 
+  testWidgets('连接主机导出：回传快照版本，缺少仓库时要先确认不带上下文', (tester) async {
+    for (final missing in [false, true]) {
+      final h = Harness();
+      h.host.handlers['who_am_i'] = (_) => {'device': null, 'scope': 'admin'};
+      await h.savePaired();
+      await h.start(tester, size: desktop);
+      h.packs.contentsJson = {
+        'roles': ['A'],
+        'context': missing ? 0 : 2,
+        if (!missing) 'context_snapshot': 'abc',
+        'context_missing': missing,
+      };
+      await h.openSettings(tester);
+      await tap(tester, k('export-pack'));
+      if (missing) {
+        expect(tester.widget<FilledButton>(k('export-save')).onPressed, isNull);
+        await tap(tester, k('export-without-context'));
+      } else {
+        expect(k('export-snapshot'), findsOneWidget);
+      }
+      await tap(tester, k('export-save'));
+      expect(h.packs.exports, hasLength(1));
+      expect(h.packs.exportedSnapshot, missing ? isNull : 'abc');
+      await h.stop(tester);
+    }
+  });
+
   testWidgets('导出：先看有什么；有像密钥的内容时要勾上抹掉才能存', (tester) async {
     final (h, _) = await open(tester);
     await tester.enterText(k('model-key'), 'sk-new');

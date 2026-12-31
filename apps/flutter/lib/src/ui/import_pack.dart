@@ -552,6 +552,7 @@ class _ExportDialogState extends State<_ExportDialog> {
   String? _error;
   String? _saved;
   bool _redact = false;
+  bool _withoutContext = false;
   bool _busy = true;
 
   @override
@@ -589,7 +590,7 @@ class _ExportDialogState extends State<_ExportDialog> {
     final save = AppScope.read(context).savePack;
     final name = _name.text.trim();
     await _run((c) async {
-      final bytes = await c.export(name, redact: _redact);
+      final bytes = await c.export(name, redact: _redact, contextSnapshot: _what?.contextSnapshot);
       // 文件名里不能有的字符换掉；包里的名字不变。
       _saved = await save('${name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_')}.ipctx', bytes);
     });
@@ -600,7 +601,12 @@ class _ExportDialogState extends State<_ExportDialog> {
     final what = _what;
     final theme = Theme.of(context);
     final secrets = what?.findings ?? const <PackFinding>[];
-    final ready = !_busy && what != null && _name.text.trim().isNotEmpty && (secrets.isEmpty || _redact);
+    final ready =
+        !_busy &&
+        what != null &&
+        _name.text.trim().isNotEmpty &&
+        (secrets.isEmpty || _redact) &&
+        (!what.contextMissing || _withoutContext);
     return AlertDialog(
       title: Text(tr('导出 I.P. 包')),
       content: SizedBox(
@@ -622,6 +628,18 @@ class _ExportDialogState extends State<_ExportDialog> {
                     'd': what.context,
                   }),
                 ),
+                if (what.contextSnapshot != null)
+                  Text(tr('包含团队上下文仓库当前已提交的快照和附件，不带 Git 历史或未提交的修改。'), key: const ValueKey('export-snapshot')),
+                if (what.contextMissing)
+                  CheckboxListTile(
+                    key: const ValueKey('export-without-context'),
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _withoutContext,
+                    onChanged: _busy ? null : (v) => setState(() => _withoutContext = v ?? false),
+                    title: Text(tr('确认只导出组织和岗位记忆，不含团队上下文')),
+                    subtitle: Text(tr('如需完整包，请管理员配置导出仓库，再用有管理权限的设备连接。')),
+                  ),
                 for (final n in what.notes) Text(n, style: TextStyle(color: theme.hintColor)),
                 if (what.leftOut.isNotEmpty)
                   _Section(

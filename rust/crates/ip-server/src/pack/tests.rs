@@ -704,6 +704,228 @@ async fn recovers_from_a_crash_in_the_middle() {
     assert!(!done.context.unwrap().added.is_empty());
 }
 
+/// 和主机一样走 HTTP 的导出接口，不启动任何岗位工具或外部服务。
+async fn export_server(
+    dir: &Path,
+    token: Option<&str>,
+    repo: Option<PathBuf>,
+) -> (crate::App, String, tokio::task::JoinHandle<()>) {
+    let mut config = parse(TOB);
+    config.data_dir = dir.join("data");
+    let store = TestDb::new().open().await;
+    memory::put(&store, Layer::Notes, &"macro-researcher".into(), "仅用已确认来源", 10)
+        .await
+        .unwrap();
+    let mut app = crate::App::new(
+        ip_runtime::Runtime::new(store, ip_models::ModelRegistry::new(), Default::default()),
+        config.org(),
+        token.map(String::from),
+    );
+    app.org_admin = Some(std::sync::Arc::new(org_admin::OrgAdmin {
+        factory: org_admin::AgentFactory {
+            data_dir: config.data_dir.clone(),
+            sandbox: ip_tools::Sandbox::None,
+            unisolated_shell: false,
+            mcp: None,
+            data: None,
+            engines: Default::default(),
+        },
+        base: config,
+        overlay: Default::default(),
+    }));
+    if let Some(repo) = repo {
+        app = app.with_export_context(repo);
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/pack/export", listener.local_addr().unwrap());
+    let router = crate::router(Some(app.clone()));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (app, url, server)
+}
+
+#[tokio::test]
+async fn server_export_roundtrips_only_the_reviewed_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = context_repo(dir.path());
+    std::fs::create_dir_all(repo.join("assets")).unwrap();
+    let asset = repo.join("assets/current.txt");
+    std::fs::write(&asset, "discarded-version").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "old-only-message"]);
+
+    let (app, url, server) = export_server(dir.path(), Some("admin"), Some(repo.clone())).await;
+    let http = reqwest::Client::new();
+    let get = || http.get(&url).bearer_auth("admin");
+    let post = |body: serde_json::Value| http.post(&url).bearer_auth("admin").json(&body);
+    let first: serde_json::Value = get().send().await.unwrap().json().await.unwrap();
+    assert!(first["context"].as_u64().unwrap() > 0);
+    assert_eq!(first["context_missing"], false);
+    assert!(first["context_snapshot"].is_string());
+
+    std::fs::write(&asset, "present-version").unwrap();
+    git(&repo, &["commit", "-qam", "latest"]);
+    std::fs::write(&asset, "uncommitted-edit").unwrap();
+    assert_eq!(
+        post(json!({"name":"stale","context_snapshot":first["context_snapshot"]}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    let seen: serde_json::Value = get().send().await.unwrap().json().await.unwrap();
+    let body = json!({"name":"team","context_snapshot":seen["context_snapshot"]});
+    let response = post(body).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = response.bytes().await.unwrap();
+    let opened = ip_pack::read(Cursor::new(&bytes)).unwrap();
+    let p = &opened.pack;
+    assert_eq!(p.manifest.context_commit.as_deref(), seen["context_snapshot"].as_str());
+    assert_eq!(p.context["assets/current.txt"], b"present-version");
+    assert!(p.context.contains_key("role-macro-researcher/口径.md"));
+    assert_eq!(
+        p.memory["macro-researcher"].notes.as_ref().unwrap().text,
+        "仅用已确认来源"
+    );
+    assert_eq!(p.org.schedules.len(), 1);
+    assert_eq!(p.router.as_ref().unwrap().rules.len(), 2);
+    assert!(opened.ignored.is_empty());
+    // 检查原始 zip 的每个成员，防止读包时被忽略的文件掩盖历史泄漏。
+    let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).unwrap();
+        let name = entry.name().unwrap();
+        assert!(!name.contains(".git") && !name.ends_with(".bundle"));
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
+        for forbidden in [
+            "discarded-version",
+            "old-only-message",
+            "uncommitted-edit",
+            "TCMS_TOKEN_NAME",
+            "server.js",
+        ] {
+            assert!(!String::from_utf8_lossy(&data).contains(forbidden));
+        }
+    }
+    let desktop = Desktop::new().await;
+    let done = desktop.import(&opened).await;
+    assert!(!done.context.unwrap().added.is_empty());
+    assert_eq!(desktop.effective().await.roles.len(), 2);
+    assert_eq!(std::fs::read_to_string(asset).unwrap(), "uncommitted-edit");
+
+    // 不带预览版本的旧客户端只拿组织；拒绝客户端指定路径和通过导出入口启用导入。
+    let old = post(json!({"name":"legacy"}))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(ip_pack::read(Cursor::new(old)).unwrap().pack.context.is_empty());
+    assert_eq!(
+        post(json!({"name":"bad","context":"other"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        422
+    );
+    assert_eq!(
+        http.post(url.replace("/export", "/import"))
+            .bearer_auth("admin")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+
+    std::fs::write(
+        repo.join("role-macro/口径.md"),
+        format!("sk-{}", "a1b2c3d4e5f6g7h8i9j0"),
+    )
+    .unwrap();
+    git(&repo, &["commit", "-qam", "sensitive"]);
+    let preview: serde_json::Value = get().send().await.unwrap().json().await.unwrap();
+    assert!(!preview["findings"].as_array().unwrap().is_empty());
+    let mut request = json!({"name":"redact","context_snapshot":preview["context_snapshot"]});
+    assert_eq!(post(request.clone()).send().await.unwrap().status(), 422);
+    request["redact"] = json!(true);
+    let data = post(request).send().await.unwrap().bytes().await.unwrap();
+    let masked = ip_pack::read(Cursor::new(data)).unwrap();
+    assert!(
+        !String::from_utf8_lossy(&masked.pack.context["role-macro-researcher/口径.md"])
+            .contains("a1b2c3d4e5f6g7h8i9j0")
+    );
+    app.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn server_context_requires_authenticated_admin_and_fixed_readable_source() {
+    use crate::devices::Scope;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = context_repo(dir.path());
+    let http = reqwest::Client::new();
+    let (app, url, server) = export_server(dir.path(), None, Some(repo)).await;
+    let view: serde_json::Value = http.get(&url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(view["context_missing"], true);
+    assert_eq!(view["context"], 0);
+    assert_eq!(
+        http.post(&url)
+            .json(&json!({"name":"x","context_snapshot":"empty"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    let now = ip_core::now_ms();
+    let pair = app.devices.create_pairing("picker", None, now).await.unwrap();
+    let device = app.devices.claim(&pair.code, now).await.unwrap();
+    let get = || http.get(&url).bearer_auth(&device.token);
+    app.devices.set_scope(&device.device.id, Scope::Daily).await.unwrap();
+    assert_eq!(get().send().await.unwrap().status(), 403);
+    app.devices.set_scope(&device.device.id, Scope::Admin).await.unwrap();
+    assert_eq!(
+        get()
+            .header("Origin", "https://example.org")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let view: serde_json::Value = get().send().await.unwrap().json().await.unwrap();
+    assert!(view["context_snapshot"].is_string());
+    app.shutdown().await;
+    server.abort();
+
+    let (app, url, server) = export_server(dir.path(), Some("admin"), None).await;
+    let view: serde_json::Value = http
+        .get(&url)
+        .bearer_auth("admin")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(view["context_missing"], true);
+    assert_eq!(view["context"], 0);
+    app.shutdown().await;
+    server.abort();
+
+    let (app, url, server) = export_server(dir.path(), Some("admin"), Some(dir.path().join("private-missing"))).await;
+    assert_eq!(http.get(&url).send().await.unwrap().status(), 401);
+    let response = http.get(&url).bearer_auth("admin").send().await.unwrap();
+    assert_eq!(response.status(), 409);
+    assert!(!response.text().await.unwrap().contains("private-missing"));
+    app.shutdown().await;
+    server.abort();
+}
+
 /// 起一个真的 HTTP 服务，走 App 那条路：预览、确认、重启以后生效。
 #[tokio::test]
 async fn app_flow_over_http() {

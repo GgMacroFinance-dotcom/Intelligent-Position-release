@@ -96,6 +96,16 @@ void main() {
     await expectLater(client.contents(), throwsA(isA<PackError>().having((e) => e.message, '', contains('连不上'))));
   });
 
+  test('完整导出只回传预览的快照标识，不传路径', () async {
+    reply = (200, {'context': 2, 'context_snapshot': 'abc'});
+    final preview = await client.contents();
+    expect(preview.context, 2);
+    expect(preview.contextSnapshot, 'abc');
+    reply = (200, [80, 75]);
+    await client.export('group', contextSnapshot: preview.contextSnapshot);
+    expect(jsonDecode(utf8.decode(seen.last.$4)), {'name': 'group', 'redact': false, 'context_snapshot': 'abc'});
+  });
+
   test('导出回原样的字节', () async {
     reply = (200, [0x50, 0x4b, 3, 4, 255]);
     expect(await client.export('宏观组', redact: true), [0x50, 0x4b, 3, 4, 255]);
