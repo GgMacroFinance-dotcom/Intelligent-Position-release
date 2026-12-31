@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ip_app/src/app_state.dart';
 import 'package:ip_app/src/desktop/kernel.dart';
 import 'package:ip_app/src/desktop/model_setup.dart';
+import 'package:ip_app/src/desktop/pricing.dart';
 import 'package:ip_app/src/host.dart';
 import 'package:ip_app/src/pack_client.dart';
 import 'package:ip_app/src/storage.dart';
@@ -226,6 +227,77 @@ void main() {
     await h.stop(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('切换前按实际岗位核价：取消不换 key，补价重启，不把 key 发给预检', (tester) async {
+    final kernel = FakeKernel()..instant = true;
+    final h = Harness(kernel: kernel);
+    await h.saveModel();
+    h.secrets.values['local.mode'] = 'on';
+    emptyOrg(h);
+    h.tools.proposed = const Pricing(
+      prices: {'glm/next': null},
+      missing: {
+        'glm/next': ['role-a'],
+      },
+      budgets: {'role-a': 2},
+    );
+    await h.start(tester, size: desktop);
+    await h.openSettings(tester);
+    await tap(tester, k('change-model'));
+    await tester.enterText(k('model-name'), 'next');
+    await tester.enterText(k('model-key'), 'sk-new');
+    await tap(tester, k('model-save'));
+    expect(find.textContaining('role-a'), findsWidgets);
+    expect(h.tools.candidateSeen!.keys, unorderedEquals(['endpoint', 'model', 'base_url']));
+    await tap(tester, find.text('取消').last);
+    expect(kernel.starts, 1);
+    expect(await ModelKeyStore(h.secrets).load(), containsPair('GLM_API_KEY', 'sk-old'));
+    await tap(tester, k('model-save'));
+    await tester.enterText(k('rate-input-glm/next'), '-1');
+    await tester.enterText(k('rate-output-glm/next'), 'Infinity');
+    await tap(tester, k('save-prices'));
+    expect(find.text('请填非负有限数字'), findsNWidgets(2));
+    expect(kernel.starts, 1);
+    await tester.enterText(k('rate-input-glm/next'), '1.5');
+    await tester.enterText(k('rate-output-glm/next'), '4');
+    await tester.enterText(k('rate-cached_input-glm/next'), '0.1');
+    await tester.enterText(k('rate-cache_write-glm/next'), '2');
+    await tap(tester, k('save-prices'));
+    expect(h.tools.saved!['glm/next'], {'input': 1.5, 'output': 4.0, 'cached_input': 0.1, 'cache_write': 2.0});
+    expect(kernel.starts, 2);
+    expect(h.state.model!.slot, 'glm/next');
+    expect(await ModelKeyStore(h.secrets).load(), containsPair('GLM_API_KEY', 'sk-new'));
+    await h.stop(tester);
+  });
+
+  testWidgets('管理价格不调用模型，免费必须确认，重启后重新核对预算', (tester) async {
+    final kernel = FakeKernel()..instant = true;
+    final h = Harness(kernel: kernel);
+    await h.saveModel();
+    h.secrets.values['local.mode'] = 'on';
+    emptyOrg(h);
+    h.tools.current = const Pricing(
+      prices: {'glm/glm-5.4': null},
+      missing: {
+        'glm/glm-5.4': ['role-a'],
+      },
+    );
+    await h.start(tester, size: desktop);
+    await h.openSettings(tester);
+    expect(h.state.pricingError, isNotNull);
+    await tap(tester, k('manage-prices'));
+    await tester.enterText(k('rate-input-glm/glm-5.4'), '0');
+    await tester.enterText(k('rate-output-glm/glm-5.4'), '0');
+    await tap(tester, k('save-prices'));
+    expect(kernel.starts, 1);
+    await tap(tester, find.textContaining('确认该模型免费'));
+    await tap(tester, k('save-prices'));
+    expect(h.tools.saved!['glm/glm-5.4'], {'input': 0.0, 'output': 0.0});
+    expect(h.tested, isEmpty);
+    expect(kernel.starts, 2);
+    expect(h.state.pricingError, isNull);
+    await h.stop(tester);
+  });
+
   testWidgets('设置里换模型：key 留空就沿用，存好后重启内核；缺 key 起不来时能当场填', (tester) async {
     final kernel = FakeKernel()..instant = true;
     final h = Harness(kernel: kernel);
@@ -372,6 +444,10 @@ void main() {
     await tap(tester, k('import-role-macro'));
     expect(find.text('写宏观研报，**先给结论**'), findsOneWidget, reason: '照原文显示，不当 Markdown');
 
+    await tap(tester, k('import-confirm'));
+    expect(k('accept-price-risk'), findsOneWidget);
+    await tap(tester, find.text('返回填价'));
+    expect(h.packs.imports, isEmpty);
     // 默认留本机的；员工改成用包里的。
     final agent = k('import-choice-agent/macro-1');
     await tap(tester, find.descendant(of: agent, matching: find.text('用包里的')));
@@ -379,6 +455,10 @@ void main() {
     await tester.enterText(k('import-price-out-glm/glm-5.4'), '很贵');
     await tester.pump();
     expect(find.text('要填数字'), findsOneWidget);
+    await tap(tester, k('import-confirm'));
+    expect(h.packs.imports, isEmpty);
+    expect(k('accept-price-risk'), findsNothing);
+    expect(find.text('请补全输入和输出价格，或同时留空'), findsOneWidget);
     await tester.enterText(k('import-price-out-glm/glm-5.4'), '2.2');
 
     // 内核没答应：留在预览，选过的还在。

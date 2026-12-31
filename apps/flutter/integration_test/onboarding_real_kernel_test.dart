@@ -163,12 +163,22 @@ void main() {
     await until(tester, () => k('import-preview').evaluate().isNotEmpty, '预览');
     expect(state.agents, isEmpty, reason: '确认以前什么都不写');
     await shot(tester, 'r1-preview');
+    final missing = state.packImport.report!.unpriced.keys;
+    expect(missing, isNotEmpty);
+    for (final slot in missing) {
+      await tester.enterText(k('import-price-in-$slot'), '1.5');
+      await tester.enterText(k('import-price-out-$slot'), '3');
+    }
     await tap(tester, k('import-confirm'));
     await until(tester, () => k('import-done').evaluate().isNotEmpty, '导入好了');
     await until(tester, () => find.text('内核已经重启，新的岗位可以用了。').evaluate().isNotEmpty, '内核重启');
     await shot(tester, 'r2-done');
     await until(tester, () => state.agents.isNotEmpty, '员工名单');
     expect(state.roles.where((r) => r.coordinator), hasLength(1));
+    await until(tester, () => state.pricing != null, '核对内核重启后的预算');
+    expect(state.pricingError, isNull);
+    expect(state.pricing!.budgets, isNotEmpty);
+    expect(state.roles.where((r) => r.coordinator).single.budgetPerDayUsd, 3);
 
     // 第 3 步：直接是和协调员的对话，写了就能发。欢迎消息不调模型。
     await tap(tester, k('onboarding-start'));

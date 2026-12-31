@@ -22,6 +22,7 @@ import 'package:ip_app/src/protocol/wire.dart' show HostStatus;
 import 'package:ip_app/src/push/lock_push.dart';
 import 'package:ip_app/src/qr/scanner.dart';
 import 'package:ip_app/src/storage.dart';
+import 'package:ip_app/src/desktop/pricing.dart';
 import 'package:ip_app/src/tool_client.dart' show ListedTool, ToolClient, ToolsView;
 import 'package:ip_app/src/ui/shell/cosmos.dart';
 
@@ -219,6 +220,28 @@ class FakePacks implements PackClient {
 
 /// 假的“工具”接口：情况回 [viewJson]，试连记下来、回 [offers]。
 class FakeTools implements ToolClient {
+  Pricing current = const Pricing(prices: {'glm/glm-5.4': null});
+  Pricing? proposed;
+  Map<String, String>? candidateSeen;
+  PriceChanges? saved;
+  @override
+  Future<Pricing> pricing({Map<String, String>? candidate, PriceChanges edits = const {}, bool save = false}) async {
+    if (candidate != null) candidateSeen = candidate;
+    if (save) {
+      saved = edits;
+      return current = Pricing(prices: edits);
+    }
+    if (edits.isNotEmpty) {
+      return Pricing(
+        missing: {
+          for (final e in current.missing.entries)
+            if (edits[e.key] == null) e.key: e.value,
+        },
+      );
+    }
+    return candidate == null ? current : proposed ?? current;
+  }
+
   HostStatus? sample;
   int samples = 0;
 

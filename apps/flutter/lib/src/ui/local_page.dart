@@ -13,6 +13,7 @@ import '../tool_client.dart' show ToolClient;
 import 'common.dart';
 import 'context_review.dart';
 import 'model_form.dart';
+import 'pricing.dart';
 import 'shell/settings.dart';
 
 /// 用系统的文件管理器打开目录。
@@ -140,6 +141,25 @@ class LocalSettings extends StatelessWidget {
             key: const ValueKey('change-model'),
             onPressed: () => showModelForm(context),
             child: Text(tr('换模型或 key')),
+          ),
+        ),
+        SettingsRow(
+          label: tr('模型价格与预算'),
+          detail:
+              state.pricingError ??
+              (state.pricing == null ? tr('正在核对价格…') : tr('已核对 {n} 个岗位的每日预算', {'n': state.pricing!.budgets.length})),
+          trailing: OutlinedButton(
+            key: const ValueKey('manage-prices'),
+            onPressed: !state.connected
+                ? null
+                : () async {
+                    try {
+                      await state.managePrices((view) async => context.mounted ? editPrices(context, view) : null);
+                    } catch (e) {
+                      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                    }
+                  },
+            child: Text(tr('管理价格')),
           ),
         ),
         if (state.model case final m? when state.connected && state.unpriced(m.slot))

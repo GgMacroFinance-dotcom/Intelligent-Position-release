@@ -3,9 +3,11 @@
 import 'package:flutter/material.dart';
 
 import '../desktop/model_setup.dart';
+import '../desktop/pricing.dart';
 import '../l10n/l10n.dart';
 import '../storage.dart';
 import 'common.dart';
+import 'pricing.dart';
 
 class ModelForm extends StatefulWidget {
   const ModelForm({super.key, required this.submitLabel, this.initial, this.onDone});
@@ -30,6 +32,7 @@ class _ModelFormState extends State<ModelForm> {
   bool _showKey = false;
   bool _trusted = false;
   bool _busy = false;
+  bool _reviewing = false;
 
   /// 试过、成了的那一份；改了任何一项就不算数。
   bool _passed = false;
@@ -121,8 +124,28 @@ class _ModelFormState extends State<ModelForm> {
     if (setup == null) return;
     setState(() => _busy = true);
     try {
-      await AppScope.read(context).useModel(setup, once: once);
-      if (mounted) widget.onDone?.call();
+      final saved = await AppScope.read(context).useModel(
+        setup,
+        once: once,
+        review: (view) async {
+          if (!mounted) return null;
+          setState(() => _reviewing = true);
+          try {
+            return await editPrices(context, view, switching: true);
+          } finally {
+            if (mounted) setState(() => _reviewing = false);
+          }
+        },
+      );
+      if (mounted && saved) widget.onDone?.call();
+    } on PricingProblem catch (e) {
+      if (mounted) {
+        setState(() {
+          _testFailed = false;
+          _unsaved = null;
+          _error = e.message;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -240,7 +263,7 @@ class _ModelFormState extends State<ModelForm> {
           ),
         ],
         const SizedBox(height: 12),
-        if (_busy)
+        if (_busy && !_reviewing)
           const LinearProgressIndicator()
         else if (_passed && _error == null)
           Text(

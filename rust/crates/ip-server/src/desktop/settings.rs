@@ -79,8 +79,10 @@ fn choose(config: &mut Config, text: &str) -> Result<(), StartError> {
     }
     config.default_model = Some(format!("{}/{}", chosen.endpoint, chosen.model));
     let mut endpoint = chosen.config;
-    // ip.yaml 里同名端点登记过的价格留着。
-    if let Some(old) = config.endpoints.remove(&chosen.endpoint) {
+    // 同名且地址一致才沿用文件中的价格。
+    if let Some(old) = config.endpoints.remove(&chosen.endpoint)
+        && old.base_url.trim_end_matches('/') == endpoint.base_url.trim_end_matches('/')
+    {
         for (model, price) in old.prices {
             endpoint.prices.entry(model).or_insert(price);
         }

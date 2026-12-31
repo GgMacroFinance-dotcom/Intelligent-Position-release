@@ -144,9 +144,18 @@ struct Running {
 
 impl Running {
     async fn start(dir: &Path, tools: Option<Value>) -> Self {
+        Self::with_model(
+            dir,
+            tools,
+            r#"{"endpoint":"glm","base_url":"http://127.0.0.1:9/v4","model":"m"}"#,
+        )
+        .await
+    }
+
+    async fn with_model(dir: &Path, tools: Option<Value>, model: &str) -> Self {
         let home = Home::open(dir).unwrap();
         let given = Given {
-            model: Some(r#"{"endpoint":"glm","base_url":"http://127.0.0.1:9/v4","model":"m"}"#.into()),
+            model: Some(model.into()),
             tools: tools.map(|t| t.to_string()),
         };
         let kernel = start(&home, &given).await.unwrap();
@@ -178,6 +187,86 @@ impl Running {
         self.server.abort();
         let _ = self.server.await;
     }
+}
+
+/// 预览看实际端点，覆盖默认、升级、员工三条路径。缺一项或价格无效都不能部分写入。
+#[tokio::test]
+async fn desktop_prices_protect_budgets_across_restarts() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("ip.yaml"),
+        r#"
+roles:
+  - id: research
+    description: Test
+    model: { default: gone/old, escalate: glm/large }
+    budget_per_day_usd: 3
+agents:
+  - { id: lead, name: Lead, role: research, tools: false }
+  - { id: analyst, name: Test, role: research, lead: lead, model: glm/special, tools: false }
+"#,
+    )
+    .unwrap();
+    let k = Running::start(home.path(), None).await;
+    let path = "/pricing";
+    let (status, original) = k.post(path, "{}").await;
+    assert_eq!(status, 200, "{original}");
+    assert_eq!(original["budgets"]["research"], 3.0);
+    assert_eq!(original["missing"].as_object().unwrap().len(), 3);
+    let rate = json!({"input":1.0,"output":2.0,"cached_input":0.3,"cache_write":1.25});
+    let edits = json!({"glm/m":rate,"glm/large":rate,"glm/special":rate});
+    for bad in [
+        json!({"glm/m":rate}),
+        json!({"glm/other":rate}),
+        json!({"glm/m":{"input":1,"output":2,"cache_write":-1},"glm/large":rate,"glm/special":rate}),
+    ] {
+        let (code, _) = k.post(path, json!({"edits":bad,"save":true}).to_string()).await;
+        assert_eq!(code, 400);
+    }
+    let (_, seen) = k.post(path, json!({"edits":edits}).to_string()).await;
+    assert_eq!(seen["missing"], json!({}));
+    assert_eq!(k.post(path, "{}").await.1, original);
+    let (status, saved) = k.post(path, json!({"edits":edits,"save":true}).to_string()).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["prices"]["glm/large"], rate);
+    k.stop().await;
+
+    let k = Running::start(home.path(), None).await;
+    assert_eq!(k.app.org().roles[0].budget_per_day_usd, Some(3.0));
+    let (_, current) = k.post(path, "{}").await;
+    assert_eq!(current["missing"], json!({}));
+    assert_eq!(current["prices"]["glm/m"], rate);
+    assert_eq!(
+        k.post(path, json!({"edits":{"glm/m":null},"save":true}).to_string())
+            .await
+            .0,
+        400
+    );
+    // 切换提供商会同时取消不可用的升级模型及员工覆盖，预算落在新模型上。
+    let candidate = json!({"endpoint":"other","base_url":"https://example.org/v1","model":"vendor/m"});
+    let (_, preview) = k.post(path, json!({"candidate":candidate}).to_string()).await;
+    assert_eq!(preview["missing"], json!({"other/vendor/m":["research"]}));
+    let moved = json!({"endpoint":"glm","base_url":"https://another.example.org/v1","model":"m"});
+    let (_, other) = k.post(path, json!({"candidate":moved}).to_string()).await;
+    assert_eq!(other["missing"].as_object().unwrap().len(), 3);
+    assert_eq!(k.post(path, "{}").await.1, current);
+    let change = json!({"candidate":candidate,"edits":{"other/vendor/m":rate},"save":true});
+    let (status, done) = k.post(path, change.to_string()).await;
+    assert_eq!(status, 200, "{done}");
+    k.stop().await;
+
+    let k = Running::with_model(home.path(), None, &candidate.to_string()).await;
+    let active = k.post(path, "{}").await.1;
+    assert_eq!(active["selected"], "other/vendor/m");
+    assert_eq!(active["prices"]["other/vendor/m"], rate);
+    assert_eq!(active["missing"], json!({}));
+    let org = k.app.org();
+    assert_eq!(org.roles[0].model.default, "other/vendor/m");
+    assert_eq!(org.roles[0].budget_per_day_usd, Some(3.0));
+    k.stop().await;
+    let k = Running::start(home.path(), None).await;
+    assert_eq!(k.post(path, "{}").await.1, current);
+    k.stop().await;
 }
 
 /// 包里夹带的命令不执行，也不会出现在“工具”页要填的地方；声明的照样提示，接上以后不再缺，再导出时声明还在。
@@ -275,6 +364,17 @@ async fn only_the_app_can_test_a_tool() {
     let body = json!({"id": "t", "server": {"command": "touch", "args": [marker]}});
     let url = format!("{}/tools/test", kernel.base);
     let requests = [
+        (401, http.post(format!("{}/pricing", kernel.base))),
+        (
+            403,
+            http.post(format!("{}/pricing", kernel.base)).bearer_auth(&daily.token),
+        ),
+        (
+            403,
+            http.post(format!("{}/pricing", kernel.base))
+                .bearer_auth(&kernel.token)
+                .header("Origin", "https://evil.example"),
+        ),
         (401, http.post(&url)),
         (403, http.post(&url).bearer_auth(&daily.token)),
         (

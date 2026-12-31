@@ -138,6 +138,35 @@ class _Preview extends StatelessWidget {
 
   final PackImport flow;
 
+  Future<void> _confirm(BuildContext context) async {
+    final report = flow.report!;
+    final risky = report.unpriced.keys.where((slot) {
+      final price = flow.prices[slot];
+      return price == null || (price.input == 0 && price.output == 0);
+    }).toList();
+    if (flow.invalidPrices.isEmpty && risky.isNotEmpty) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(tr('确认预算风险')),
+          content: SingleChildScrollView(
+            child: Text(tr('以下模型未定价或价格为零。未定价的岗位不会按预算停止，零价调用不会扣减预算。仅在确认费用后继续。\n{models}', {'models': risky.join('\n')})),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('返回填价'))),
+            FilledButton(
+              key: const ValueKey('accept-price-risk'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('确认并导入')),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !context.mounted || flow.report != report) return;
+    }
+    await flow.confirm();
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = flow.report!;
@@ -180,7 +209,7 @@ class _Preview extends StatelessWidget {
             Flexible(
               child: FilledButton(
                 key: const ValueKey('import-confirm'),
-                onPressed: flow.confirm,
+                onPressed: () => _confirm(context),
                 child: Text(tr('导入并重启内核')),
               ),
             ),
@@ -389,7 +418,8 @@ class _PriceRowState extends State<_PriceRow> {
 
   void _changed(String _) {
     final (i, o) = (_parse(_input), _parse(_output));
-    widget.flow.setPrice(widget.model, i == null || o == null ? null : PackPrice(i, o));
+    final empty = _input.text.trim().isEmpty && _output.text.trim().isEmpty;
+    widget.flow.setPrice(widget.model, i == null || o == null ? null : PackPrice(i, o), empty: empty);
     setState(() {});
   }
 
