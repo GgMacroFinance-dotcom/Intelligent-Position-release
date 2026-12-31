@@ -1,0 +1,55 @@
+name: Compare PR 336 agents on the same runner
+on:
+  push:
+    branches: [codex/verify-336-bench]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - order: "base candidate candidate base"
+          - order: "candidate base base candidate"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ip
+          POSTGRES_PASSWORD: ip
+          POSTGRES_DB: ip
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ip" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      IP_TEST_DATABASE_URL: postgres://ip:ip@127.0.0.1:5432/ip
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bench-ip-52948536808-1
+          run-id: 52948536808
+          github-token: ${{ github.token }}
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          name: bench-ip-53001846215-1
+          run-id: 53001846215
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Compare the same workload at the original gate
+        env:
+          ORDER: ${{ matrix.order }}
+        shell: bash
+        run: |
+          echo 'caa41e0275f257667bc05a8e74eda703b0fa184957bb1d9b8cf5f47654694cea  base/ip' | sha256sum -c -
+          echo 'f3a3c3da5e5b9a3ee86732284a242e924ec86ab77af8287300b2bbe9dbac6268  candidate/ip' | sha256sum -c -
+          chmod +x base/ip candidate/ip
+          for target in $ORDER; do
+            printf 'MEASURE %s\n' "$target"
+            rc=0
+            "$target/ip" bench agents --check || rc=$?
+            echo "$target exit=$rc"
+          done
