@@ -93,6 +93,9 @@ pub trait TeamBackend: Send + Sync {
     /// TCMS 的工具定义，名字不带前缀；[`HIDDEN_TOOLS`] 由调用方去掉。
     fn specs(&self) -> Vec<ToolSpec>;
 
+    /// 内嵌仓库为岗位指定的团队，用于限制自动提议的范围。
+    fn team_for_role(&self, role: &RoleId) -> Option<String>;
+
     /// 以这个员工的身份调一个工具。`conversation` 是对话 id。成功时是 JSON，出错时是一句给模型看的话。
     fn call<'a>(
         &'a self,

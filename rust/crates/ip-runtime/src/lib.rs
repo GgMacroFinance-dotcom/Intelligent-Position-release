@@ -579,8 +579,8 @@ impl Runtime {
         memory::consolidate::run_pass(&self.shared, now_ms).await
     }
 
-    /// 跑一轮“把岗位记忆提给团队上下文”：接了 TCMS、开了 `share_memory` 的岗位，岗位记忆摘要有新的一版时，
-    /// 挑出对整个团队都成立的几条，用 `context_propose` 提到团队范围。`hub` 是接 TCMS 的 MCP 服务器。
+    /// 岗位记忆更新后，把适合全队的经验提交审核。ToB 用开了 `share_memory` 的 MCP，
+    /// Partner 用内嵌 TCMS 中已有团队归属且已启用记忆的岗位。
     pub async fn memory_share(
         &self,
         hub: Option<&ip_mcp::McpHub>,

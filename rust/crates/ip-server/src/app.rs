@@ -240,7 +240,7 @@ impl App {
 
     /// 启动岗位记忆的后台提炼和合并（`docs/ip/context-memory-design.md` 5.3、5.4）。没开记忆时什么都不做，服务关闭时停止。
     /// 启动后先跑一轮，之后每隔 `memory.interval_minutes` 跑一轮；每轮先提炼再合并，再把新一版岗位记忆里
-    /// 对整个团队都成立的提给团队上下文（开了 `share_memory` 的岗位，`docs/ip/team-context.md` 第 8 节）。
+    /// 对整个团队都成立的内容提交审核（ToB 由 `share_memory` 启用，Partner 按内嵌 TCMS 的团队归属）。
     pub fn start_memory(&self) {
         let Some(interval) = self.runtime.memory_interval() else {
             return;

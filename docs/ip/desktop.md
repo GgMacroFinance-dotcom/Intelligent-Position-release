@@ -498,7 +498,11 @@ key 存在系统的安全存储里（App 已有 `flutter_secure_storage`：Windo
 - 审核页的进程内入口在 C3 里加（[TCMS #87](https://github.com/GgMacroFinance-dotcom/Team-context-management-system/pull/87)）。
 - 员工只给 `Tcms::agent`；`Tcms::reviewer` 只在人点了批准以后用，这一条由内核守。
 
-C3 接上了（`ip-server` 的 `desktop/team.rs`、`ip-runtime` 的 `team::TeamBackend`）：每个岗位都接，不用配置；岗位属于哪个团队由上下文仓库的 `teams.yaml` 定。员工看到的是 `context_search`、`context_read`、`context_propose`，不带 `mcp__` 前缀。`share_memory`（岗位记忆提给团队）桌面版第一版不做。
+内嵌团队上下文给每个岗位提供 `context_search`、`context_read` 和 `context_propose`。岗位的团队归属由当前上下文仓库中的 `teams.yaml` 决定。
+
+属于现有团队且开启岗位记忆的岗位，摘要更新后会在后台筛选适用于全队的经验，提交到“待审核”。在 App 的“团队上下文”打开审核页，可批准或拒绝。批准后资料才进入团队上下文。未分配团队的岗位跳过自动提议。没有岗位的初始工作区也不会触发。
+
+每版摘要最多筛选一次，最多提交三条。筛选使用岗位当前模型或配置的记忆合并模型，沿用岗位预算，可能产生一次模型调用的费用。可用 `memory.roles` 限定处理岗位，或用 `memory.enabled: false` 停止记忆后台任务。
 
 先改 TCMS 的 `docs/architecture.md` 和 `docs/spec.md`，再写代码。PostgreSQL 特有的几样要有替代：
 
