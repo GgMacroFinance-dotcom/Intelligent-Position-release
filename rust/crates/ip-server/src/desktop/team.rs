@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use ip_core::Agent;
+use ip_core::{Agent, RoleId};
 use ip_mcp::server::BoxFuture;
 use ip_models::ToolSpec;
 use ip_runtime::team::{LocalTeam, TeamBackend};
@@ -78,6 +78,10 @@ impl Team {
 struct Embedded(Arc<Tcms>);
 
 impl TeamBackend for Embedded {
+    fn team_for_role(&self, role: &RoleId) -> Option<String> {
+        self.0.team_of(role.as_str())
+    }
+
     fn specs(&self) -> Vec<ToolSpec> {
         tcms_embed::tool_list()
             .into_iter()
@@ -125,5 +129,112 @@ fn signature(me: &Agent) -> String {
     match name.trim() {
         "" => me.id.to_string(),
         name => name.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ip_models::{ModelRegistry, ScriptedModel, ScriptedTurn};
+    use ip_runtime::{
+        Runtime, RuntimeConfig,
+        memory::{self, Layer},
+    };
+    use serde_json::json;
+    use tcms_embed::{
+        AcceptOptions,
+        pack::{Incoming, snapshot},
+    };
+
+    #[tokio::test]
+    async fn local_role_memory_enters_the_review_queue_before_updating_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("context");
+        let team = Arc::new(Team::open(dir.path().join("tcms.db"), repo.clone()).await.unwrap());
+        let reviewer = team.reviewer().unwrap();
+        reviewer
+            .import(Incoming {
+                files: [(
+                    "teams.yaml".into(),
+                    b"teams:\n  editorial:\n    roles: [editor, reader]\n".to_vec(),
+                )]
+                .into(),
+                source: "memory-test".into(),
+                label: "测试用团队".into(),
+                ..Incoming::default()
+            })
+            .await
+            .unwrap();
+        let before = snapshot(&repo).unwrap();
+        let store = ip_store::testing::TestDb::on(ip_store::testing::Backend::Sqlite)
+            .open()
+            .await;
+        let yaml = r#"
+roles:
+  - { id: editor, description: 编辑, model: { default: fake/m } }
+  - { id: reader, description: 阅读, model: { default: fake/m } }
+  - { id: outside, description: 无团队, model: { default: fake/m } }
+"#;
+        let config: crate::Config = serde_saphyr::from_str(yaml).unwrap();
+        let candidate = json!({"items":[{
+            "kind":"procedure","title":"每页注明版本","body":"发布时在每页写清版本与发布日期。",
+            "why":"团队里大家都读同一份记录。"
+        }]});
+        let model = Arc::new(ScriptedModel::new([ScriptedTurn::Text(candidate.to_string())]));
+        let mut models = ModelRegistry::new();
+        models.insert("fake", model.clone());
+        let runtime = Runtime::new(
+            store,
+            models,
+            RuntimeConfig {
+                team_local: Some(team.backend()),
+                memory: memory::MemoryConfig {
+                    roles: vec!["editor".into(), "outside".into()],
+                    ..memory::MemoryConfig::default()
+                },
+                ..RuntimeConfig::default()
+            },
+        );
+        for role in config.roles {
+            let id = role.id.clone();
+            runtime.add_role(role);
+            memory::put(runtime.store(), Layer::Summary, &id, "每页都注明版本和发布日期。", 1000)
+                .await
+                .unwrap();
+        }
+
+        let report = runtime.memory_share(None, 2000).await.unwrap();
+        assert_eq!((report.checked, report.proposed, report.failed), (1, 1, 0));
+        let pending = reviewer.open_proposals().await.unwrap();
+        let [proposal] = pending.as_slice() else {
+            panic!("预期待审核队列只有一条提议");
+        };
+        assert_eq!(
+            (&*proposal.scope, &*proposal.proposer_role, &*proposal.status),
+            ("team:editorial", "editor", "open")
+        );
+        let still = snapshot(&repo).unwrap();
+        assert_eq!((still.commit, still.files), (before.commit, before.files));
+        assert_eq!(runtime.memory_share(None, 3000).await.unwrap(), Default::default());
+        assert_eq!(model.requests().len(), 1);
+
+        reviewer.accept(&proposal.id, AcceptOptions::default()).await.unwrap();
+        let done = snapshot(&repo).unwrap();
+        assert!(done.files.iter().any(|(path, bytes)| {
+            path.starts_with("team-editorial/") && String::from_utf8_lossy(bytes).contains("每页注明版本")
+        }));
+        assert!(reviewer.open_proposals().await.unwrap().is_empty());
+        memory::put(
+            runtime.store(),
+            Layer::Summary,
+            &"editor".into(),
+            "仍然每页注明版本。",
+            4000,
+        )
+        .await
+        .unwrap();
+        let again = runtime.memory_share(None, 5000).await.unwrap();
+        assert_eq!((again.checked, again.proposed), (1, 0), "新一版记忆不重复提交同名提议");
+        assert!(reviewer.open_proposals().await.unwrap().is_empty());
     }
 }

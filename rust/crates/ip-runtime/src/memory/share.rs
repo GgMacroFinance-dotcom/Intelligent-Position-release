@@ -3,7 +3,8 @@
 //!
 //! 接了 TCMS、开了 `share_memory` 的岗位，岗位记忆摘要每有新的一版（合并出来的，或者人改过的），
 //! 调一次模型，挑出不只对这个岗位成立、对团队里别的岗位也成立的几条，用这个岗位的令牌调 `context_propose`，
-//! 新建到 `team:<团队>`。只是提议：人在 TCMS 的审核页批准了才写进上下文仓库。
+//! 新建到 `team:<团队>`。Partner 通过内嵌 TCMS 向 `teams.yaml` 指定的团队提议。
+//! 人在 TCMS 的审核页批准后才写进上下文仓库。
 //!
 //! - 同一版摘要只看一次：模型调成功以后就记下这一版，提议没提成（TCMS 出错、提议攒满了）也不再为这一版调模型，
 //!   等下一版摘要再说。TCMS 没连上时不调模型，下一轮再试。
@@ -13,7 +14,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use ip_core::{Role, RoleId};
+use ip_core::{Agent, Role, RoleId};
 use ip_mcp::McpHub;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,7 +22,7 @@ use serde_json::{Value, json};
 use super::Layer;
 use super::extract::{budget_allows, complete};
 use super::redact::redact;
-use crate::team::TeamRole;
+use crate::team::{LocalTeam, TeamRole};
 use crate::{RuntimeError, Shared};
 
 /// 挑选用的系统提示词。
@@ -119,27 +120,82 @@ struct Picks {
     items: Vec<Pick>,
 }
 
-/// 跑一轮：开了 `share_memory` 的岗位各看一次。`hub` 是接 TCMS 的那些 MCP 服务器。
+enum Destination<'a> {
+    Mcp(&'a McpHub, &'a TeamRole),
+    Local(&'a LocalTeam, String),
+}
+
+impl Destination<'_> {
+    fn team(&self) -> &str {
+        match self {
+            Self::Mcp(_, role) => role.team.as_deref().unwrap_or_default(),
+            Self::Local(_, team) => team,
+        }
+    }
+
+    async fn propose(&self, role: &RoleId, args: serde_json::Map<String, Value>) -> Result<Value, String> {
+        match self {
+            Self::Mcp(hub, team) => hub
+                .call_json(&team.server, "context_propose", args, PROPOSE_TIMEOUT)
+                .await
+                .map_err(|e| e.to_string()),
+            Self::Local(local, _) => {
+                let author = Agent {
+                    id: format!("memory-{role}").into(),
+                    role: role.clone(),
+                    name: "岗位记忆".into(),
+                    ..Agent::default()
+                };
+                local.0.call(&author, "", "context_propose", args).await
+            }
+        }
+    }
+}
+
+/// 跑一轮团队经验提议。ToB 用各岗位配置的 MCP，Partner 用内嵌仓库。
 pub(crate) async fn run_pass(shared: &Shared, hub: Option<&McpHub>, now_ms: i64) -> Result<ShareReport, RuntimeError> {
     let config = &shared.config.memory;
     let mut report = ShareReport::default();
-    let sharing: Vec<(&RoleId, &TeamRole)> = shared
-        .config
-        .team_context
-        .roles
-        .iter()
-        .filter(|(role, t)| t.share_memory && t.team.is_some() && config.enabled_for(role))
-        .collect();
+    let sharing = if let Some(local) = &shared.config.team_local {
+        // 归属由内嵌 TCMS 决定。没有团队的岗位不向组织范围扩大提议。
+        let roles = shared.directory.read().unwrap_or_else(|p| p.into_inner());
+        let ids: BTreeSet<_> = roles
+            .roles
+            .keys()
+            .filter(|role| config.enabled_for(role))
+            .cloned()
+            .collect();
+        drop(roles);
+        ids.into_iter()
+            .filter_map(|role| {
+                let team = local.0.team_for_role(&role)?;
+                Some((role, Destination::Local(local, team)))
+            })
+            .collect::<Vec<_>>()
+    } else {
+        let roles = shared
+            .config
+            .team_context
+            .roles
+            .iter()
+            .filter(|(role, t)| t.share_memory && t.team.is_some() && config.enabled_for(role));
+        let Some(hub) = hub else {
+            if roles.count() > 0 {
+                tracing::warn!("岗位开了 share_memory，但没有 MCP 服务器，不提");
+            }
+            return Ok(report);
+        };
+        roles
+            .map(|(role, t)| (role.clone(), Destination::Mcp(hub, t)))
+            .collect()
+    };
     if sharing.is_empty() {
         return Ok(report);
     }
-    let Some(hub) = hub else {
-        tracing::warn!("岗位开了 share_memory，但没有 MCP 服务器，不提");
-        return Ok(report);
-    };
     // 和提炼、合并、人在控制台改记忆共用一把锁：看的这一版不会在中途被改掉。
     let _guard = shared.memory_pass.lock().await;
-    for (role_id, team) in sharing {
+    for (role_id, destination) in sharing {
+        let role_id = &role_id;
         let role = {
             let directory = shared.directory.read().unwrap_or_else(|p| p.into_inner());
             directory.roles.get(role_id).cloned()
@@ -148,7 +204,10 @@ pub(crate) async fn run_pass(shared: &Shared, hub: Option<&McpHub>, now_ms: i64)
         let Some(entry) = super::get(&shared.store, Layer::Summary, role_id).await? else {
             continue;
         };
-        let key = state_key(role_id);
+        let key = match &destination {
+            Destination::Local(_, team) => format!("memory.shared.local.{role_id}:{team}"),
+            Destination::Mcp(_, _) => state_key(role_id),
+        };
         let mut state: State = match shared.store.setting(&key).await? {
             Some(v) => serde_json::from_value(v).unwrap_or_default(),
             None => State::default(),
@@ -156,7 +215,9 @@ pub(crate) async fn run_pass(shared: &Shared, hub: Option<&McpHub>, now_ms: i64)
         if state.seen_ms == entry.updated_ms {
             continue;
         }
-        if let Some(why) = unreachable(hub, &team.server) {
+        if let Destination::Mcp(hub, team) = &destination
+            && let Some(why) = unreachable(hub, &team.server)
+        {
             tracing::warn!(role = %role_id, server = %team.server, %why, "团队上下文连不上，这一轮不提岗位记忆");
             report.failed += 1;
             continue;
@@ -166,7 +227,7 @@ pub(crate) async fn run_pass(shared: &Shared, hub: Option<&McpHub>, now_ms: i64)
             report.skipped_budget += 1;
             continue;
         }
-        let team_name = team.team.as_deref().unwrap_or_default();
+        let team_name = destination.team();
         let slot = config.consolidation_model.as_deref().unwrap_or(&role.model.default);
         let input = redact(&render(&role, team_name, &entry.text, &state.sent));
         let text = match complete(shared, slot, &role, SYSTEM_PROMPT, input).await {
@@ -193,10 +254,7 @@ pub(crate) async fn run_pass(shared: &Shared, hub: Option<&McpHub>, now_ms: i64)
             };
             let title = args["draft"]["title"].as_str().unwrap_or_default().to_string();
             let Value::Object(map) = args else { continue };
-            match hub
-                .call_json(&team.server, "context_propose", map, PROPOSE_TIMEOUT)
-                .await
-            {
+            match destination.propose(role_id, map).await {
                 Ok(v) => {
                     let proposal_id = v["proposal_id"].as_str().unwrap_or_default().to_string();
                     if !v["duplicate"].as_bool().unwrap_or(false) {
