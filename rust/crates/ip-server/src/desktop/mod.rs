@@ -11,6 +11,7 @@
 //! 标准输出、日志、盯标准输入在 `ip-cli` 的 `desktop.rs`。
 
 mod home;
+mod pricing;
 mod settings;
 #[cfg(windows)]
 pub(crate) mod status;

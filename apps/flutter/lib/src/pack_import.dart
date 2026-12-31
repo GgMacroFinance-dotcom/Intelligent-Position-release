@@ -45,6 +45,7 @@ class PackImport extends ChangeNotifier {
 
   /// 给没有价格的模型填的价格；没填的不在里面。
   final prices = <String, PackPrice>{};
+  final invalidPrices = <String>{};
 
   String _id = '';
 
@@ -102,13 +103,19 @@ class PackImport extends ChangeNotifier {
   }
 
   /// [price] 为 null 是没填或填得不对：那个模型的岗位没有每日预算。
-  void setPrice(String model, PackPrice? price) {
+  void setPrice(String model, PackPrice? price, {bool empty = true}) {
+    price == null && !empty ? invalidPrices.add(model) : invalidPrices.remove(model);
     price == null ? prices.remove(model) : prices[model] = price;
   }
 
   /// 写入，成功以后重启内核。
   Future<void> confirm() async {
     if (stage != ImportStage.preview) return;
+    if (invalidPrices.isNotEmpty) {
+      error = tr('请补全输入和输出价格，或同时留空');
+      notifyListeners();
+      return;
+    }
     final client = _client();
     if (client == null) {
       error = tr('内核没在运行，等它启动好再选一次文件');
@@ -151,6 +158,7 @@ class PackImport extends ChangeNotifier {
     backup = '';
     take.clear();
     prices.clear();
+    invalidPrices.clear();
     _id = '';
   }
 

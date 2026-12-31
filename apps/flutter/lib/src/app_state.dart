@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'attachments.dart';
 import 'desktop/kernel.dart';
 import 'desktop/model_setup.dart';
+import 'desktop/pricing.dart';
 import 'host.dart';
 import 'ipctx.dart';
 import 'l10n/l10n.dart';
@@ -36,6 +37,8 @@ import 'ui/shell/task_progress.dart';
 
 /// 第一次在这台电脑上用时的引导（docs/ip/desktop.md 第 7 节）。第 3 步就是对话页，不在这里。
 enum OnboardingStep { model, importPack }
+
+enum _BudgetCheck { cancelled, cleared, pricesSaved }
 
 typedef ClientFactory = IpClient Function(HostAddress host, String token);
 typedef Pairer = Future<Claimed> Function(HostAddress host, String code);
@@ -221,15 +224,91 @@ class AppState extends ChangeNotifier {
     await _enterLocal(k);
   }
 
-  /// 选好（或换了）模型：存进安全存储，再起内核或重启它。存不进去时抛错，什么都不变；
+  /// 仅本机模式：内核按原始岗位、员工覆盖和当前端点算出重启后生效的预算。
+  Pricing? pricing;
+  String? pricingError;
+
+  Future<void> _verifyPrices(IpClient client) async {
+    final api = toolClient;
+    if (!localMode || api == null) return;
+    try {
+      final result = await api.pricing();
+      if (client != _client || !localMode) return;
+      pricing = result;
+      pricingError = null;
+      final active = {for (final r in roles) r.id: r.budgetPerDayUsd};
+      if (result.selected != null && result.selected != model?.slot) {
+        pricingError = tr('请核对生效的模型和每日预算。');
+      }
+      if (result.missing.isNotEmpty) {
+        pricingError = tr('以下模型缺少价格，相关岗位的每日预算未生效：{models}', {'models': result.missing.keys.join('、')});
+      } else if (result.budgets.entries.any((e) => active[e.key] != e.value)) {
+        pricingError = tr('岗位预算与保存的限额不一致，请核对本机配置。');
+      }
+    } catch (_) {
+      if (client != _client || !localMode) return;
+      pricing = null;
+      pricingError = tr('暂时无法核实预算，请重新连接本机内核。');
+    }
+  }
+
+  Future<void> managePrices(Future<PriceChanges?> Function(Pricing) edit) async {
+    final api = toolClient;
+    final client = _client;
+    if (api == null) throw PricingProblem(tr('尚未连接'));
+    final view = await api.pricing();
+    if (!localMode || _client != client) return;
+    final changes = await edit(view);
+    if (changes == null || changes.isEmpty) return;
+    if (!localMode || _client != client) throw PricingProblem(tr('尚未连接'));
+    final next = await api.pricing(edits: changes);
+    if (next.missing.isNotEmpty) {
+      throw PricingProblem(tr('不能移除预算依赖的价格：{models}', {'models': next.missing.keys.join('、')}));
+    }
+    if (!localMode || _client != client) return;
+    await api.pricing(edits: changes, save: true);
+    if (localMode && _client == client) await kernel!.restart();
+  }
+
+  // 预检不带 key。“先不管，继续”和“这次先用”只能跳过试连或存储，不能跳过预算检查。
+  Future<_BudgetCheck> _checkSwitch(ModelSetup setup, Future<PriceChanges?> Function(Pricing)? review) async {
+    if (!localMode || kernel!.state == KernelState.failed) return _BudgetCheck.cleared;
+    final api = toolClient;
+    final client = _client;
+    if (api == null) throw PricingProblem(tr('尚未连接'));
+    final candidate = {'endpoint': setup.provider.id, 'base_url': setup.baseUrl, 'model': setup.model};
+    try {
+      final proposed = await api.pricing(candidate: candidate);
+      if (_client != client || !localMode) return _BudgetCheck.cancelled;
+      if (proposed.missing.isEmpty) return _BudgetCheck.cleared;
+      if (review == null) throw PricingProblem(tr('切换前补齐价格'));
+      final changes = await review(proposed);
+      if (changes == null || !localMode || _client != client) return _BudgetCheck.cancelled;
+      final result = await api.pricing(candidate: candidate, edits: changes, save: true);
+      if (result.missing.isNotEmpty) throw PricingProblem(tr('切换前补齐价格'));
+      return localMode && _client == client ? _BudgetCheck.pricesSaved : _BudgetCheck.cancelled;
+    } catch (e) {
+      throw PricingProblem(tr('未切换模型，预算检查未通过：{reason}', {'reason': '$e'}));
+    }
+  }
+
+  /// 选好（或换了）模型：通过预算校验后再存进安全存储并重启。
   /// [once] 是人选了“这次先用，不存”。
-  Future<void> useModel(ModelSetup setup, {bool once = false}) async {
+  Future<bool> useModel(ModelSetup setup, {bool once = false, Future<PriceChanges?> Function(Pricing)? review}) async {
+    final checked = await _checkSwitch(setup, review);
+    if (checked == _BudgetCheck.cancelled) return false;
     final k = kernel!;
     final keys = modelKeys!;
     if (once) {
       keys.useOnce(setup.toEnv());
     } else {
-      await keys.save(setup.toEnv());
+      try {
+        await keys.save(setup.toEnv());
+      } catch (_) {
+        // 补价已独立保存，当前模型也可能用到。刷新原内核，避免留下等待重启的组织锁。
+        if (checked == _BudgetCheck.pricesSaved && localMode) await k.restart();
+        rethrow;
+      }
     }
     model = setup;
     modelNote = null;
@@ -242,6 +321,7 @@ class AppState extends ChangeNotifier {
       await _enterLocal(k);
     }
     notifyListeners();
+    return true;
   }
 
   /// 选模型那一步不想在这台电脑上用了：回到以前的主机或“连接主机”页。
@@ -326,6 +406,8 @@ class AppState extends ChangeNotifier {
     } else if (k.restarting) {
       // 改了模型、工具，导入了包：主界面和开着的设置都留着，起来以后重新拉一遍，和自动重启一样。
       _loaded = false;
+      pricing = null;
+      pricingError = null;
       localTools?.forgetView();
     } else if (k.state == KernelState.failed || k.state == KernelState.stopped) {
       unawaited(_disconnect());
@@ -1944,6 +2026,8 @@ class AppState extends ChangeNotifier {
   }
 
   void _reset() {
+    pricing = null;
+    pricingError = null;
     _loaded = false;
     localTools?.forgetView();
     me = null;
@@ -2252,6 +2336,7 @@ class AppState extends ChangeNotifier {
           schedules = [];
         }
         await _loadModelSlots(c);
+        if (current() && localMode) await _verifyPrices(c);
       } else {
         schedules = [];
         modelSlots = [];

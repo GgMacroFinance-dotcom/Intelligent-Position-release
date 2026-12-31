@@ -220,6 +220,7 @@ pub(crate) fn routes(app: &App) -> Router {
     Router::new()
         .route("/tools", get(list))
         .route("/tools/test", post(test))
+        .route("/pricing", post(super::pricing::pricing))
         .layer(axum::middleware::from_fn_with_state(app.clone(), admin_only))
         .with_state(app.clone())
 }

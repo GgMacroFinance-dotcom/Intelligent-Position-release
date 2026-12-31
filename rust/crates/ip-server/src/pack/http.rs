@@ -39,6 +39,10 @@ pub struct Importer {
 }
 
 impl Importer {
+    pub(crate) fn require_restart(&self) {
+        self.imported.store(true, Ordering::Release);
+    }
+
     pub fn new(tcms: tcms_embed::Reviewer, context: PathBuf, backup: BackupFn) -> Self {
         Self {
             tcms,
@@ -53,7 +57,9 @@ impl Importer {
 /// 导入以后、重启以前，不能改组织和路由。
 pub(crate) fn check_restarted(app: &App) -> Result<(), String> {
     match &app.pack {
-        Some(p) if p.imported.load(Ordering::Acquire) => Err("刚导入了 I.P. 包，要重新启动才生效，重启以后再改".into()),
+        Some(p) if p.imported.load(Ordering::Acquire) => {
+            Err("刚导入了 I.P. 包或修改了价格，要重新启动才生效，重启以后再改".into())
+        }
         _ => Ok(()),
     }
 }
@@ -278,7 +284,7 @@ async fn run_import(app: &App, body: ImportBody) -> Result<Imported, Failure> {
     let report = import(&host(app, importer)?, &opened, &body.choices)
         .await
         .map_err(conflict)?;
-    importer.imported.store(true, Ordering::Release);
+    importer.require_restart();
     *waiting = None;
     Ok(Imported { report, backup })
 }

@@ -332,7 +332,9 @@ async fn plan(host: &Host<'_>, opened: &Opened, choices: &Choices) -> Result<Pla
         notes: Vec::new(),
         missing_prices: Vec::new(),
     };
-    draft.overlay.prices.extend(choices.prices.clone());
+    for (slot, price) in &choices.prices {
+        draft.overlay.set_price(host.base, slot.clone(), *price);
+    }
     draft.config = draft.overlay.apply(host.base);
     draft.prompts(pack);
     draft.roles(pack);

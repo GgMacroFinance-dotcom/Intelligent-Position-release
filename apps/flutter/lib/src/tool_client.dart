@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 
+import 'desktop/pricing.dart';
 import 'host.dart';
 import 'host_http.dart';
 import 'l10n/l10n.dart';
@@ -115,6 +116,17 @@ class ToolClient {
   /// 仅 Windows 本机内核提供，和工具页共用受管理权限保护的 HTTP 连接。
   Future<HostStatus> hostStatus() async =>
       HostStatus.fromJson(await _json('GET', '/host-status', limit: const Duration(seconds: 5)));
+
+  /// 仅本机管理令牌。候选配置只有端点、地址和模型名，不发密钥。
+  Future<Pricing> pricing({Map<String, String>? candidate, PriceChanges edits = const {}, bool save = false}) async =>
+      Pricing.fromJson(
+        await _json(
+          'POST',
+          '/pricing',
+          body: {'candidate': ?candidate, 'edits': edits, 'save': save},
+          limit: const Duration(seconds: 10),
+        ),
+      );
 
   Future<ToolsView> view() async =>
       ToolsView.fromJson(await _json('GET', '/tools', limit: const Duration(seconds: 15)));

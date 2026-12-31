@@ -57,6 +57,9 @@ pub struct Overlay {
     /// 导入时填的模型价格，键是 `<端点>/<模型>`。端点不在了的不管。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub prices: BTreeMap<String, ip_models::Price>,
+    /// 本机管理的价格，按地址摘要、端点和模型区分。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub local_prices: BTreeMap<String, ip_models::Price>,
 }
 
 /// 控制台建的或改过的一位员工。没有工作目录这一项：在线建的员工用默认工作目录。
@@ -117,6 +120,37 @@ impl ConsoleAgent {
 }
 
 impl Overlay {
+    // 接口地址也参与标识，避免同名模型在切换自定义服务时误用旧价格。不在数据库中存地址或凭据。
+    fn price_key(base: &Config, slot: &str) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        let (id, name) = slot.split_once('/')?;
+        let url = base.endpoints.get(id)?.base_url.trim_end_matches('/');
+        let hash: String = Sha256::digest(url.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Some(format!("{hash}/{id}/{name}"))
+    }
+
+    pub(crate) fn has_local_price(&self, base: &Config, slot: &str) -> bool {
+        self.prices.contains_key(slot)
+            || Self::price_key(base, slot).is_some_and(|k| self.local_prices.contains_key(&k))
+    }
+
+    pub(crate) fn set_price(&mut self, base: &Config, slot: String, price: ip_models::Price) {
+        if let Some(key) = Self::price_key(base, &slot) {
+            self.prices.remove(&slot);
+            self.local_prices.insert(key, price);
+        }
+    }
+
+    pub(crate) fn remove_price(&mut self, base: &Config, slot: &str) {
+        self.prices.remove(slot);
+        if let Some(key) = Self::price_key(base, slot) {
+            self.local_prices.remove(&key);
+        }
+    }
+
     /// ip.yaml 加上这些改动。不校验，调用方接着调 [`Config::validate`]。
     pub fn apply(&self, base: &Config) -> Config {
         let mut c = base.clone();
@@ -129,6 +163,15 @@ impl Overlay {
         for (model, price) in &self.prices {
             if let Some((ep, model)) = model.split_once('/')
                 && let Some(ep) = c.endpoints.get_mut(ep)
+            {
+                ep.prices.insert(model.into(), *price);
+            }
+        }
+        for (key, price) in &self.local_prices {
+            if let Some((_, slot)) = key.split_once('/')
+                && Self::price_key(base, slot).as_ref() == Some(key)
+                && let Some((id, model)) = slot.split_once('/')
+                && let Some(ep) = c.endpoints.get_mut(id)
             {
                 ep.prices.insert(model.into(), *price);
             }
@@ -179,7 +222,22 @@ impl Overlay {
 /// 桌面版启动时：ip.yaml 加上存下的改动，再把端点不在了的模型换成默认模型。和 [`merge_at_startup`] 不同，读不出来、
 /// 校验不过都报错，不悄悄只用 ip.yaml：桌面版的岗位都在改动里，那样用户看到的是一个空的 App。
 pub async fn merge_strictly(base: &Config, store: &Store) -> Result<(Config, Overlay), String> {
-    let overlay = read(store).await?;
+    let mut overlay = read(store).await?;
+    // 旧版导入价只有端点名。在本机首次启动时绑定当时可用的地址，之后切换服务不能带走。
+    if !overlay.prices.is_empty() {
+        let old_len = overlay.prices.len();
+        for (slot, price) in std::mem::take(&mut overlay.prices) {
+            if Overlay::price_key(base, &slot).is_some() {
+                overlay.set_price(base, slot, price);
+            } else {
+                overlay.prices.insert(slot, price);
+            }
+        }
+        if overlay.prices.len() != old_len {
+            let value = serde_json::to_value(&overlay).map_err(|e| e.to_string())?;
+            store.put_setting(KEY, value).await.map_err(|e| e.to_string())?;
+        }
+    }
     let mut merged = overlay.apply(base);
     for role in merged.fall_back_to_default_model() {
         tracing::warn!(%role, "岗位用的模型没有登记价格，算不了花费，它的每日预算不生效");
