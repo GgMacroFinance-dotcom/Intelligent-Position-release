@@ -81,7 +81,12 @@ jobs:
               with urllib.request.urlopen(req,timeout=8) as r:return r.read()
           for i in range(45):
               try:v=json.loads(call());break
-              except (OSError,ConnectionError):time.sleep(1)
+              except urllib.error.HTTPError as e:
+                  print("HTTP status",e.code)
+                  if e.code != 503:raise SystemExit("HTTP rejection")
+              except OSError as e:
+                  if i in [0,15,30]:print('connection',type(e).__name__)
+                  time.sleep(1)
           else:raise SystemExit('preview unavailable')
           assert v['context']==3 and v['context_snapshot']==(pathlib.Path(os.environ['RUNNER_TEMP'])/'rev').read_text().strip()
           with zipfile.ZipFile(io.BytesIO(call({'name':'test','context_snapshot':v['context_snapshot']}))) as z:
@@ -89,6 +94,12 @@ jobs:
               assert 'context/teams.yaml' in z.namelist() or any(p.startswith('context/org/') for p in z.namelist())
           print('PASS real server, readonly volume, current snapshot, no history')
           PY
+      - if: failure()
+        name: Diagnose service startup in disposable project
+        run: |
+          docker compose ps --all
+          docker compose logs --no-log-prefix ip | python3 -c 'import re,sys; print(re.sub(r"postgres\S+|[0-9A-Fa-f]{24,}", "<redacted>", sys.stdin.read())[-1400:])'
+          docker compose run --rm --no-deps --entrypoint sh ip -c 'id; ls -ld /srv/ip/ip.yaml /srv/ip/data /srv/tcms-export /srv/tcms-export/.git; test -r /srv/tcms-export/.git/HEAD && echo readable' || true
       - if: always()
         name: Stop disposable project
         run: docker compose down -v
