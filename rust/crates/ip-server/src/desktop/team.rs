@@ -77,6 +77,61 @@ impl Team {
 
 struct Embedded(Arc<Tcms>);
 
+impl TeamBackend for Embedded {
+    fn team_for_role(&self, role: &RoleId) -> Option<String> {
+        self.0.team_of(role.as_str())
+    }
+
+    fn specs(&self) -> Vec<ToolSpec> {
+        tcms_embed::tool_list()
+            .into_iter()
+            .map(|tool| ToolSpec {
+                name: tool.name.into_owned(),
+                description: tool.description.unwrap_or_default().into_owned(),
+                parameters: Value::Object((*tool.input_schema).clone()),
+            })
+            .collect()
+    }
+
+    fn call<'a>(
+        &'a self,
+        me: &'a Agent,
+        conversation: &'a str,
+        tool: &'a str,
+        args: Map<String, Value>,
+    ) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            let role = me.role.to_string();
+            let agent = self
+                .0
+                .agent(AgentIdentity {
+                    name: signature(me),
+                    team: self.0.team_of(&role),
+                    role,
+                    projects: Vec::new(),
+                })
+                .map_err(|e| e.to_string())?;
+            agent
+                .call(Some(conversation), tool, args)
+                .await
+                .unwrap_or_else(|| Err(format!("团队上下文没有工具 {tool}")))
+        })
+    }
+}
+
+/// 写进提议的名字。员工的名字是人起的，可以有 TCMS 不收的字符（换行、尖括号），去掉；一个不剩时用 id。
+fn signature(me: &Agent) -> String {
+    let name: String = me
+        .name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>'))
+        .collect();
+    match name.trim() {
+        "" => me.id.to_string(),
+        name => name.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,60 +236,5 @@ roles:
         let again = runtime.memory_share(None, 5000).await.unwrap();
         assert_eq!((again.checked, again.proposed), (1, 0), "新一版记忆不重复提交同名提议");
         assert!(reviewer.open_proposals().await.unwrap().is_empty());
-    }
-}
-
-impl TeamBackend for Embedded {
-    fn team_for_role(&self, role: &RoleId) -> Option<String> {
-        self.0.team_of(role.as_str())
-    }
-
-    fn specs(&self) -> Vec<ToolSpec> {
-        tcms_embed::tool_list()
-            .into_iter()
-            .map(|tool| ToolSpec {
-                name: tool.name.into_owned(),
-                description: tool.description.unwrap_or_default().into_owned(),
-                parameters: Value::Object((*tool.input_schema).clone()),
-            })
-            .collect()
-    }
-
-    fn call<'a>(
-        &'a self,
-        me: &'a Agent,
-        conversation: &'a str,
-        tool: &'a str,
-        args: Map<String, Value>,
-    ) -> BoxFuture<'a, Result<Value, String>> {
-        Box::pin(async move {
-            let role = me.role.to_string();
-            let agent = self
-                .0
-                .agent(AgentIdentity {
-                    name: signature(me),
-                    team: self.0.team_of(&role),
-                    role,
-                    projects: Vec::new(),
-                })
-                .map_err(|e| e.to_string())?;
-            agent
-                .call(Some(conversation), tool, args)
-                .await
-                .unwrap_or_else(|| Err(format!("团队上下文没有工具 {tool}")))
-        })
-    }
-}
-
-/// 写进提议的名字。员工的名字是人起的，可以有 TCMS 不收的字符（换行、尖括号），去掉；一个不剩时用 id。
-fn signature(me: &Agent) -> String {
-    let name: String = me
-        .name
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '<' | '>'))
-        .collect();
-    match name.trim() {
-        "" => me.id.to_string(),
-        name => name.to_string(),
     }
 }
