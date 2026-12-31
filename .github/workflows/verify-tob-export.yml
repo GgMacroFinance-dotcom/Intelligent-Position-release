@@ -1,0 +1,94 @@
+name: Check read-only ToB export volume
+on:
+  push:
+    branches: [codex/verify-tob-context-volume]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      COMPOSE_PROJECT_NAME: exportcheck
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate opt-in and ordinary Compose paths
+        run: |
+          umask 077
+          for key in IP_TOKEN POSTGRES_PASSWORD IP_DB_PASSWORD TCMS_DB_PASSWORD; do
+            echo "$key=$(openssl rand -hex 24)" >> .env
+          done
+          cat > ip.yaml <<'YAML'
+          auth_token_env: IP_TOKEN
+          endpoints: { local: { base_url: "http://127.0.0.1:9/v1" } }
+          roles: [{ id: coordinator, description: lead, model: {default: local/m} }]
+          agents: [{ id: probe, role: coordinator, name: Test, tools: false }]
+          YAML
+          chmod 644 ip.yaml
+          docker compose config --format json | jq -e '.services.ip.volumes | all(.source != "tcms-context")'
+          echo 'COMPOSE_PROFILES=tcms' >> .env
+          echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.export.yml' >> .env
+          docker compose config --quiet
+          docker compose config --format json | jq -e '.services.ip.volumes | any(.source=="tcms-context" and .read_only and .volume.nocopy)'
+          docker compose up -d --wait postgres
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build host
+        run: cargo build --locked -p ip-cli --quiet
+      - name: Use the same unprivileged UID as the IP image
+        run: |
+          mkdir "$RUNNER_TEMP/kernel"
+          cp target/debug/ip "$RUNNER_TEMP/kernel/"
+          cd "$RUNNER_TEMP/kernel"
+          cat > Dockerfile <<'DOCKER'
+          FROM ubuntu:24.04
+          RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends bubblewrap util-linux ca-certificates
+          RUN useradd -m -u 10001 ip && mkdir -p /srv/ip/data /srv/ip/examples/public-data && chown -R ip:ip /srv/ip
+          COPY ip /usr/local/bin/ip
+          USER ip
+          WORKDIR /srv/ip
+          ENTRYPOINT ["ip"]
+          DOCKER
+          docker build -q -t intelligent-position:latest .
+      - name: Seed a TCMS fixture and verify snapshot export
+        run: |
+          ctx="$RUNNER_TEMP/ctx"
+          cp -r ../packs/office/context "$ctx"
+          git -C "$ctx" init -qb main
+          git -C "$ctx" config user.name test
+          git -C "$ctx" config user.email test@example.org
+          mkdir -p "$ctx/assets"
+          echo obsolete > "$ctx/assets/old.txt"
+          git -C "$ctx" add .
+          git -C "$ctx" commit -qm old
+          git -C "$ctx" rm --quiet assets/old.txt
+          git -C "$ctx" commit -qm new
+          git -C "$ctx" rev-parse HEAD > "$RUNNER_TEMP/rev"
+          docker volume create exportcheck_tcms-context
+          docker run --rm -v exportcheck_tcms-context:/ctx -v "$ctx:/seed:ro" ubuntu:24.04 sh -ec 'cp -r /seed/. /ctx/; chown -R 10002:10002 /ctx'
+          docker compose up --no-build --no-deps -d ip
+          docker inspect "$(docker compose ps -q ip)" | jq -e '.[0].Mounts | any(.Destination=="/srv/tcms-export" and (.RW|not))'
+          python3 - <<'PY'
+          import urllib.request,json,pathlib,os,time,io,zipfile
+          token=next(x.split('=',1)[1] for x in pathlib.Path('.env').read_text().splitlines() if x.startswith('IP_TOKEN='))
+          def call(body=None):
+              req=urllib.request.Request('http://127.0.0.1:7878/pack/export',json.dumps(body).encode() if body else None,headers={'Content-Type':'application/json','Authorization':'Bearer '+token})
+              with urllib.request.urlopen(req,timeout=8) as r:return r.read()
+          for i in range(45):
+              try:v=json.loads(call());break
+              except (OSError,ConnectionError):time.sleep(1)
+          else:raise SystemExit('preview unavailable')
+          assert v['context']==3 and v['context_snapshot']==(pathlib.Path(os.environ['RUNNER_TEMP'])/'rev').read_text().strip()
+          with zipfile.ZipFile(io.BytesIO(call({'name':'test','context_snapshot':v['context_snapshot']}))) as z:
+              assert all('.git' not in p and 'old.txt' not in p for p in z.namelist())
+              assert 'context/teams.yaml' in z.namelist() or any(p.startswith('context/org/') for p in z.namelist())
+          print('PASS real server, readonly volume, current snapshot, no history')
+          PY
+      - if: always()
+        name: Stop disposable project
+        run: docker compose down -v
