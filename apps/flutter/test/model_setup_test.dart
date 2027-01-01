@@ -25,6 +25,18 @@ void main() {
     expect(ModelSetup.fromEnv({'OPENIP_MODEL': '{"endpoint":"没有这家"}'}), isNull);
   });
 
+  test('多端点独立存储凭据，默认端点排第一，旧配置仍可读', () {
+    final first = ModelSetup.parse(provider('openai'), model: 'm1', key: 'secret-one');
+    final second = ModelSetup.parse(provider('glm'), model: 'm2', key: 'secret-two');
+    final env = ModelSetup.catalogueEnv([second, first]);
+    expect(env['OPENIP_MODEL'], isNot(contains('secret-')));
+    expect(ModelSetup.catalogueFromEnv(env).map((m) => (m.slot, m.key)), [
+      ('glm/m2', 'secret-two'),
+      ('openai/m1', 'secret-one'),
+    ]);
+    expect(ModelSetup.catalogueFromEnv(first.toEnv()).single.slot, 'openai/m1');
+  });
+
   test('自填地址：补 https、去掉多贴的后半段；乱填的挡住', () {
     String url(String u) => ModelSetup.parse(provider('custom'), url: u, model: 'm').baseUrl;
     expect(url('api.example.com/v1/'), 'https://api.example.com/v1');

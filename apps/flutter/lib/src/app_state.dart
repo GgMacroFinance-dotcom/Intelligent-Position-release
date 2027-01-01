@@ -126,6 +126,14 @@ class AppState extends ChangeNotifier {
     return !localMode || h == null || token == null || !connected ? null : _toolClientFactory(h.address, token);
   }
 
+  /// 管理页的主机只读接口。HTTP 指向当前连接的主机自身。
+  ToolClient? get hostManagementClient {
+    final (h, token) = (host, _token);
+    return localMode || node != null || h == null || token == null || !connected || !isAdmin
+        ? null
+        : _toolClientFactory(h.address, token);
+  }
+
   /// 问一次内核：工具连上没有，哪些岗位还缺什么。
   Future<void> refreshTools() async {
     if (toolClient case final client?) await localTools?.refresh(client);
@@ -155,6 +163,7 @@ class AppState extends ChangeNotifier {
 
   /// 本机模式选好的模型；还没选过时为 null。
   ModelSetup? model;
+  List<ModelSetup> localModels = const [];
 
   /// 以前存的 key 读不出来时，写在选模型那一步上面的话。
   String? modelNote;
@@ -210,8 +219,10 @@ class AppState extends ChangeNotifier {
     if (k == null || localMode) return;
     modelNote = null;
     try {
-      model = ModelSetup.fromEnv(await modelKeys!.load());
+      localModels = ModelSetup.catalogueFromEnv(await modelKeys!.load());
+      model = localModels.firstOrNull;
     } catch (e) {
+      localModels = const [];
       model = null;
       modelNote = storageProblem(tr('系统的安全存储读不出来，key 要重新填。'), e);
     }
@@ -271,20 +282,21 @@ class AppState extends ChangeNotifier {
   }
 
   // 预检不带 key。“先不管，继续”和“这次先用”只能跳过试连或存储，不能跳过预算检查。
-  Future<_BudgetCheck> _checkSwitch(ModelSetup setup, Future<PriceChanges?> Function(Pricing)? review) async {
+  Future<_BudgetCheck> _checkSwitch(List<ModelSetup> models, Future<PriceChanges?> Function(Pricing)? review) async {
     if (!localMode || kernel!.state == KernelState.failed) return _BudgetCheck.cleared;
     final api = toolClient;
     final client = _client;
     if (api == null) throw PricingProblem(tr('尚未连接'));
-    final candidate = {'endpoint': setup.provider.id, 'base_url': setup.baseUrl, 'model': setup.model};
+    final candidate = models.first.descriptor;
+    final additional = [for (final setup in models.skip(1)) setup.descriptor];
     try {
-      final proposed = await api.pricing(candidate: candidate);
+      final proposed = await api.pricing(candidate: candidate, additional: additional);
       if (_client != client || !localMode) return _BudgetCheck.cancelled;
       if (proposed.missing.isEmpty) return _BudgetCheck.cleared;
       if (review == null) throw PricingProblem(tr('切换前补齐价格'));
       final changes = await review(proposed);
       if (changes == null || !localMode || _client != client) return _BudgetCheck.cancelled;
-      final result = await api.pricing(candidate: candidate, edits: changes, save: true);
+      final result = await api.pricing(candidate: candidate, additional: additional, edits: changes, save: true);
       if (result.missing.isNotEmpty) throw PricingProblem(tr('切换前补齐价格'));
       return localMode && _client == client ? _BudgetCheck.pricesSaved : _BudgetCheck.cancelled;
     } catch (e) {
@@ -294,16 +306,26 @@ class AppState extends ChangeNotifier {
 
   /// 选好（或换了）模型：通过预算校验后再存进安全存储并重启。
   /// [once] 是人选了“这次先用，不存”。
-  Future<bool> useModel(ModelSetup setup, {bool once = false, Future<PriceChanges?> Function(Pricing)? review}) async {
-    final checked = await _checkSwitch(setup, review);
+  Future<bool> useModel(
+    ModelSetup setup, {
+    bool once = false,
+    String? removeEndpoint,
+    Future<PriceChanges?> Function(Pricing)? review,
+  }) async {
+    final models = [
+      setup,
+      for (final other in localModels)
+        if (other.provider.id != setup.provider.id && other.provider.id != removeEndpoint) other,
+    ];
+    final checked = await _checkSwitch(models, review);
     if (checked == _BudgetCheck.cancelled) return false;
     final k = kernel!;
     final keys = modelKeys!;
     if (once) {
-      keys.useOnce(setup.toEnv());
+      keys.useOnce(ModelSetup.catalogueEnv(models));
     } else {
       try {
-        await keys.save(setup.toEnv());
+        await keys.save(ModelSetup.catalogueEnv(models));
       } catch (_) {
         // 补价已独立保存，当前模型也可能用到。刷新原内核，避免留下等待重启的组织锁。
         if (checked == _BudgetCheck.pricesSaved && localMode) await k.restart();
@@ -311,6 +333,7 @@ class AppState extends ChangeNotifier {
       }
     }
     model = setup;
+    localModels = List.unmodifiable(models);
     modelNote = null;
     if (localMode) {
       // 不等内核停好：界面上看得到“正在停止”“正在启动”。

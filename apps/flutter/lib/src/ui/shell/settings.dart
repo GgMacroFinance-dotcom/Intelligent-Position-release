@@ -19,6 +19,7 @@ import '../common.dart';
 import '../import_pack.dart';
 import '../local_page.dart';
 import '../me_page.dart';
+import '../models_page.dart';
 import '../skin/skin.dart';
 import '../skin/skin_picker.dart';
 import '../tools_page.dart';
@@ -26,7 +27,7 @@ import 'node_picker.dart';
 import 'system_bars.dart';
 import 'tokens.dart';
 
-enum SettingsTab { general, importPack, tools, notify, appearance, devices, schedules, memory, rules, about }
+enum SettingsTab { general, importPack, models, tools, notify, appearance, devices, schedules, memory, rules, about }
 
 /// 设置里的外观选择（浅色、深色、跟随系统），存在内存里。默认深色（2026-11-24 维护者定：背景默认是黑的）。
 final themeChoice = ValueNotifier<ThemeMode>(ThemeMode.dark);
@@ -81,7 +82,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     var tab = _tab;
     // 权限降成“日常”后，管理的几页不再显示。
     if (!admin &&
-        const {SettingsTab.devices, SettingsTab.schedules, SettingsTab.memory, SettingsTab.rules}.contains(tab)) {
+        (const {SettingsTab.devices, SettingsTab.schedules, SettingsTab.memory, SettingsTab.rules}.contains(tab) ||
+            !state.localMode && (tab == SettingsTab.models || tab == SettingsTab.tools))) {
       tab = SettingsTab.general;
     }
     final compact = size.width < Sizes.compactMax;
@@ -99,7 +101,9 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       children: [
         item(SettingsTab.general, Icons.tune, tr('通用')),
         if (state.localMode) item(SettingsTab.importPack, Icons.inventory_2_outlined, tr('导入')),
-        if (state.localMode && state.localTools != null) item(SettingsTab.tools, Icons.extension_outlined, tr('工具')),
+        if (admin || state.localMode) item(SettingsTab.models, Icons.memory_outlined, tr('模型')),
+        if (admin && !state.localMode || state.localMode && state.localTools != null)
+          item(SettingsTab.tools, Icons.extension_outlined, tr('工具')),
         item(SettingsTab.notify, Icons.notifications_none, tr('通知')),
         item(SettingsTab.appearance, Icons.palette_outlined, tr('外观')),
         if (admin) ...[
@@ -245,6 +249,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   String _title(SettingsTab t) => switch (t) {
     SettingsTab.general => tr('通用'),
     SettingsTab.importPack => tr('导入'),
+    SettingsTab.models => tr('模型'),
     SettingsTab.tools => tr('工具'),
     SettingsTab.notify => tr('通知'),
     SettingsTab.appearance => tr('外观'),
@@ -267,6 +272,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         const _ExportGroup(),
       ],
     ),
+    SettingsTab.models => const ModelsPage(),
     SettingsTab.tools => const ToolsPage(),
     SettingsTab.notify => ListView(
       padding: const EdgeInsets.symmetric(horizontal: 12),

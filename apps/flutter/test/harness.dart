@@ -225,10 +225,22 @@ class FakeTools implements ToolClient {
   Pricing current = const Pricing(prices: {'glm/glm-5.4': null});
   Pricing? proposed;
   Map<String, String>? candidateSeen;
+  List<Map<String, String>> retainedSeen = const [];
   PriceChanges? saved;
   @override
-  Future<Pricing> pricing({Map<String, String>? candidate, PriceChanges edits = const {}, bool save = false}) async {
-    if (candidate != null) candidateSeen = candidate;
+  Future<Pricing> hostPrices() async => current;
+
+  @override
+  Future<Pricing> pricing({
+    Map<String, String>? candidate,
+    List<Map<String, String>> additional = const [],
+    PriceChanges edits = const {},
+    bool save = false,
+  }) async {
+    if (candidate != null) {
+      candidateSeen = candidate;
+      retainedSeen = additional;
+    }
     if (save) {
       saved = edits;
       return current = Pricing(prices: edits);

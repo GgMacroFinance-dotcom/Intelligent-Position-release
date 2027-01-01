@@ -6,7 +6,7 @@
 //! 命令和地址只从这两处来。I.P. 包里的 `tool_needs` 只拿来显示和比对，不会变成要执行的命令。
 //!
 //! 两个接口，规则和 `/pack/*` 一样（同源、令牌、“管理”权限）：`GET /tools` 看接了什么、哪些岗位还缺什么；
-//! `POST /tools/test` 试连一次，列出工具，不留下连接。
+//! `POST /tools/test` 试连一次，列出工具，不留下连接。ToB 的 `GET /tools` 只列状态和授权，不返回连接细节。
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -212,15 +212,17 @@ fn runnable(path: &Path) -> bool {
     meta.is_file()
 }
 
-/// 只有桌面版有。
+/// 主机和本机都可查看已配置的能力。只有本机能执行试连和改价。
 pub(crate) fn routes(app: &App) -> Router {
-    if app.tools.is_none() {
-        return Router::new();
-    }
-    Router::new()
-        .route("/tools", get(list))
-        .route("/tools/test", post(test))
-        .route("/pricing", post(super::pricing::pricing))
+    let routes = Router::new().route("/tools", get(list));
+    let routes = if app.tools.is_some() {
+        routes
+            .route("/tools/test", post(test))
+            .route("/pricing", post(super::pricing::pricing))
+    } else {
+        routes.route("/model-prices", get(super::pricing::host_prices))
+    };
+    routes
         .layer(axum::middleware::from_fn_with_state(app.clone(), admin_only))
         .with_state(app.clone())
 }
@@ -272,9 +274,18 @@ struct NeedView {
 }
 
 async fn list(State(app): State<App>) -> Result<Json<View>, Failure> {
-    let tools = app.tools.as_ref().expect("只在有工具时挂这个接口");
+    let local = app.tools.as_ref();
+    let configured = local
+        .map(|tools| tools.all())
+        .or_else(|| app.org_admin.as_ref().map(|admin| &admin.base.mcp_servers));
+    let Some(configured) = configured else {
+        return Ok(Json(View {
+            servers: Vec::new(),
+            needs: Vec::new(),
+        }));
+    };
     let down = app.mcp.as_ref().map(|hub| hub.unavailable()).unwrap_or_default();
-    let servers = tools.all.iter().map(|(id, config)| {
+    let servers = configured.iter().map(|(id, config)| {
         let down = down.iter().find(|u| &u.name == id);
         let state = match down {
             None => ServerState::Connected,
@@ -284,10 +295,11 @@ async fn list(State(app): State<App>) -> Result<Json<View>, Failure> {
         };
         ServerView {
             id: id.clone(),
-            app: tools.app.contains_key(id),
+            app: local.is_some_and(|tools| tools.app.contains_key(id)),
             state,
             error: match state {
-                ServerState::Retrying | ServerState::Failed => down.map(|u| reason(&u.error)),
+                ServerState::Retrying | ServerState::Failed if local.is_some() => down.map(|u| reason(&u.error)),
+                ServerState::Retrying | ServerState::Failed => None,
                 ServerState::Connected | ServerState::Connecting => None,
             },
             roles: config.roles.clone(),
@@ -295,14 +307,18 @@ async fn list(State(app): State<App>) -> Result<Json<View>, Failure> {
         }
     });
     let org = app.org();
-    let needs = declared(app.runtime().store()).await.map_err(internal)?;
+    let needs = if local.is_some() {
+        declared(app.runtime().store()).await.map_err(internal)?
+    } else {
+        Vec::new()
+    };
     let needs = needs.into_iter().filter_map(|d| {
         let mut need = d.need;
         // 删掉了的岗位不用管。
         need.roles
             .retain(|r| org.roles.iter().any(|role| role.id.as_str() == r.as_str()));
         (!need.roles.is_empty()).then(|| NeedView {
-            gaps: gaps(&need, &tools.all),
+            gaps: gaps(&need, configured),
             id: need.id,
             pack: d.pack,
             purpose: need.purpose,

@@ -75,7 +75,13 @@ class _ToolsPageState extends State<ToolsPage> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final tools = state.localTools!;
+    final tools = state.localMode ? state.localTools : null;
+    if (tools == null) {
+      if (state.hostManagementClient case final client?) {
+        return _HostTools(key: ObjectKey(state.host), client: client);
+      }
+      return Center(child: Text(state.node != null ? tr('请直连主机查看它的工具和价格。') : tr('尚未连接')));
+    }
     final view = tools.view;
     final muted = TextStyle(color: Theme.of(context).hintColor, height: 1.5);
     final written = [...?view?.servers.where((s) => !s.fromApp)];
@@ -114,6 +120,61 @@ class _ToolsPageState extends State<ToolsPage> {
             ),
             const SizedBox(height: 12),
             Text(tr('能接的是 MCP 服务器：网上的服务，或者这台电脑上的程序。接法只存在这台电脑的系统安全存储里，导出 I.P. 包时不带。'), style: muted),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _HostTools extends StatefulWidget {
+  const _HostTools({super.key, required this.client});
+
+  final ToolClient client;
+
+  @override
+  State<_HostTools> createState() => _HostToolsState();
+}
+
+class _HostToolsState extends State<_HostTools> {
+  late Future<ToolsView> _view = widget.client.view();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    return ListView(
+      children: [
+        SettingsGroup(
+          title: tr('接上的工具'),
+          children: [
+            Text(tr('这里显示直连主机的 MCP 状态和授权。连接配置由主机的 ip.yaml 管理。')),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const ValueKey('refresh-host-tools'),
+                onPressed: () => setState(() => _view = widget.client.view()),
+                child: Text(tr('刷新')),
+              ),
+            ),
+            FutureBuilder<ToolsView>(
+              future: _view,
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) return const LinearProgressIndicator();
+                if (!snap.hasData) return Text(tr('读取主机工具失败，请刷新或更新主机。'));
+                final servers = snap.requireData.servers;
+                if (servers.isEmpty) return Text(tr('还没有接工具。'));
+                return Column(
+                  children: [
+                    for (final s in servers)
+                      _ServerRow(
+                        id: s.id,
+                        lines: [_grants(state, s.roles, s.tools), if (s.tools.isNotEmpty) s.tools.join(' · ')],
+                        server: s,
+                      ),
+                  ],
+                );
+              },
+            ),
           ],
         ),
       ],

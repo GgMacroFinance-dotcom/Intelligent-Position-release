@@ -21,6 +21,11 @@ pub fn list(app: &App) -> Vec<ModelEndpoint> {
     for model in models.priced_models() {
         slot(&mut slots, models, model);
     }
+    if let Some(admin) = &app.org_admin {
+        for model in &admin.base.local_model_slots {
+            slot(&mut slots, models, model);
+        }
+    }
     for role in &app.org().roles {
         for model in std::iter::once(&role.model.default).chain(role.model.escalate.as_ref()) {
             if let Some(s) = slot(&mut slots, models, model)
