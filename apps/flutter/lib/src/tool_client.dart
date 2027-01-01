@@ -1,5 +1,4 @@
-// “工具”页的 HTTP 接口（docs/ip/desktop.md 7.3），只有本机的内核有：看接了什么、还缺什么，试连一次。
-// 连接和检查都在内核里做，和员工真的用它时走同一条路。
+// “模型”和“工具”页的管理接口。主机提供只读价格与工具状态，本机内核另提供价格编辑和工具试连。
 
 import 'dart:convert';
 
@@ -118,15 +117,27 @@ class ToolClient {
       HostStatus.fromJson(await _json('GET', '/host-status', limit: const Duration(seconds: 5)));
 
   /// 仅本机管理令牌。候选配置只有端点、地址和模型名，不发密钥。
-  Future<Pricing> pricing({Map<String, String>? candidate, PriceChanges edits = const {}, bool save = false}) async =>
-      Pricing.fromJson(
-        await _json(
-          'POST',
-          '/pricing',
-          body: {'candidate': ?candidate, 'edits': edits, 'save': save},
-          limit: const Duration(seconds: 10),
-        ),
-      );
+  Future<Pricing> pricing({
+    Map<String, String>? candidate,
+    List<Map<String, String>> additional = const [],
+    PriceChanges edits = const {},
+    bool save = false,
+  }) async => Pricing.fromJson(
+    await _json(
+      'POST',
+      '/pricing',
+      body: {
+        'candidate': ?candidate,
+        if (additional.isNotEmpty) 'additional': additional,
+        'edits': edits,
+        'save': save,
+      },
+      limit: const Duration(seconds: 10),
+    ),
+  );
+
+  Future<Pricing> hostPrices() async =>
+      Pricing.fromJson(await _json('GET', '/model-prices', limit: const Duration(seconds: 10)));
 
   Future<ToolsView> view() async =>
       ToolsView.fromJson(await _json('GET', '/tools', limit: const Duration(seconds: 15)));

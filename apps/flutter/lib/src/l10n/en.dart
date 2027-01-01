@@ -5,6 +5,27 @@
 // 占位符 {名字} 原样留着，test/l10n_test.dart 会查两边占位符一致。
 
 const Map<String, String> en = {
+  '请直连主机查看它的工具和价格。': 'Connect directly to this host to view its tools and prices.',
+  '这里显示直连主机的 MCP 状态和授权。连接配置由主机的 ip.yaml 管理。':
+      'MCP status and grants for the directly connected host. Manage connections in the host ip.yaml.',
+  '读取主机工具失败，请刷新或更新主机。': 'Could not read host tools. Refresh or update the host.',
+  '配置模型端点': 'Configure model endpoint',
+  '美元 / 百万 token。价格由主机的 ip.yaml 管理。': 'USD per million tokens. Manage prices in the host ip.yaml.',
+  '缓存读取 {read} · 缓存写入 {write}': 'Cache read {read} · Cache write {write}',
+  '移除端点 {name}？': 'Remove endpoint {name}?',
+  '使用此端点的岗位将改用可用的模型。保存前会重新检查预算。':
+      'Roles using this endpoint will switch to an available model. Budgets are checked before saving.',
+  '移除': 'Remove',
+  '主机端点和价格由 ip.yaml 管理。此页可查看模型，并调整岗位分配。':
+      'Manage host endpoints and rates in ip.yaml. View models and change role assignments here.',
+  '保存的模型端点可同时使用。导入岗位找不到原端点时使用默认模型。':
+      'Saved endpoints can run side by side. Imported roles use the default model when their endpoint is unavailable.',
+  '本机默认模型': 'Local default model',
+  '编辑并设为默认': 'Edit and set as default',
+  '查看主机价格与预算': 'View host prices and budgets',
+  '暂无可显示的模型。': 'No models to display.',
+  '岗位模型': 'Role models',
+  '升级模型：{model}': 'Escalation model: {model}',
   '包含团队上下文仓库当前已提交的快照和附件，不带 Git 历史或未提交的修改。':
       'Includes the current committed team context and attachments, excluding Git history and uncommitted changes.',
   '确认只导出组织和岗位记忆，不含团队上下文': 'Export the organization and role memories without team context',

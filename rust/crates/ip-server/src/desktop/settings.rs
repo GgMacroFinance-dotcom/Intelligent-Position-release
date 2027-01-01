@@ -65,9 +65,25 @@ pub(super) fn load(home: &Path, model: Option<&str>) -> Result<Config, StartErro
 /// 把 App 选的模型登记成端点和默认模型。
 fn choose(config: &mut Config, text: &str) -> Result<(), StartError> {
     let bad = |e: String| StartError::config(format!("App 给的模型（{MODEL_ENV}）不对：{e}"));
-    let chosen: ChosenModel = serde_json::from_str(text).map_err(|e| bad(e.to_string()))?;
+    // 旧客户端发单个端点，新客户端把默认端点放在列表第一项。
+    let chosen = if text.trim_start().starts_with('[') {
+        serde_json::from_str::<Vec<ChosenModel>>(text).map_err(|e| bad(e.to_string()))?
+    } else {
+        vec![serde_json::from_str::<ChosenModel>(text).map_err(|e| bad(e.to_string()))?]
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, model) in chosen.into_iter().enumerate() {
+        if !seen.insert(model.endpoint.clone()) {
+            return Err(bad("同一个端点只能登记一次".into()));
+        }
+        install_model(config, model, index == 0)?;
+    }
+    Ok(())
+}
+
+fn install_model(config: &mut Config, chosen: ChosenModel, selected: bool) -> Result<(), StartError> {
     if chosen.endpoint.is_empty() || chosen.endpoint.contains('/') || chosen.model.is_empty() {
-        return Err(bad("要有 endpoint（不能带 /）和 model".into()));
+        return Err(StartError::config("要有 endpoint（不能带 /）和 model"));
     }
     if let Some(var) = &chosen.config.api_key_env
         && !has_env(var)
@@ -77,7 +93,11 @@ fn choose(config: &mut Config, text: &str) -> Result<(), StartError> {
             chosen.endpoint
         )));
     }
-    config.default_model = Some(format!("{}/{}", chosen.endpoint, chosen.model));
+    let slot = format!("{}/{}", chosen.endpoint, chosen.model);
+    if selected {
+        config.default_model = Some(slot.clone());
+    }
+    config.local_model_slots.push(slot);
     let mut endpoint = chosen.config;
     // 同名且地址一致才沿用文件中的价格。
     if let Some(old) = config.endpoints.remove(&chosen.endpoint)
@@ -125,6 +145,18 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         std::fs::write(home.path().join("ip.yaml"), yaml).unwrap();
         home
+    }
+
+    #[test]
+    fn configured_endpoints_coexist_and_keep_the_selected_default() {
+        let extra = r#"{"endpoint":"lab","base_url":"http://127.0.0.1:9/v1","model":"small"}"#;
+        let home = tempfile::tempdir().unwrap();
+        let text = format!("[{GLM},{extra}]");
+        let config = load(home.path(), Some(&text)).unwrap();
+        assert_eq!(config.default_model.as_deref(), Some("glm/glm-5.4"));
+        assert_eq!(config.local_model_slots, ["glm/glm-5.4", "lab/small"]);
+        assert_eq!(config.endpoints.len(), 2);
+        assert!(load(home.path(), Some(&format!("[{GLM},{GLM}]"))).is_err());
     }
 
     #[test]

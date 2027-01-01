@@ -4,16 +4,17 @@ import '../desktop/pricing.dart';
 import '../l10n/l10n.dart';
 import 'common.dart';
 
-Future<PriceChanges?> editPrices(BuildContext context, Pricing view, {bool switching = false}) =>
+Future<PriceChanges?> editPrices(BuildContext context, Pricing view, {bool switching = false, bool readOnly = false}) =>
     showDialog<PriceChanges>(
       context: context,
-      builder: (_) => _Prices(view: view, switching: switching),
+      builder: (_) => _Prices(view: view, switching: switching, readOnly: readOnly),
     );
 
 class _Prices extends StatefulWidget {
-  const _Prices({required this.view, required this.switching});
+  const _Prices({required this.view, required this.switching, required this.readOnly});
   final Pricing view;
   final bool switching;
+  final bool readOnly;
   @override
   State<_Prices> createState() => _PricesState();
 }
@@ -87,7 +88,11 @@ class _PricesState extends State<_Prices> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(tr('美元 / 百万 token。缓存价格留空时按输入价计算。修改后重启本机内核，已记费用不变。')),
+                Text(
+                  widget.readOnly
+                      ? tr('美元 / 百万 token。价格由主机的 ip.yaml 管理。')
+                      : tr('美元 / 百万 token。缓存价格留空时按输入价计算。修改后重启本机内核，已记费用不变。'),
+                ),
                 if (view.budgets.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(tr('每日预算（美元）'), style: Theme.of(context).textTheme.titleSmall),
@@ -139,12 +144,20 @@ class _PricesState extends State<_Prices> {
                                   'o': view.prices[slot]!['output'],
                                 }),
                         ),
-                        TextButton(
-                          key: ValueKey('edit-rate-$slot'),
-                          onPressed: () => setState(() => _editing.add(slot)),
-                          child: Text(tr('编辑')),
-                        ),
-                        if (view.editable.contains(slot))
+                        if (view.prices[slot] case final rates? when widget.readOnly)
+                          Text(
+                            tr('缓存读取 {read} · 缓存写入 {write}', {
+                              'read': rates['cached_input'] ?? rates['input'],
+                              'write': rates['cache_write'] ?? rates['input'],
+                            }),
+                          ),
+                        if (!widget.readOnly)
+                          TextButton(
+                            key: ValueKey('edit-rate-$slot'),
+                            onPressed: () => setState(() => _editing.add(slot)),
+                            child: Text(tr('编辑')),
+                          ),
+                        if (!widget.readOnly && view.editable.contains(slot))
                           TextButton(
                             key: ValueKey('remove-rate-$slot'),
                             onPressed: () => setState(() => _reset.add(slot)),
@@ -159,12 +172,13 @@ class _PricesState extends State<_Prices> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('取消'))),
-        FilledButton(
-          key: const ValueKey('save-prices'),
-          onPressed: slots.isEmpty ? null : _submit,
-          child: Text(widget.switching ? tr('保存价格并切换') : tr('保存并重启内核')),
-        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(widget.readOnly ? tr('关闭') : tr('取消'))),
+        if (!widget.readOnly)
+          FilledButton(
+            key: const ValueKey('save-prices'),
+            onPressed: slots.isEmpty ? null : _submit,
+            child: Text(widget.switching ? tr('保存价格并切换') : tr('保存并重启内核')),
+          ),
       ],
     );
   }

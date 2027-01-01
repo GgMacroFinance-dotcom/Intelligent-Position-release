@@ -246,6 +246,13 @@ agents:
     let candidate = json!({"endpoint":"other","base_url":"https://example.org/v1","model":"vendor/m"});
     let (_, preview) = k.post(path, json!({"candidate":candidate}).to_string()).await;
     assert_eq!(preview["missing"], json!({"other/vendor/m":["research"]}));
+    let retained = json!({"endpoint":"glm","base_url":"http://127.0.0.1:9/v4","model":"m"});
+    let (status, preview) = k
+        .post(path, json!({"candidate":candidate,"additional":[retained]}).to_string())
+        .await;
+    assert_eq!(status, 200, "{preview}");
+    assert_eq!(preview["prices"]["glm/special"], rate);
+    assert_eq!(preview["missing"], json!({"other/vendor/m":["research"]}));
     let moved = json!({"endpoint":"glm","base_url":"https://another.example.org/v1","model":"m"});
     let (_, other) = k.post(path, json!({"candidate":moved}).to_string()).await;
     assert_eq!(other["missing"].as_object().unwrap().len(), 3);

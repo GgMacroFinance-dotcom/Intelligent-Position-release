@@ -47,6 +47,68 @@ Future<void> tap(WidgetTester tester, Finder f) async {
 }
 
 void main() {
+  testWidgets('本机保存第二个端点时保留旧端点，预检不发送凭据', (tester) async {
+    final h = Harness(kernel: FakeKernel()..instant = true);
+    h.host.handlers['who_am_i'] = (_) => {'device': null, 'scope': 'admin'};
+    await h.saveModel();
+    await h.secrets.write('local.mode', 'on');
+    await h.start(tester, size: const Size(1280, 800));
+    await h.openSettings(tester, page: '模型');
+    expect(k('saved-model-glm'), findsOneWidget);
+    await tap(tester, k('add-model-endpoint'));
+    await tap(tester, k('provider-openai'));
+    await tester.enterText(k('model-key'), 'key-for-openai');
+    await tap(tester, k('model-save'));
+    expect(k('saved-model-openai'), findsOneWidget);
+    expect(k('saved-model-glm'), findsOneWidget);
+    expect(h.tools.retainedSeen.single['endpoint'], 'glm');
+    expect(h.tools.retainedSeen.single, isNot(contains('key')));
+    final saved = await ModelKeyStore(h.secrets).load();
+    expect(ModelSetup.catalogueFromEnv(saved).map((m) => m.provider.id), ['openai', 'glm']);
+    await h.stop(tester);
+  });
+
+  testWidgets('主机管理设备共用模型与工具入口，主机工具只显示配置结果', (tester) async {
+    final h = Harness();
+    h.host.handlers['who_am_i'] = (_) => {'device': null, 'scope': 'admin'};
+    h.host.handlers['list_model_slots'] = (_) => [
+      {
+        'name': 'office',
+        'images': false,
+        'models': [
+          {'model': 'office/small', 'priced': true, 'roles': [], 'agents': []},
+        ],
+      },
+    ];
+    h.tools.viewJson = {
+      'servers': [
+        {
+          'id': 'search',
+          'app': false,
+          'state': 'connected',
+          'roles': [],
+          'tools': ['lookup'],
+        },
+      ],
+      'needs': [],
+    };
+    await h.savePaired();
+    await h.start(tester, size: const Size(1280, 800));
+    await h.openSettings(tester, page: '模型');
+    expect(k('endpoint-office'), findsOneWidget);
+    await tap(tester, k('endpoint-office'));
+    expect(find.text('office/small'), findsOneWidget);
+    await tap(tester, k('model-page-prices'));
+    expect(find.text('美元 / 百万 token。价格由主机的 ip.yaml 管理。'), findsOneWidget);
+    expect(k('save-prices'), findsNothing);
+    await tap(tester, find.widgetWithText(TextButton, '关闭'));
+    await tap(tester, find.text('工具'));
+    expect(k('tool-search'), findsOneWidget);
+    expect(find.text('lookup'), findsOneWidget);
+    expect(k('add-tool'), findsNothing);
+    await h.stop(tester);
+  });
+
   const desktop = Size(1280, 800);
 
   /// 内核里还没有岗位和员工。

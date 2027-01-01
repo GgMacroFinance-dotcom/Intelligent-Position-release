@@ -123,7 +123,34 @@ class ModelSetup {
 
   static const _env = 'OPENIP_MODEL';
 
-  /// 交给内核的环境变量（desktop.md 4.1）：端点怎么连是一段 JSON，字段名和 `ip.yaml` 的端点一样；key 单独一个变量。
+  /// 预算预检只比较端点、模型和价格，凭据只交给本机子进程。
+  Map<String, String> get descriptor => {'endpoint': provider.id, 'base_url': baseUrl, 'model': model};
+
+  /// 交给本机内核：默认端点在列表第一项，凭据分开保存。
+  static Map<String, String> catalogueEnv(List<ModelSetup> models) {
+    if (models.length == 1) return models.single.toEnv();
+    final envs = models.map((m) => m.toEnv()).toList();
+    return {
+      for (final env in envs)
+        for (final e in env.entries)
+          if (e.key != _env) e.key: e.value,
+      _env: jsonEncode([for (final env in envs) jsonDecode(env[_env]!)]),
+    };
+  }
+
+  static List<ModelSetup> catalogueFromEnv(Map<String, String> env) {
+    try {
+      final value = jsonDecode(env[_env] ?? 'null');
+      final entries = value is List ? value : [value];
+      return [
+        for (final entry in entries) ?fromEnv({...env, _env: jsonEncode(entry)}),
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// 一个端点的格式兼容既有的本机内核。
   Map<String, String> toEnv() => {
     _env: jsonEncode({
       'endpoint': provider.id,

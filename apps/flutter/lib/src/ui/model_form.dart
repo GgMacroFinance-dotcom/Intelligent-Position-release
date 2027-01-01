@@ -59,19 +59,25 @@ class _ModelFormState extends State<ModelForm> {
     _unsaved = null;
   });
 
+  ModelSetup? _stored(ModelProvider provider) =>
+      AppScope.read(context).localModels.where((m) => m.provider == provider).firstOrNull ??
+      (widget.initial?.provider == provider ? widget.initial : null);
+
   void _choose(ModelProvider p) {
     if (p == _provider) return;
     _provider = p;
     // key 是给上一家的，不能带去下一家。
     _key.clear();
-    _model.text = p == widget.initial?.provider ? widget.initial!.model : p.model;
+    final saved = _stored(p);
+    _model.text = saved?.model ?? p.model;
+    _url.text = p.custom ? saved?.baseUrl ?? '' : '';
     _trusted = false;
     _changed();
   }
 
   /// 换了地址就不沿用以前的 key：不能把它发给另一台主机。
   String _keptKey() {
-    final old = widget.initial;
+    final old = _stored(_provider);
     if (old == null || old.provider != _provider) return '';
     if (!_provider.custom) return old.key;
     try {
@@ -318,16 +324,16 @@ class _ModelFormState extends State<ModelForm> {
 }
 
 /// 设置里、内核缺 key 起不来时改模型的框。
-Future<void> showModelForm(BuildContext context) => showDialog<void>(
+Future<void> showModelForm(BuildContext context, {ModelSetup? initial, bool add = false}) => showDialog<void>(
   context: context,
   builder: (context) => AlertDialog(
-    title: Text(tr('换模型或 key')),
+    title: Text(add ? tr('配置模型端点') : tr('换模型或 key')),
     content: SizedBox(
       width: 480,
       child: SingleChildScrollView(
         child: ModelForm(
           submitLabel: tr('保存并重启内核'),
-          initial: AppScope.read(context).model,
+          initial: add ? null : initial ?? AppScope.read(context).model,
           onDone: () => Navigator.pop(context),
         ),
       ),

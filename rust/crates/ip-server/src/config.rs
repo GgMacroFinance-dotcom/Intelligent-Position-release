@@ -61,6 +61,9 @@ pub struct Config {
     /// 见 [`Config::fall_back_to_default_model`]。
     #[serde(skip)]
     pub default_model: Option<String>,
+    /// 本机界面保存的模型槽，含还没有分配岗位或价格的槽。
+    #[serde(skip)]
+    pub local_model_slots: Vec<String>,
     #[serde(default)]
     pub max_steps: Option<u32>,
     /// 上下文超过这么多字时压缩较早的对话；0 表示不压缩。
