@@ -252,9 +252,13 @@ Developer ID 签名和公证不用先在苹果那边登记 bundle id；以后要
 
 `id` 和 `tools` 是岗位提示词里用到的名字（员工看到的是 `mcp__<id>__<工具>`），`homepage` 只能是 https 链接。不能写命令、参数、服务地址和密钥；多出来的字段忽略并列进导入结果。导出时从 `mcp_servers` 生成 `id`、`roles` 和 `tools`（没写工具白名单的，取服务器当时列出的），`purpose` 和 `homepage` 由导出的人填。
 
-### 5.2 导出
+### 5.2 导出与反向导入
 
 在 Flutter App 中打开“设置 → 通用 → 导出 I.P. 包”（连主机时需要管理权限）。Partner 本机模式的导出按钮在“设置 → 导入”。网页控制台没有该按钮。
+
+命令行同样支持双向流转：
+- 导出：`ip export --config ip.yaml --out pack.ipctx [--context <TCMS_REPO>]`
+- ToB 反向导入：`ip import --config ip.yaml --pack pack.ipctx [--default-model <端点>/<模型>] [--price <端点>/<模型>=<输入>,<输出>] [--tcms-db <库> --tcms-repo <仓库>] [--take <key>] [--apply]`（默认仅预览差异、不写数据库；加 `--apply` 写入 `org.console`、`router.spec` 与岗位记忆，重启 `ip serve` 后生效；定时任务导入后默认停用，外部工具仍只以声明列出、需部署者在 `ip.yaml` 中显式配置）。
 
 - ToB 主机可以通过 `ip serve --config ip.yaml --export-context <TCMS 仓库目录>` 指定一个固定的导出来源。[本机运行环境](local-runtime.md#6-安全)会自动指定自己的仓库，Docker 需由部署管理员[显式挂载只读卷](deploy-docker.md#完整导出-ip-包)。仅有岗位 MCP 令牌不能导出整个团队。
 - 使用已认证的管理设备或主机管理令牌打开预览，确认岗位、记忆及团队条目数量，再保存一个 `.ipctx`。预览和保存之间仓库有新提交时请重新预览。当前提交的条目、团队定义和附件随包带走，清单只保留来源提交号。不含旧版内容、提交记录、分支、远端配置和未提交修改。二进制附件不能自动扫描密钥，发送前另行检查。

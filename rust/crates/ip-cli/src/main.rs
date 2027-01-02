@@ -7,6 +7,7 @@ mod bench;
 mod desktop;
 mod eval;
 mod export;
+mod import;
 // 只有服务器用的子命令（多节点、看护 PostgreSQL 的本机运行环境）不在 Windows 上编译（docs/ip/desktop.md 6.1）。
 #[cfg(unix)]
 mod local;
@@ -69,6 +70,8 @@ enum Command {
     /// 把岗位、员工、路由规则、岗位记忆和团队上下文导出成一个 I.P. 包（.ipctx，docs/ip/desktop.md 第 5 节），
     /// 在桌面版里导入。不带密钥、对话和历史。服务在运行时也能用。
     Export(export::ExportArgs),
+    /// 把 `.ipctx` I.P. 包导入到 ToB 主机（默认仅预览差异，加 `--apply` 后写入数据库，重启 `ip serve` 生效）。
+    Import(import::ImportArgs),
     /// 存储相关操作。
     #[command(subcommand)]
     Store(StoreCommand),
@@ -290,6 +293,10 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(export::run(args)),
+        Command::Import(args) => tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?
+            .block_on(import::run(args)),
         Command::Store(command) => tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?

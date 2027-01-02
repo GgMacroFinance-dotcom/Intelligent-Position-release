@@ -1334,3 +1334,97 @@ async fn published_pack_memory_share_approves_and_rejects() {
     assert_eq!((again.checked, again.proposed, again.failed), (1, 0, 0));
     assert!(reviewer.open_proposals().await.unwrap().is_empty());
 }
+
+/// 双向流转：Partner 导出的 `.ipctx` 可反向导入 ToB 主机，按 `--default-model` 映射缺失端点并同步导入团队上下文。
+#[tokio::test]
+async fn tob_host_imports_partner_pack_with_endpoint_remapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = context_repo(dir.path());
+    let src_config = parse(
+        r#"
+endpoints:
+  glm: { base_url: "https://glm.example/v4", prices: { glm-5.4: { input: 1, output: 2 } } }
+roles:
+  - { id: macro-researcher, name: 宏观研究员, description: 跟踪宏观数据, model: { default: glm/glm-5.4 }, budget_per_day_usd: 3 }
+agents:
+  - { id: macro-1, role: macro-researcher, name: 小宏 }
+schedules:
+  - { id: daily, description: 早报, cron: "0 9 * * *", to: { role: macro-researcher }, text: 写早报 }
+"#,
+    );
+    let src_db = TestDb::on(Backend::Sqlite);
+    let src_store = src_db.open().await;
+    ip_runtime::memory::put(
+        &src_store,
+        ip_runtime::memory::Layer::Notes,
+        &"macro-researcher".into(),
+        "口径先核对",
+        1,
+    )
+    .await
+    .unwrap();
+    let exported = export(
+        &src_config,
+        &src_store,
+        ExportOptions {
+            name: "partner-pack".into(),
+            context: Some(&repo),
+            ..ExportOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let pack_file = dir.path().join("partner.ipctx");
+    super::write_file(&exported.pack, &pack_file).unwrap();
+
+    // ToB 主机只有 deepseek 端点，没有 glm，也没有 default_model。
+    let tob_config = parse(
+        r#"
+endpoints:
+  deepseek: { base_url: "https://deepseek.example/v1", prices: { deepseek-chat: { input: 0.5, output: 1 } } }
+"#,
+    );
+    let mut opened = super::read_file(&pack_file).unwrap();
+    assert!(super::remap_missing_endpoints(&mut opened, &tob_config, "missing/m").is_err());
+    let notes = super::remap_missing_endpoints(&mut opened, &tob_config, "deepseek/deepseek-chat").unwrap();
+    assert_eq!(notes.len(), 1);
+
+    let tob_db = TestDb::on(Backend::Sqlite);
+    let tob_store = tob_db.open().await;
+    let tob_ctx = super::LocalContext::open(
+        dir.path().join("tob-tcms.db"),
+        dir.path().join("tob-target-context"),
+        "ops",
+    )
+    .await
+    .unwrap();
+    let host = Host {
+        base: &tob_config,
+        store: &tob_store,
+        tcms: Some(tob_ctx.reviewer()),
+        servers: &tob_config.mcp_servers,
+    };
+    let previewed = preview(&host, &opened, &Choices::default()).await.unwrap();
+    assert_eq!(previewed.roles.len(), 1);
+    assert_eq!(previewed.roles[0].uses, "deepseek/deepseek-chat");
+    assert!(previewed.missing_prices.is_empty());
+
+    let done = import(&host, &opened, &Choices::default()).await.unwrap();
+    assert!(done.skipped.is_empty());
+    assert!(!done.context.unwrap().added.is_empty());
+    tob_ctx.flush().await;
+
+    let (effective, _) = crate::org_admin::merge_strictly(&tob_config, &tob_store).await.unwrap();
+    effective.validate().unwrap();
+    assert_eq!(effective.roles.len(), 1);
+    assert_eq!(effective.roles[0].model.default, "deepseek/deepseek-chat");
+    assert_eq!(effective.roles[0].budget_per_day_usd, Some(3.0));
+    assert_eq!(effective.agents.len(), 1);
+    assert_eq!(effective.schedules.len(), 1);
+    assert!(!effective.schedules[0].enabled);
+    let note = ip_runtime::memory::get(&tob_store, ip_runtime::memory::Layer::Notes, &"macro-researcher".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(note.text, "口径先核对");
+}

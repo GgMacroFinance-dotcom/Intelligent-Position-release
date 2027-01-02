@@ -14,7 +14,10 @@ pub use export::{
 };
 pub use http::{BackupFn, Importer};
 pub(crate) use http::{Failure, admin_only, bad, check_restarted, internal, routes};
-pub use import::{Choices, Host, Item, MissingPrice, Report, RoleView, State, import, preview, recover};
+pub use import::{
+    Choices, Host, Item, LocalContext, MissingPrice, Report, RoleView, State, import, preview, read_file, recover,
+    remap_missing_endpoints,
+};
 pub(crate) use needs::{Gap, declared, gaps};
 
 /// 这台主机当来源时的 id，第一次导出时生成，以后不变。
