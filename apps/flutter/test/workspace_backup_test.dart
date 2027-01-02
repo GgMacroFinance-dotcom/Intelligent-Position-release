@@ -36,7 +36,7 @@ void main() {
     await h.saveModel();
     h.secrets.values['local.mode'] = 'on';
     h.host.handlers['who_am_i'] = (_) => {'device': null, 'scope': 'admin'};
-    h.backups.summaryJson = {...h.backups.summaryJson, 'busy_agents': ['doc-1']};
+    h.backups.summaryJson['busy_agents'] = ['doc-1'];
     await h.start(tester, size: const Size(1280, 800));
     await h.openSettings(tester);
 
@@ -45,7 +45,7 @@ void main() {
     expect(tester.widget<FilledButton>(_k('workspace-backup-save')).onPressed, isNull);
     await _tap(tester, find.widgetWithText(TextButton, '关闭'));
 
-    h.backups.summaryJson = {...h.backups.summaryJson, 'busy_agents': <String>[]};
+    h.backups.summaryJson['busy_agents'] = <String>[];
     await _tap(tester, _k('workspace-backup'));
     await _tap(tester, _k('workspace-backup-save'));
     expect(h.backups.exports, 1);
