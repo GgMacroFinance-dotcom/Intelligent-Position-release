@@ -802,6 +802,35 @@ async fn http_json(
     .unwrap()
 }
 
+/// 带令牌收发二进制或 JSON HTTP 请求，用于测试 `/workspace/backup` 和 `/workspace/restore/*`。
+async fn http_bytes(ready: &Value, method: &str, path: &str, content_type: &str, body: Vec<u8>) -> (u16, Vec<u8>) {
+    let (port, token) = (
+        ready["port"].as_u64().unwrap() as u16,
+        ready["token"].as_str().unwrap().to_owned(),
+    );
+    let method = method.to_owned();
+    let path = path.to_owned();
+    let content_type = content_type.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let header = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\
+             Content-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).unwrap();
+        stream.write_all(&body).unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        let pos = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&raw[..pos]);
+        let status: u16 = head[9..12].parse().unwrap();
+        (status, raw[pos + 4..].to_vec())
+    })
+    .await
+    .unwrap()
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
@@ -1128,4 +1157,127 @@ async fn published_pack_memory_share_review_approve_and_reject_over_http() {
 
     drop(client);
     assert!(kernel.close().0.success());
+}
+
+/// 完整工作区备份、在线恢复（重启生效）与离线换机迁移：含对话记录、岗位配置、团队上下文和员工工作目录文件。
+#[tokio::test(flavor = "multi_thread")]
+async fn workspace_backup_restore_and_migration_over_http_and_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home-a");
+    let (model_url, _) = fake_model(vec![json!({"content": "第一台电脑的回复"})]).await;
+    let model = json!({"endpoint": "fake", "base_url": model_url, "model": "m", "api_key_env": "K"}).to_string();
+    let env = [("OPENIP_MODEL", model.as_str()), ("K", "k")];
+
+    std::fs::create_dir_all(home.join("data/workspaces/a1")).unwrap();
+    std::fs::write(
+        home.join("ip.yaml"),
+        "roles: [{ id: a, name: 助理, description: 帮忙, model: { default: fake/m } }]\n\
+         agents: [{ id: a1, role: a, name: 小助 }]\n",
+    )
+    .unwrap();
+    std::fs::write(home.join("data/workspaces/a1/notes.txt"), "原始笔记").unwrap();
+
+    // 1. 启动原工作区，产生一条真实对话记录，并经 HTTP 备份。
+    let mut kernel = Kernel::spawn(&home, &env);
+    let ready = kernel.first_line();
+    let mut client = Client::connect(&ready).await;
+    let sent = client
+        .request(json!({"type": "send", "agent_id": "a1", "text": "记住这段迁移测试"}))
+        .await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    let thread_id = sent["data"]["message"]["thread_id"].as_str().unwrap().to_string();
+    client.event("turn_finished").await;
+    drop(client);
+
+    let (status, summary) = tools_api(&ready, "GET", "/workspace/backup", Value::Null).await;
+    assert_eq!(status, 200, "{summary}");
+    assert_eq!(summary["has_ip_yaml"], true, "{summary}");
+    assert!(summary["data_files"].as_u64().unwrap() >= 1, "{summary}");
+
+    let (status, archive_bytes) = http_bytes(&ready, "POST", "/workspace/backup", "application/json", Vec::new()).await;
+    assert_eq!(status, 200);
+    let archive_path = dir.path().join("workspace.ipbak");
+    std::fs::write(&archive_path, &archive_bytes).unwrap();
+
+    // 2. 用 CLI 校验备份包。
+    let inspect = Command::new(IP)
+        .args(["desktop", "inspect"])
+        .arg(&archive_path)
+        .output()
+        .unwrap();
+    assert!(inspect.status.success(), "{}", String::from_utf8_lossy(&inspect.stderr));
+
+    // 3. 在原工作区修改文件，再经 HTTP 预览并暂存恢复，重启后验证恢复成功且留下恢复前备份。
+    std::fs::write(home.join("data/workspaces/a1/notes.txt"), "已被改坏").unwrap();
+    let (status, preview_raw) = http_bytes(
+        &ready,
+        "POST",
+        "/workspace/restore/preview",
+        "application/octet-stream",
+        archive_bytes,
+    )
+    .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&preview_raw));
+    let preview: Value = serde_json::from_slice(&preview_raw).unwrap();
+    let preview_id = preview["id"].as_str().unwrap().to_string();
+    assert_eq!(preview["has_ip_yaml"], true, "{preview}");
+
+    let (status, restored) = tools_api(&ready, "POST", "/workspace/restore", json!({"id": preview_id})).await;
+    assert_eq!(status, 200, "{restored}");
+    assert_eq!(restored["staged"], true, "{restored}");
+    let safety_dir = std::path::PathBuf::from(restored["backup"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(safety_dir.join("data/workspaces/a1/notes.txt")).unwrap(),
+        "已被改坏"
+    );
+
+    let (status, _) = kernel.close();
+    assert!(status.success());
+
+    // 重启后，工作区原子恢复为备份时的状态。
+    let mut kernel = Kernel::spawn(&home, &env);
+    let ready = kernel.first_line();
+    assert_eq!(ready["ready"], 1, "{ready}");
+    assert_eq!(
+        std::fs::read_to_string(home.join("data/workspaces/a1/notes.txt")).unwrap(),
+        "原始笔记"
+    );
+    let mut client = Client::connect(&ready).await;
+    let hist = client.request(json!({"type": "history", "thread_id": thread_id})).await;
+    assert!(hist.to_string().contains("记住这段迁移测试"), "{hist}");
+    assert!(hist.to_string().contains("第一台电脑的回复"), "{hist}");
+    drop(client);
+    let (status, _) = kernel.close();
+    assert!(status.success());
+
+    // 4. 换机迁移：用 CLI 把备份恢复到一台“新电脑”的全新空目录，再启动内核验证数据完整。
+    let home_b = dir.path().join("home-b-new-machine");
+    let cli_restore = Command::new(IP)
+        .args(["desktop", "restore", "--home"])
+        .arg(&home_b)
+        .arg("--from")
+        .arg(&archive_path)
+        .output()
+        .unwrap();
+    assert!(
+        cli_restore.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli_restore.stderr)
+    );
+    let mut kernel_b = Kernel::spawn(&home_b, &env);
+    let ready_b = kernel_b.first_line();
+    assert_eq!(ready_b["ready"], 1, "{ready_b}");
+    assert_eq!(
+        std::fs::read_to_string(home_b.join("data/workspaces/a1/notes.txt")).unwrap(),
+        "原始笔记"
+    );
+    let mut client_b = Client::connect(&ready_b).await;
+    let hist_b = client_b
+        .request(json!({"type": "history", "thread_id": thread_id}))
+        .await;
+    assert!(hist_b.to_string().contains("记住这段迁移测试"), "{hist_b}");
+    assert!(hist_b.to_string().contains("第一台电脑的回复"), "{hist_b}");
+    drop(client_b);
+    let (status, _) = kernel_b.close();
+    assert!(status.success());
 }

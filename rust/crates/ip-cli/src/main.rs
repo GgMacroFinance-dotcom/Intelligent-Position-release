@@ -44,11 +44,15 @@ enum Command {
     },
     /// 桌面版的内核，由 App 拉起（docs/ip/desktop.md 第 4 节）：数据放 SQLite，只听本机的随机端口，就绪后往标准输出写一行
     /// JSON（端口和令牌），标准输入断开就退出。版本号是桌面版自己的，和 `ip --version` 不同。
+    /// 也可使用 `ip desktop backup / inspect / restore` 离线备份、校验与迁移完整工作区。
     #[command(version = ip_server::desktop::VERSION)]
     Desktop {
         /// 数据目录，没有就建。同一个目录同时只能有一个内核。
         #[arg(long)]
-        home: PathBuf,
+        home: Option<PathBuf>,
+        /// 离线工作区备份与恢复子命令；省略时启动本机内核。
+        #[command(subcommand)]
+        action: Option<desktop::DesktopAction>,
     },
     /// 逐项检查配置里的端点、密钥、数据源、MCP 服务器、外部引擎（Codex、Claude Code）和 Slack 能不能用。有失败时退出码为 1。
     Check {
@@ -257,7 +261,13 @@ fn main() -> anyhow::Result<()> {
                     ip_server::serve(addr, app).await
                 })
         }
-        Command::Desktop { home } => desktop::run(home),
+        Command::Desktop { home, action } => match action {
+            Some(action) => desktop::run_action(action),
+            None => {
+                let home = home.ok_or_else(|| anyhow::anyhow!("启动桌面内核必须提供 --home <数据目录>"))?;
+                desktop::run(home)
+            }
+        },
         Command::Check { config } => {
             let ok = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()

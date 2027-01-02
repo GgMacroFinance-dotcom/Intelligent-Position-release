@@ -80,6 +80,7 @@ pub fn router(app: Option<App>) -> Router {
             .merge(node_routes(&app))
             .merge(pack::routes(&app))
             .merge(desktop::tool_routes(&app))
+            .merge(desktop::backup_routes(&app))
             .merge(app.team.as_ref().map(|t| t.review_routes()).unwrap_or_default())
             .merge(
                 Router::new()

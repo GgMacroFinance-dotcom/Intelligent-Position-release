@@ -1269,6 +1269,38 @@ const Map<String, String> en = {
   '内核版本': 'Kernel version',
   '物理内存': 'Physical memory',
   '数据目录所在磁盘': 'Data folder drive',
+  '工作区备份与迁移': 'Workspace backup and migration',
+  '完整备份或恢复对话、员工、记忆、团队上下文和工作目录（不含模型 key 和工具凭据）':
+      'Back up or restore chats, agents, memory, team context and workspaces (excludes model keys and tool secrets)',
+  '备份…': 'Back up…',
+  '恢复…': 'Restore…',
+  '工作区备份': 'Workspace backup',
+  '「{name}」不是工作区备份文件，要选后缀是 .ipbak 的文件': '“{name}” is not a workspace backup. Choose a file ending in .ipbak.',
+  '「{name}」太大了，工作区备份最大 {n} MB': '“{name}” is too large. A workspace backup can be at most {n} MB.',
+  '「{name}」的内容不是有效的工作区备份，可能已经损坏': "“{name}” isn't a valid workspace backup and may be corrupted.",
+  '当前内核版本不支持工作区备份与恢复': "This kernel version doesn't support workspace backup and restore",
+  '备份工作区': 'Back up workspace',
+  '完整备份当前电脑上的对话记录、岗位、员工、定时任务、记忆、团队上下文和工作目录，可用于恢复或换机迁移。':
+      'Full backup of chats, roles, agents, schedules, memory, team context and workspaces for recovery or migration.',
+  '备份不含系统安全存储里的模型 API key 和外部工具凭据；换机恢复后需要重新填写。':
+      'Model API keys and tool credentials in secure storage are not included; re-enter them on a new computer.',
+  '团队上下文 {ctx} 个文件，工作目录 {data} 个文件，约 {size}': 'Team context: {ctx} files, workspaces: {data} files (~{size})',
+  '员工 {names} 还在干活，等他们做完或停下再备份。':
+      'Agents {names} are still working. Wait for them to finish or stop before backing up.',
+  '正在打包工作区，请稍候…': 'Packaging workspace, please wait…',
+  '备份已保存到 {path}': 'Backup saved to {path}',
+  '导出备份': 'Export backup',
+  '恢复工作区': 'Restore workspace',
+  '从 .ipbak 备份文件完整恢复工作区，或将旧电脑的数据迁移到这台电脑。恢复前会自动备份当前工作区，完成后重启内核生效。':
+      'Restore from an .ipbak file or migrate computers. Current data is backed up first and the kernel restarts.',
+  '恢复不会覆盖系统安全存储里的模型 API key 和外部工具凭据；换机迁移后请按需重新配置。':
+      'Restore leaves model API keys and tool credentials in secure storage; set them up again on a new computer.',
+  '选择备份文件': 'Choose backup file',
+  '导出时间：{time} · 版本 {version}': 'Exported {time} · version {version}',
+  '共 {files} 个文件（上下文 {ctx}，工作目录 {data}），约 {size}': '{files} files total (context: {ctx}, workspaces: {data}), ~{size}',
+  '恢复完成，内核已经重启。恢复前的原工作区备份在 {path}':
+      'Restore complete and kernel restarted. Your previous workspace was backed up to {path}',
+  '恢复并重启内核': 'Restore and restart kernel',
   '数据目录': 'Data folder',
   '日志': 'Logs',
   '正在退出，等员工做完手上这一轮…': 'Quitting, waiting for agents to finish the current turn…',

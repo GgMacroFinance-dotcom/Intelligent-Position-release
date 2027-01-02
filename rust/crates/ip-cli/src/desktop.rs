@@ -9,10 +9,98 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ip_server::desktop::{Given, Home, StartError};
+use clap::Subcommand;
+use ip_server::desktop::{Given, Home, StartError, backup};
 use serde::Serialize;
 use tokio::sync::watch;
 use tracing_subscriber::prelude::*;
+
+/// 桌面版工作区的离线备份、校验与恢复/换机迁移子命令。
+#[derive(Subcommand)]
+pub enum DesktopAction {
+    /// 完整备份工作区到 `.ipbak` 文件（不含模型 API key 和工具凭据，需要内核已退出）。
+    Backup {
+        /// 桌面版数据目录。
+        #[arg(long)]
+        home: PathBuf,
+        /// 输出的 `.ipbak` 文件路径。
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// 校验一个 `.ipbak` 备份文件的完整性与版本兼容性，不修改任何工作区。
+    Inspect {
+        /// 要校验的 `.ipbak` 文件路径。
+        file: PathBuf,
+    },
+    /// 从 `.ipbak` 恢复工作区或迁移到新电脑（恢复前自动备份现有工作区，需要内核已退出）。
+    Restore {
+        /// 目标桌面版数据目录（换机迁移时可以是新目录）。
+        #[arg(long)]
+        home: PathBuf,
+        /// 要恢复的 `.ipbak` 文件路径。
+        #[arg(long)]
+        from: PathBuf,
+    },
+}
+
+pub fn run_action(action: DesktopAction) -> anyhow::Result<()> {
+    match action {
+        DesktopAction::Backup { home, out } => {
+            let locked = Home::open(&home).map_err(|e| {
+                anyhow::anyhow!(
+                    "{}（请先退出 OpenIP Partner，或在 App 的“设置 → 通用”里直接备份）",
+                    e.message
+                )
+            })?;
+            let manifest = backup::create_archive(locked.dir(), &out).map_err(anyhow::Error::msg)?;
+            println!(
+                "已备份工作区到 {}（{} 个文件，上下文 {} 个，工作目录 {} 个）。",
+                out.display(),
+                manifest.files.len(),
+                manifest.context_files,
+                manifest.data_files
+            );
+            println!("注意：备份不含系统安全存储里的模型 API key 和外部工具凭据，换机恢复后请在设置中重新填写。");
+            Ok(())
+        }
+        DesktopAction::Inspect { file } => {
+            let preview = backup::inspect_archive(&file).map_err(anyhow::Error::msg)?;
+            println!("备份校验通过：{}", file.display());
+            println!(
+                "版本：{}，文件数：{}（上下文 {}，工作目录 {}），总大小：{} 字节",
+                preview.desktop_version,
+                preview.file_count,
+                preview.context_files,
+                preview.data_files,
+                preview.total_bytes
+            );
+            for note in preview.notes {
+                println!("提示：{note}");
+            }
+            Ok(())
+        }
+        DesktopAction::Restore { home, from } => {
+            let locked = Home::open(&home).map_err(|e| {
+                anyhow::anyhow!(
+                    "{}（请先退出 OpenIP Partner，或在 App 的“设置 → 通用”里直接恢复）",
+                    e.message
+                )
+            })?;
+            let (preview, safety) = backup::restore_offline(&locked, &from).map_err(anyhow::Error::msg)?;
+            println!(
+                "已恢复工作区到 {}（{} 个文件，版本 {}）。",
+                locked.dir().display(),
+                preview.file_count,
+                preview.desktop_version
+            );
+            println!("恢复前的原工作区已备份在：{}", safety.display());
+            for note in preview.notes {
+                println!("提示：{note}");
+            }
+            Ok(())
+        }
+    }
+}
 
 /// 日志每天一个文件，最多留几个。
 const LOG_FILES: usize = 7;

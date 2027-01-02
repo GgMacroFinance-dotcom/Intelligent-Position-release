@@ -10,6 +10,7 @@
 //!
 //! 标准输出、日志、盯标准输入在 `ip-cli` 的 `desktop.rs`。
 
+pub mod backup;
 mod home;
 mod pricing;
 mod settings;
@@ -28,6 +29,7 @@ use ip_tools::{CommandLimits, Sandbox};
 use serde::Serialize;
 use tokio::net::TcpListener;
 
+pub(crate) use backup::routes as backup_routes;
 pub use home::Home;
 pub(crate) use team::Team;
 pub use tools::TOOLS_ENV;
@@ -184,6 +186,9 @@ pub async fn run(
 }
 
 pub(crate) async fn start(home: &Home, given: &Given) -> Result<Kernel, StartError> {
+    if backup::apply_pending_restore(home.dir())? {
+        tracing::info!("已从待应用的备份恢复工作区");
+    }
     let config = settings::load(home.dir(), given.model.as_deref())?;
     let tools = Tools::load(given.tools.as_deref(), &config.mcp_servers)?;
     home.prepare_databases().await?;
