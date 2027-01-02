@@ -141,6 +141,7 @@ void main() {
     expect(find.text('/data'), findsOneWidget);
     expect(find.text('定时任务'), findsWidgets);
     expect(find.text('设备'), findsNothing);
+    await tester.ensureVisible(find.text('切换'));
     await tester.tap(find.text('切换'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('停下并切换'));
