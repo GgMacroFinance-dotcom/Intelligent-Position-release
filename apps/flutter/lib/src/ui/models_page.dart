@@ -33,14 +33,29 @@ class ModelsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setDefault(BuildContext context, ModelSetup setup) async {
+    final state = AppScope.read(context);
+    if (!state.localMode || state.model?.endpoint == setup.endpoint) return;
+    try {
+      await state.useModel(
+        setup,
+        replacingEndpoint: setup.endpoint,
+        makeDefault: true,
+        review: (view) async => context.mounted ? editPrices(context, view, switching: true) : null,
+      );
+    } catch (e) {
+      if (context.mounted) showError(context, '$e');
+    }
+  }
+
   Future<void> _remove(BuildContext context, ModelSetup setup) async {
     final state = AppScope.read(context);
     final active = state.model;
-    if (active == null || active.provider.id == setup.provider.id) return;
+    if (active == null || active.endpoint == setup.endpoint) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(tr('移除端点 {name}？', {'name': setup.provider.id})),
+        title: Text(tr('移除端点 {name}？', {'name': setup.endpoint})),
         content: Text(tr('使用此端点的岗位将改用可用的模型。保存前会重新检查预算。')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('取消'))),
@@ -52,7 +67,8 @@ class ModelsPage extends StatelessWidget {
     try {
       await state.useModel(
         active,
-        removeEndpoint: setup.provider.id,
+        replacingEndpoint: active.endpoint,
+        removeEndpoint: setup.endpoint,
         review: (view) async => context.mounted ? editPrices(context, view, switching: true) : null,
       );
     } catch (e) {
@@ -76,19 +92,34 @@ class ModelsPage extends StatelessWidget {
               Text(tr('保存的模型端点可同时使用。导入岗位找不到原端点时使用默认模型。')),
               for (final setup in state.localModels)
                 ListTile(
-                  key: ValueKey('saved-model-${setup.provider.id}'),
+                  key: ValueKey('saved-model-${setup.endpoint}'),
                   contentPadding: EdgeInsets.zero,
                   title: Text(setup.slot),
-                  subtitle: state.model?.slot == setup.slot ? Text(tr('本机默认模型')) : null,
+                  subtitle: Text(
+                    [
+                      if (state.model?.endpoint == setup.endpoint) tr('本机默认模型'),
+                      tr(setup.provider.label),
+                      if (setup.provider.custom) setup.baseUrl,
+                    ].join(' · '),
+                  ),
                   trailing: Wrap(
                     children: [
+                      if (state.model?.endpoint != setup.endpoint)
+                        IconButton(
+                          key: ValueKey('set-default-model-${setup.endpoint}'),
+                          tooltip: tr('设为默认'),
+                          onPressed: state.connected ? () => _setDefault(context, setup) : null,
+                          icon: const Icon(Icons.star_outline),
+                        ),
                       IconButton(
-                        tooltip: tr('编辑并设为默认'),
+                        key: ValueKey('edit-model-${setup.endpoint}'),
+                        tooltip: tr('编辑'),
                         onPressed: state.connected ? () => showModelForm(context, initial: setup) : null,
                         icon: const Icon(Icons.edit_outlined),
                       ),
-                      if (state.model?.provider.id != setup.provider.id)
+                      if (state.model?.endpoint != setup.endpoint)
                         IconButton(
+                          key: ValueKey('remove-model-${setup.endpoint}'),
                           tooltip: tr('移除'),
                           onPressed: state.connected ? () => _remove(context, setup) : null,
                           icon: const Icon(Icons.delete_outline),

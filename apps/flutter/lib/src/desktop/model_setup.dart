@@ -93,30 +93,103 @@ const modelProviders = [
 
 /// 选好的模型。内核启动时经环境变量拿到（[toEnv]），不写进配置文件。
 class ModelSetup {
-  const ModelSetup({required this.provider, required this.baseUrl, required this.model, this.key = ''});
+  const ModelSetup({
+    required this.provider,
+    String? endpoint,
+    required this.baseUrl,
+    required this.model,
+    String? api,
+    this.key = '',
+  }) : _endpoint = endpoint,
+       _api = api;
 
   /// 从人填的内容整理出来；填得不对抛 [FormatException]，`message` 是给人看的话。
-  factory ModelSetup.parse(ModelProvider provider, {String url = '', required String model, String key = ''}) {
+  factory ModelSetup.parse(
+    ModelProvider provider, {
+    String? endpoint,
+    String url = '',
+    required String model,
+    String? api,
+    String key = '',
+  }) {
+    final ep = (endpoint ?? provider.id).trim();
+    if (!_endpointPattern.hasMatch(ep)) {
+      throw FormatException(tr('端点名只能用小写英文字母、数字、- 和 _，且以字母或数字开头，最多 32 个字'));
+    }
     final k = key.trim();
     final m = model.trim();
     if (k.isEmpty && provider.keyRequired) throw FormatException(tr('请填 key'));
     if (!RegExp(r'^[\x21-\x7e]*$').hasMatch(k)) throw FormatException(tr('key 里有空格或中文，看看是不是多复制了'));
     if (m.isEmpty) throw FormatException(tr('请填模型名'));
+    final chosenApi = api ?? provider.api;
+    if (chosenApi != chatApi && chosenApi != responsesApi) throw FormatException(tr('接口协议不支持'));
     return ModelSetup(
       provider: provider,
+      endpoint: ep,
       baseUrl: provider.custom ? _parseUrl(url) : provider.baseUrl,
       model: m,
+      api: chosenApi,
       key: k,
     );
   }
 
+  static final _endpointPattern = RegExp(r'^[a-z0-9][a-z0-9_-]{0,31}$');
+
+  /// 给同一服务商再加一个端点时，挑一个还没被占用的端点名（如 `openai` → `openai-2` → `openai-3`）。
+  static String suggestEndpoint(ModelProvider provider, Iterable<String> existing) {
+    final used = existing.toSet();
+    if (!used.contains(provider.id)) return provider.id;
+    for (var n = 2; ; n++) {
+      final candidate = '${provider.id}-$n';
+      if (!used.contains(candidate)) return candidate;
+    }
+  }
+
+  /// 端点对应的 API key 环境变量名：沿用默认端点名时保持旧变量名，自定义端点名按无冲突编码生成独立变量名。
+  static String keyEnvFor(ModelProvider provider, String endpoint) {
+    if (endpoint == provider.id) return provider.keyEnv;
+    final encoded = StringBuffer('OPENIP_MODEL_KEY_');
+    for (final unit in endpoint.codeUnits) {
+      if (unit >= 0x61 && unit <= 0x7a) {
+        encoded.writeCharCode(unit - 0x20);
+      } else if (unit >= 0x30 && unit <= 0x39) {
+        encoded.writeCharCode(unit);
+      } else if (unit >= 0x41 && unit <= 0x5a) {
+        encoded
+          ..write('_2_')
+          ..writeCharCode(unit);
+      } else if (unit == 0x5f) {
+        encoded.write('_0_');
+      } else if (unit == 0x2d) {
+        encoded.write('_1_');
+      } else {
+        encoded
+          ..write('_x')
+          ..write(unit.toRadixString(16))
+          ..write('_');
+      }
+    }
+    return encoded.toString();
+  }
+
   final ModelProvider provider;
+  final String? _endpoint;
   final String baseUrl;
   final String model;
+  final String? _api;
   final String key;
 
+  /// 端点名；没单独起名时用服务商的 id（`glm`、`openai` 等）。
+  String get endpoint => _endpoint ?? provider.id;
+
+  /// 接口写法；没单独选时用服务商的默认写法。
+  String get api => _api ?? provider.api;
+
+  /// 这个端点的 key 放进哪个环境变量交给内核。
+  String get keyEnv => keyEnvFor(provider, endpoint);
+
   /// 岗位的 `model` 写法：`<端点>/<模型>`。
-  String get slot => '${provider.id}/$model';
+  String get slot => '$endpoint/$model';
 
   /// 明文连别的机器：key 和消息会明文经过网络，要人勾“我信任这个网络”。
   bool get needsTrust => urlNeedsTrust(baseUrl);
@@ -124,7 +197,7 @@ class ModelSetup {
   static const _env = 'OPENIP_MODEL';
 
   /// 预算预检只比较端点、模型和价格，凭据只交给本机子进程。
-  Map<String, String> get descriptor => {'endpoint': provider.id, 'base_url': baseUrl, 'model': model};
+  Map<String, String> get descriptor => {'endpoint': endpoint, 'base_url': baseUrl, 'model': model};
 
   /// 交给本机内核：默认端点在列表第一项，凭据分开保存。
   static Map<String, String> catalogueEnv(List<ModelSetup> models) {
@@ -153,29 +226,46 @@ class ModelSetup {
   /// 一个端点的格式兼容既有的本机内核。
   Map<String, String> toEnv() => {
     _env: jsonEncode({
-      'endpoint': provider.id,
+      'endpoint': endpoint,
       'base_url': baseUrl,
-      'api': provider.api,
+      'api': api,
       'model': model,
-      if (key.isNotEmpty) 'api_key_env': provider.keyEnv,
+      if (key.isNotEmpty) 'api_key_env': keyEnv,
     }),
-    if (key.isNotEmpty) provider.keyEnv: key,
+    if (key.isNotEmpty) keyEnv: key,
   };
 
   /// 从存着的环境变量读回来；没设过或认不出时为 null，当作还没选。
   static ModelSetup? fromEnv(Map<String, String> env) {
     try {
       final j = jsonDecode(env[_env] ?? '') as Map<String, dynamic>;
-      final provider = modelProviders.firstWhere((p) => p.id == j['endpoint']);
+      final endpoint = (j['endpoint'] as String).trim();
+      final baseUrl = (j['base_url'] as String).trim();
+      final model = (j['model'] as String).trim();
+      final api = j['api'] as String?;
+      if (endpoint.isEmpty || endpoint.contains('/') || baseUrl.isEmpty || model.isEmpty) return null;
+      if (api != null && api != chatApi && api != responsesApi) return null;
+      final provider = _providerFor(baseUrl, api);
+      final envKey = j['api_key_env'] as String?;
       return ModelSetup(
         provider: provider,
-        baseUrl: j['base_url'] as String,
-        model: j['model'] as String,
-        key: env[provider.keyEnv] ?? '',
+        endpoint: endpoint,
+        baseUrl: baseUrl,
+        model: model,
+        api: api ?? provider.api,
+        key: envKey != null && envKey.isNotEmpty ? env[envKey] ?? '' : '',
       );
     } catch (_) {
       return null;
     }
+  }
+
+  static ModelProvider _providerFor(String baseUrl, String? api) {
+    final normalized = baseUrl.replaceFirst(RegExp(r'/+$'), '');
+    for (final p in modelProviders) {
+      if (!p.custom && p.baseUrl == normalized && (api == null || p.api == api)) return p;
+    }
+    return modelProviders.firstWhere((p) => p.custom);
   }
 
   static String _parseUrl(String input) {
@@ -233,7 +323,7 @@ typedef ModelTester = Future<void> Function(ModelSetup setup);
 
 /// 发一次最小的请求（最多 16 个 token）。成了正常返回，没成抛 [ModelTestFailure]。
 Future<void> testModel(ModelSetup s, {Duration timeout = const Duration(seconds: 60)}) async {
-  final responses = s.provider.api == responsesApi;
+  final responses = s.api == responsesApi;
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 10)
     // 和内核一样认系统环境里的代理。

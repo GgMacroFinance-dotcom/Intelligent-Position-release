@@ -68,6 +68,81 @@ void main() {
     await h.stop(tester);
   });
 
+  testWidgets('同一服务商和多个自定义端点可并存，支持改名、切默认、保留独立凭据和移除', (tester) async {
+    final h = Harness(kernel: FakeKernel()..instant = true);
+    h.host.handlers['who_am_i'] = (_) => {'device': null, 'scope': 'admin'};
+    await h.saveModel();
+    await h.secrets.write('local.mode', 'on');
+    await h.start(tester, size: const Size(1280, 800));
+    await h.openSettings(tester, page: '模型');
+    expect(k('saved-model-glm'), findsOneWidget);
+
+    // 同一服务商新增第二个端点：自动建议 glm-2、不沿用旧 key，取消设为默认后默认仍为 glm。
+    await tap(tester, k('add-model-endpoint'));
+    expect(tester.widget<TextField>(k('model-endpoint')).controller!.text, 'glm-2');
+    await tap(tester, k('model-save'));
+    expect(find.text('请填 key'), findsOneWidget);
+    // 重名端点被拦截。
+    await tester.enterText(k('model-endpoint'), 'glm');
+    await tester.enterText(k('model-key'), 'sk-glm-2');
+    await tap(tester, k('model-save'));
+    expect(find.text('端点名 glm 已存在，请换一个名字'), findsOneWidget);
+    await tester.enterText(k('model-endpoint'), 'glm-2');
+    await tester.enterText(k('model-name'), 'glm-fast');
+    await tap(tester, k('model-make-default'));
+    await tap(tester, k('model-save'));
+    expect(k('saved-model-glm'), findsOneWidget);
+    expect(k('saved-model-glm-2'), findsOneWidget);
+    expect(h.state.model!.slot, 'glm/glm-5.4');
+
+    // 新增两个独立的自定义端点。
+    await tap(tester, k('add-model-endpoint'));
+    await tap(tester, k('provider-custom'));
+    await tester.enterText(k('model-endpoint'), 'deepseek');
+    await tester.enterText(k('model-url'), 'https://api.deepseek.com/v1');
+    await tester.enterText(k('model-key'), 'sk-ds');
+    await tester.enterText(k('model-name'), 'deepseek-chat');
+    await tap(tester, k('model-make-default'));
+    await tap(tester, k('model-save'));
+
+    await tap(tester, k('add-model-endpoint'));
+    await tap(tester, k('provider-custom'));
+    await tester.enterText(k('model-endpoint'), 'proxy');
+    await tester.enterText(k('model-url'), 'https://proxy.example.com/v1');
+    await tap(tester, k('api-responses'));
+    await tester.enterText(k('model-key'), 'sk-proxy');
+    await tester.enterText(k('model-name'), 'o3-mini');
+    await tap(tester, k('model-make-default'));
+    await tap(tester, k('model-save'));
+
+    expect(k('saved-model-deepseek'), findsOneWidget);
+    expect(k('saved-model-proxy'), findsOneWidget);
+
+    // 编辑非默认端点并改名：沿用自己的 key，原端点名不再残留，默认模型不变。
+    await tap(tester, k('edit-model-glm-2'));
+    await tester.enterText(k('model-endpoint'), 'glm-work');
+    await tap(tester, k('model-save'));
+    expect(k('saved-model-glm-2'), findsNothing);
+    expect(k('saved-model-glm-work'), findsOneWidget);
+    expect(h.state.model!.endpoint, 'glm');
+
+    // 一键将同服务商第二个端点设为默认，再移除旧端点。
+    await tap(tester, k('set-default-model-glm-work'));
+    expect(h.state.model!.endpoint, 'glm-work');
+    await tap(tester, k('remove-model-glm'));
+    await tap(tester, find.widgetWithText(FilledButton, '移除'));
+    expect(k('saved-model-glm'), findsNothing);
+
+    final saved = await ModelKeyStore(h.secrets).load();
+    final loaded = ModelSetup.catalogueFromEnv(saved);
+    expect(loaded.map((m) => (m.endpoint, m.provider.id, m.api, m.model, m.key)), [
+      ('glm-work', 'glm', chatApi, 'glm-fast', 'sk-glm-2'),
+      ('deepseek', 'custom', chatApi, 'deepseek-chat', 'sk-ds'),
+      ('proxy', 'custom', responsesApi, 'o3-mini', 'sk-proxy'),
+    ]);
+    await h.stop(tester);
+  });
+
   testWidgets('主机管理设备共用模型与工具入口，主机工具只显示配置结果', (tester) async {
     final h = Harness();
     h.host.handlers['who_am_i'] = (_) => {'device': null, 'scope': 'admin'};

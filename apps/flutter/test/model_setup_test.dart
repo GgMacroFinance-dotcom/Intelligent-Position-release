@@ -37,6 +37,44 @@ void main() {
     expect(ModelSetup.catalogueFromEnv(first.toEnv()).single.slot, 'openai/m1');
   });
 
+  test('同一服务商和多个自定义端点各自使用独立端点名与凭据变量', () {
+    final o1 = ModelSetup.parse(provider('openai'), endpoint: 'openai', model: 'gpt-6-luna', key: 'k-o1');
+    final o2 = ModelSetup.parse(provider('openai'), endpoint: 'openai-2', model: 'gpt-6-mini', key: 'k-o2');
+    final o3 = ModelSetup.parse(provider('openai'), endpoint: 'openai_2', model: 'gpt-6-nano', key: 'k-o3');
+    final c1 = ModelSetup.parse(
+      provider('custom'),
+      endpoint: 'deepseek',
+      url: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      key: 'k-ds',
+    );
+    final c2 = ModelSetup.parse(
+      provider('custom'),
+      endpoint: 'proxy-r',
+      url: 'https://proxy.example.com/v1',
+      model: 'o3-mini',
+      api: responsesApi,
+      key: 'k-px',
+    );
+    expect({o1.keyEnv, o2.keyEnv, o3.keyEnv, c1.keyEnv, c2.keyEnv}, hasLength(5));
+    expect(o1.keyEnv, 'OPENAI_API_KEY');
+    final env = ModelSetup.catalogueEnv([o1, o2, o3, c1, c2]);
+    final loaded = ModelSetup.catalogueFromEnv(env);
+    expect(loaded.map((m) => (m.endpoint, m.provider.id, m.api, m.baseUrl, m.model, m.key)), [
+      ('openai', 'openai', responsesApi, 'https://api.openai.com/v1', 'gpt-6-luna', 'k-o1'),
+      ('openai-2', 'openai', responsesApi, 'https://api.openai.com/v1', 'gpt-6-mini', 'k-o2'),
+      ('openai_2', 'openai', responsesApi, 'https://api.openai.com/v1', 'gpt-6-nano', 'k-o3'),
+      ('deepseek', 'custom', chatApi, 'https://api.deepseek.com/v1', 'deepseek-chat', 'k-ds'),
+      ('proxy-r', 'custom', responsesApi, 'https://proxy.example.com/v1', 'o3-mini', 'k-px'),
+    ]);
+    expect(ModelSetup.suggestEndpoint(provider('openai'), ['glm']), 'openai');
+    expect(ModelSetup.suggestEndpoint(provider('openai'), ['openai']), 'openai-2');
+    expect(ModelSetup.suggestEndpoint(provider('openai'), ['openai', 'openai-2']), 'openai-3');
+    for (final bad in ['', 'OpenAI', '-bad', 'a/b', 'has space', '端点', 'a' * 33]) {
+      expect(() => ModelSetup.parse(provider('glm'), endpoint: bad, model: 'm', key: 'k'), throwsFormatException);
+    }
+  });
+
   test('自填地址：补 https、去掉多贴的后半段；乱填的挡住', () {
     String url(String u) => ModelSetup.parse(provider('custom'), url: u, model: 'm').baseUrl;
     expect(url('api.example.com/v1/'), 'https://api.example.com/v1');
@@ -109,19 +147,26 @@ void main() {
       await req.response.close();
     });
     final base = 'http://127.0.0.1:${server.port}/v1';
-    ModelSetup s(String id, String model, {String key = '', String? url}) =>
-        ModelSetup(provider: provider(id), baseUrl: url ?? base, model: model, key: key);
+    ModelSetup s(String id, String model, {String key = '', String? url, String? api}) =>
+        ModelSetup(provider: provider(id), baseUrl: url ?? base, model: model, api: api, key: key);
     Matcher fails(ModelProblem p) => throwsA(isA<ModelTestFailure>().having((e) => e.problem, 'problem', p));
 
     await testModel(s('glm', 'a', key: 'sk-1'));
     await testModel(s('openai', 'b', key: 'sk-2'));
     await testModel(s('ollama', 'c'));
+    await testModel(s('custom', 'd', key: 'sk-3', api: responsesApi));
     expect(
       [for (final (path, auth, _) in seen) (path, auth)],
-      [('/v1/chat/completions', 'Bearer sk-1'), ('/v1/responses', 'Bearer sk-2'), ('/v1/chat/completions', null)],
+      [
+        ('/v1/chat/completions', 'Bearer sk-1'),
+        ('/v1/responses', 'Bearer sk-2'),
+        ('/v1/chat/completions', null),
+        ('/v1/responses', 'Bearer sk-3'),
+      ],
     );
     expect(seen[0].$3['max_tokens'], 16);
     expect(seen[1].$3['max_output_tokens'], 16);
+    expect(seen[3].$3['max_output_tokens'], 16);
 
     await expectLater(testModel(s('glm', 'moved', key: 'sk-1')), fails(ModelProblem.other));
     expect(seen.last.$1, '/v1/chat/completions', reason: '不带着 key 跟去别处');

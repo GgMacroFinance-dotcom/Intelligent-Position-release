@@ -10,12 +10,25 @@ import 'common.dart';
 import 'pricing.dart';
 
 class ModelForm extends StatefulWidget {
-  const ModelForm({super.key, required this.submitLabel, this.initial, this.onDone});
+  const ModelForm({
+    super.key,
+    required this.submitLabel,
+    this.initial,
+    this.add = false,
+    this.showEndpoint = false,
+    this.onDone,
+  });
 
   final String submitLabel;
 
   /// 现在用的；改的时候 key 留空就是不换。
   final ModelSetup? initial;
+
+  /// 新增独立端点：不沿用已有端点的 key，也不覆盖已有端点。
+  final bool add;
+
+  /// 显示端点名输入框和默认模型开关（引导页保持精简，设置里打开）。
+  final bool showEndpoint;
 
   /// 存好、交给内核以后调。
   final VoidCallback? onDone;
@@ -25,10 +38,14 @@ class ModelForm extends StatefulWidget {
 }
 
 class _ModelFormState extends State<ModelForm> {
-  late ModelProvider _provider = widget.initial?.provider ?? modelProviders.first;
-  late final _url = TextEditingController(text: _provider.custom ? widget.initial?.baseUrl : '');
-  late final _model = TextEditingController(text: widget.initial?.model ?? _provider.model);
+  late ModelProvider _provider;
+  late final TextEditingController _endpoint;
+  late final TextEditingController _url;
+  late final TextEditingController _model;
   final _key = TextEditingController();
+  late String _api;
+  bool _endpointEdited = false;
+  late bool _makeDefault;
   bool _showKey = false;
   bool _trusted = false;
   bool _busy = false;
@@ -44,8 +61,27 @@ class _ModelFormState extends State<ModelForm> {
   /// 安全存储用不了时等人决定的那一份。
   ModelSetup? _unsaved;
 
+  ModelSetup? get _editing => widget.add ? null : widget.initial;
+
+  @override
+  void initState() {
+    super.initState();
+    final state = AppScope.read(context);
+    final initial = _editing;
+    _provider = initial?.provider ?? modelProviders.first;
+    _api = initial?.api ?? _provider.api;
+    final suggested = widget.showEndpoint
+        ? ModelSetup.suggestEndpoint(_provider, state.localModels.map((m) => m.endpoint))
+        : _provider.id;
+    _endpoint = TextEditingController(text: initial?.endpoint ?? suggested);
+    _url = TextEditingController(text: _provider.custom ? initial?.baseUrl ?? '' : '');
+    _model = TextEditingController(text: initial?.model ?? _provider.model);
+    _makeDefault = widget.add || initial == null || state.model?.endpoint == initial.endpoint;
+  }
+
   @override
   void dispose() {
+    _endpoint.dispose();
     _url.dispose();
     _model.dispose();
     _key.dispose();
@@ -59,29 +95,44 @@ class _ModelFormState extends State<ModelForm> {
     _unsaved = null;
   });
 
-  ModelSetup? _stored(ModelProvider provider) =>
-      AppScope.read(context).localModels.where((m) => m.provider == provider).firstOrNull ??
-      (widget.initial?.provider == provider ? widget.initial : null);
+  String _effectiveEndpoint() => widget.showEndpoint ? _endpoint.text.trim() : _provider.id;
 
   void _choose(ModelProvider p) {
     if (p == _provider) return;
     _provider = p;
+    _api = p.api;
     // key 是给上一家的，不能带去下一家。
     _key.clear();
-    final saved = _stored(p);
-    _model.text = saved?.model ?? p.model;
-    _url.text = p.custom ? saved?.baseUrl ?? '' : '';
+    final initial = _editing;
+    final sameInitial = initial != null && initial.provider == p;
+    _model.text = sameInitial ? initial.model : p.model;
+    _url.text = p.custom ? (sameInitial ? initial.baseUrl : '') : '';
+    if (sameInitial) _api = initial.api;
+    if (!_endpointEdited) {
+      if (sameInitial) {
+        _endpoint.text = initial.endpoint;
+      } else if (widget.showEndpoint) {
+        final replacing = initial?.endpoint;
+        final existing = [
+          for (final m in AppScope.read(context).localModels)
+            if (m.endpoint != replacing) m.endpoint,
+        ];
+        _endpoint.text = ModelSetup.suggestEndpoint(p, existing);
+      } else {
+        _endpoint.text = p.id;
+      }
+    }
     _trusted = false;
     _changed();
   }
 
-  /// 换了地址就不沿用以前的 key：不能把它发给另一台主机。
+  /// 只沿用正在编辑的这一个端点的 key；新增独立端点或换了地址都不沿用，免得把 key 发给别处。
   String _keptKey() {
-    final old = _stored(_provider);
+    final old = _editing;
     if (old == null || old.provider != _provider) return '';
     if (!_provider.custom) return old.key;
     try {
-      final now = ModelSetup.parse(_provider, url: _url.text, model: old.model);
+      final now = ModelSetup.parse(_provider, endpoint: old.endpoint, url: _url.text, model: old.model, api: _api);
       return now.baseUrl == old.baseUrl ? old.key : '';
     } on FormatException {
       return '';
@@ -92,10 +143,16 @@ class _ModelFormState extends State<ModelForm> {
     try {
       final setup = ModelSetup.parse(
         _provider,
+        endpoint: _effectiveEndpoint(),
         url: _url.text,
         model: _model.text,
+        api: _api,
         key: _key.text.trim().isEmpty ? _keptKey() : _key.text,
       );
+      final replacing = _editing?.endpoint;
+      final models = AppScope.read(context).localModels;
+      final conflict = models.any((m) => m.endpoint == setup.endpoint && m.endpoint != replacing);
+      if (conflict) throw FormatException(tr('端点名 {name} 已存在，请换一个名字', {'name': setup.endpoint}));
       if (setup.needsTrust && !_trusted) throw FormatException(tr('这个地址会明文传 key 和消息，先勾“我信任这个网络”'));
       return setup;
     } on FormatException catch (e) {
@@ -133,6 +190,8 @@ class _ModelFormState extends State<ModelForm> {
       final saved = await AppScope.read(context).useModel(
         setup,
         once: once,
+        replacingEndpoint: _editing?.endpoint,
+        makeDefault: _makeDefault,
         review: (view) async {
           if (!mounted) return null;
           setState(() => _reviewing = true);
@@ -167,10 +226,16 @@ class _ModelFormState extends State<ModelForm> {
 
   @override
   Widget build(BuildContext context) {
+    final state = AppScope.of(context);
     final theme = Theme.of(context);
     final p = _provider;
     final muted = TextStyle(color: theme.hintColor, fontSize: 13);
     final linux = theme.platform == TargetPlatform.linux;
+    final canToggleDefault =
+        widget.showEndpoint &&
+        state.localModels.isNotEmpty &&
+        (widget.add || (_editing != null && state.model?.endpoint != _editing!.endpoint));
+    final slotPreview = '${_effectiveEndpoint().isEmpty ? p.id : _effectiveEndpoint()}/${_model.text.trim()}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -190,6 +255,24 @@ class _ModelFormState extends State<ModelForm> {
         ),
         if (!p.verified) ...[const SizedBox(height: 8), Text(tr('还没有用它的真实服务跑过数字员工，可能有不兼容的地方。'), style: muted)],
         const SizedBox(height: 16),
+        if (widget.showEndpoint) ...[
+          TextField(
+            key: const ValueKey('model-endpoint'),
+            controller: _endpoint,
+            enabled: !_busy,
+            autocorrect: false,
+            decoration: InputDecoration(
+              labelText: tr('端点名'),
+              helperText: tr('岗位里写成 <端点名>/<模型>，同一服务商可配多个独立端点'),
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (v) {
+              _endpointEdited = v.trim().isNotEmpty;
+              _changed();
+            },
+          ),
+          const SizedBox(height: 12),
+        ],
         if (p.custom) ...[
           TextField(
             key: const ValueKey('model-url'),
@@ -203,6 +286,28 @@ class _ModelFormState extends State<ModelForm> {
               border: const OutlineInputBorder(),
             ),
             onChanged: (_) => _changed(),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(tr('接口协议'), style: muted),
+              for (final (id, label) in [(chatApi, 'Chat Completions'), (responsesApi, 'Responses')])
+                ChoiceChip(
+                  key: ValueKey('api-$id'),
+                  label: Text(label),
+                  selected: _api == id,
+                  onSelected: _busy
+                      ? null
+                      : (_) {
+                          if (_api == id) return;
+                          _api = id;
+                          _changed();
+                        },
+                ),
+            ],
           ),
           if (urlNeedsTrust(_url.text)) ...[
             const SizedBox(height: 8),
@@ -260,7 +365,15 @@ class _ModelFormState extends State<ModelForm> {
           ),
           onChanged: (_) => _changed(),
         ),
-        if (AppScope.of(context).unpriced('${p.id}/${_model.text.trim()}')) ...[
+        if (canToggleDefault)
+          CheckboxListTile(
+            key: const ValueKey('model-make-default'),
+            contentPadding: EdgeInsets.zero,
+            value: _makeDefault,
+            onChanged: _busy ? null : (v) => setState(() => _makeDefault = v ?? false),
+            title: Text(tr('设为本机默认模型')),
+          ),
+        if (p.id != 'ollama' && state.unpriced(slotPreview)) ...[
           const SizedBox(height: 8),
           Text(
             tr('{app} 没有这个模型的价格：花费算不出来，岗位的每日预算也不生效。要控制花费，去服务商那边设上限。', {'app': appName}),
@@ -327,13 +440,15 @@ class _ModelFormState extends State<ModelForm> {
 Future<void> showModelForm(BuildContext context, {ModelSetup? initial, bool add = false}) => showDialog<void>(
   context: context,
   builder: (context) => AlertDialog(
-    title: Text(add ? tr('配置模型端点') : tr('换模型或 key')),
+    title: Text(add ? tr('配置模型端点') : (initial != null ? tr('编辑模型端点') : tr('换模型或 key'))),
     content: SizedBox(
       width: 480,
       child: SingleChildScrollView(
         child: ModelForm(
           submitLabel: tr('保存并重启内核'),
           initial: add ? null : initial ?? AppScope.read(context).model,
+          add: add,
+          showEndpoint: true,
           onDone: () => Navigator.pop(context),
         ),
       ),

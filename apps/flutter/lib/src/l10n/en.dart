@@ -21,7 +21,17 @@ const Map<String, String> en = {
   '保存的模型端点可同时使用。导入岗位找不到原端点时使用默认模型。':
       'Saved endpoints can run side by side. Imported roles use the default model when their endpoint is unavailable.',
   '本机默认模型': 'Local default model',
-  '编辑并设为默认': 'Edit and set as default',
+  '设为默认': 'Set as default',
+  '编辑模型端点': 'Edit model endpoint',
+  '端点名': 'Endpoint name',
+  '岗位里写成 <端点名>/<模型>，同一服务商可配多个独立端点':
+      'Referenced by roles as <endpoint>/<model>. You can add multiple endpoints for the same provider.',
+  '接口协议': 'Wire API',
+  '设为本机默认模型': 'Set as local default model',
+  '端点名 {name} 已存在，请换一个名字': 'Endpoint {name} already exists. Choose a different name.',
+  '端点名只能用小写英文字母、数字、- 和 _，且以字母或数字开头，最多 32 个字':
+      'Endpoint names use lowercase letters, digits, - and _, starting with a letter or digit (max 32 chars)',
+  '接口协议不支持': 'Unsupported wire API',
   '查看主机价格与预算': 'View host prices and budgets',
   '暂无可显示的模型。': 'No models to display.',
   '岗位模型': 'Role models',
