@@ -939,7 +939,9 @@ async fn published_pack_memory_share_review_approve_and_reject_over_http() {
     assert_eq!(status, 200, "{imported}");
     assert!(kernel.close().0.success());
 
-    // 2. 重启内核让导入的岗位与 teams.yaml 生效，写入文档写作岗位的记忆摘要。
+    // 2. 重启内核让导入的岗位与 teams.yaml 生效，先暂停后台记忆任务再写入文档写作岗位的记忆摘要，
+    // 避免关停窗口与首轮 memory_share 竞态。
+    std::fs::write(home.join("ip.yaml"), "memory: { enabled: false }\n").unwrap();
     let mut kernel = Kernel::spawn(&home, &env);
     let ready = kernel.first_line();
     let mut client = Client::connect(&ready).await;
@@ -954,8 +956,9 @@ async fn published_pack_memory_share_review_approve_and_reject_over_http() {
     assert_eq!(saved["ok"], true, "{saved}");
     drop(client);
     assert!(kernel.close().0.success());
+    std::fs::remove_file(home.join("ip.yaml")).unwrap();
 
-    // 3. 再次启动内核，后台记忆任务自动跑一轮 memory_share；经审核页一次性登录码审核。
+    // 3. 恢复默认配置再次启动内核，后台记忆任务自动跑一轮 memory_share；经审核页一次性登录码审核。
     let mut kernel = Kernel::spawn(&home, &env);
     let ready = kernel.first_line();
     let port = ready["port"].as_u64().unwrap() as u16;
@@ -991,7 +994,15 @@ async fn published_pack_memory_share_review_approve_and_reject_over_http() {
         if rows.len() == 2 {
             break rows;
         }
-        assert!(Instant::now() < deadline, "等待自动提议进入审核队列超时：{list}");
+        if Instant::now() >= deadline {
+            let logs: String = std::fs::read_dir(home.join("logs"))
+                .into_iter()
+                .flatten()
+                .filter_map(|e| std::fs::read_to_string(e.ok()?.path()).ok())
+                .collect();
+            let req_count = requests.lock().unwrap().len();
+            panic!("等待自动提议进入审核队列超时（模型请求 {req_count} 次）：{list}\n内核日志：\n{logs}");
+        }
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
     assert!(
