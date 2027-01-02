@@ -1084,7 +1084,7 @@ async fn export_published_pack(name: &str, source: &str) -> Exported {
 /// 且所有岗位都归入同一个 `default` 团队，老工作区重新导入时也能无冲突补齐团队归属。
 #[tokio::test]
 async fn published_packs_import_side_by_side() {
-    let specs: [(&str, usize, &[&str]); 3] = [
+    let specs: [(&str, usize, &[&str]); 10] = [
         ("office", 3, &["coordinator", "doc-writer", "data-organizer"]),
         (
             "macro",
@@ -1092,11 +1092,20 @@ async fn published_packs_import_side_by_side() {
             &["coordinator", "macro-researcher", "doc-writer", "data-organizer"],
         ),
         ("math", 5, &["coordinator", "math-teacher"]),
+        ("seo", 5, &["coordinator", "seo-specialist"]),
+        ("legal", 5, &["coordinator", "legal-assistant"]),
+        ("counsel", 5, &["coordinator", "corporate-counsel"]),
+        ("post-training", 5, &["coordinator", "post-training-engineer"]),
+        ("ai-infra", 5, &["coordinator", "ai-infra"]),
+        ("finance", 5, &["coordinator", "finance"]),
+        ("ops", 5, &["coordinator", "ops-tester"]),
     ];
-    for order in [[0usize, 1, 2], [2, 1, 0]] {
+    let forward: Vec<usize> = (0..specs.len()).collect();
+    let reverse: Vec<usize> = (0..specs.len()).rev().collect();
+    for order in [forward, reverse] {
         let desktop = Desktop::new().await;
         let mut expected_roles = std::collections::BTreeSet::new();
-        for idx in order {
+        for &idx in &order {
             let (name, entries, pack_roles) = specs[idx];
             let source = uuid::Uuid::from_u128((idx + 1) as u128).to_string();
             let out = export_published_pack(name, &source).await;
@@ -1129,7 +1138,13 @@ async fn published_packs_import_side_by_side() {
             assert_eq!(now.roles.len(), expected_roles.len(), "{name}");
             assert!(now.schedules.iter().all(|s| !s.enabled));
         }
-        assert_eq!(expected_roles.len(), 5);
+        assert_eq!(expected_roles.len(), 12);
+        // 核对官方包集合覆盖 rust/ip.example.yaml 中的全部岗位。
+        let example_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ip.example.yaml");
+        let example = parse(&std::fs::read_to_string(example_path).unwrap());
+        let example_roles: std::collections::BTreeSet<&str> = example.roles.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(expected_roles, example_roles, "官方 I.P. 包应覆盖示例配置全部岗位");
+
         let teams_yaml = String::from_utf8_lossy(&desktop.context_files()["teams.yaml"]).into_owned();
         let parsed: serde_json::Value = serde_saphyr::from_str(&teams_yaml).unwrap();
         let teams = parsed["teams"].as_object().unwrap();
