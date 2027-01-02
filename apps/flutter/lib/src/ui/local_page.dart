@@ -2,7 +2,6 @@
 
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -167,8 +166,7 @@ class LocalSettings extends StatelessWidget {
         SettingsRow(label: tr('团队上下文'), detail: tr('员工提的修改，在浏览器里的审核页批准'), trailing: const ContextReviewButton()),
         SettingsRow(label: tr('内核'), trailing: ValuePill(_stateLabel(kernel.state))),
         SettingsRow(label: tr('内核版本'), trailing: ValuePill(kernel.ready?.version ?? '—')),
-        if (defaultTargetPlatform == TargetPlatform.windows)
-          if (state.toolClient case final client?) _HostUsage(key: ObjectKey(kernel.ready), client: client),
+        if (state.toolClient case final client?) _HostUsage(key: ObjectKey(kernel.ready), client: client),
         SettingsRow(
           label: tr('数据目录'),
           detail: kernel.home,

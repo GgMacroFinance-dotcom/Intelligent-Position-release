@@ -589,7 +589,6 @@ async fn tools_api(ready: &Value, method: &str, path: &str, body: Value) -> (u16
     .unwrap()
 }
 
-#[cfg(windows)]
 #[tokio::test]
 async fn local_host_status_requires_the_kernel_token_and_reuses_the_sample() {
     let dir = tempfile::tempdir().unwrap();

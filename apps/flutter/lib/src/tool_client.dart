@@ -112,7 +112,7 @@ class ToolClient {
   final HostAddress host;
   final String token;
 
-  /// 仅 Windows 本机内核提供，和工具页共用受管理权限保护的 HTTP 连接。
+  /// 本机内核的资源用量接口（Windows、macOS、Linux），和工具页共用受管理权限保护的 HTTP 连接。
   Future<HostStatus> hostStatus() async =>
       HostStatus.fromJson(await _json('GET', '/host-status', limit: const Duration(seconds: 5)));
 
