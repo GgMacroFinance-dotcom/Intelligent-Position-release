@@ -183,9 +183,16 @@ class AppState extends ChangeNotifier {
   /// 新建岗位时预填的模型。
   String get defaultModel => (localMode ? model?.slot : null) ?? 'openai/gpt-6-luna';
 
+  bool _isOllamaSlot(String slot) {
+    final slash = slot.indexOf('/');
+    if (slash <= 0) return false;
+    final ep = slot.substring(0, slash);
+    return ep == 'ollama' || localModels.any((m) => m.endpoint == ep && m.provider.id == 'ollama');
+  }
+
   /// 内核没登记这个模型的价格：算不了花费，每日预算不生效（desktop.md 4.1）。本机跑的 Ollama 不花钱，不算。
   bool unpriced(String slot) =>
-      !slot.startsWith('ollama/') && !modelSlots.any((e) => e.models.any((m) => m.model == slot && m.priced));
+      !_isOllamaSlot(slot) && !modelSlots.any((e) => e.models.any((m) => m.model == slot && m.priced));
 
   /// 本机模式里，这个岗位有没有用到没登记价格的模型。内核只要有一个没价格就去掉整个岗位的预算。
   bool roleUnpriced(Role r) =>
@@ -305,18 +312,22 @@ class AppState extends ChangeNotifier {
   }
 
   /// 选好（或换了）模型：通过预算校验后再存进安全存储并重启。
-  /// [once] 是人选了“这次先用，不存”。
+  /// [once] 是人选了“这次先用，不存”；[replacingEndpoint] 是正在编辑的旧端点名（改名时替换掉旧项）；
+  /// [makeDefault] 为 false 且已有默认模型时，保留当前默认端点排第一。
   Future<bool> useModel(
     ModelSetup setup, {
     bool once = false,
+    String? replacingEndpoint,
     String? removeEndpoint,
+    bool makeDefault = true,
     Future<PriceChanges?> Function(Pricing)? review,
   }) async {
-    final models = [
+    final models = _nextLocalModels(
       setup,
-      for (final other in localModels)
-        if (other.provider.id != setup.provider.id && other.provider.id != removeEndpoint) other,
-    ];
+      replacingEndpoint: replacingEndpoint,
+      removeEndpoint: removeEndpoint,
+      makeDefault: makeDefault,
+    );
     final checked = await _checkSwitch(models, review);
     if (checked == _BudgetCheck.cancelled) return false;
     final k = kernel!;
@@ -332,7 +343,7 @@ class AppState extends ChangeNotifier {
         rethrow;
       }
     }
-    model = setup;
+    model = models.first;
     localModels = List.unmodifiable(models);
     modelNote = null;
     if (localMode) {
@@ -345,6 +356,42 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
     return true;
+  }
+
+  List<ModelSetup> _nextLocalModels(
+    ModelSetup setup, {
+    String? replacingEndpoint,
+    String? removeEndpoint,
+    required bool makeDefault,
+  }) {
+    final drop = {setup.endpoint, ?replacingEndpoint, ?removeEndpoint};
+    final promotes =
+        makeDefault ||
+        localModels.isEmpty ||
+        localModels.first.endpoint == replacingEndpoint ||
+        localModels.first.endpoint == setup.endpoint;
+    if (promotes) {
+      return [
+        setup,
+        for (final other in localModels)
+          if (!drop.contains(other.endpoint)) other,
+      ];
+    }
+    var inserted = false;
+    final next = <ModelSetup>[];
+    for (final other in localModels) {
+      if (other.endpoint == removeEndpoint) continue;
+      if (other.endpoint == replacingEndpoint || other.endpoint == setup.endpoint) {
+        if (!inserted) {
+          next.add(setup);
+          inserted = true;
+        }
+      } else {
+        next.add(other);
+      }
+    }
+    if (!inserted) next.add(setup);
+    return next;
   }
 
   /// 选模型那一步不想在这台电脑上用了：回到以前的主机或“连接主机”页。

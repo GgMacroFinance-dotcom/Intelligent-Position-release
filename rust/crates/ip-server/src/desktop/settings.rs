@@ -160,6 +160,31 @@ mod tests {
     }
 
     #[test]
+    fn same_provider_multiple_endpoints_keep_distinct_slots_and_urls() {
+        let glm_work =
+            r#"{"endpoint":"glm-work","base_url":"http://127.0.0.1:9/v4","api":"chat_completions","model":"glm-fast"}"#;
+        let custom_a = r#"{"endpoint":"deepseek","base_url":"http://127.0.0.1:10/v1","model":"deepseek-chat"}"#;
+        let custom_b =
+            r#"{"endpoint":"proxy","base_url":"http://127.0.0.1:11/v1","api":"responses","model":"o3-mini"}"#;
+        let home = tempfile::tempdir().unwrap();
+        let text = format!("[{GLM},{glm_work},{custom_a},{custom_b}]");
+        let config = load(home.path(), Some(&text)).unwrap();
+        assert_eq!(config.default_model.as_deref(), Some("glm/glm-5.4"));
+        assert_eq!(
+            config.local_model_slots,
+            [
+                "glm/glm-5.4",
+                "glm-work/glm-fast",
+                "deepseek/deepseek-chat",
+                "proxy/o3-mini"
+            ]
+        );
+        assert_eq!(config.endpoints.len(), 4);
+        assert_eq!(config.endpoints["glm"].base_url, config.endpoints["glm-work"].base_url);
+        assert_eq!(config.endpoints["proxy"].api, ip_models::WireApi::Responses);
+    }
+
+    #[test]
     fn an_empty_home_is_a_valid_config() {
         let home = tempfile::tempdir().unwrap();
         for yaml in [None, Some(""), Some("# 只有注释\n")] {
