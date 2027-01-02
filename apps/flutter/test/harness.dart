@@ -25,6 +25,7 @@ import 'package:ip_app/src/storage.dart';
 import 'package:ip_app/src/desktop/pricing.dart';
 import 'package:ip_app/src/tool_client.dart' show ListedTool, ToolClient, ToolsView;
 import 'package:ip_app/src/ui/shell/cosmos.dart';
+import 'package:ip_app/src/workspace_backup.dart';
 
 import 'fake_host.dart';
 
@@ -56,6 +57,12 @@ class Harness {
         return '/tmp/$name';
       },
       packClientFactory: (h, token) => packs..connected.add((h.text, token)),
+      pickBackup: () async => pickedBackup,
+      saveBackup: (name, bytes) async {
+        savedBackups[name] = bytes;
+        return '/tmp/$name';
+      },
+      backupClientFactory: (h, token) => backups..connected.add((h.text, token)),
       localTools: localTools,
       toolClientFactory: (_, _) => tools,
       prefs: hostStore ?? secrets,
@@ -96,6 +103,11 @@ class Harness {
   /// 内核的导入、导出接口；导出的包存成了什么。
   final packs = FakePacks();
   final savedPacks = <String, Uint8List>{};
+
+  /// 工作区备份与恢复接口。
+  final backups = FakeBackups();
+  XFile? pickedBackup;
+  final savedBackups = <String, Uint8List>{};
 
   /// 已经选过模型：本机模式不走引导。
   Future<void> saveModel() =>
@@ -217,6 +229,64 @@ class FakePacks implements PackClient {
     exportedSnapshot = contextSnapshot;
     exports.add((name, redact));
     return Uint8List.fromList([0x50, 0x4b, 3, 4]);
+  }
+}
+
+class FakeBackups implements BackupClient {
+  final connected = <(String, String)>[];
+  Json summaryJson = {
+    'desktop_version': '0.0.1',
+    'ip_db_bytes': 4096,
+    'tcms_db_bytes': 2048,
+    'has_ip_yaml': true,
+    'context_files': 5,
+    'data_files': 3,
+    'total_bytes': 123456,
+    'busy_agents': <String>[],
+  };
+  Json previewJson = {
+    'id': 'b1',
+    'exported_ms': 1700000000000,
+    'desktop_version': '0.0.1',
+    'ip_schema': 1,
+    'tcms_schema': 1,
+    'has_ip_yaml': true,
+    'context_files': 5,
+    'data_files': 3,
+    'file_count': 11,
+    'total_bytes': 123456,
+    'notes': ['备份不含系统安全存储里的模型 API key。'],
+  };
+  BackupError? previewError;
+  BackupError? restoreError;
+  final restoredIds = <String>[];
+  int exports = 0;
+
+  @override
+  HostAddress get host => throw UnimplementedError();
+  @override
+  String get token => throw UnimplementedError();
+
+  @override
+  Future<WorkspaceSummary> summary() async => WorkspaceSummary.fromJson(summaryJson);
+
+  @override
+  Future<Uint8List> exportBackup() async {
+    exports++;
+    return Uint8List.fromList([0x50, 0x4b, 3, 4, 1, 2]);
+  }
+
+  @override
+  Future<RestorePreview> previewRestore(XFile file) async {
+    if (previewError case final e?) throw e;
+    return RestorePreview.fromJson(previewJson);
+  }
+
+  @override
+  Future<String> restore(String id) async {
+    if (restoreError case final e?) throw e;
+    restoredIds.add(id);
+    return '/data/backups/restore-1';
   }
 }
 

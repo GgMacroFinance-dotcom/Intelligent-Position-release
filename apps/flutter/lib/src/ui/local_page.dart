@@ -15,6 +15,7 @@ import 'context_review.dart';
 import 'model_form.dart';
 import 'pricing.dart';
 import 'shell/settings.dart';
+import 'workspace_backup.dart';
 
 /// 用系统的文件管理器打开目录。
 Future<void> _openFolder(BuildContext context, String path) async {
@@ -169,6 +170,26 @@ class LocalSettings extends StatelessWidget {
         SettingsRow(label: tr('内核版本'), trailing: ValuePill(kernel.ready?.version ?? '—')),
         if (defaultTargetPlatform == TargetPlatform.windows)
           if (state.toolClient case final client?) _HostUsage(key: ObjectKey(kernel.ready), client: client),
+        SettingsRow(
+          label: tr('工作区备份与迁移'),
+          detail: tr('完整备份或恢复对话、员工、记忆、团队上下文和工作目录（不含模型 key 和工具凭据）'),
+          trailing: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton(
+                key: const ValueKey('workspace-backup'),
+                onPressed: state.connected ? () => showWorkspaceBackupDialog(context) : null,
+                child: Text(tr('备份…')),
+              ),
+              OutlinedButton(
+                key: const ValueKey('workspace-restore'),
+                onPressed: state.connected ? () => showWorkspaceRestoreDialog(context) : null,
+                child: Text(tr('恢复…')),
+              ),
+            ],
+          ),
+        ),
         SettingsRow(
           label: tr('数据目录'),
           detail: kernel.home,

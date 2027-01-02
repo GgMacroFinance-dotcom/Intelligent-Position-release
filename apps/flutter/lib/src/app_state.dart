@@ -34,6 +34,7 @@ import 'ui/shell/orbit.dart';
 import 'ui/shell/planet_importance.dart';
 import 'ui/shell/sub_agent.dart';
 import 'ui/shell/task_progress.dart';
+import 'workspace_backup.dart';
 
 /// 第一次在这台电脑上用时的引导（docs/ip/desktop.md 第 7 节）。第 3 步就是对话页，不在这里。
 enum OnboardingStep { model, importPack }
@@ -59,10 +60,14 @@ class AppState extends ChangeNotifier {
     this.pickPack = pickPackWithSystemDialog,
     this.savePack = savePackWithSystemDialog,
     PackClientFactory? packClientFactory,
+    this.pickBackup = pickBackupWithSystemDialog,
+    this.saveBackup = saveBackupWithSystemDialog,
+    BackupClientFactory? backupClientFactory,
     this.localTools,
     this._toolClientFactory = ToolClient.new,
   }) : assert(kernel == null || modelKeys != null),
        _packClientFactory = packClientFactory ?? PackClient.new,
+       _backupClientFactory = backupClientFactory ?? BackupClient.new,
        _clientFactory = clientFactory ?? ((h, t) => IpClient(wsUri: h.wsUri, token: t)),
        _pairer = pairer ?? claimPairing {
     // 导入走到哪一步，各页都从这里看（引导页的按钮、设置、空状态打开的框）。
@@ -102,6 +107,9 @@ class AppState extends ChangeNotifier {
   final PackPicker pickPack;
   final PackSaver savePack;
   final PackClientFactory _packClientFactory;
+  final BackupPicker pickBackup;
+  final BackupSaver saveBackup;
+  final BackupClientFactory _backupClientFactory;
 
   /// 正在导入的 I.P. 包。只有本机模式能导入。
   late final PackImport packImport = PackImport(
@@ -124,6 +132,12 @@ class AppState extends ChangeNotifier {
   ToolClient? get toolClient {
     final (h, token) = (host, _token);
     return !localMode || h == null || token == null || !connected ? null : _toolClientFactory(h.address, token);
+  }
+
+  /// 本机内核的工作区完整备份与恢复接口；没用本机、没连上时为 null。
+  BackupClient? get backupClient {
+    final (h, token) = (host, _token);
+    return !localMode || h == null || token == null || !connected ? null : _backupClientFactory(h.address, token);
   }
 
   /// 管理页的主机只读接口。HTTP 指向当前连接的主机自身。

@@ -36,6 +36,19 @@ struct ChosenModel {
     config: EndpointConfig,
 }
 
+/// 检查桌面版的 `ip.yaml` 文本：不含内核自己管或桌面版没有的项，且格式合法。
+pub(super) fn validate_yaml(text: &str) -> Result<Config, String> {
+    let keys: Option<BTreeMap<String, serde::de::IgnoredAny>> =
+        serde_saphyr::from_str(text).map_err(|e| e.to_string())?;
+    let keys = keys.unwrap_or_default();
+    if let Some(key) = REFUSED.iter().find(|k| keys.contains_key(**k)) {
+        return Err(format!("桌面版不能写 `{key}`，删掉这一项"));
+    }
+    // 空文件、只有注释时没有任何项。
+    let text = if keys.is_empty() { "{}" } else { text };
+    Config::parse(text).map_err(|e| e.to_string())
+}
+
 /// 读配置，不校验岗位（控制台改过的还没合上，见 [`check`]）。`model` 是 [`MODEL_ENV`] 的内容。
 pub(super) fn load(home: &Path, model: Option<&str>) -> Result<Config, StartError> {
     let path = home.join("ip.yaml");
@@ -45,15 +58,7 @@ pub(super) fn load(home: &Path, model: Option<&str>) -> Result<Config, StartErro
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(bad(e.to_string())),
     };
-    let keys: Option<BTreeMap<String, serde::de::IgnoredAny>> =
-        serde_saphyr::from_str(&text).map_err(|e| bad(e.to_string()))?;
-    let keys = keys.unwrap_or_default();
-    if let Some(key) = REFUSED.iter().find(|k| keys.contains_key(**k)) {
-        return Err(bad(format!("桌面版不能写 `{key}`，删掉这一项")));
-    }
-    // 空文件、只有注释时没有任何项。
-    let text = if keys.is_empty() { "{}" } else { &text };
-    let mut config = Config::parse(text).map_err(|e| bad(e.to_string()))?;
+    let mut config = validate_yaml(&text).map_err(bad)?;
     config.resolve_paths(home);
     config.data_dir = home.join("data");
     if let Some(model) = model.filter(|m| !m.trim().is_empty()) {

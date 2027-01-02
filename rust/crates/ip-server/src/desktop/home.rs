@@ -109,25 +109,33 @@ pub(super) fn back_up_before_import(home: &Path) -> Result<PathBuf, String> {
 }
 
 /// 先写进临时目录，都写完再改名：看得到的备份一定是完整的。
-fn write_whole(backups: &Path, target: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+pub(super) fn write_whole(
+    backups: &Path,
+    target: &Path,
+    write: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     std::fs::create_dir_all(backups).map_err(|e| e.to_string())?;
-    let partial = backups.join(".partial");
-    if partial.exists() {
-        std::fs::remove_dir_all(&partial).map_err(|e| e.to_string())?;
-    }
+    let partial = backups.join(format!(".partial-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&partial).map_err(|e| e.to_string())?;
-    write(&partial)?;
-    std::fs::rename(&partial, target).map_err(|e| e.to_string())
+    if let Err(e) = write(&partial) {
+        let _ = std::fs::remove_dir_all(&partial);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&partial, target) {
+        let _ = std::fs::remove_dir_all(&partial);
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
-/// 拷一份 git 仓库。`objects` 最后拷：里面的文件只加不改，先拷的引用指到的提交一定在。
-fn copy_repo(from: &Path, to: &Path) -> std::io::Result<()> {
-    fn copy(from: &Path, to: &Path, skip: Option<&Path>) -> std::io::Result<()> {
+/// 拷一份 git 仓库。`objects` 最后拷：里面的文件只加不改，先拷的引用指到的提交一定在。跳过 `.git/hooks`。
+pub(super) fn copy_repo(from: &Path, to: &Path) -> std::io::Result<()> {
+    fn copy(from: &Path, to: &Path, skip: &[&Path]) -> std::io::Result<()> {
         std::fs::create_dir_all(to)?;
         for entry in std::fs::read_dir(from)? {
             let entry = entry?;
             let (path, kind) = (entry.path(), entry.file_type()?);
-            if skip == Some(path.as_path()) {
+            if skip.contains(&path.as_path()) {
                 continue;
             }
             let target = to.join(entry.file_name());
@@ -144,8 +152,14 @@ fn copy_repo(from: &Path, to: &Path) -> std::io::Result<()> {
         Ok(())
     }
     let objects = Path::new(".git").join("objects");
-    copy(from, to, Some(&from.join(&objects)))?;
-    copy(&from.join(&objects), &to.join(&objects), None)
+    let hooks = Path::new(".git").join("hooks");
+    let objects_path = from.join(&objects);
+    let hooks_path = from.join(&hooks);
+    copy(from, to, &[&objects_path, &hooks_path])?;
+    if objects_path.is_dir() {
+        copy(&objects_path, &to.join(&objects), &[])?;
+    }
+    Ok(())
 }
 
 /// 建目录，只有自己能进（Windows 上靠用户目录自带的权限）。已经有的目录只在是空的、或者是我们的（有 `lock`）时收紧，
@@ -246,7 +260,7 @@ fn back_up(databases: &[Database], found: &[Option<i64>], backups: &Path, releas
 }
 
 /// 名字符合 `kind` 的备份只留最近几份，别的不动。
-fn prune(backups: &Path, kind: impl Fn(&str) -> bool) {
+pub(super) fn prune(backups: &Path, kind: impl Fn(&str) -> bool) {
     let Ok(entries) = std::fs::read_dir(backups) else {
         return;
     };
