@@ -765,3 +765,356 @@ agents: [{ id: a1, role: a, name: 小甲 }, { id: b1, role: b, name: 小乙 }]
     std::fs::write(home.join("ip.yaml"), "mcp_servers: { local: { command: x } }\n").unwrap();
     assert_eq!(error_of(&home, &env), "config_invalid");
 }
+
+/// 发送本机 HTTP 请求并返回状态码和 JSON 正文。
+async fn http_json(
+    port: u16,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    content_type: &str,
+    body: Vec<u8>,
+) -> (u16, Value) {
+    let method = method.to_owned();
+    let path = path.to_owned();
+    let token = token.map(str::to_owned);
+    let content_type = content_type.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
+            body.len()
+        );
+        if let Some(token) = token {
+            head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+        }
+        head.push_str("\r\n");
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&body).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (resp_head, resp_body) = response.split_once("\r\n\r\n").unwrap();
+        let status = resp_head[9..12].parse().unwrap();
+        let json = serde_json::from_str(resp_body).unwrap_or_else(|e| panic!("不是 JSON（{e}）：{resp_body:?}"));
+        (status, json)
+    })
+    .await
+    .unwrap()
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// 真实 `ip export` 打官方 `office` 包、真实 `ip desktop` 导入并重启，验证岗位记忆后台自动提议进入审核页、
+/// 经一次性登录码打开审核接口人工批准与拒绝，以及批准项生效、拒绝项不进入同队岗位上下文。
+#[tokio::test(flavor = "multi_thread")]
+async fn published_pack_memory_share_review_approve_and_reject_over_http() {
+    let dir = tempfile::tempdir().unwrap();
+    let packs_office = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packs/office");
+    let ctx_repo = dir.path().join("office-context");
+    copy_dir(&packs_office.join("context"), &ctx_repo);
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-A"][..],
+        &["commit", "-qm", "office"][..],
+    ] {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(&ctx_repo)
+            .args(["-c", "user.name=pack", "-c", "user.email=pack@example.com"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(ok.success(), "git {args:?} 失败");
+    }
+    let pack_path = dir.path().join("office.ipctx");
+    let exported = Command::new(IP)
+        .args(["export", "--config"])
+        .arg(packs_office.join("ip.yaml"))
+        .arg("--context")
+        .arg(&ctx_repo)
+        .args([
+            "--source-id",
+            "7a0f8f0e-6b1f-4a53-9c0d-2f6f3c1c5a01",
+            "--name",
+            "办公",
+            "--out",
+        ])
+        .arg(&pack_path)
+        .status()
+        .unwrap();
+    assert!(exported.success(), "ip export 失败");
+    let pack_bytes = std::fs::read(&pack_path).unwrap();
+
+    // 假模型按系统提示词区分“团队记忆筛选”和“正常对话”，避免依赖并发顺序。
+    let requests = Requests::default();
+    let seen = requests.clone();
+    let proposal_reply = json!({"items": [
+        {
+            "kind": "procedure",
+            "title": "对外报告注明材料来源",
+            "body": "交付文档末尾逐一写明原始材料文件名和日期。",
+            "why": "团队里所有文档和汇总岗位都要遵守。"
+        },
+        {
+            "kind": "memory",
+            "title": "临时会议前先发草稿",
+            "body": "某次临时会议的要求，只在单次任务出现。",
+            "why": "用于验证审核页拒绝路径。"
+        }
+    ]})
+    .to_string();
+    let handler = move |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+        let seen = seen.clone();
+        let proposal_reply = proposal_reply.clone();
+        async move {
+            let auth = headers
+                .get("authorization")
+                .map(|v| v.to_str().unwrap().to_owned())
+                .unwrap_or_default();
+            let system = body["messages"][0]["content"].as_str().unwrap_or_default();
+            let reply = if system.contains("你是团队经验整理员") {
+                proposal_reply
+            } else {
+                "收到，已按团队规范处理。".to_owned()
+            };
+            seen.lock().unwrap().push((auth, body));
+            let chunk = json!({"choices": [{"index": 0, "delta": {"content": reply}, "finish_reason": "stop"}]});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let router = axum::Router::new().route("/v1/chat/completions", axum::routing::post(handler));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let home = dir.path().join("home");
+    let model = json!({
+        "endpoint": "mine",
+        "base_url": model_url,
+        "model": "m-1",
+        "prices": {"m-1": {"input": 1.0, "output": 2.0}}
+    })
+    .to_string();
+    let env = [("OPENIP_MODEL", model.as_str())];
+
+    // 1. 首次启动空工作区，通过 HTTP 预览并导入官方办公包。
+    let mut kernel = Kernel::spawn(&home, &env);
+    let ready = kernel.first_line();
+    let port = ready["port"].as_u64().unwrap() as u16;
+    let token = ready["token"].as_str().unwrap().to_owned();
+    let (status, preview) = http_json(
+        port,
+        "POST",
+        "/pack/preview",
+        Some(&token),
+        "application/octet-stream",
+        pack_bytes,
+    )
+    .await;
+    assert_eq!(status, 200, "{preview}");
+    let preview_id = preview["id"].as_str().unwrap().to_owned();
+    let (status, imported) = http_json(
+        port,
+        "POST",
+        "/pack/import",
+        Some(&token),
+        "application/json",
+        json!({"id": preview_id}).to_string().into_bytes(),
+    )
+    .await;
+    assert_eq!(status, 200, "{imported}");
+    assert!(kernel.close().0.success());
+
+    // 2. 重启内核让导入的岗位与 teams.yaml 生效，写入文档写作岗位的记忆摘要。
+    let mut kernel = Kernel::spawn(&home, &env);
+    let ready = kernel.first_line();
+    let mut client = Client::connect(&ready).await;
+    let saved = client
+        .request(json!({
+            "type": "save_memory_text",
+            "role_id": "doc-writer",
+            "layer": "summary",
+            "text": "团队惯例：对外报告末尾逐一写明原始材料文件名和日期；某次临时会议前先发过草稿。"
+        }))
+        .await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    drop(client);
+    assert!(kernel.close().0.success());
+
+    // 3. 再次启动内核，后台记忆任务自动跑一轮 memory_share；经审核页一次性登录码审核。
+    let mut kernel = Kernel::spawn(&home, &env);
+    let ready = kernel.first_line();
+    let port = ready["port"].as_u64().unwrap() as u16;
+    let mut client = Client::connect(&ready).await;
+    let link = client.request(json!({"type": "open_context_review"})).await;
+    let review_url = link["data"]["url"].as_str().unwrap();
+    let code = review_url.split_once("#login=").unwrap().1;
+    let (status, session) = http_json(
+        port,
+        "POST",
+        "/api/login",
+        None,
+        "application/json",
+        json!({"code": code}).to_string().into_bytes(),
+    )
+    .await;
+    assert_eq!(status, 200, "{session}");
+    let review_token = session["token"].as_str().unwrap().to_owned();
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let open = loop {
+        let (status, list) = http_json(
+            port,
+            "GET",
+            "/api/proposals?status=open",
+            Some(&review_token),
+            "application/json",
+            Vec::new(),
+        )
+        .await;
+        assert_eq!(status, 200, "{list}");
+        let rows = list["proposals"].as_array().unwrap().clone();
+        if rows.len() == 2 {
+            break rows;
+        }
+        assert!(Instant::now() < deadline, "等待自动提议进入审核队列超时：{list}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(
+        open.iter()
+            .all(|p| p["scope"] == "team:default" && p["proposer_role"] == "doc-writer"),
+        "{open:?}"
+    );
+    let approve_id = open.iter().find(|p| p["title"] == "对外报告注明材料来源").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reject_id = open.iter().find(|p| p["title"] == "临时会议前先发草稿").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 批准第一条，拒绝第二条。
+    let (status, accepted) = http_json(
+        port,
+        "POST",
+        &format!("/api/proposals/{approve_id}/accept"),
+        Some(&review_token),
+        "application/json",
+        b"{}".to_vec(),
+    )
+    .await;
+    assert_eq!(status, 200, "{accepted}");
+    let (status, rejected) = http_json(
+        port,
+        "POST",
+        &format!("/api/proposals/{reject_id}/reject"),
+        Some(&review_token),
+        "application/json",
+        json!({"note": "仅单次要求，不入团队上下文"}).to_string().into_bytes(),
+    )
+    .await;
+    assert_eq!(status, 200, "{rejected}");
+    assert_eq!(rejected["proposal"]["status"], "rejected");
+
+    let (_, open_after) = http_json(
+        port,
+        "GET",
+        "/api/proposals?status=open",
+        Some(&review_token),
+        "application/json",
+        Vec::new(),
+    )
+    .await;
+    assert!(open_after["proposals"].as_array().unwrap().is_empty(), "{open_after}");
+    let (_, rejected_list) = http_json(
+        port,
+        "GET",
+        "/api/proposals?status=rejected",
+        Some(&review_token),
+        "application/json",
+        Vec::new(),
+    )
+    .await;
+    assert!(
+        rejected_list["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == reject_id),
+        "{rejected_list}"
+    );
+
+    // 等检索索引跟上已批准条目，确认拒绝项不在 team:default 中。
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, items) = http_json(
+            port,
+            "GET",
+            "/api/items?scope=team:default",
+            Some(&review_token),
+            "application/json",
+            Vec::new(),
+        )
+        .await;
+        assert_eq!(status, 200, "{items}");
+        let text = items.to_string();
+        if text.contains("对外报告注明材料来源") {
+            assert!(!text.contains("临时会议前先发草稿"), "{items}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "批准项未出现在团队上下文中：{items}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // 同队协调员发起真实对话，确认已批准条目注入提示词，已拒绝条目未注入。
+    let sent = client
+        .request(json!({
+            "type": "send",
+            "agent_id": "coord-1",
+            "text": "准备一份对外报告，材料来源应该怎么写？"
+        }))
+        .await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    client.event("turn_finished").await;
+
+    let chat_req = {
+        let guard = requests.lock().unwrap();
+        guard
+            .iter()
+            .rfind(|(_, body)| {
+                !body["messages"][0]["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("你是团队经验整理员")
+            })
+            .unwrap()
+            .1
+            .to_string()
+    };
+    assert!(
+        chat_req.contains("对外报告注明材料来源"),
+        "协调员未收到已批准的团队条目：{chat_req}"
+    );
+    assert!(
+        !chat_req.contains("临时会议前先发草稿"),
+        "已拒绝提议不应出现在协调员上下文：{chat_req}"
+    );
+
+    drop(client);
+    assert!(kernel.close().0.success());
+}

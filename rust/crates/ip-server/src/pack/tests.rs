@@ -1060,48 +1060,277 @@ async fn app_flow_over_http() {
     restart(home, app, server).await;
 }
 
-/// 单独发布的那几个包（`packs/`）都能打、能导入；几个包都导入时，一样的岗位和规则不问人用哪边的。
+/// 导出 `packs/` 下的一个官方包，和 `packs/build.sh` 用同一套上下文目录和配置。
+async fn export_published_pack(name: &str, source: &str) -> Exported {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packs");
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("context");
+    copy(&root.join(name).join("context"), &repo);
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "x"]);
+    let config = parse(&std::fs::read_to_string(root.join(name).join("ip.yaml")).unwrap());
+    let db = TestDb::on(Backend::Sqlite);
+    let options = ExportOptions {
+        name: name.into(),
+        context: Some(&repo),
+        source: Some(source.into()),
+        ..ExportOptions::default()
+    };
+    export(&config, &db.open().await, options).await.unwrap()
+}
+
+/// 单独发布的那几个包（`packs/`）都能打、能导入；几个包按任意顺序都导入时，一样的岗位和规则不问人用哪边的，
+/// 且所有岗位都归入同一个 `default` 团队，老工作区重新导入时也能无冲突补齐团队归属。
 #[tokio::test]
 async fn published_packs_import_side_by_side() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packs");
-    let desktop = Desktop::new().await;
-    let mut roles = 0;
-    for (i, (name, entries)) in [("office", 3), ("macro", 6), ("math", 5)].into_iter().enumerate() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().join("context");
-        copy(&root.join(name).join("context"), &repo);
-        git(&repo, &["init", "-q"]);
-        git(&repo, &["add", "-A"]);
-        git(&repo, &["commit", "-qm", "x"]);
-        let config = parse(&std::fs::read_to_string(root.join(name).join("ip.yaml")).unwrap());
-        let db = TestDb::on(Backend::Sqlite);
-        let options = ExportOptions {
-            name: name.into(),
-            context: Some(&repo),
-            source: Some(uuid::Uuid::from_u128(i as u128).to_string()),
-            ..ExportOptions::default()
-        };
-        let out = export(&config, &db.open().await, options).await.unwrap();
-        assert_eq!(out.findings, []);
-        assert_eq!(super::count_entries(&out.pack.context), entries, "{name}");
+    let specs: [(&str, usize, &[&str]); 3] = [
+        ("office", 3, &["coordinator", "doc-writer", "data-organizer"]),
+        (
+            "macro",
+            6,
+            &["coordinator", "macro-researcher", "doc-writer", "data-organizer"],
+        ),
+        ("math", 5, &["coordinator", "math-teacher"]),
+    ];
+    for order in [[0usize, 1, 2], [2, 1, 0]] {
+        let desktop = Desktop::new().await;
+        let mut expected_roles = std::collections::BTreeSet::new();
+        for idx in order {
+            let (name, entries, pack_roles) = specs[idx];
+            let source = uuid::Uuid::from_u128((idx + 1) as u128).to_string();
+            let out = export_published_pack(name, &source).await;
+            assert_eq!(out.findings, []);
+            assert_eq!(super::count_entries(&out.pack.context), entries, "{name}");
+            assert!(out.pack.context.contains_key("teams.yaml"), "{name} 缺少 teams.yaml");
 
-        let report = desktop.import(&reopen(&out.pack)).await;
-        let odd = |i: &&super::Item| !matches!(i.state, State::New | State::Same);
-        assert_eq!(
-            report.items.iter().filter(odd).collect::<Vec<_>>(),
-            [] as [&super::Item; 0],
-            "{name}"
-        );
-        assert_eq!(report.skipped, [], "{name}");
-        let context = report.context.unwrap();
-        assert!(
-            context.conflicts.is_empty() && context.skipped.is_empty(),
-            "{name}：{context:?}"
-        );
-        let now = desktop.effective().await;
-        assert!(now.roles.len() > roles, "{name}");
-        roles = now.roles.len();
-        assert!(now.schedules.iter().all(|s| !s.enabled));
+            let report = desktop.import(&reopen(&out.pack)).await;
+            let odd = |i: &&super::Item| !matches!(i.state, State::New | State::Same);
+            assert_eq!(
+                report.items.iter().filter(odd).collect::<Vec<_>>(),
+                [] as [&super::Item; 0],
+                "{name}"
+            );
+            assert_eq!(report.skipped, [], "{name}");
+            let context = report.context.unwrap();
+            assert!(
+                context.conflicts.is_empty() && context.skipped.is_empty(),
+                "{name}：{context:?}"
+            );
+            let now = desktop.effective().await;
+            for role in pack_roles {
+                expected_roles.insert(*role);
+                assert_eq!(
+                    desktop.tcms.team_of(role).as_deref(),
+                    Some("default"),
+                    "{name} 导入后岗位 {role} 应归属 default 团队"
+                );
+            }
+            assert_eq!(now.roles.len(), expected_roles.len(), "{name}");
+            assert!(now.schedules.iter().all(|s| !s.enabled));
+        }
+        assert_eq!(expected_roles.len(), 5);
+        let teams_yaml = String::from_utf8_lossy(&desktop.context_files()["teams.yaml"]).into_owned();
+        let parsed: serde_json::Value = serde_saphyr::from_str(&teams_yaml).unwrap();
+        let teams = parsed["teams"].as_object().unwrap();
+        assert_eq!(teams.len(), 1, "只应合并到同一个 default 团队：{teams_yaml}");
+
+        // 重复导入同一个包不应再产生上下文提交。
+        let first_name = specs[order[0]].0;
+        let first_source = uuid::Uuid::from_u128((order[0] + 1) as u128).to_string();
+        let again = desktop
+            .import(&reopen(&export_published_pack(first_name, &first_source).await.pack))
+            .await;
+        let again_ctx = again.context.unwrap();
+        assert!(!again_ctx.teams && again_ctx.commit.is_none());
     }
-    assert_eq!(roles, 5);
+
+    // 之前导入过不含 teams.yaml 的旧版官方包，重新导入新版后无冲突补齐团队归属。
+    let source = uuid::Uuid::from_u128(99).to_string();
+    let updated = export_published_pack("office", &source).await;
+    let mut legacy = updated.pack.clone();
+    legacy.context.remove("teams.yaml");
+    let desktop = Desktop::new().await;
+    desktop.import(&reopen(&legacy)).await;
+    assert_eq!(desktop.tcms.team_of("doc-writer"), None);
+    let upgrade = desktop.import(&reopen(&updated.pack)).await;
+    let ctx = upgrade.context.unwrap();
+    assert!(ctx.teams && ctx.conflicts.is_empty() && ctx.skipped.is_empty());
+    for role in ["coordinator", "doc-writer", "data-organizer"] {
+        assert_eq!(desktop.tcms.team_of(role).as_deref(), Some("default"));
+    }
+}
+
+/// 官方包导入空工作区后，默认记忆配置即可触发团队记忆自动提议，并验证人工批准写入团队与拒绝不写入的完整流程。
+#[tokio::test]
+async fn published_pack_memory_share_approves_and_rejects() {
+    use ip_models::{ModelRegistry, ScriptedModel, ScriptedTurn};
+    use ip_runtime::{Runtime, RuntimeConfig};
+    use tcms_embed::{AcceptOptions, pack::snapshot};
+
+    let out = export_published_pack("office", "7a0f8f0e-6b1f-4a53-9c0d-2f6f3c1c5a01").await;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("context");
+    let team = std::sync::Arc::new(
+        crate::desktop::Team::open(dir.path().join("tcms.db"), repo.clone())
+            .await
+            .unwrap(),
+    );
+    let reviewer = team.reviewer().unwrap();
+    let db = TestDb::on(Backend::Sqlite);
+    let store = db.open().await;
+    let mut base = parse(DESKTOP);
+    base.default_model = Some("default/base".into());
+    let host = Host {
+        base: &base,
+        store: &store,
+        tcms: Some(&reviewer),
+        servers: &base.mcp_servers,
+    };
+    import(&host, &reopen(&out.pack), &Choices::default()).await.unwrap();
+
+    let mut effective = org_admin::read(&store).await.unwrap().apply(&base);
+    effective.fall_back_to_default_model();
+    effective.validate().unwrap();
+    let before = snapshot(&repo).unwrap();
+
+    let first_pick = json!({"items": [
+        {
+            "kind": "procedure",
+            "title": "对外报告统一写明材料来源",
+            "body": "交付文档末尾逐一列出用到的原始文件名和日期。",
+            "why": "团队里文档与协调岗位都遵循同一套来源规范。"
+        },
+        {
+            "kind": "memory",
+            "title": "周二早会前先发草稿",
+            "body": "单次会议的临时时间安排。",
+            "why": "验证人工拒绝分支。"
+        }
+    ]});
+    let repeat_rejected = json!({"items": [
+        {
+            "kind": "memory",
+            "title": "周二早会前先发草稿",
+            "body": "再次尝试提同一条已被拒绝的标题。",
+            "why": "验证已提过标题不重复提交。"
+        }
+    ]});
+    let model = std::sync::Arc::new(ScriptedModel::new([
+        ScriptedTurn::Text(first_pick.to_string()),
+        ScriptedTurn::Text(repeat_rejected.to_string()),
+    ]));
+    let mut models = ModelRegistry::new();
+    models.insert("default", model.clone());
+    let runtime = Runtime::new(
+        store,
+        models,
+        RuntimeConfig {
+            team_local: Some(team.backend()),
+            memory: effective.memory.clone(),
+            ..RuntimeConfig::default()
+        },
+    );
+    for role in effective.roles {
+        runtime.add_role(role);
+    }
+    memory::put(
+        runtime.store(),
+        Layer::Summary,
+        &"doc-writer".into(),
+        "惯例：所有对外报告末尾都写明原始材料文件名和日期；上次周二早会前先发过一次草稿。",
+        1_000,
+    )
+    .await
+    .unwrap();
+
+    let report = runtime.memory_share(None, 2_000).await.unwrap();
+    assert_eq!((report.checked, report.proposed, report.failed), (1, 2, 0));
+    let pending = reviewer.open_proposals().await.unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(
+        pending
+            .iter()
+            .all(|p| p.scope == "team:default" && p.proposer_role == "doc-writer")
+    );
+
+    // 审核前：仓库快照未变，同队其他岗位读不到未批准提议。
+    let still = snapshot(&repo).unwrap();
+    assert_eq!((still.commit, still.files), (before.commit, before.files));
+    let coordinator_context = async |query: &str| {
+        let coord = ip_core::Agent {
+            id: "coord-1".into(),
+            role: "coordinator".into(),
+            name: "小协".into(),
+            ..ip_core::Agent::default()
+        };
+        let mut args = serde_json::Map::new();
+        args.insert("query".into(), json!(query));
+        team.backend()
+            .0
+            .call(&coord, "", "context_search", args)
+            .await
+            .unwrap()
+            .to_string()
+    };
+    assert!(
+        !coordinator_context("对外报告统一写明材料来源")
+            .await
+            .contains("对外报告统一写明材料来源")
+    );
+    assert!(
+        !coordinator_context("周二早会前先发草稿")
+            .await
+            .contains("周二早会前先发草稿")
+    );
+
+    let approve = pending.iter().find(|p| p.title == "对外报告统一写明材料来源").unwrap();
+    let reject = pending.iter().find(|p| p.title == "周二早会前先发草稿").unwrap();
+
+    // 人工批准第一条：写入 team-default/，同队岗位立即可搜到。
+    reviewer.accept(&approve.id, AcceptOptions::default()).await.unwrap();
+    let after_accept = snapshot(&repo).unwrap();
+    assert!(after_accept.files.iter().any(|(path, bytes)| {
+        path.starts_with("team-default/") && String::from_utf8_lossy(bytes).contains("对外报告统一写明材料来源")
+    }));
+    assert!(
+        coordinator_context("对外报告统一写明材料来源")
+            .await
+            .contains("对外报告统一写明材料来源")
+    );
+
+    // 人工拒绝第二条：状态变 rejected、移出待审核队列、不写入仓库、同队岗位读不到。
+    let rejected = reviewer
+        .reject(&reject.id, Some("仅单次临时要求，不作为团队规则"))
+        .await
+        .unwrap();
+    assert_eq!(rejected["proposal"]["status"], "rejected");
+    assert_eq!(rejected["proposal"]["decision_note"], "仅单次临时要求，不作为团队规则");
+    assert!(reviewer.open_proposals().await.unwrap().is_empty());
+    let after_reject = snapshot(&repo).unwrap();
+    assert_eq!(
+        (after_reject.commit, after_reject.files),
+        (after_accept.commit, after_accept.files)
+    );
+    assert!(
+        !coordinator_context("周二早会前先发草稿")
+            .await
+            .contains("周二早会前先发草稿")
+    );
+
+    // 同一版摘要不再重调模型；新一版摘要遇到已提过的被拒标题也不重复入队。
+    assert_eq!(runtime.memory_share(None, 3_000).await.unwrap(), Default::default());
+    assert_eq!(model.requests().len(), 1);
+    memory::put(
+        runtime.store(),
+        Layer::Summary,
+        &"doc-writer".into(),
+        "新增一条说明：保留对外报告来源规范，仍记录过周二早会前先发草稿。",
+        4_000,
+    )
+    .await
+    .unwrap();
+    let again = runtime.memory_share(None, 5_000).await.unwrap();
+    assert_eq!((again.checked, again.proposed, again.failed), (1, 0, 0));
+    assert!(reviewer.open_proposals().await.unwrap().is_empty());
 }

@@ -1,0 +1,3 @@
+teams:
+  default:
+    roles: [coordinator, macro-researcher, doc-writer, data-organizer]
