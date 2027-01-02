@@ -93,15 +93,15 @@ const modelProviders = [
 
 /// 选好的模型。内核启动时经环境变量拿到（[toEnv]），不写进配置文件。
 class ModelSetup {
-  const ModelSetup({
+  ModelSetup({
     required this.provider,
     String? endpoint,
     required this.baseUrl,
     required this.model,
     String? api,
     this.key = '',
-  }) : _endpoint = endpoint,
-       _api = api;
+  }) : endpoint = endpoint ?? provider.id,
+       api = api ?? provider.api;
 
   /// 从人填的内容整理出来；填得不对抛 [FormatException]，`message` 是给人看的话。
   factory ModelSetup.parse(
@@ -173,17 +173,15 @@ class ModelSetup {
   }
 
   final ModelProvider provider;
-  final String? _endpoint;
-  final String baseUrl;
-  final String model;
-  final String? _api;
-  final String key;
 
   /// 端点名；没单独起名时用服务商的 id（`glm`、`openai` 等）。
-  String get endpoint => _endpoint ?? provider.id;
+  final String endpoint;
+  final String baseUrl;
+  final String model;
 
   /// 接口写法；没单独选时用服务商的默认写法。
-  String get api => _api ?? provider.api;
+  final String api;
+  final String key;
 
   /// 这个端点的 key 放进哪个环境变量交给内核。
   String get keyEnv => keyEnvFor(provider, endpoint);
