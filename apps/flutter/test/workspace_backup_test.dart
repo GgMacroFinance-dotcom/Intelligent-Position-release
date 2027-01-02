@@ -16,6 +16,7 @@ Finder _k(String key) => find.byKey(ValueKey(key));
 
 Future<void> _tap(WidgetTester tester, Finder f) async {
   await tester.ensureVisible(f);
+  await tester.pumpAndSettle();
   await tester.tap(f);
   await tester.pumpAndSettle();
 }
