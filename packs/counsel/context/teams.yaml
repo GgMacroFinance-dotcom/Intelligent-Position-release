@@ -1,0 +1,3 @@
+teams:
+  default:
+    roles: [coordinator, corporate-counsel]
