@@ -7,6 +7,8 @@
 //! 本机没改过就跟着包更新；两边都改过的由人选，默认留本机的。团队上下文按条目比，在 TCMS 那边做。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 use ip_core::RoleId;
 use ip_models::Price;
@@ -156,6 +158,89 @@ pub(super) async fn sources(store: &Store) -> Result<Sources, String> {
         Some(v) => serde_json::from_value(v).map_err(|e| format!("以前的导入记录读不出来：{e}")),
         None => Ok(Sources::default()),
     }
+}
+
+/// 本地 TCMS 实例的轻量句柄，供 `ip import` 在 ToB 主机带本地团队上下文仓库时复用同一套导入与回滚逻辑。
+pub struct LocalContext {
+    tcms: tcms_embed::Tcms,
+    reviewer: tcms_embed::Reviewer,
+}
+
+impl LocalContext {
+    pub async fn open(db: PathBuf, repo: PathBuf, reviewer_name: &str) -> Result<Self, String> {
+        let tcms = tcms_embed::Tcms::open(tcms_embed::Options { db, repo })
+            .await
+            .map_err(|e| format!("打开团队上下文失败：{e}"))?;
+        let reviewer = tcms
+            .reviewer(reviewer_name)
+            .map_err(|e| format!("初始化团队上下文审核人失败：{e}"))?;
+        Ok(Self { tcms, reviewer })
+    }
+
+    pub fn reviewer(&self) -> &tcms_embed::Reviewer {
+        &self.reviewer
+    }
+
+    pub async fn flush(&self) {
+        let _ = self.tcms.flush().await;
+    }
+}
+
+/// 从磁盘读取并校验一个 `.ipctx` 文件。
+pub fn read_file(path: &Path) -> Result<Opened, String> {
+    let file = File::open(path).map_err(|e| format!("打不开 {}：{e}", path.display()))?;
+    ip_pack::read(file).map_err(|e| e.to_string())
+}
+
+/// ToB 反向导入时，把包里在本机 `ip.yaml` 中不存在的端点改映射到 `fallback_model`（`<端点>/<模型>`）。
+/// 升级模型与员工单独指定的模型若端点不存在则清空，回退到岗位默认模型。返回改写说明。
+pub fn remap_missing_endpoints(
+    opened: &mut Opened,
+    config: &Config,
+    fallback_model: &str,
+) -> Result<Vec<String>, String> {
+    let Some((ep, model)) = fallback_model.split_once('/') else {
+        return Err(format!("--default-model `{fallback_model}` 要写成 `<端点>/<模型>`"));
+    };
+    if model.is_empty() || !config.endpoints.contains_key(ep) {
+        return Err(format!("--default-model `{fallback_model}` 的端点 `{ep}` 不在配置里"));
+    }
+    let has = |slot: &str| {
+        slot.split_once('/')
+            .is_some_and(|(name, m)| !m.is_empty() && config.endpoints.contains_key(name))
+    };
+    let mut notes = Vec::new();
+    for role in &mut opened.pack.org.roles {
+        if !has(&role.model.default) {
+            let old = std::mem::replace(&mut role.model.default, fallback_model.to_string());
+            notes.push(format!(
+                "岗位 {} 的默认模型 {} 改映射到 {}",
+                role.id, old, fallback_model
+            ));
+        }
+        if let Some(esc) = &role.model.escalate
+            && !has(esc)
+        {
+            notes.push(format!("岗位 {} 的升级模型 {} 端点不存在，已清除", role.id, esc));
+            role.model.escalate = None;
+        }
+    }
+    for agent in &mut opened.pack.org.agents {
+        if let Some(m) = &agent.model
+            && !has(m)
+        {
+            notes.push(format!("员工 {} 的单独模型 {} 端点不存在，已清除", agent.id, m));
+            agent.model = None;
+        }
+    }
+    if let Some(router) = &mut opened.pack.router
+        && let Some(sem) = &mut router.semantic
+        && !has(&sem.model)
+    {
+        let old = std::mem::replace(&mut sem.model, fallback_model.to_string());
+        notes.push(format!("语义路由模型 {} 改映射到 {}", old, fallback_model));
+    }
+    Ok(notes)
 }
 
 /// 只看会做什么，什么都不写。
