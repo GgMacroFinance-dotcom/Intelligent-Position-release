@@ -3,9 +3,13 @@
 //! - 节点每 [`STATUS_EVERY_SECS`] 秒取一次样，用 `status` 帧发给总控；总控自己也取样。
 //!   总控收到后推 `node_status` 帧给控制台，`list_nodes` 里带最近一次的值。
 //! - CPU 是两次取样之间忙的比例，内存是物理内存总量减可用量，磁盘量数据目录所在的文件系统。
-//!   Linux 读 `/proc`，Unix 磁盘用 `statvfs`，Windows 用 Win32。macOS 只报磁盘。
+//!   Linux 读 `/proc`，macOS 用 Mach 与 `sysctlbyname`，Unix 磁盘用 `statvfs`，Windows 用 Win32。
 //! - 只有当前值，不存历史。
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::{read_cpu, read_memory};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -99,7 +103,6 @@ impl Sampler {
     }
 
     /// 在桌面内核启动时留一份 CPU 计数，首次打开设置时就能计算两次采样间的比例。
-    #[cfg(windows)]
     pub(crate) fn primed(disk_path: PathBuf) -> Self {
         Self {
             disk_path,
@@ -134,14 +137,14 @@ impl Sampler {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn read_cpu() -> Option<(u64, u64)> {
     std::fs::read_to_string("/proc/stat")
         .ok()
         .and_then(|s| cpu_counters(&s))
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn read_memory() -> Option<(u64, u64)> {
     std::fs::read_to_string("/proc/meminfo")
         .ok()
@@ -149,7 +152,7 @@ fn read_memory() -> Option<(u64, u64)> {
 }
 
 /// `/proc/stat` 第一行（所有核合计）的（总计，空闲）。空闲算 idle 加 iowait；总计不含 guest（已算在 user 里）。
-#[cfg(any(unix, test))]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn cpu_counters(stat: &str) -> Option<(u64, u64)> {
     let line = stat.lines().next()?;
     let mut fields = line.split_ascii_whitespace();
@@ -177,7 +180,7 @@ fn cpu_busy_percent(prev: (u64, u64), cur: (u64, u64)) -> Option<u8> {
 }
 
 /// `/proc/meminfo` 的（已用，总共）字节数。已用 = `MemTotal` − `MemAvailable`。
-#[cfg(any(unix, test))]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn mem_usage(meminfo: &str) -> Option<(u64, u64)> {
     let mut total = None;
     let mut available = None;

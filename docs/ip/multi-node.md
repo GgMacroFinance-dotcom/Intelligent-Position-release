@@ -129,7 +129,7 @@ WebSocket，JSON 帧，协议版本 `NODE_PROTOCOL = 1`，只有不兼容的改�
   - CPU：两次取样之间忙的比例（`/proc/stat` 第一行，空闲算 idle 加 iowait），0 到 100，所有核合在一起；节点启动时先取一次样垫底，连上后第一次报的就有。`cpus` 是进程能用的核数。
   - 内存：`/proc/meminfo` 的 `MemTotal` 减 `MemAvailable`。
   - 磁盘：数据目录（`data_dir`）所在文件系统，`statvfs`，已用的算法和 `df` 一样（总块数减空闲块数）。
-  - Windows 用 `GetSystemTimes` 的内核时间（已含空闲时间）加用户时间算总量，多处理器组时不把单组数据当成整机 CPU。物理内存用 `GlobalMemoryStatusEx`，磁盘用 `GetDiskFreeSpaceExW` 返回的当前用户可用空间与对应总量。macOS 上 CPU 和内存没有值，磁盘照样有。
+  - Windows 用 `GetSystemTimes` 的内核时间（已含空闲时间）加用户时间算总量，多处理器组时不把单组数据当成整机 CPU。物理内存用 `GlobalMemoryStatusEx`，磁盘用 `GetDiskFreeSpaceExW` 返回的当前用户可用空间与对应总量。macOS 用 Mach `host_statistics` 读整机 CPU 累计计数、`sysctlbyname("hw.memsize")` 与 `host_statistics64(HOST_VM_INFO64)` 按 `(internal - purgeable) + wired + compressed` 算物理内存已用量，磁盘用 `statvfs`。
   - 第 1 步的总控不认 `status` 帧，忽略并记一条警告，不断开，所以协议版本不用加一。
 - 只有当前值，不存历史。
 

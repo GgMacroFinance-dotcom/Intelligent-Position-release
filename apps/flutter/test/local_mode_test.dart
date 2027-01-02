@@ -45,7 +45,7 @@ class FakeKernel extends KernelSupervisor {
 void main() {
   const desktop = Size(1280, 800);
 
-  testWidgets('Windows 本机设置显示当前用量，断线清空，关掉设置停止取样', (tester) async {
+  testWidgets('本机设置跨平台显示当前用量，断线清空，关掉设置停止取样', (tester) async {
     final h = Harness(kernel: FakeKernel()..instant = true);
     h.tools.sample = const HostStatus(
       atMs: 1,
@@ -74,7 +74,7 @@ void main() {
     await tester.pump(const Duration(seconds: 16));
     expect(h.tools.samples, 2);
     await h.stop(tester);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }, variant: TargetPlatformVariant.desktop());
 
   testWidgets('没带内核的安装包：连接页没有“在这台电脑上用”', (tester) async {
     final h = Harness();
